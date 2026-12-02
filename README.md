@@ -76,7 +76,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | Not started |
+| 8 | The compiler again in assembly | In progress: 4 of 18 parts are in assembly and verified (`util`, `lexer`, `types`, `parser`); see `asm/README.md` |
 
 ### The prover
 

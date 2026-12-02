@@ -480,7 +480,8 @@
 %define Func.eff_loc 264
 %define Func.eff_what 280
 %define Func.address_taken 288
-%define Func.is_generator 289
+%define Func.this_escapes 289
+%define Func.is_generator 290
 %define Func.yield_type 296
 %define Func.nyields 304
 
@@ -499,6 +500,14 @@
 %define Sym.imported 48
 %define Sym.is_private 49
 
+%define ModScope_size 16
+%define ModScope.syms 0
+
+%define Scope_size 32
+%define Scope.parent 0
+%define Scope.vars 8
+%define Scope.narrow_mark 24
+
 %define Flow_size 72
 %define Flow.assigned 0
 %define Flow.maybe 32
@@ -507,6 +516,42 @@
 %define Narrow_size 16
 %define Narrow.var 0
 %define Narrow.prev 8
+
+%define FnCtx_size 320
+%define FnCtx.outer 0
+%define FnCtx.fn 8
+%define FnCtx.mod 16
+%define FnCtx.scope 24
+%define FnCtx.tbinds 32
+%define FnCtx.this_type 40
+%define FnCtx.this_var 48
+%define FnCtx.ret_type 56
+%define FnCtx.ret_unknown 64
+%define FnCtx.out 72
+%define FnCtx.flow 80
+%define FnCtx.nda 152
+%define FnCtx.narrows 160
+%define FnCtx.loop_depth 176
+%define FnCtx.break_seen 180
+%define FnCtx.in_ctor 181
+%define FnCtx.in_contract 182
+%define FnCtx.in_global_init 183
+%define FnCtx.result_var 184
+%define FnCtx.cap_outer 192
+%define FnCtx.cap_inner 208
+%define FnCtx.cap_init 224
+%define FnCtx.field_proxy 240
+%define FnCtx.nfield_proxy 248
+%define FnCtx.is_task 252
+%define FnCtx.task_loop_depth 256
+%define FnCtx.lock_depth 260
+%define FnCtx.allow_quant 264
+%define FnCtx.old_exprs 272
+%define FnCtx.old_vars 280
+%define FnCtx.nold 288
+%define FnCtx.dec0 296
+%define FnCtx.class_inv 304
+%define FnCtx.nclass_inv 312
 
 %define CompState_size 56
 %define CompState.e 0
@@ -924,6 +969,7 @@
 %define EFF_GLOBAL 1
 %define EFF_HEAP 2
 %define EFF_IO 4
+%define EFF_LOCAL 8
 %define SYM_FUNC 0
 %define SYM_TYPE 1
 %define SYM_GLOBAL 2

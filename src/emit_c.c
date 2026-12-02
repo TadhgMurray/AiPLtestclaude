@@ -925,6 +925,7 @@ static char *call_x(CExpr *e) {
                 } else {
                     char *t = tmpn();
                     sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, ex(arg));
+                    scope_add(t, arg->type);        // released if a later argument leaves early
                     a[0] = xfmt("&%s", t);
                     if (e->by_copy && is_place(arg)) {
                         // write the changed copy back
@@ -1758,14 +1759,21 @@ static char *ex(CExpr *e) {
         sb_printf(&q.pre, "cs_iface %s = %s; ", r, ex(e->args[0]));
         SB args = {0};
         sb_printf(&args, "%s.obj", r);
+        // what is already worked out is released if a later argument leaves early (`try`)
+        push_escope(0, 0);
+        scope_add(r, e->args[0]->type);
         for (int i = 1; i < e->nargs; i++) {
             char *tn = tmpn();
             if (e->refs && e->refs[i]) {
                 char *l = lv(e->args[i], &q);
                 sb_printf(&q.pre, "%s *%s = &%s; ", ctype(e->args[i]->type), tn, l);
-            } else sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, ex(e->args[i]));
+            } else {
+                sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, ex(e->args[i]));
+                scope_add(tn, e->args[i]->type);
+            }
             sb_printf(&args, ", %s", tn);
         }
+        pop_escope(false);
         return wrap(t, &q, xfmt("(%s%s.tab[%d])(%s)", fnptr_cast(t, "void *", e->args, 1, e->nargs, e->refs), r, e->index, sb_str(&args)));
     }
     case CE_CALL_CLOSURE: {
@@ -1778,11 +1786,14 @@ static char *ex(CExpr *e) {
         }
         SB args = {0};
         sb_puts(&args, f);
+        push_escope(0, 0);
         for (int i = 0; i < e->nargs; i++) {
             char *tn = tmpn();
             sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, ex(e->args[i]));
+            scope_add(tn, e->args[i]->type);
             sb_printf(&args, ", %s", tn);
         }
+        pop_escope(false);
         return wrap(t, &q, xfmt("(%s%s->fn)(%s)", fnptr_cast(t, "cs_closure *", e->args, 0, e->nargs, NULL), f, sb_str(&args)));
     }
     case CE_INTR: return intr_x(e);
@@ -1810,8 +1821,13 @@ static char *ex(CExpr *e) {
         } else {
             for (int i = 0; i + 1 < e->nargs; i += 2) {
                 char *kt = tmpn(), *v = tmpn(), *ex_ = tmpn(), *slot = tmpn();
+                char *kx = ex(e->args[i]);
+                push_escope(0, 0);
+                scope_add(kt, t->elem);             // the key is released if the value leaves early
+                char *vx = ex(e->args[i + 1]);
+                pop_escope(false);
                 sb_printf(&s, "{ %s %s = %s; %s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; } ",
-                          ctype(t->elem), kt, ex(e->args[i]), ctype(t->val), v, ex(e->args[i + 1]), ex_, ctype(t->val), slot, m, kt, map_tds(t), ex_, ex_,
+                          ctype(t->elem), kt, kx, ctype(t->val), v, vx, ex_, ctype(t->val), slot, m, kt, map_tds(t), ex_, ex_,
                           release_s(t->elem, kt), release_s(t->val, xfmt("(*%s)", slot)), slot, v);
             }
         }

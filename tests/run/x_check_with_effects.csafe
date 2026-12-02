@@ -1,0 +1,12 @@
+// 8.7: a `check` whose condition does something is run even when the prover can tell it is true.
+bool grow(ref int[] v) ensures len(v) >= 1000000 {
+    v = [0] * 1000000;
+    return true;
+}
+void main() {
+    int[] v = [1];
+    int a = 5;
+    check (grow(ref v) || a == 5);
+    print(len(v));
+    print(v[999999]);
+}

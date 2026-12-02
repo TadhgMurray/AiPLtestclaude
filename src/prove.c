@@ -1286,7 +1286,13 @@ static bool cmp_terms(State *st, CExpr *c, Lin *d) {
     return lin_addmul(d, &a.lin, &b.lin, -1);
 }
 
+// Conditions are read a second time when they are assumed or proved, after having been
+// worked out once (with their effects). That second reading is only right if the
+// condition changed nothing it reads: no variable, list or object.
+static bool rereadable(CExpr *c) { return (expr_effects(c) & (EFF_LOCAL | EFF_HEAP)) == 0; }
+
 static void assume(State *st, CExpr *c, bool truth) {
+    if (c && !rereadable(c)) return;
     if (!c || st->dead) return;
     switch (c->kind) {
     case CE_BOOL:
@@ -1355,6 +1361,7 @@ static void quant_enter(State *st, CExpr *q) {
 static bool prove(State *st, CExpr *c) {
     if (st->dead) return true;
     if (!c) return false;
+    if (!rereadable(c)) return false;
     switch (c->kind) {
     case CE_BOOL: return c->ival != 0;
     case CE_NOT: return prove_not(st, c->a);
@@ -1415,11 +1422,18 @@ static void mods_expr(CExpr *e, ModSet *m) {
     case CE_INTR:
         switch ((Intr)e->op) {
         case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
-        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:
             mod_place(m, e->args[0]);
+            break;
+        case I_PAR_FOR: case I_PAR_RUN: case I_STREAM_NEXT: case I_PY_ATTEMPT:
+            m->clobber = true;
             break;
         default: break;
         }
+        break;
+    case CE_CLOSURE:
+        // a parallel task (or Py.attempt) reaches these variables in place and may change them
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) mod_place(m, e->args[i]);
         break;
     case CE_BLOCK:
         mods_stmts(e->stmts, e->nstmts, m);
@@ -1436,6 +1450,8 @@ static void mods_stmts(CStmt **ss, int n, ModSet *m) {
         CStmt *s = ss[i];
         if (s->kind == CS_LET) mod_root(m, s->var);
         if (s->kind == CS_ASSIGN) mod_place(m, s->target);
+        if (s->kind == CS_YIELD) m->clobber = true;            // other code runs before the generator continues
+        if (s->kind == CS_LOCK) mod_root(m, s->var);           // whatever the last holder left in the Mutex
         mods_expr(s->e, m);
         mods_expr(s->target, m);
         mods_expr(s->msg, m);
@@ -1707,6 +1723,13 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         ev(st, s->e, true);
         if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
         bool ok = prove(st, s->e);
+        // a test whose condition does something (prints, changes a variable) still has to run, proved or not
+        if (ok && !st->dead && expr_effects(s->e)) ok = false;
+        if (s->msg) {
+            // the message is only worked out when the test fails, but what it calls and indexes is looked at all the same
+            State failed = st_copy(st);
+            ev(&failed, s->msg, true);
+        }
         if (!recording_off) {
             s->proved = ok;
             if (s->stop == STOP_ASSERT) {
