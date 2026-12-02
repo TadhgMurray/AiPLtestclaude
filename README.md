@@ -129,6 +129,8 @@ The native generator is there for independence and for comparison, not for speed
 
 The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 328 programs agree, and the 321 conformance tests pass with either compiler.
 
+Further checks made on it: the same comparison over 1,400 more programs written while the parts were translated, and over random programs (`make fuzz`), found no difference; valgrind reports nothing when it compiles the test suite; and the output of the C version does not depend on which C compiler builds it (gcc and clang at three optimization levels give identical results). The two compilers take the same time to compile the test suite; the assembly one is about two thirds the size.
+
 It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way. `asm/README.md` lists the parts and the rules they follow.
 
 ### Known gaps

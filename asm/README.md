@@ -71,6 +71,8 @@ difference between the two.
 (many arguments, tail calls, number conversions, generators, closures); the comparison was
 also run over them.
 
-One thing the assembly has to copy exactly: where the C passes several arguments that each
-write output or number temporaries, the assembly works them out in the order the reference
-build does.
+One thing the assembly has to copy exactly is the order in which things are worked out
+where each step writes output or numbers a temporary. The C sources never leave that order
+to the C compiler (such steps are separate statements, not arguments of one call), so the
+C version gives the same output whichever C compiler builds it, and the assembly follows
+the same order.
