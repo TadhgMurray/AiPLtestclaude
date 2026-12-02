@@ -7961,7 +7961,7 @@ st:
 
 section .rodata
 s_v_this:       db "v_this", 0
-s_musttail:     db "__attribute__((musttail)) ", 0
+s_musttail:     db "CS_TAIL ", 0
 align 8
 ; st's case for each statement kind
 st_cases:

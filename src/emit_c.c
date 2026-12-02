@@ -2437,7 +2437,7 @@ static void st(CStmt *s) {
             for (int i = off; i < c->nargs; i++) sb_printf(&args, "%s%s", args.len ? ", " : "", a[i]);
             release_to_function();
             bool can = sig_compatible(fn, g) && !(c->kind == CE_CALL_VIRT && g->has_overrides);
-            line("%sreturn %s(%s); }", can ? "__attribute__((musttail)) " : "", g->cname, sb_str(&args));
+            line("%sreturn %s(%s); }", can ? "CS_TAIL " : "", g->cname, sb_str(&args));
         }
         return;
     }

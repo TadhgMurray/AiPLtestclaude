@@ -28,6 +28,14 @@
 #include <pthread.h>
 #endif
 
+// A `tail return` whose call must reuse the caller's stack frame. clang can be told so, and
+// GCC from version 15; an older GCC is left to make the tail call by its own optimization.
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 15)
+#define CS_TAIL __attribute__((musttail))
+#else
+#define CS_TAIL
+#endif
+
 // Counts of users. While parallel tasks are running the counts are changed atomically;
 // the rest of the time, and in programs without parallel code, they are plain.
 #ifdef CS_PARALLEL

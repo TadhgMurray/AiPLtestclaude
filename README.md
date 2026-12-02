@@ -52,7 +52,7 @@ Options go before the file name:
 | `--opt N` | The C optimization level (default 2) |
 | `--emit-c PATH` | Keep the generated C |
 
-Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code; `CSAFE_CC`, `CSAFE_CXX`, `CSAFE_CFLAGS` and `CSAFE_PYTHON_CONFIG` choose the tools used to build programs.
+Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code; `CSAFE_CC`, `CSAFE_CXX`, `CSAFE_CFLAGS` and `CSAFE_PYTHON_CONFIG` choose the tools used to build programs. The default is clang; with a GCC older than version 15, a `tail return` is not guaranteed to reuse the stack and is left to GCC's own optimization.
 
 ## Layout
 
