@@ -10,6 +10,48 @@
 // Values are passed the System V way; anything bigger than a word is passed by
 // pointer. Per-type behaviour (retain, release, equality, hashing, text form,
 // ordering) is driven by csn_type tables the compiler writes (see src/x64_abi.h).
+#ifdef CSN_DEBUG_ALLOC
+// A checking build (make build/csafe_rt_debug.bin): every block comes from malloc,
+// and with CSN_ALLOC_REPORT set the program says at exit how many are still alive.
+#define CS_USE_MALLOC
+#define _GNU_SOURCE
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+static long csn_live;
+#define DBG_MAGIC 0x5AFE5AFE5AFE5AFEull
+static void *dbg_malloc(size_t n) {
+    unsigned long long *p = malloc(n + 16);
+    if (!p) return NULL;
+    p[0] = DBG_MAGIC; p[1] = n;
+    csn_live++;
+    return p + 2;
+}
+static void *dbg_calloc(size_t a, size_t b) { void *p = dbg_malloc(a * b); if (p) memset(p, 0, a * b); return p; }
+static void dbg_free(void *q) {
+    if (!q) return;
+    unsigned long long *p = (unsigned long long *)q - 2;
+    if (p[0] != DBG_MAGIC) { free(q); return; }        // a block the C library made (getline)
+    p[0] = 0;
+    memset(q, 0xdd, p[1]);
+    csn_live--;
+    free(p);
+}
+static void *dbg_realloc(void *q, size_t n) {
+    if (!q) return dbg_malloc(n);
+    unsigned long long *p = (unsigned long long *)q - 2;
+    void *r = dbg_malloc(n);
+    memcpy(r, q, p[1] < n ? p[1] : n);
+    dbg_free(q);
+    return r;
+}
+static int dbg_memalign(void **out, size_t a, size_t n) { (void)a; *out = dbg_malloc(n); return *out ? 0 : 12; }
+#define malloc dbg_malloc
+#define calloc dbg_calloc
+#define realloc dbg_realloc
+#define free dbg_free
+#define posix_memalign dbg_memalign
+#endif
 #include "csafe_rt.h"
 #include "../src/x64_abi.h"
 
@@ -44,9 +86,20 @@ _Static_assert(sizeof(cs_closure) == CSN_CLO_HDR, "cs_closure layout");
 // in the file's data, where it can be patched.
 struct { int64_t (*entry)(void); const cs_loc *locs; } csn_prog __attribute__((used)) = { (int64_t (*)(void))1, (const cs_loc *)1 };
 
+#ifdef CSN_DEBUG_ALLOC
+static long csn_live_start;
+static void csn_report(void) {
+    if (getenv("CSN_ALLOC_REPORT")) fprintf(stderr, "csn: %ld blocks alive at exit\n", csn_live - csn_live_start);
+}
+#endif
+
 int main(int argc, char **argv) {
     cs_rt_init(argc, argv);
     cs_locp = csn_prog.locs;
+#ifdef CSN_DEBUG_ALLOC
+    csn_live_start = csn_live;
+    atexit(csn_report);
+#endif
     int64_t r = csn_prog.entry();
     fflush(stdout);
     return (int)r;

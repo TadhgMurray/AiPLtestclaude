@@ -20,6 +20,12 @@ $(RT_IMAGE): runtime/native_rt.c runtime/csafe_rt.h src/x64_abi.h
 	@mkdir -p build
 	$(RT_CC) -std=gnu11 -O2 -w -static -fno-pie -Iruntime -o $@ runtime/native_rt.c -lm
 
+# a checking variant: every block from malloc, and CSN_ALLOC_REPORT=1 prints how many are alive at exit
+# (use it with CSAFE_NATIVE_RT=build/csafe_rt_debug.bin)
+build/csafe_rt_debug.bin: runtime/native_rt.c runtime/csafe_rt.h src/x64_abi.h
+	@mkdir -p build
+	$(RT_CC) -std=gnu11 -O1 -g -w -static -fno-pie -DCSN_DEBUG_ALLOC -Iruntime -o $@ runtime/native_rt.c -lm
+
 test: all
 	./tests/run_tests.sh
 
