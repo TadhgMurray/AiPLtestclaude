@@ -26,10 +26,6 @@
 %include "macros.inc"
 %include "emit_c_macros.inc"
 
-%ifdef DEV
-%include "dev_globals.inc"
-%endif
-
 default rel
 bits 64
 
@@ -598,7 +594,8 @@ ctype_names:
 %endif
 section .text
 
-; static bool managed(Type *t), here named counted (the native generator has a managed): holds counted storage (an error type never does)
+; static bool managed(Type *t), named counted here (x64_types.c exports a `managed`):
+;   does t hold counted storage? (an error type never does)
 counted:
     cmp dword [rdi + Type.kind], TY_ERROR
     je .no
@@ -3363,6 +3360,9 @@ call_x:
     jmp .arg_next
 .recv_copy:
     call .copy_in
+    mov rsi, [r15 + CExpr.type]       ; released if a later argument leaves early
+    mov rdi, [rbp + .t]
+    call scope_add
     mov rcx, [rbp + .t]
     XFMT "&%s", rcx
     mov [r13], rax
@@ -6085,6 +6085,15 @@ ex:
     LSBPF .q + Seq.pre, "cs_iface %s = %s; ", r14, rax
     SB_ZERO .args
     LSBPF .args, "%s.obj", r14
+    ; what is already worked out is released if a later argument leaves early (`try`)
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rsi, [rbx + CExpr.args]
+    mov rsi, [rsi]
+    mov rsi, [rsi + CExpr.type]
+    mov rdi, r14
+    call scope_add
     mov r15d, 1
 .iface_arg:
     cmp r15d, [rbx + CExpr.nargs]
@@ -6117,11 +6126,18 @@ ex:
     mov rdi, [rdi + CExpr.type]
     call ctype
     LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .x], [rbp + .y]
+    mov rsi, [rbx + CExpr.args]
+    mov rsi, [rsi + r15 * 8]
+    mov rsi, [rsi + CExpr.type]
+    mov rdi, [rbp + .x]
+    call scope_add
 .iface_arg_done:
     LSBPF .args, ", %s", [rbp + .x]
     inc r15d
     jmp .iface_arg
 .iface_args_done:
+    xor edi, edi
+    call pop_escope
     LSBSTR .args                      ; arguments right to left
     mov [rbp + .y], rax
     lea rsi, [s_void_p]
@@ -6147,6 +6163,9 @@ ex:
 .clo_args:
     SB_ZERO .args
     LSBPUTS .args, r14
+    xor edi, edi                      ; released if a later argument leaves early
+    xor esi, esi
+    call push_escope
     xor r15d, r15d
 .clo_arg:
     cmp r15d, [rbx + CExpr.nargs]
@@ -6162,10 +6181,17 @@ ex:
     mov rdi, [rdi + CExpr.type]
     call ctype
     LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .x], [rbp + .y]
+    mov rsi, [rbx + CExpr.args]
+    mov rsi, [rsi + r15 * 8]
+    mov rsi, [rsi + CExpr.type]
+    mov rdi, [rbp + .x]
+    call scope_add
     LSBPF .args, ", %s", [rbp + .x]
     inc r15d
     jmp .clo_arg
 .clo_args_done:
+    xor edi, edi
+    call pop_escope
     LSBSTR .args                      ; arguments right to left
     mov [rbp + .y], rax
     lea rsi, [s_cs_closure_p]
@@ -6263,6 +6289,25 @@ ex:
     mov [rbp + .r], rax               ; ex_
     call tmpn
     mov r15, rax                      ; slot
+    ; the key, then the value; the key is released if the value leaves early
+    mov eax, [rbp + .i]
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    mov [rbp + .tmpv + 16], rax       ; kx (tmpv's room is free here)
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, [rbp + .v]
+    mov rsi, [r12 + Type.elem]
+    call scope_add
+    mov eax, [rbp + .i]
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8 + 8]
+    call ex
+    mov [rbp + .tmpv], rax            ; vx
+    xor edi, edi
+    call pop_escope
     ; arguments right to left
     XFMT "(*%s)", r15
     mov rsi, rax
@@ -6279,19 +6324,9 @@ ex:
     mov rdi, [r12 + Type.val]
     call ctype
     mov [rbp + .w], rax
-    mov eax, [rbp + .i]
-    mov rdi, [rbx + CExpr.args]
-    mov rdi, [rdi + rax * 8 + 8]
-    call ex
-    mov [rbp + .tmpv], rax            ; (tmpv's room is free here)
     mov rdi, [r12 + Type.val]
     call ctype
     mov [rbp + .tmpv + 8], rax
-    mov eax, [rbp + .i]
-    mov rdi, [rbx + CExpr.args]
-    mov rdi, [rdi + rax * 8]
-    call ex
-    mov [rbp + .tmpv + 16], rax
     mov rdi, [r12 + Type.elem]
     call ctype
     LSBPF .s, "{ %s %s = %s; %s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; } ", rax, [rbp + .v], [rbp + .tmpv + 16], [rbp + .tmpv + 8], [rbp + .u], [rbp + .tmpv], [rbp + .r], [rbp + .w], r15, r14, [rbp + .v], [rbp + .z], [rbp + .r], [rbp + .r], [rbp + .y], [rbp + .x], r15, [rbp + .u]
