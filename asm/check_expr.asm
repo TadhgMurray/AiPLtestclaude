@@ -31,12 +31,12 @@ extern lookup_local, new_tmp, emit, cs_new, cs_let, cs_expr, cs_assign
 extern push_scope, pop_scope, declare_local, narrow_from_cond, pop_narrows, next_id
 extern py_coerce, py_attr, py_from, py_binary, py_starts_in
 extern check_call, check_typename, check_struct_lit, check_lambda, check_comp
-extern check_parallel_comp, check_try, check_conv, tok_name
+extern check_parallel_comp, check_try, check_conv, tok_name, note_ctor_this_use
 
 global ce_new, ce_var, ce_int, ce_bool, ce_str, ce_intr, ce_bin, ce_cmp, ce_not, ce_and
 global field_read, ce_field, ce_index, ce_block, ce_copy, is_pure, to_tmp, stabilize_place
 global place_root, place_through_object, expr_mentions, unify_types, try_coerce, coerce
-global check_expr_to, check_cond, capture_by_ref, read_var, resolve_this
+global check_expr_to, check_cond, capture_by_ref, read_var, resolve_this, ctor_this_used
 global require_writable, field_access, place_expr, check_place, show_expr, binary_values, check_expr
 
 section .text
@@ -1479,6 +1479,7 @@ check_cond:
 
 section .rodata
 s_c_name:       db "c_%s_%d", 0
+s_this_early:   db "the object cannot be used here: its field `%s` has no value yet. A constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", 0
 s_this:         db "this", 0
 s_result:       db "result", 0
 s_print:        db "print", 0
@@ -1900,6 +1901,64 @@ read_var:
     mov rax, [rsp]
     EPILOGUE
 
+; void ctor_this_used(FnCtx *ctx, Loc loc)           rdi = ctx, rsi:edx = loc
+;   In a constructor, calling a method of the object, handing `this` on or capturing it
+;   needs every field to have its value: until then the object is not a complete one.
+;   rbx = c, r12:r13d = loc, r14d = i
+ctor_this_used:
+    PROLOGUE 4, 0
+    mov r12, rsi
+    mov r13d, edx
+    mov rbx, rdi
+.find:                                 ; c = the nearest context that is a method
+    test rbx, rbx
+    jz .out
+    cmp qword [rbx+FnCtx.this_type], 0
+    jne .found
+    mov rbx, [rbx+FnCtx.outer]
+    jmp .find
+.found:
+    cmp byte [rbx+FnCtx.in_ctor], 0
+    je .out
+    cmp qword [rbx+FnCtx.field_proxy], 0
+    je .out
+    cmp byte [rbx+FnCtx.flow+Flow.dead], 0
+    jne .escapes
+    xor r14d, r14d
+.field:
+    cmp r14d, [rbx+FnCtx.nfield_proxy]
+    jge .escapes
+    mov rax, [rbx+FnCtx.field_proxy]
+    mov rax, [rax+r14*8]
+    mov esi, [rax+CVar.da]
+    test esi, esi
+    js .next
+    mov rdi, rbx
+    call da_is_assigned
+    test eax, eax
+    jnz .next
+    mov rax, [rbx+FnCtx.field_proxy]   ; the first field without a value is named
+    mov rax, [rax+r14*8]
+    mov rcx, [rax+CVar.name]
+    mov rdi, r12
+    mov esi, r13d
+    lea rdx, [s_this_early]
+    xor eax, eax
+    call error_at
+    jmp .out
+.next:
+    inc r14d
+    jmp .field
+.escapes:
+    mov rax, [rbx+FnCtx.fn]
+    mov byte [rax+Func.this_escapes], 1
+    mov rdi, [rbx+FnCtx.this_type]
+    mov rsi, r12
+    mov edx, r13d
+    call note_ctor_this_use
+.out:
+    EPILOGUE
+
 ; CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx)
 ;   rdi = ctx, rsi:edx = loc, rcx = method_ctx.
 ;   `this` as seen from ctx: found by going outwards to the method; NULL outside one.
@@ -2041,6 +2100,13 @@ field_of_this:
     mov rdi, r13
     call da_set_assigned
 .read:
+    cmp r13, rbx                       ; a lambda in a constructor takes the object with it
+    je .read_self
+    mov rdi, rbx
+    mov rsi, r14
+    mov edx, r15d
+    call ctor_this_used
+.read_self:
     mov rdi, rbx                       ; self = read_var(ctx, c->this_var, c, loc)
     mov rsi, [r13+FnCtx.this_var]
     mov rdx, r13
@@ -2852,11 +2918,30 @@ place_expr:
     call check_typename
     EPILOGUE
 .field_base:
+    mov rax, [r12+Expr.a]
+    cmp dword [rax+Expr.kind], E_THIS
+    jne .base_place
+    mov qword [rsp+40], 0              ; `this.field` needs no more than `this` itself
+    mov rdi, rbx
+    LOC_SI rax+Expr.loc
+    lea rcx, [rsp+40]
+    call resolve_this
+    test rax, rax
+    jz .base_place
+    mov r14, rax
+    cmp [rsp+40], rbx                  ; (unless a lambda takes the object along)
+    je .have_base
+    mov rdi, rbx
+    LOC_SI r12+Expr.loc
+    call ctor_this_used
+    jmp .have_base
+.base_place:
     mov rdi, rbx                       ; base = place_expr(ctx, e->a, false)
     mov rsi, [r12+Expr.a]
     xor edx, edx
     call place_expr
     mov r14, rax
+.have_base:
     mov rax, [r14+CExpr.type]
     cmp dword [rax+Type.kind], TY_ERROR
     je .ret_base
@@ -5945,7 +6030,14 @@ check_expr:
     xor ecx, ecx
     call resolve_this
     test rax, rax
-    jnz .out
+    jz .this_outside
+    mov r14, rax
+    mov rdi, rbx
+    LOC_SI r12+Expr.loc
+    call ctor_this_used
+    mov rax, r14
+    jmp .out
+.this_outside:
     lea rdx, [s_this_outside]
     jmp .say
 .super:

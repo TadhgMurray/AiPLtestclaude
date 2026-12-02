@@ -1,43 +1,6 @@
 ; Macros and layouts private to check_expr.asm.
 ;
-; The checker's own structures FnCtx and Scope are declared with VEC(...) members, which
-; tools/gen_layouts.py does not turn into layouts.inc; their layouts are given here, as
-; the C compiler lays them out (src/check.h). Should layouts.inc ever define them, the
-; %ifndef below keeps this file from redefining them.
-
-%ifndef FnCtx_size
-%define FnCtx_size 320
-%define FnCtx.outer 0
-%define FnCtx.fn 8
-%define FnCtx.mod 16
-%define FnCtx.scope 24
-%define FnCtx.tbinds 32
-%define FnCtx.this_type 40
-%define FnCtx.this_var 48
-%define FnCtx.ret_type 56
-%define FnCtx.ret_unknown 64
-%define FnCtx.out 72                ; StmtVec *
-%define FnCtx.flow 80               ; Flow (72 bytes)
-%define FnCtx.nda 152
-%define FnCtx.narrows 160           ; VEC(Narrow)
-%define FnCtx.loop_depth 176
-%define FnCtx.break_seen 180
-%define FnCtx.in_ctor 181
-%define FnCtx.in_contract 182
-%define FnCtx.in_global_init 183
-%define FnCtx.result_var 184
-%define FnCtx.cap_outer 192         ; VEC(CVar *)
-%define FnCtx.cap_inner 208         ; VEC(CVar *)
-%define FnCtx.cap_init 224          ; VEC(CExpr *)
-%define FnCtx.field_proxy 240       ; CVar **
-%define FnCtx.nfield_proxy 248
-%define FnCtx.is_task 252
-%define FnCtx.allow_quant 264
-%define Scope_size 32
-%define Scope.parent 0
-%define Scope.vars 8
-%define Scope.narrow_mark 24
-%endif
+; (FnCtx and Scope, the checker's own structures, are in layouts.inc.)
 
 ; VEC(T) { T *data; int len; int cap; }, and StmtVec is a VEC(CStmt *).
 %define Vec_data    0
