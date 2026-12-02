@@ -1109,8 +1109,9 @@ int[] sorted_copy(int[] xs)
 **Most code needs no contracts.** The compiler works out by itself:
 
 - facts about loops, such as "`i` stays between 0 and `len(xs)`",
-- what each function needs from its callers, by looking at the obligations in its body,
-- what each function's result is known to satisfy.
+- what each function needs from its callers, by looking at the obligations in its body. When an index or a calculation in a function depends only on the function's parameters, as in `int get(int[] xs, int i) { return xs[i]; }`, every call is asked to show the need for its own arguments, through chains of calls if necessary. If every call can, the obligation is proved and no test is left; if one cannot, the test stays. This is done for functions all of whose callers are known: not for functions used as values, methods that can be overridden, functions that call themselves, or `strict` functions, which must state their needs with `requires`.
+
+What a function's result is known to satisfy is not worked out in this version; say it with `ensures`.
 
 Written contracts are for three purposes: demanding proof in `strict` code, stating what "correct" means beyond "does not stop", and describing foreign functions.
 

@@ -544,7 +544,7 @@ static Val product(State *st, const Lin *a, const Lin *b) {
 // ---------------------------------------------------------------- bookkeeping for the report
 
 typedef struct { Loc loc; const char *what; } Left;
-typedef struct { Func *fn; int total, proved; Left *left; int nleft; } FnReport;
+typedef struct { Func *fn; int total, proved; Left *left; int nleft; int order; } FnReport;
 static VEC(FnReport) reports;
 static int cur_total, cur_proved;
 static VEC(Left) cur_left;
@@ -571,6 +571,79 @@ static void oblige(CExpr *e, bool proved, const char *what, const char *detail) 
     if (recording_off) return;
     e->proved = proved;
     oblige_at(e->loc, proved, what, detail);
+}
+
+// ---------------------------------------------------------------- what a function needs from its callers
+
+// When an obligation in a function's body cannot be proved there, but what it needs is a
+// statement about the function's parameters as they were on entry (`i < len(xs)`), the
+// need is noted and every call is asked to show it for its own arguments. If every call
+// can, the obligation is proved after all, without anyone having written a `requires`.
+// This is only done for functions all of whose callers are seen: not for function
+// values, methods that can be overridden, or functions that call themselves.
+typedef struct { Func *fn; int idx; } NeedDep;
+typedef struct {
+    Lin g[2]; int ng;
+    CExpr *node;                // the obligation it came from; NULL for a need passed on from a callee
+    Loc loc; const char *what, *detail;
+    int left_idx;
+    bool failed, strict;
+    VEC(NeedDep) deps;          // holds only if these needs of callers hold too
+} Need;
+typedef VEC(Need) NeedVec;
+static int *cur_entry;          // symbol of each parameter's value (or length) on entry, or -1
+
+static bool lin_on_entry(const Lin *l) {
+    if (!cur_entry || l->n == 0) return false;
+    for (int i = 0; i < l->n; i++) {
+        bool found = false;
+        for (int k = 0; k < cur_fn->nparams; k++) if (cur_entry[k] == l->sym[i]) found = true;
+        if (!found) return false;
+    }
+    return true;
+}
+
+// Is a - b >= k known here? If not, can it be left to the callers?
+static bool ge_or_need(State *st, const Lin *a, const Lin *b, i128 k, Need *nd) {
+    if (ent_ge(st, a, b, k)) return true;
+    Lin d;
+    if (!lin_addmul(&d, a, b, -1)) return false;
+    d.c -= k;
+    if (!lin_on_entry(&d) || nd->ng >= 2) return false;
+    nd->g[nd->ng++] = d;
+    return true;
+}
+
+// An obligation that holds if the callers meet `nd`. Counted as not proved until they have all been looked at.
+static void oblige_needing(CExpr *e, Need *nd, const char *what, const char *detail) {
+    if (recording_off) return;
+    e->proved = false;
+    cur_total++;
+    Left l = { e->loc, what };
+    nd->node = e;
+    nd->loc = e->loc;
+    nd->what = what;
+    nd->detail = detail;
+    nd->left_idx = cur_left.len;
+    nd->strict = cur_strict;
+    vec_push(cur_left, l);
+    if (!cur_fn->needs) cur_fn->needs = xalloc(sizeof(NeedVec));
+    NeedVec *v = cur_fn->needs;
+    vec_push(*v, *nd);
+}
+
+// Does this need hold: no call failed to show it, and every need it was passed on as holds?
+static bool need_holds(Func *f, int idx, int depth) {
+    NeedVec *nv = f->needs;
+    if (!nv || idx >= nv->len || depth > 64 || f->unknown_callers || f->needs_blocked) return false;
+    Need *nd = &nv->data[idx];
+    if (nd->failed) return false;
+    for (int i = 0; i < nd->deps.len; i++) if (!need_holds(nd->deps.data[i].fn, nd->deps.data[i].idx, depth + 1)) return false;
+    return true;
+}
+
+static bool needs_possible(Func *f) {
+    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->decl->foreign && f != main_func;
 }
 
 // ---------------------------------------------------------------- expressions
@@ -675,6 +748,40 @@ static Val ev_call(State *st, CExpr *e) {
     bool direct = e->kind == CE_CALL || !f->has_overrides;
     Val res = NOVAL;
     Val *post = xalloc(sizeof(Val) * (size_t)(n + 1));     // what each `ref` argument holds afterwards
+    if (!recording_off) {
+        // what the callee's body was found to need: can this call show it?
+        if (!f->prove_done) f->needs_blocked = true;       // the callee has not been looked at yet (it is part of a circle of calls)
+        NeedVec *nv = f->needs;
+        for (int q = 0; nv && q < nv->len; q++) {
+            Need *nd = &nv->data[q];
+            for (int g = 0; g < nd->ng && !nd->failed; g++) {
+                Lin sub = lin_const(nd->g[g].c);
+                bool ok = true;
+                for (int t = 0; t < nd->g[g].n && ok; t++) {
+                    int pi = -1;
+                    for (int k = 0; k < f->nparams; k++) if (f->entry_syms[k] == nd->g[g].sym[t]) pi = k;
+                    Lin next;
+                    if (pi < 0 || pi + off >= n || !av[pi + off].has || !lin_addmul(&next, &sub, &av[pi + off].lin, nd->g[g].coef[t])) ok = false;
+                    else sub = next;
+                }
+                if (!ok) { nd->failed = true; break; }
+                if (ent_ge_c(st, &sub, 0)) continue;
+                if (cur_fn == f || !lin_on_entry(&sub)) { nd->failed = true; break; }
+                // not known here, but it only concerns this function's own parameters: its callers are asked in turn
+                Need relay = {0};
+                relay.g[0] = sub;
+                relay.ng = 1;
+                relay.loc = e->loc;
+                if (!cur_fn->needs) cur_fn->needs = xalloc(sizeof(NeedVec));
+                NeedVec *mine = cur_fn->needs;
+                vec_push(*mine, relay);
+                NeedDep dep = { cur_fn, mine->len - 1 };
+                nv = f->needs;
+                nd = &nv->data[q];
+                vec_push(nd->deps, dep);
+            }
+        }
+    }
     if (direct && (f->nreq || f->nens)) {
         FactNode *base = st->facts, *dbase = st->diseq;
         State sc = st_copy(st);
@@ -893,6 +1000,15 @@ static Val ev_binop(State *st, CExpr *e) {
                 i128 lim = (i128)1 << 31;
                 ok = ent_ge_c(st, &a.lin, -lim) && ent_le_c(st, &a.lin, lim) && ent_ge_c(st, &b.lin, -lim) && ent_le_c(st, &b.lin, lim);
             }
+            Need nd = {0};
+            if (!ok && r.has) {
+                // perhaps the callers can show that the result stays in range
+                Lin lo_l = lin_const(lo), hi_l = lin_const(hi);
+                if (ge_or_need(st, &r.lin, &lo_l, 0, &nd) && ge_or_need(st, &hi_l, &r.lin, 0, &nd) && nd.ng) {
+                    oblige_needing(e, &nd, "overflow", "cannot show that this calculation does not overflow");
+                    return r;
+                }
+            }
             oblige(e, ok, "overflow", "cannot show that this calculation does not overflow");
         }
         if (r.has) return r;
@@ -1030,11 +1146,15 @@ static Val ev(State *st, CExpr *e, bool run) {
         Val l = ev(st, e->a, true), i = ev(st, e->b, true);
         if (e->checked) {
             bool ok = false;
+            Need nd = {0};
+            Lin zero = lin_const(0);
             if (l.has && i.has) {
                 if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
-                else ok = ent_ge_c(st, &i.lin, 0) && ent_ge(st, &l.lin, &i.lin, 1);
+                else ok = ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd);
             }
-            oblige(e, ok, "index", e->a->type == t_string ? "cannot show that the index is inside the string" : "cannot show that the index is inside the list");
+            const char *detail = e->a->type == t_string ? "cannot show that the index is inside the string" : "cannot show that the index is inside the list";
+            if (ok && nd.ng) oblige_needing(e, &nd, "index", detail);
+            else oblige(e, ok, "index", detail);
         }
         par_oblige(st, e, i);
         return fresh_val(st, t);
@@ -1520,8 +1640,11 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         if (t->kind == CE_INDEX) { Val l = ev(st, t->a, true), i = ev(st, t->b, true);
             if (t->checked) {
                 bool ok = false;
-                if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ent_ge_c(st, &i.lin, 0) && ent_ge(st, &l.lin, &i.lin, 1));
-                oblige(t, ok, "index", "cannot show that the index is inside the list");
+                Need nd = {0};
+                Lin zero = lin_const(0);
+                if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd));
+                if (ok && nd.ng) oblige_needing(t, &nd, "index", "cannot show that the index is inside the list");
+                else oblige(t, ok, "index", "cannot show that the index is inside the list");
             }
             par_oblige(st, t, i);
         } else if (t->kind == CE_MAP_GET) { ev(st, t->a, true); ev(st, t->b, true); }
@@ -1626,20 +1749,71 @@ static void prove_func(Func *f) {
     for (Func *g = f; g; g = g->is_lambda ? g->outer : NULL) if (g->is_strict) cur_strict = true;
     if (f->module && f->module->is_lib) cur_strict = false;
     // name the parameters' values up front, so every path through the function talks about the same ones
+    f->entry_syms = xalloc(sizeof(int) * (size_t)(f->nparams + 1));
     for (int i = 0; i < f->nparams; i++) {
         Type *pt = f->params[i]->type;
+        f->entry_syms[i] = -1;
         if (!int_like(pt) && !seq_like(pt)) continue;
         Key k = { f->params[i], 0, {0} };
         Val v = fresh_val(&st, pt);
         bind_set(&st, &k, v.lin, seq_like(pt), false);
+        if (v.lin.n == 1 && v.lin.coef[0] == 1 && v.lin.c == 0) f->entry_syms[i] = v.lin.sym[0];
     }
+    cur_entry = needs_possible(f) && !cur_strict ? f->entry_syms : NULL;      // strict code states its needs itself, with `requires`
     ex_stmts(&st, f->body, f->nbody, NULL);
+    cur_entry = NULL;
+    f->prove_done = true;
     FnReport r = { f, cur_total, cur_proved, NULL, cur_left.len };
     if (cur_left.len) {
         r.left = xalloc(sizeof(Left) * (size_t)cur_left.len);
         memcpy(r.left, cur_left.data, sizeof(Left) * (size_t)cur_left.len);
     }
     vec_push(reports, r);
+}
+
+static int func_pos(Func *f) {
+    for (int i = 0; i < all_funcs.len; i++) if (all_funcs.data[i] == f) return i;
+    return all_funcs.len;
+}
+static int report_cmp(const void *a, const void *b) {
+    return ((const FnReport *)a)->order - ((const FnReport *)b)->order;
+}
+
+// The functions a body calls directly.
+static void callees_stmts(CStmt **ss, int n, FuncVec *out);
+static void callees_expr(CExpr *e, FuncVec *out) {
+    if (!e) return;
+    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT) && e->fn) vec_push(*out, e->fn);
+    if (e->kind == CE_CLOSURE && e->fn) vec_push(*out, e->fn);
+    if (e->kind == CE_BLOCK) callees_stmts(e->stmts, e->nstmts, out);
+    callees_expr(e->a, out);
+    callees_expr(e->b, out);
+    if (e->kind != CE_INDEX) callees_expr(e->c, out);
+    for (int i = 0; i < e->nargs; i++) callees_expr(e->args[i], out);
+}
+static void callees_stmts(CStmt **ss, int n, FuncVec *out) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        callees_expr(s->e, out);
+        callees_expr(s->target, out);
+        callees_expr(s->msg, out);
+        callees_stmts(s->body, s->nbody, out);
+        callees_stmts(s->els, s->nels, out);
+        callees_stmts(s->step, s->nstep, out);
+    }
+}
+
+static VEC(Func *) proving;         // functions whose callees are being worked through
+static void prove_ordered(Func *f) {
+    if (f->state != 2 || f->prove_done) return;
+    if (f->decl && f->decl->foreign) return;           // nothing to prove about foreign code: its declaration is trusted
+    for (int i = 0; i < proving.len; i++) if (proving.data[i] == f) return;     // a circle of calls: this one is finished by whoever started it
+    vec_push(proving, f);
+    FuncVec cs = {0};
+    callees_stmts(f->body, f->nbody, &cs);
+    for (int i = 0; i < cs.len; i++) prove_ordered(cs.data[i]);
+    proving.len--;
+    if (!f->prove_done) prove_func(f);
 }
 
 void prove_program(void) {
@@ -1662,13 +1836,34 @@ void prove_program(void) {
                     if (ti->methods[q].name == ii->methods[m].name && ti->methods[q].impl) ti->methods[q].impl->unknown_callers = true;
         }
     }
-    for (int i = 0; i < all_funcs.len; i++) {
-        Func *f = all_funcs.data[i];
-        if (f->state != 2) continue;
-        if (f->decl && f->decl->foreign) continue;       // nothing to prove about foreign code: its declaration is trusted
-        prove_func(f);
-    }
+    // callees before callers, so that what a callee needs is known when its callers are looked at
+    for (int i = 0; i < all_funcs.len; i++) prove_ordered(all_funcs.data[i]);
     if (init_func) prove_func(init_func);
+    // a need that every caller could show proves the obligation it came from
+    for (int i = 0; i < reports.len; i++) {
+        FnReport *r = &reports.data[i];
+        Func *f = r->fn;
+        NeedVec *nv = f->needs;
+        if (!nv) continue;
+        bool *gone = xalloc((size_t)r->nleft + 1);
+        for (int q = 0; q < nv->len; q++) {
+            Need *nd = &nv->data[q];
+            if (!nd->node) continue;        // passed on from a callee: nothing of this function's own to mark
+            if (need_holds(f, q, 0)) {
+                nd->node->proved = true;
+                r->proved++;
+                gone[nd->left_idx] = true;
+            } else if (nd->strict) {
+                error_at(nd->loc, "%s; `%s` is strict, so this must be proved. Add a test, a `requires`, or an `invariant` that settles it", nd->detail, f->name);
+            }
+        }
+        int m = 0;
+        for (int k = 0; k < r->nleft; k++) if (!gone[k]) r->left[m++] = r->left[k];
+        r->nleft = m;
+    }
+    // the report lists functions in the order they were declared
+    for (int i = 0; i < reports.len; i++) reports.data[i].order = reports.data[i].fn == init_func ? all_funcs.len : func_pos(reports.data[i].fn);
+    qsort(reports.data, (size_t)reports.len, sizeof(FnReport), report_cmp);
     // a `requires` that every caller was shown to meet needs no test of its own
     for (int i = 0; i < all_funcs.len; i++) {
         Func *f = all_funcs.data[i];

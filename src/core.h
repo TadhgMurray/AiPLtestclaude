@@ -248,6 +248,10 @@ struct Func {
     bool unknown_callers;     // may be called from places the prover cannot see
     bool caller_unproved;     // some call could not show the `requires`
     bool is_strict;
+    // prover: what the body was found to need from callers (see prove.c)
+    void *needs;
+    int *entry_syms;
+    bool prove_done, needs_blocked;
     bool is_task;             // the body of a parallel loop or block: runs on several threads at once
     int effects;              // EFF_* bits: what running it may change
     Loc eff_loc;              // where the first such change is

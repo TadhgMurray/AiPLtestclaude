@@ -1,0 +1,19 @@
+// 11.3: what a function needs from its callers is worked out from its body. No
+// `requires` is written here; each need is shown at the calls, also through `deep`.
+int get(int[] xs, int i) { return xs[i]; }
+int first(int[] xs) { return xs[0]; }
+int next(int x) { return x + 1; }
+int deep(int[] xs, int i) { return get(xs, i + 1); }
+
+// called with something the caller cannot vouch for: this one keeps its test
+int risky(int[] xs, int i) { return xs[i]; }
+
+void main() {
+    fixed data = [4, 8, 15, 16];
+    print(get(data, 2));
+    print(first(data));
+    print(next(41));
+    print(deep(data, 1));
+    fixed n = parse_int("2") ?? 0;
+    print(risky(data, n));
+}

@@ -82,7 +82,9 @@ The specification describes eight build stages. This table says where the implem
 
 What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
 
-What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and working out a function's needs from its body when it has no `requires`.
+It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`.
+
+What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and what a function's result satisfies when it has no `ensures`.
 
 Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, and `--no-prove` turns the prover off.
 

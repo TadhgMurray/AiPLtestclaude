@@ -1,0 +1,8 @@
+needs.csafe
+  get                        1 obligation    1 proved
+  first                      1 obligation    1 proved
+  next                       1 obligation    1 proved
+  deep                       1 obligation    1 proved
+  risky                      1 obligation    0 proved    1 checked  line 9: index
+foreign code: none
+total: 5 obligations, 4 proved, 1 checked at run time
