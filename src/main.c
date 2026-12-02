@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     check_program(file);
     prove_program();
     if (explain) { prove_report(); fflush(stdout); }
-    if (is_check) return 0;
+    if (is_check && !emit_path) return 0;
 
     char *c = emit_c_program();
     char tmp_c[] = "/tmp/csafe_XXXXXX.c";
@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
     if (!f) fatal("cannot write `%s`", cpath);
     fwrite(c, 1, strlen(c), f);
     fclose(f);
+    if (is_check) return 0;         // `check --emit-c PATH`: write the C and stop
 
     char tmp_exe[] = "/tmp/csafe_run_XXXXXX";
     if (!out) {
