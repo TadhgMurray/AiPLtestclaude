@@ -374,7 +374,8 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     if (strcmp(name, "parse_int") == 0 || strcmp(name, "parse_float") == 0) {
         if (!arity(call, 1, name)) return ce_error(loc);
         bool is_int = name[6] == 'i';
-        return ce_intr(is_int ? I_PARSE_INT : I_PARSE_FLOAT, type_opt(is_int ? t_int : t_float), loc, 1, check_expr_to(ctx, call->items[0], t_string, "the text to read a number from"));
+        CExpr *text = check_expr_to(ctx, call->items[0], t_string, "the text to read a number from");
+        return ce_intr(is_int ? I_PARSE_INT : I_PARSE_FLOAT, type_opt(is_int ? t_int : t_float), loc, 1, text);
     }
     if (strcmp(name, "read_line") == 0) {
         if (!arity(call, 0, name)) return ce_error(loc);
@@ -410,20 +411,25 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         for (int k = 0; k < call->nitems; k++) e->args[k] = check_expr_to(ctx, call->items[k], t_float, "the argument");
         return e;
     }
+    // the types the table needs, made in the order the entries first use them
+    Type *list_byte = type_list(t_byte);
+    Type *list_string = type_list(t_string);
+    Type *opt_string = type_opt(t_string);
+    Type *opt_list_string = type_opt(list_string);
     struct { const char *name; int op; int nargs; Type *a0, *a1, *ret; } tab[] = {
-        { "__str_from_bytes", I_STR_FROM_BYTES, 1, type_list(t_byte), NULL, t_string },
-        { "__str_bytes", I_STR_BYTES, 1, t_string, NULL, type_list(t_byte) },
+        { "__str_from_bytes", I_STR_FROM_BYTES, 1, list_byte, NULL, t_string },
+        { "__str_bytes", I_STR_BYTES, 1, t_string, NULL, list_byte },
         { "__str_from_char", I_STR_FROM_CHAR, 1, t_char, NULL, t_string },
         { "__exit", I_EXIT, 1, t_int, NULL, t_void },
-        { "__args", I_ARGS, 0, NULL, NULL, type_list(t_string) },
+        { "__args", I_ARGS, 0, NULL, NULL, list_string },
         { "__clock", I_CLOCK, 0, NULL, NULL, t_float },
         { "__random", I_RANDOM, 0, NULL, NULL, t_float },
-        { "__env", I_ENV, 1, t_string, NULL, type_opt(t_string) },
-        { "__read_file", I_READ_FILE, 1, t_string, NULL, type_opt(t_string) },
+        { "__env", I_ENV, 1, t_string, NULL, opt_string },
+        { "__read_file", I_READ_FILE, 1, t_string, NULL, opt_string },
         { "__sleep", I_SLEEP, 1, t_float, NULL, t_void },
         { "__now", I_NOW, 0, NULL, NULL, t_float },
         { "__seed", I_SEED, 1, t_int, NULL, t_void },
-        { "__list_dir", I_LIST_DIR, 1, t_string, NULL, type_opt(type_list(t_string)) },
+        { "__list_dir", I_LIST_DIR, 1, t_string, NULL, opt_list_string },
         { "__append_file", I_APPEND_FILE, 2, t_string, t_string, t_bool },
         { "__file_exists", I_FILE_EXISTS, 1, t_string, NULL, t_bool },
         { "__remove_file", I_REMOVE_FILE, 1, t_string, NULL, t_bool },
@@ -532,7 +538,8 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         kind = "map";
         if (IS("get")) {
             if (!arity(call, 1, name)) return ce_error(loc);
-            return ce_intr(I_MAP_GETOPT, type_opt(t->val), loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the key"));
+            CExpr *key = check_expr_to(ctx, call->items[0], t->elem, "the key");
+            return ce_intr(I_MAP_GETOPT, type_opt(t->val), loc, 2, recv, key);
         }
         if (IS("remove")) {
             if (!arity(call, 1, name)) return ce_error(loc);
