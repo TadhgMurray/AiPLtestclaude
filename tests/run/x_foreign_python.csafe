@@ -1,0 +1,51 @@
+// 15.2: Python modules; values are converted, and tested, on the way back.
+import python math as pymath;
+import python json;
+import python statistics as stats;
+import python collections;
+
+struct Point { float x; float y; }
+
+void main() {
+    // calls and conversions back
+    float r = pymath.sqrt(2.0);
+    print(r);
+    int g = pymath.gcd(84, 36);
+    print(g);
+    fixed areas = [3.1, 12.5, 6.0];
+    float mean = stats.mean(areas);
+    print(mean);
+
+    // values that stay in Python
+    Py data = json.loads("\{\"name\": \"csafe\", \"tags\": [\"safe\", \"fast\"], \"version\": 1}");
+    string name = data["name"];
+    string[] tags = data["tags"];
+    int version = data["version"];
+    print("{name} {tags} {version}");
+    print(len(data));
+    for key in data { print(key); }
+
+    // CSafe values handed over: lists, maps, tuples, none
+    map<string, int> ages = {"ann": 31, "bob": 27};
+    string text = json.dumps(ages);
+    print(text);
+    map<string, int> back = json.loads(text);
+    print(back);
+    (int, string) pair = json.loads("[7, \"seven\"]");
+    print(pair);
+    int? nothing = json.loads("null");
+    print(nothing);
+
+    // attributes, methods, operators, truth
+    Py counter = collections.Counter(["a", "b", "a", "c", "a"]);
+    int a_count = counter["a"];
+    print(a_count);
+    counter["z"] = 5;
+    print(counter.most_common(1));
+    Py total = counter["a"] + counter["z"] * 2;
+    print(total);
+    if (total > 10) { print("big"); }
+    if (counter) { print("not empty"); }
+    print(int(total) + 1);
+    print(pymath.pi > 3);
+}

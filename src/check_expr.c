@@ -253,6 +253,7 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     Type *from = e->type;
     if (from == to || from->kind == TY_ERROR || to->kind == TY_ERROR) return e;
     if (to->kind == TY_PARAM) return e;
+    if (from->kind == TY_PY || to->kind == TY_PY) return py_coerce(ctx, e, to);     // copied across, and tested coming back
     // literals take the type that is wanted
     if (e->kind == CE_INT && type_is_int(from)) {
         if (type_is_int(to)) {
@@ -375,6 +376,7 @@ CExpr *check_expr_to(FnCtx *ctx, Expr *e, Type *to, const char *what) {
 CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what) {
     CExpr *c = check_expr(ctx, e, t_bool);
     if (c->type == t_bool || c->type->kind == TY_ERROR) return c;
+    if (c->type->kind == TY_PY) return py_coerce(ctx, c, t_bool);       // Python's own idea of true and false
     if (type_is_number(c->type)) error_at(e->loc, "%s must be a `bool`, but this is `%s`; a number is not a truth value, so compare it, as in `x != 0`", what, type_str(c->type));
     else if (c->type->kind == TY_OPT) error_at(e->loc, "%s must be a `bool`, but this is `%s`; compare it with `none`", what, type_str(c->type));
     else error_at(e->loc, "%s must be a `bool`, but this is `%s`", what, type_str(c->type));
@@ -631,6 +633,7 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
 CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
     Type *bt = base->type;
     if (bt->kind == TY_ERROR) return ce_error(loc);
+    if (bt->kind == TY_PY) return py_attr(base, name, loc);
     if (bt->kind == TY_STRUCT || bt->kind == TY_CLASS) {
         int idx;
         Field *f = find_field(bt, name, &idx);
@@ -698,7 +701,8 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         return check_ident(ctx, e, !final);
     }
     case E_FIELD: {
-        if (e->op == 1 || e->a->kind == E_TYPENAME || is_module_name(ctx, e->a)) {
+        bool py_name = e->op == 1 && program_uses_python && py_starts_in(ctx, e->a);      // m.T, np.ndarray: Python names may be capitalized
+        if (!py_name && (e->op == 1 || e->a->kind == E_TYPENAME || is_module_name(ctx, e->a))) {
             // Enum.Case, module.name
             if (e->a->kind == E_IDENT && is_module_name(ctx, e->a) && e->op != 1) {
                 Sym *ms = mod_lookup(ctx->mod, e->a->name);
@@ -745,6 +749,13 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         CExpr *base = place_expr(ctx, e->a, false);
         Type *bt = base->type;
         if (bt->kind == TY_ERROR) { check_expr(ctx, e->b, NULL); return base; }
+        if (bt->kind == TY_PY) {
+            CExpr *k = check_expr(ctx, e->b, NULL);
+            CExpr *pk = k->type->kind == TY_ERROR ? k : py_from(ctx, k, e->b->loc);
+            if (!pk) { error_at(e->b->loc, "a `%s` cannot be handed to Python as a key", type_str(k->type)); return ce_error(loc); }
+            if (pk->type->kind == TY_ERROR) return pk;
+            return ce_intr(I_PY_GETITEM, t_py, loc, 2, base, pk);
+        }
         if (bt->kind == TY_LIST || bt->kind == TY_STRING) {
             Type *et = bt->kind == TY_LIST ? bt->elem : t_byte;
             int64_t k;
@@ -896,6 +907,7 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
 
 CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     if (l->type->kind == TY_ERROR || r->type->kind == TY_ERROR) return ce_error(loc);
+    if (l->type->kind == TY_PY || r->type->kind == TY_PY) return py_binary(ctx, tok, l, r, loc);
     switch (tok) {
     case T_EQ: case T_NE: return equality(ctx, tok, l, r, loc);
     case T_LT: case T_LE: case T_GT: case T_GE: return ordering(ctx, tok, l, r, loc);
@@ -1345,6 +1357,7 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     case E_COMP:
         if (e->is_parallel) return check_parallel_comp(ctx, e, expected);
         return check_comp(ctx, e, expected);
+    case E_CORE: return e->core;
     case E_QUANT:
         error_at(loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)e->op));
         return ce_error(loc);

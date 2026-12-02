@@ -1,0 +1,8 @@
+// 15.2, 11.8: a Python error that is not handled is a stop that shows it.
+import python json;
+
+void main() {
+    print("before");
+    Py doc = json.loads("not json"); // STOP
+    print(doc);
+}

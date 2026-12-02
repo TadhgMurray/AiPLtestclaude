@@ -1181,6 +1181,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 | Conversion | `300 does not fit in byte` (value, then target type) |
 | `xs * n` | `cannot repeat a list -1 times` |
 | `check` | `check failed`, or the message given after `else` |
+| Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed` |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
@@ -1359,60 +1360,94 @@ import net.http;                        // the file net/http.csafe
 
 ---
 
-## 15. Foreign code *(provisional)*
+## 15. Foreign code
 
-*Stage 5. The principles here are settled; the exact syntax will be fixed before stage 5 starts.*
+*Stage 5.*
 
 ### 15.1 Principles
 
 - Foreign code cannot be proved. Whatever is declared about it is **trusted**, not checked.
-- Values crossing the boundary are converted, and each conversion is checked at run time.
+- Values crossing the boundary are converted, and each conversion that can fail is checked at run time.
 - A program with foreign imports no longer has the unconditional guarantee of [1.1](#11-the-guarantee). The guarantee then holds as long as the foreign code behaves as declared and does not itself corrupt memory.
 - Every foreign import and every trusted declaration is listed in the proof report.
 - Programs that use foreign code are linked with the system's libraries. Programs that do not are fully self-contained.
+- Foreign imports are written with the other imports, at the top of the file. What they declare belongs to the importing module like anything else declared there.
 
 ### 15.2 Python
 
 ```
 import python numpy as np;
+import python json;
 
 float[] areas = [3.1, 12.5, 6.0];
 float mean = np.mean(areas);
+Py doc = json.loads(text);
+string name = doc["name"];
 ```
 
-- Any package installed with pip in the active Python environment can be imported.
-- A value from Python has the type `py`. Calling it, or reading an attribute of it, gives another `py`.
-- Assigning a `py` to a CSafe type converts it and checks it: numbers, `bool`, `string`, lists, maps, tuples, and `none` for `T?`. A value of the wrong kind is a stop.
-- CSafe values passed to Python are converted the other way. In version 1 lists are copied in both directions.
-- A Python exception is a stop that shows the Python error. To handle it instead, `py.attempt(() => ...)` gives a `Result`.
+- Any module of the Python that `python3-config` describes can be imported, including every package installed with pip for it, and the packages of an active virtual environment. The interpreter is built into the program.
+- A value from Python has the type `Py`. Reading an attribute of it (`m.shape`), calling it (`f(x)`), calling a method (`m.sum()`), indexing it (`doc["name"]`), and `+ - * / %` on it give another `Py`. Comparisons give a `bool`, `len(x)` gives an `int`, and `for x in p` goes through anything Python can loop over. `p[k] = v` and `p.name = v` store into it. `/` here is Python's division.
+- Using a `Py` where a CSafe type is wanted converts it and checks it: numbers, `bool`, `string`, `char`, lists, maps, tuples, and `none` for `T?`. A Python list, tuple, array or other sequence becomes a list. A value of the wrong kind is a stop, and so is a whole number that does not fit. As a condition, a `Py` is true or false by Python's own rules. `int(p)`, `float(p)` and `string(p)` convert explicitly.
+- CSafe values passed to Python are converted the other way. Lists, maps and tuples are copied in both directions.
+- A Python error is a stop that shows the Python error. To handle it instead, `Py.attempt(() => ...)` runs the function and gives a `Result<T, string>`: `Ok` with its value, or `Err` with the error's text.
 - Calls into Python from parallel code run one at a time, because Python itself allows only one.
+- Python functions cannot be given keyword arguments or CSafe functions.
 
 ### 15.3 C
 
 ```
-import c "sqlite3.h" link "sqlite3" {
+import c "<sqlite3.h>", "shapes.h" link "sqlite3" {
+    type Rect = rect*;
     i32 sqlite3_libversion_number();
     float cos(float x);
+    Rect rect_new(float w, float h);
+    string? getenv(string name);
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+    int twice(int x) = "2 * $1";
 }
 ```
 
-The block lists the C functions to use, written with CSafe types. `i32` matches C's `int`, `int` matches `long`, `float` matches `double`, and `string` is converted to and from C's zero-terminated text. Memory is passed as `ptr<T>`.
+The block lists the C functions to use, written with CSafe types. A header in `<...>` is a system header; any other is looked for next to the source file. `link` names libraries to link.
 
-A foreign declaration may carry `requires` and `ensures`. Calls must meet the `requires` like any other; the `ensures` is trusted.
+| CSafe | C |
+|---|---|
+| `int`, `i32`, `i16`, `i8`, `byte`, `u16`, `u32`, `u64` | `long`, `int`, `short`, `signed char`, `unsigned char`, ... of the same size |
+| `float`, `f32` | `double`, `float` |
+| `bool`, `char` | `bool`, a 32-bit code point |
+| `string` | Zero-terminated text. Going to C, text with a zero byte inside is a stop. Coming back it is copied, and a null pointer is a stop. |
+| `string?` | The same, with `none` for a null pointer |
+| a list of numbers, such as `int[]` | A pointer to the first element, for the length of the call. Pass the length as another argument. With `ref`, C may change the elements. |
+| `ref` number | A pointer to the caller's variable |
+| `type Name = c type;` | The C type itself, usually a pointer. CSafe code can hold and pass such a value but not look inside it. `Name?` is `none` for a null pointer. |
+
+A declaration may end in `= "expression"`: the C expression to use instead of a plain call, with `$1`, `$2`, ... for the arguments.
+
+A foreign declaration may carry `requires` and `ensures`. Calls must meet the `requires` like any other; the `ensures` is trusted. With `--checked` it is tested as well.
 
 ### 15.4 C++
 
 ```
-import cpp "<vector>" {
+import cpp "<vector>", "<algorithm>" {
     type IntVec = std::vector<int64_t>;
     void IntVec.push_back(int value);
     int  IntVec.size();
+    void sort_desc(IntVec v) = "std::sort($1.begin(), $1.end(), std::greater<int64_t>())";
+    int[] to_list(IntVec v) = "$1";
 }
+
+fixed v = IntVec();
+v.push_back(3);
 ```
 
-The block names the C++ types, functions and methods to use, written with CSafe types. The compiler writes a small C++ wrapper for exactly those, and builds it with the system C++ compiler. Ready-made declarations for the common containers and algorithms come with the standard library.
+The block names the C++ types, functions and methods to use, written with CSafe types. The compiler writes a small C++ wrapper for exactly those, and builds it with the system C++ compiler.
 
-Only concrete uses of templates can be named, such as `std::vector<int64_t>`. Arbitrary template code cannot be called.
+- `type Name = c++ type;` names a concrete type, such as `std::vector<int64_t>`. `Name()` makes an empty one. A value is shared, like a class instance, and the C++ object is destroyed when its last holder is gone.
+- `Name.method(...)` declares a method, called as `v.method(...)`. Any other declaration is a function.
+- A declaration may end in `= "expression"`: the C++ expression to use, with `$1`, `$2`, ... for the arguments and `$0` for the object of a method. This is how algorithms, constructors with arguments, operators and anything else that is not a plain call are reached.
+- Numbers and `bool` pass as they are. A `string` is copied to and from `std::string`. A list of numbers is copied into a `std::vector` on the way in, and from any C++ container on the way out.
+- A C++ exception that reaches the boundary is a stop that shows its message.
+
+Only concrete uses of templates can be named. Arbitrary template code cannot be called.
 
 ---
 

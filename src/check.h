@@ -159,10 +159,23 @@ void check_parallel_for(FnCtx *ctx, Stmt *s);
 void check_parallel_block(FnCtx *ctx, Stmt *s);
 CExpr *check_parallel_comp(FnCtx *ctx, Expr *e, Type *expected);
 void check_lock(FnCtx *ctx, Stmt *s);
+CExpr *py_attempt(FnCtx *ctx, Expr *call);
 void check_parallel_regions(void);       // after the whole program is checked: do tasks collide?
 CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc);
 typedef struct { Expr *e; int k; CVar *out; CExpr *init; Type *want_elem, *want_val; bool failed; } CompState;
 void comp_body(FnCtx *ctx, void *arg);
+
+// ---- check_foreign.c
+void register_foreign(Module *m, void (*declare)(Module *, Sym, Loc));
+void check_foreign_signature(Func *f);
+bool py_convertible(Type *t);
+CExpr *py_from(FnCtx *ctx, CExpr *e, Loc loc);
+CExpr *py_coerce(FnCtx *ctx, CExpr *e, Type *to);
+CExpr *py_attr(CExpr *base, const char *name, Loc loc);
+CExpr *py_call(FnCtx *ctx, CExpr *callee, Expr *call);
+CExpr *py_binary(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc);
+bool py_assign(FnCtx *ctx, Stmt *s);
+bool py_starts_in(FnCtx *ctx, Expr *e);
 
 // ---- check_pat.c
 // Match `subject` (already evaluated; a variable) against the arms.

@@ -1,0 +1,7 @@
+foreign.csafe
+  safe_index                 4 obligations   3 proved    1 checked  line 9: requires of abs
+  main                       1 obligation    1 proved
+foreign code (trusted, not proved):
+  line 2: C <stdlib.h>, <math.h>: 2 functions, 0 types, 1 trusted `ensures`
+  line 6: Python module json: every value from it is tested when it is converted
+total: 5 obligations, 4 proved, 1 checked at run time

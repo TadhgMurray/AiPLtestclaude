@@ -1,0 +1,16 @@
+// The proof report lists everything taken on trust.
+import c "<stdlib.h>", "<math.h>" {
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+    float sqrt(float x) requires x >= 0.0;
+}
+import python json;
+
+int safe_index(int[] xs, i32 offset) requires len(xs) > 0 {
+    fixed i = int(abs(offset)) % len(xs);
+    return xs[i];
+}
+
+void main() {
+    print(safe_index([1, 2, 3], -7));
+    print(json.dumps([1, 2]));
+}

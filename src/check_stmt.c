@@ -322,14 +322,21 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         Type *it = iter->type;
         if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
-        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM) {
+        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
             error_at(iter_ast->loc, "cannot loop over a `%s`", type_str(it));
             pop_scope(ctx);
             return;
         }
+        if (it->kind == TY_PY) {
+            // whatever Python can go through with its own `for`
+            CVar *pit = new_tmp(ctx, t_py);
+            emit(ctx, cs_let(pit, ce_intr(I_PY_ITER, t_py, loc, 1, iter), loc));
+            iter = ce_var(pit, loc);
+            it = type_stream(t_py);
+        }
         if (it->kind == TY_STREAM) {
             // ask the stream for values until it has none left; the first name of two counts them
-            CVar *sv = new_tmp(ctx, it), *cnt = new_tmp(ctx, t_int), *nx = new_tmp(ctx, type_opt(it->elem));
+            CVar *sv = new_tmp(ctx, iter->type), *cnt = new_tmp(ctx, t_int), *nx = new_tmp(ctx, type_opt(it->elem));
             sv->fresh_stream = iter->kind == CE_CALL && iter->fn && iter->fn->is_generator;
             emit(ctx, cs_let(sv, iter, loc));
             emit(ctx, cs_let(cnt, ce_int(0, t_int, loc), loc));
@@ -340,7 +347,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             StmtVec *save = ctx->out;
             ctx->out = &body;
             push_scope(ctx);
-            emit(ctx, cs_let(nx, ce_intr(I_STREAM_NEXT, nx->type, loc, 1, ce_var(sv, loc)), loc));
+            emit(ctx, cs_let(nx, ce_intr(iter->type->kind == TY_PY ? I_PY_NEXT : I_STREAM_NEXT, nx->type, loc, 1, ce_var(sv, loc)), loc));
             CStmt *stop = cs_new(CS_IF, loc);
             CExpr *has = ce_new(CE_OPT_HAS, t_bool, loc);
             has->a = ce_var(nx, loc);
@@ -532,6 +539,7 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
         }
         return;
     }
+    if (program_uses_python && py_assign(ctx, s)) return;
     CExpr *place = check_place(ctx, s->targets[0], true, "assign to");
     if (place->type->kind == TY_ERROR) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
     if (s->kind == S_INCDEC || s->op != T_ASSIGN) {
@@ -986,6 +994,16 @@ void ctor_after_super(FnCtx *ctx, Loc loc) {
     }
 }
 
+// What a foreign function promises about its result cannot be tested from here: it is taken on trust.
+static void trust_ensures(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_CHECK && s->stop == STOP_ENSURES) s->proved = true;
+        trust_ensures(s->body, s->nbody);
+        trust_ensures(s->els, s->nels);
+    }
+}
+
 void check_func(Func *f) {
     if (f->state != 0) return;
     f->state = 1;
@@ -1011,6 +1029,7 @@ void check_func(Func *f) {
         check_name_free(&ctx, f->params[i]->name, f->params[i]->loc);
         vec_push(ctx.scope->vars, f->params[i]);
     }
+    if (d->foreign) check_foreign_signature(f);
     if (d->decreases) { /* termination proofs arrive with the prover */ }
     emit_contract_checks(&ctx, d->requires, d->nrequires, STOP_REQUIRES);
     if (f->is_ctor) ctor_prologue(&ctx, f);
@@ -1059,6 +1078,7 @@ void check_func(Func *f) {
     f->body = body.data;
     f->nbody = body.len;
     f->state = 2;
+    if (d->foreign) trust_ensures(f->body, f->nbody);
 }
 
 extern Func *init_func;

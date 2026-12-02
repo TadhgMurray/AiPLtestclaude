@@ -2,7 +2,13 @@
 // Everything is `static`: the generated program is a single C file that includes this one.
 #ifndef CSAFE_RT_H
 #define CSAFE_RT_H
+#ifdef CS_PYTHON
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#endif
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -963,6 +969,17 @@ static double cs_f2i_check(double d, double lo, double hi, const char *ty, int l
     return d;
 }
 
+// ---------------------------------------------------------------- Python: who may use it
+
+// Python lets one thread at a time in. Normally the program's only thread holds that
+// right for good. While parallel tasks run it is handed back, and every use of Python
+// takes it for just that use, so calls into Python from tasks run one at a time.
+#ifdef CS_PYTHON
+static int cs_py_shared;
+#define CS_PY_IN PyGILState_STATE gs_ = PyGILState_UNLOCKED; if (cs_py_shared) gs_ = PyGILState_Ensure()
+#define CS_PY_OUT do { if (cs_py_shared) PyGILState_Release(gs_); } while (0)
+#endif
+
 // ---------------------------------------------------------------- parallel code
 
 static __thread char *cs_stack_lo, *cs_stack_hi;      // this thread's stack, for telling a stack overflow from other faults
@@ -1057,6 +1074,10 @@ static void cs_par_go(cs_par_job *j) {
         }
     }
     if (cs_par_threads == 1) { cs_par_work(j); return; }
+#ifdef CS_PYTHON
+    PyThreadState *pyts = PyEval_SaveThread();
+    cs_py_shared = 1;
+#endif
     pthread_mutex_lock(&cs_par_mu);
     j->workers = 1;
     cs_par_cur = j;
@@ -1073,6 +1094,10 @@ static void cs_par_go(cs_par_job *j) {
     while (j->workers > 0) pthread_cond_wait(&cs_par_done, &cs_par_mu);
     cs_par_active = 0;
     pthread_mutex_unlock(&cs_par_mu);
+#ifdef CS_PYTHON
+    cs_py_shared = 0;
+    PyEval_RestoreThread(pyts);
+#endif
 }
 #else
 static void cs_par_go(cs_par_job *j) { cs_par_work(j); }
@@ -1116,6 +1141,270 @@ static inline void cs_atomic_release(cs_atomic *a) { if (a && CS_RC_DEC0(a)) fre
 static inline int64_t cs_atomic_add(cs_atomic *a, int64_t n) { return (int64_t)((uint64_t)__atomic_fetch_add(&a->v, n, __ATOMIC_SEQ_CST) + (uint64_t)n); }
 static inline int64_t cs_atomic_get(cs_atomic *a) { return __atomic_load_n(&a->v, __ATOMIC_SEQ_CST); }
 static inline void cs_atomic_set(cs_atomic *a, int64_t v) { __atomic_store_n(&a->v, v, __ATOMIC_SEQ_CST); }
+#endif
+
+// ---------------------------------------------------------------- foreign code
+
+#ifdef CS_FOREIGN
+// Text handed to C must not contain a zero byte: C would see it end there.
+static const char *cs_c_str(cs_str *s, int loc) {
+    if (__builtin_expect(memchr(s->d, 0, (size_t)s->len) != NULL, 0)) cs_stopf(loc, "text with a zero byte in it cannot be passed to C");
+    return (const char *)s->d;
+}
+static cs_str *cs_str_from_c(const char *p, int loc) {
+    if (__builtin_expect(!p, 0)) cs_stopf(loc, "C gave back no text (a null pointer) where a `string` was declared");
+    return cs_str_new(p, (int64_t)strlen(p));
+}
+static cs_str *cs_str_from_c_opt(const char *p) { return p ? cs_str_new(p, (int64_t)strlen(p)) : NULL; }
+
+// A C++ object: held through a counted handle, deleted when the last holder lets go.
+typedef struct cs_foreign { int64_t rc; void *obj; void (*del)(void *); } cs_foreign;
+static cs_foreign *cs_foreign_new(void *obj, void (*del)(void *)) {
+    cs_foreign *f = cs_small_alloc(sizeof *f);
+    f->rc = 1;
+    f->obj = obj;
+    f->del = del;
+    return f;
+}
+static inline cs_foreign *cs_foreign_retain(cs_foreign *f) { if (f) CS_RC_INC(f); return f; }
+static inline void cs_foreign_release(cs_foreign *f) {
+    if (f && CS_RC_DEC0(f)) { f->del(f->obj); cs_small_free(f, sizeof *f); }
+}
+__attribute__((noreturn)) void cs_foreign_fail(const char *what, int loc) { cs_stopf(loc, "C++ exception: %s", what); }
+#endif
+
+// ---------------------------------------------------------------- Python
+
+#ifdef CS_PYTHON
+#include <setjmp.h>
+static __thread jmp_buf *cs_py_catch;       // set while Py.attempt is running
+static __thread cs_str *cs_py_caught;
+static __attribute__((noreturn, cold)) void cs_py_fail(int loc) {
+    PyObject *t = NULL, *v = NULL, *tb = NULL;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    const char *tn = t ? ((PyTypeObject *)t)->tp_name : "error";
+    PyObject *s = v ? PyObject_Str(v) : NULL;
+    const char *msg = s ? PyUnicode_AsUTF8(s) : NULL;
+    if (cs_py_catch) {
+        // handled by the program: what the interrupted code was holding is not released
+        char buf[1024];
+        int n = snprintf(buf, sizeof buf, "%s%s%s", tn, msg && *msg ? ": " : "", msg ? msg : "");
+        if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+        cs_py_caught = cs_str_new(buf, n);
+        Py_XDECREF(s); Py_XDECREF(t); Py_XDECREF(v); Py_XDECREF(tb);
+        if (cs_py_shared) PyGILState_Release(PyGILState_UNLOCKED);
+        longjmp(*cs_py_catch, 1);
+    }
+    cs_stopf(loc, "Python error: %s%s%s", tn, msg && *msg ? ": " : "", msg ? msg : "");
+}
+static cs_str *cs_py_attempt(cs_closure *task) {
+    jmp_buf jb, *outer = cs_py_catch;
+    cs_py_catch = &jb;
+    if (setjmp(jb) == 0) {
+        ((void (*)(cs_closure *, int64_t, int64_t, int64_t))task->fn)(task, 0, 1, 0);
+        cs_py_catch = outer;
+        return NULL;
+    }
+    cs_py_catch = outer;
+    return cs_py_caught;
+}
+static __attribute__((noreturn, cold)) void cs_py_wrong(PyObject *o, const char *want, int loc) {
+    cs_stopf(loc, "a Python value of type `%s` cannot become %s", Py_TYPE(o)->tp_name, want);
+}
+static void cs_py_start(void) {
+    Py_Initialize();
+    // packages of an active virtual environment are found too; Python's own printing is not held back
+    PyRun_SimpleString("import sys, os, site\n"
+                       "_v = os.environ.get('VIRTUAL_ENV')\n"
+                       "if _v:\n"
+                       "    site.addsitedir(os.path.join(_v, 'lib', 'python%d.%d' % sys.version_info[:2], 'site-packages'))\n"
+                       "sys.stdout.reconfigure(write_through=True)\n");
+}
+static void cs_py_finish(void) { fflush(stdout); Py_FinalizeEx(); }
+static inline PyObject *cs_py_retain(PyObject *o) { if (o) { CS_PY_IN; Py_INCREF(o); CS_PY_OUT; } return o; }
+static inline void cs_py_release(PyObject *o) { if (o) { CS_PY_IN; Py_DECREF(o); CS_PY_OUT; } }
+static PyObject *cs_py_import(const char *name, int loc) {
+    CS_PY_IN;
+    PyObject *m = PyImport_ImportModule(name);
+    if (!m) cs_py_fail(loc);
+    CS_PY_OUT;
+    return m;
+}
+static PyObject *cs_py_getattr(PyObject *o, const char *name, int loc) {
+    CS_PY_IN;
+    PyObject *r = PyObject_GetAttrString(o, name);
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static void cs_py_setattr(PyObject *o, const char *name, PyObject *v, int loc) {
+    CS_PY_IN;
+    if (PyObject_SetAttrString(o, name, v) != 0) cs_py_fail(loc);
+    CS_PY_OUT;
+}
+static PyObject *cs_py_call(PyObject *f, PyObject **args, int n, int loc) {
+    fflush(stdout);                 // what this program printed so far comes before what Python prints
+    CS_PY_IN;
+    PyObject *t = PyTuple_New(n);
+    if (!t) cs_py_fail(loc);
+    for (int i = 0; i < n; i++) { Py_INCREF(args[i]); PyTuple_SET_ITEM(t, i, args[i]); }
+    PyObject *r = PyObject_CallObject(f, t);
+    Py_DECREF(t);
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static PyObject *cs_py_getitem(PyObject *o, PyObject *k, int loc) {
+    CS_PY_IN;
+    PyObject *r = PyObject_GetItem(o, k);
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static void cs_py_setitem(PyObject *o, PyObject *k, PyObject *v, int loc) {
+    CS_PY_IN;
+    if (PyObject_SetItem(o, k, v) != 0) cs_py_fail(loc);
+    CS_PY_OUT;
+}
+static PyObject *cs_py_binop(int op, PyObject *a, PyObject *b, int loc) {
+    CS_PY_IN;
+    PyObject *r = op == '+' ? PyNumber_Add(a, b) : op == '-' ? PyNumber_Subtract(a, b) : op == '*' ? PyNumber_Multiply(a, b)
+                : op == '/' ? PyNumber_TrueDivide(a, b) : PyNumber_Remainder(a, b);
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static bool cs_py_cmp(int op, PyObject *a, PyObject *b, int loc) {
+    CS_PY_IN;
+    int r = PyObject_RichCompareBool(a, b, op);
+    if (r < 0) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r != 0;
+}
+static int64_t cs_py_len(PyObject *o, int loc) {
+    CS_PY_IN;
+    Py_ssize_t n = PyObject_Length(o);
+    if (n < 0) cs_py_fail(loc);
+    CS_PY_OUT;
+    return (int64_t)n;
+}
+static PyObject *cs_py_iter(PyObject *o, int loc) {
+    CS_PY_IN;
+    PyObject *r = PyObject_GetIter(o);
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static PyObject *cs_py_next(PyObject *it, int loc) {       // NULL when there is nothing left
+    CS_PY_IN;
+    PyObject *r = PyIter_Next(it);
+    if (!r && PyErr_Occurred()) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static bool cs_py_eq(PyObject *a, PyObject *b) {
+    CS_PY_IN;
+    int r = PyObject_RichCompareBool(a, b, Py_EQ);
+    if (r < 0) { PyErr_Clear(); r = 0; }
+    CS_PY_OUT;
+    return r != 0;
+}
+static uint64_t cs_py_hash(PyObject *o) {
+    CS_PY_IN;
+    Py_hash_t h = PyObject_Hash(o);
+    if (h == -1 && PyErr_Occurred()) { PyErr_Clear(); h = 0; }
+    CS_PY_OUT;
+    return cs_hash_u64((uint64_t)h);
+}
+static void cs_py_show(cs_buf *b, PyObject *o, bool quoted) {
+    CS_PY_IN;
+    PyObject *s = quoted ? PyObject_Repr(o) : PyObject_Str(o);
+    Py_ssize_t n = 0;
+    const char *p = s ? PyUnicode_AsUTF8AndSize(s, &n) : NULL;
+    if (p) cs_buf_put(b, p, (int64_t)n);
+    else { PyErr_Clear(); cs_buf_puts(b, "<Python value>"); }
+    Py_XDECREF(s);
+    CS_PY_OUT;
+}
+// Python to CSafe: each of these tests what it was given.
+static int64_t cs_py_to_int(PyObject *o, int64_t lo, int64_t hi, const char *ty, int loc) {
+    CS_PY_IN;
+    if (PyFloat_Check(o) || PyBool_Check(o)) cs_py_wrong(o, "a whole number", loc);
+    PyObject *ix = PyNumber_Index(o);
+    if (!ix) { PyErr_Clear(); cs_py_wrong(o, "a whole number", loc); }
+    int over = 0;
+    long long v = PyLong_AsLongLongAndOverflow(ix, &over);
+    if (over || v < lo || v > hi) {
+        PyObject *s = PyObject_Str(ix);
+        cs_stopf(loc, "%s does not fit in %s", s ? PyUnicode_AsUTF8(s) : "this Python number", ty);
+    }
+    Py_DECREF(ix);
+    CS_PY_OUT;
+    return (int64_t)v;
+}
+static uint64_t cs_py_to_u64(PyObject *o, int loc) {
+    CS_PY_IN;
+    if (PyFloat_Check(o) || PyBool_Check(o)) cs_py_wrong(o, "a whole number", loc);
+    PyObject *ix = PyNumber_Index(o);
+    if (!ix) { PyErr_Clear(); cs_py_wrong(o, "a whole number", loc); }
+    unsigned long long v = PyLong_AsUnsignedLongLong(ix);
+    if (v == (unsigned long long)-1 && PyErr_Occurred()) {
+        PyErr_Clear();
+        PyObject *s = PyObject_Str(ix);
+        cs_stopf(loc, "%s does not fit in u64", s ? PyUnicode_AsUTF8(s) : "this Python number");
+    }
+    Py_DECREF(ix);
+    CS_PY_OUT;
+    return (uint64_t)v;
+}
+static double cs_py_to_float(PyObject *o, int loc) {
+    CS_PY_IN;
+    if (PyBool_Check(o) || PyUnicode_Check(o)) cs_py_wrong(o, "a number", loc);
+    double d = PyFloat_AsDouble(o);
+    if (d == -1.0 && PyErr_Occurred()) { PyErr_Clear(); cs_py_wrong(o, "a number", loc); }
+    CS_PY_OUT;
+    return d;
+}
+static bool cs_py_to_bool(PyObject *o, int loc) {
+    CS_PY_IN;
+    int r = PyObject_IsTrue(o);
+    if (r < 0) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r != 0;
+}
+static cs_str *cs_py_to_str(PyObject *o, int loc) {
+    CS_PY_IN;
+    if (!PyUnicode_Check(o)) cs_py_wrong(o, "a `string`", loc);
+    Py_ssize_t n = 0;
+    const char *p = PyUnicode_AsUTF8AndSize(o, &n);
+    if (!p) cs_py_fail(loc);
+    cs_str *s = cs_str_new(p, (int64_t)n);
+    CS_PY_OUT;
+    return s;
+}
+static uint32_t cs_py_to_char(PyObject *o, int loc) {
+    CS_PY_IN;
+    if (!PyUnicode_Check(o) || PyUnicode_GetLength(o) != 1) cs_py_wrong(o, "a `char` (text of exactly one character)", loc);
+    uint32_t c = (uint32_t)PyUnicode_ReadChar(o, 0);
+    CS_PY_OUT;
+    return c;
+}
+static PyObject *cs_py_from_str(cs_str *s, int loc) {
+    CS_PY_IN;
+    PyObject *r = PyUnicode_DecodeUTF8((const char *)s->d, (Py_ssize_t)s->len, "strict");
+    if (!r) cs_py_fail(loc);
+    CS_PY_OUT;
+    return r;
+}
+static PyObject *cs_py_check(PyObject *o, int loc) { if (!o) cs_py_fail(loc); return o; }
+// The items of any Python sequence or other iterable, as a list or tuple to read from.
+static PyObject *cs_py_items(PyObject *o, const char *want, int loc) {
+    if (PyUnicode_Check(o) || PyBytes_Check(o) || PyDict_Check(o)) cs_py_wrong(o, want, loc);
+    PyObject *f = PySequence_Fast(o, "");
+    if (!f) { PyErr_Clear(); cs_py_wrong(o, want, loc); }
+    return f;
+}
 #endif
 
 // ---------------------------------------------------------------- start-up

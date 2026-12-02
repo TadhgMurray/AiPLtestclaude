@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs the conformance tests. Usage: tests/run_tests.sh [name-filter]
+#   CSAFE_TEST_SKIP=pattern leaves out tests whose path matches (for example `python` where Python is not installed)
 #   tests/run/NAME.csafe + NAME.out            must build, and print exactly NAME.out
 #   tests/reject/NAME.csafe                    must be refused, with the error on the line marked `// ERROR`
 #   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
@@ -54,7 +55,7 @@ one() {
 export -f one
 
 { find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" "$ROOT/tests/prove" -maxdepth 1 -name '*.csafe' 2>/dev/null
-  find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | sort |
+  find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | grep -v -E -- "${CSAFE_TEST_SKIP:-^$}" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true
 p=$(grep -c '^PASS' "$TMP/results"); n=$(wc -l <"$TMP/results")

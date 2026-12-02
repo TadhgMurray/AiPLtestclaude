@@ -66,6 +66,7 @@ void types_init(void) {
     t_empty_list = mk(TY_EMPTY_LIST);
     t_empty_braces = mk(TY_EMPTY_BRACES);
     t_range = mk(TY_RANGE);
+    t_py = mk(TY_PY);
 }
 
 Type *type_list(Type *elem) { return intern_type(TY_LIST, elem, NULL, NULL, 0, NULL, NULL, NULL); }
@@ -76,6 +77,7 @@ Type *type_opt(Type *elem) {
     return intern_type(TY_OPT, elem, NULL, NULL, 0, NULL, NULL, NULL);
 }
 Type *type_stream(Type *elem) { return intern_type(TY_STREAM, elem, NULL, NULL, 0, NULL, NULL, NULL); }
+Type *type_foreign(TypeDecl *d) { return intern_type(TY_FOREIGN, NULL, NULL, NULL, 0, NULL, d, NULL); }
 Type *type_mutex(Type *elem) { return intern_type(TY_MUTEX, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_atomic(Type *elem) { return intern_type(TY_ATOMIC, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_tuple(Type **parts, int n) { return intern_type(TY_TUPLE, NULL, NULL, parts, n, NULL, NULL, NULL); }
@@ -170,6 +172,8 @@ const char *type_str(Type *t) {
         break;
     }
     case TY_PARAM: s = t->name; break;
+    case TY_FOREIGN: s = t->decl->name; break;
+    case TY_PY: s = "Py"; break;
     }
     t->text = s;
     return s;
@@ -215,8 +219,11 @@ bool type_is_managed(Type *t) {
     bool m = false;
     switch (t->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
-    case TY_CLASS: case TY_INTERFACE:
+    case TY_CLASS: case TY_INTERFACE: case TY_PY:
         m = true;
+        break;
+    case TY_FOREIGN:
+        m = t->decl->foreign == FOREIGN_CPP;      // a C++ object is held through a counted handle
         break;
     case TY_ENUM:
         m = type_is_boxed_enum(t);

@@ -945,3 +945,65 @@ void check_parallel_regions(void) {
         if (!bad) analyze_region(r);
     }
 }
+
+// ---------------------------------------------------------------- Py.attempt
+
+// Py.attempt(() => value) runs the function and gives Ok(value), or Err(text) if Python
+// raised an error on the way. The function runs as a task-like body so that it can put
+// its result straight into a variable out here.
+CExpr *py_attempt(FnCtx *ctx, Expr *call) {
+    Loc loc = call->loc;
+    if (call->nitems != 1) { error_at(loc, "`Py.attempt` takes one function with no parameters: `Py.attempt(() => ...)`"); return ce_error(loc); }
+    CExpr *f = check_expr(ctx, call->items[0], NULL);
+    if (f->type->kind == TY_ERROR) return f;
+    if (f->type->kind != TY_FUNC || f->type->nargs != 0 || f->type->ret == t_void) {
+        error_at(call->items[0]->loc, "`Py.attempt` takes a function with no parameters that gives a value: `Py.attempt(() => ...)`");
+        return ce_error(loc);
+    }
+    program_uses_python = true;
+    Type *T = f->type->ret;
+    Sym *rs = prelude ? mod_lookup_own(prelude, intern("Result")) : NULL;
+    if (!rs) return ce_error(loc);
+    Type *targs[2] = { T, t_string };
+    Type *RT = type_nominal(rs->type, targs, 2);
+    TypeInfo *ti = type_info(RT);
+    int ok_i = 0, err_i = 1;
+    for (int i = 0; i < ti->ncases; i++) {
+        if (strcmp(ti->cases[i].name, "Ok") == 0) ok_i = i;
+        if (strcmp(ti->cases[i].name, "Err") == 0) err_i = i;
+    }
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    CVar *fv = new_tmp(ctx, f->type), *slot = new_tmp(ctx, T), *err = new_tmp(ctx, type_opt(t_string));
+    emit(ctx, cs_let(fv, f, loc));
+    emit(ctx, cs_let(slot, NULL, loc));
+    TaskB t;
+    task_begin(ctx, &t);
+    CVar *islot = capture_by_ref(&t.tc, slot, ctx, loc);
+    islot->mutated = true;
+    CExpr *callx = ce_new(CE_CALL_CLOSURE, T, loc);
+    callx->a = read_var(&t.tc, fv, ctx, loc);
+    emit(&t.tc, cs_assign(ce_var(islot, loc), callx, loc));
+    CExpr *clo = task_end(ctx, &t, loc);
+    t.f->is_task = false;           // it runs right here, on this thread
+    emit(ctx, cs_let(err, ce_intr(I_PY_ATTEMPT, err->type, loc, 1, clo), loc));
+    ctx->out = save;
+    CExpr *okv = ce_new(CE_ENUM, RT, loc), *erv = ce_new(CE_ENUM, RT, loc);
+    okv->index = ok_i;
+    okv->nargs = 1;
+    okv->args = xalloc(sizeof(CExpr *));
+    okv->args[0] = ce_var(slot, loc);
+    erv->index = err_i;
+    erv->nargs = 1;
+    erv->args = xalloc(sizeof(CExpr *));
+    erv->args[0] = ce_new(CE_OPT_GET, t_string, loc);
+    erv->args[0]->a = ce_var(err, loc);
+    CExpr *has = ce_new(CE_OPT_HAS, t_bool, loc);
+    has->a = ce_var(err, loc);
+    CExpr *pick = ce_new(CE_COND, RT, loc);
+    pick->a = has;
+    pick->b = erv;
+    pick->c = okv;
+    return ce_block(sv, pick, RT, loc);
+}

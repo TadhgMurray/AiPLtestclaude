@@ -1,0 +1,8 @@
+// Breaks 15.3: only some types can cross to C.
+import c "<stdlib.h>" {
+    int count(map<string, int> m); // ERROR
+}
+
+void main() {
+    print(count({"a": 1}));
+}

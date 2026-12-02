@@ -717,6 +717,8 @@ static Val ev_intr(State *st, CExpr *e) {
     case I_PAR_FOR: case I_PAR_RUN:
         clobber_heap(st);
         return NOVAL;
+    case I_FOREIGN:
+        return fresh_val(st, e->type);
     case I_LIST_EXTEND:
         if (v[0].has && v[1].has && lin_addmul(&r.lin, &v[0].lin, &v[1].lin, 1)) r.has = true;
         set_place(st, a[0], r);
@@ -1567,6 +1569,7 @@ void prove_program(void) {
     for (int i = 0; i < all_funcs.len; i++) {
         Func *f = all_funcs.data[i];
         if (f->state != 2) continue;
+        if (f->decl && f->decl->foreign) continue;       // nothing to prove about foreign code: its declaration is trusted
         prove_func(f);
     }
     if (init_func) prove_func(init_func);
@@ -1606,6 +1609,24 @@ void prove_report(void) {
         else { total += r->total; proved += r->proved; }
     }
     if (lib_total) printf("standard library used: %d obligations, %d proved, %d checked at run time\n", lib_total, lib_proved, lib_total - lib_proved);
-    printf("foreign code: none\n");
+    if (foreign_imports.len == 0) printf("foreign code: none\n");
+    else {
+        // everything taken on trust is listed
+        printf("foreign code (trusted, not proved):\n");
+        for (int i = 0; i < foreign_imports.len; i++) {
+            ImportDecl *im = foreign_imports.data[i];
+            if (im->foreign == FOREIGN_PYTHON) {
+                printf("  line %d: Python module ", im->loc.line);
+                for (int k = 0; k < im->npath; k++) printf("%s%s", k ? "." : "", im->path[k]);
+                printf(": every value from it is tested when it is converted\n");
+                continue;
+            }
+            int nens = 0;
+            for (int k = 0; k < im->nffuncs; k++) nens += im->ffuncs[k]->nensures;
+            printf("  line %d: %s", im->loc.line, im->foreign == FOREIGN_C ? "C" : "C++");
+            for (int k = 0; k < im->nheaders; k++) printf("%s %s", k ? "," : "", im->headers[k]);
+            printf(": %d function%s, %d type%s, %d trusted `ensures`\n", im->nffuncs, im->nffuncs == 1 ? "" : "s", im->nftypes, im->nftypes == 1 ? "" : "s", nens);
+        }
+    }
     printf("total: %d obligation%s, %d proved, %d checked at run time\n", total, total == 1 ? "" : "s", proved, total - proved);
 }

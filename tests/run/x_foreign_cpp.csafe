@@ -1,0 +1,44 @@
+// 15.4: C++ types and functions through a generated wrapper: methods, expressions, lists and text copied across.
+import cpp "<vector>", "<algorithm>", "<numeric>", "<map>", "<string>", "<cmath>", "<cctype>" {
+    type IntVec = std::vector<int64_t>;
+    type Counts = std::map<std::string, int64_t>;
+    void IntVec.push_back(int value);
+    int IntVec.size();
+    int IntVec.at(int i);
+    void IntVec.clear();
+    void sort_desc(IntVec v) = "std::sort($1.begin(), $1.end(), std::greater<int64_t>())";
+    int total(IntVec v) = "std::accumulate($1.begin(), $1.end(), (int64_t)0)";
+    IntVec from_list(int[] xs) = "$1";
+    int[] to_list(IntVec v) = "$1";
+    int[] sorted_copy(int[] xs) = "[&]{ auto v = $1; std::sort(v.begin(), v.end()); return v; }()";
+    void Counts.bump(string key) = "$0[$1]++";
+    int Counts.get(string key) = "$0.count($1) ? $0.at($1) : 0";
+    int Counts.size();
+    string longest(Counts c) = "[&]{ std::string best; for (auto &kv : $1) if (kv.first.size() > best.size()) best = kv.first; return best; }()";
+    string upper(string s) = "[&]{ std::string r = $1; for (auto &ch : r) ch = (char)toupper(ch); return r; }()";
+    float hypot3(float x, float y, float z) = "std::hypot($1, $2, $3)";
+}
+
+void main() {
+    fixed v = IntVec();
+    for x in [5, 3, 9, 1] { v.push_back(x); }
+    print(v.size());
+    sort_desc(v);
+    print(to_list(v));
+    print(total(v));
+    print(v.at(0));
+    fixed w = from_list([10, 20, 30]);
+    fixed same = w;
+    same.push_back(40);
+    print(to_list(w));
+    print(sorted_copy([3, 1, 2]));
+    fixed c = Counts();
+    for word in "the cat and the hat and the bat".split(" ") { c.bump(word); }
+    print(c.get("the"));
+    print(c.get("dog"));
+    print(c.size());
+    print(longest(c));
+    print(upper("stl"));
+    print(hypot3(2.0, 3.0, 6.0));
+    print(v);
+}

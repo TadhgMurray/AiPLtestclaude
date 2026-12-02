@@ -1,0 +1,9 @@
+// 15.2: a Python value of the wrong kind cannot become a CSafe value.
+import python json;
+
+void main() {
+    int n = json.loads("12");
+    print(n);
+    int m = json.loads("\"twelve\""); // STOP
+    print(m);
+}

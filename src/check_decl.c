@@ -39,6 +39,7 @@ static Module *load_module(const char *path, const char *name, bool is_lib) {
     char *dir = slash ? xstrndup(path, (size_t)(slash - path)) : xstrndup(".", 1);
     for (int i = 0; i < m->nimports; i++) {
         ImportDecl *im = &m->imports[i];
+        if (im->foreign) continue;
         SB rel = {0};
         for (int k = 0; k < im->npath; k++) { if (k) sb_putc(&rel, '/'); sb_puts(&rel, im->path[k]); }
         sb_puts(&rel, ".csafe");
@@ -69,6 +70,10 @@ static void declare_sym(Module *m, Sym s, Loc loc) {
 
 static void build_scope(Module *m) {
     m->scope = xalloc(sizeof(ModScope));
+    int own_funcs = m->nfuncs;
+    register_foreign(m, declare_sym);
+    int all_funcs_n = m->nfuncs;
+    m->nfuncs = own_funcs;          // the foreign ones are declared already, under their own names
     for (int i = 0; i < m->ntypes; i++) {
         TypeDecl *d = m->types[i];
         Sym s = { d->name, SYM_TYPE, NULL, d, NULL, m, false, d->is_private };
@@ -96,6 +101,7 @@ static void build_scope(Module *m) {
         Sym s = { g->name, SYM_GLOBAL, NULL, NULL, v, m, false, g->is_private };
         declare_sym(m, s, g->loc);
     }
+    m->nfuncs = all_funcs_n;
 }
 
 Sym *mod_lookup_own(Module *m, const char *name) {
@@ -118,6 +124,7 @@ Sym *mod_lookup(Module *m, const char *name) {
 static void resolve_imports(Module *m) {
     for (int i = 0; i < m->nimports; i++) {
         ImportDecl *im = &m->imports[i];
+        if (im->foreign) continue;
         Module *t = im->target;
         if (im->nnames) {
             for (int k = 0; k < im->nnames; k++) {
@@ -312,6 +319,11 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     } else {
         s = mod_lookup(m, te->name);
     }
+    if (!s && !te->qual && strcmp(te->name, "Py") == 0) {
+        if (te->nargs) { error_at(te->loc, "`Py` does not take type arguments"); return t_error; }
+        program_uses_python = true;
+        return t_py;
+    }
     if (!s && !te->qual && (strcmp(te->name, "Mutex") == 0 || strcmp(te->name, "Atomic") == 0)) {
         bool is_mutex = te->name[0] == 'M';
         if (te->nargs != 1) { error_at(te->loc, "`%s` needs one type argument, as in `%s`", te->name, is_mutex ? "Mutex<int[]>" : "Atomic<int>"); return t_error; }
@@ -327,6 +339,10 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         return t_error;
     }
     TypeDecl *d = s->type;
+    if (d->kind == D_FOREIGN) {
+        if (te->nargs) { error_at(te->loc, "`%s` does not take type arguments", d->name); return t_error; }
+        return type_foreign(d);
+    }
     if (te->nargs != d->ntparams) {
         if (d->ntparams == 0) error_at(te->loc, "`%s` does not take type arguments", d->name);
         else error_at(te->loc, "`%s` needs %d type argument%s, as in `%s<...>`", d->name, d->ntparams, d->ntparams == 1 ? "" : "s", d->name);
@@ -461,6 +477,7 @@ Func *func_instance(FuncDecl *d, Type **targs, int n) {
         if (!f->owner && same_targs(f, targs, n)) return f;
     Func *f = new_func_obj(d, NULL, targs, n);
     f->cname = n ? xfmt("f_%s_%s_%d", d->module->name, d->name, f->id) : xfmt("f_%s_%s", d->module->name, d->name);
+    if (d->foreign) f->cname = xfmt("x_%s_%s%s%s", d->module->name, d->recv_type ? d->recv_type : "", d->recv_type ? "_" : "", d->name);
     fill_signature(f);
     vec_push(all_funcs, f);
     vec_push(worklist, f);
@@ -792,7 +809,7 @@ bool type_opt_is_pointer(Type *t) {
     Type *e = t->elem;
     switch (e->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_CLASS:
-    case TY_MUTEX: case TY_ATOMIC:
+    case TY_MUTEX: case TY_ATOMIC: case TY_PY:
         return true;
     case TY_ENUM:
         return type_is_boxed_enum(e);

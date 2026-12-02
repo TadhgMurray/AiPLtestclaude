@@ -1,0 +1,23 @@
+// 15.2: a Python error handled with Py.attempt instead of stopping the program.
+import python json;
+
+int version_of(string text) {
+    case (Py.attempt(() => json.loads(text))) {
+        | Ok(doc) => {
+            fixed v = Py.attempt(() => int(doc["version"]));
+            case (v) {
+                | Ok(n) => return n;
+                | Err(why) => { print("no version: {why}"); return -1; }
+            }
+        }
+        | Err(why) => { print("bad json: {why}"); return -2; }
+    }
+}
+
+void main() {
+    print(version_of("\{\"version\": 3}"));
+    print(version_of("\{\"name\": 3}"));
+    print(version_of("nope"));
+    Result<float, string> r = Py.attempt(() => float(json.loads("1.5")));
+    print(r);
+}

@@ -1,0 +1,7 @@
+// Breaks 15.2: a function value cannot be handed to Python.
+import python json;
+
+void main() {
+    fixed f = (int x) => x + 1;
+    print(json.dumps(f)); // ERROR
+}

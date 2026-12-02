@@ -1,0 +1,6 @@
+3
+no version: KeyError: 'version'
+-1
+bad json: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+-2
+Ok(1.5)

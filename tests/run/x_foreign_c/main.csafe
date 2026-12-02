@@ -1,0 +1,43 @@
+// 15.3: C functions and types, used through declarations that are trusted; `requires` on them is proved at the calls.
+import c "<string.h>", "<stdlib.h>", "<math.h>", "shapes.h" {
+    type Rect = rect*;
+    int strlen(string s);
+    float sqrt(float x);
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+    string? getenv(string name);
+    Rect rect_new(float w, float h);
+    float rect_area(Rect r);
+    void rect_free(Rect r);
+    int sum_longs(int[] xs, int n) requires n <= len(xs);
+    void scale(ref float[] xs, int n, float k) requires n <= len(xs);
+    i32 divmod(i32 a, i32 b, ref i32 rem) requires b != 0;
+    string greeting(bool formal);
+    string? maybe_name(i32 i);
+    int twice(int x) = "2 * $1";
+}
+
+void main() {
+    print(strlen("hello"));
+    print(sqrt(16.0));
+    print(abs(i32(-5)));
+    print(getenv("CSAFE_NO_SUCH_VARIABLE"));
+    fixed r = rect_new(3.0, 4.0);
+    print(rect_area(r));
+    print(r);
+    rect_free(r);
+    fixed xs = [1, 2, 3, 4];
+    print(sum_longs(xs, len(xs)));
+    float[] fs = [1.0, 2.5];
+    fixed same = fs;
+    fixed count = len(fs);
+    scale(ref fs, count, 2.0);
+    print(fs);
+    print(same);
+    i32 rem = 0;
+    print(divmod(17, 5, ref rem));
+    print(rem);
+    print(greeting(true) + ", " + greeting(false));
+    print(maybe_name(0));
+    print(maybe_name(1));
+    print(twice(21));
+}

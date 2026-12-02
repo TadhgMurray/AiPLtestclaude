@@ -273,6 +273,7 @@ static CExpr *call_closure(FnCtx *ctx, CExpr *callee, Expr *call) {
     Loc loc = call->loc;
     Type *ft = callee->type;
     if (ft->kind == TY_ERROR) { for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL); return callee; }
+    if (ft->kind == TY_PY) return py_call(ctx, callee, call);
     if (ft->kind != TY_FUNC) {
         error_at(loc, "this is a `%s`, not a function, so it cannot be called", type_str(ft));
         for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
@@ -354,6 +355,7 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         Type *t = a->type;
         if (t->kind == TY_ERROR) return a;
         if (t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) return ce_int(0, t_int, loc);
+        if (t->kind == TY_PY) return ce_intr(I_PY_LEN, t_int, loc, 1, a);
         if (t->kind != TY_LIST && t->kind != TY_STRING && t->kind != TY_MAP && t->kind != TY_SET && t->kind != TY_RANGE) {
             error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`", type_str(t));
             return ce_error(loc);
@@ -375,6 +377,24 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     if (strcmp(name, "read_line") == 0) {
         if (!arity(call, 0, name)) return ce_error(loc);
         return ce_intr(I_READ_LINE, type_opt(t_string), loc, 0);
+    }
+    if (strcmp(name, "__py_import") == 0 && ctx->in_global_init && call->nitems == 1 && call->items[0]->kind == E_STR) {
+        CExpr *e = ce_new(CE_INTR, t_py, loc);
+        e->op = I_PY_IMPORT;
+        e->sval = call->items[0]->parts[0].text;
+        e->slen = call->items[0]->parts[0].len;
+        return e;
+    }
+    if (strcmp(name, "__foreign") == 0 && ctx->fn && ctx->fn->decl && ctx->fn->decl->foreign) {
+        // the body of a foreign function's wrapper: the call itself
+        Func *f = ctx->fn;
+        CExpr *e = ce_new(CE_INTR, f->ret, loc);
+        e->op = I_FOREIGN;
+        e->fn = f;
+        e->nargs = f->nparams;
+        e->args = xalloc(sizeof(CExpr *) * (size_t)(f->nparams + 1));
+        for (int i = 0; i < f->nparams; i++) { e->args[i] = ce_var(f->params[i], loc); f->params[i]->used = true; }
+        return e;
     }
     if (!ctx->mod->is_lib || name[0] != '_' || name[1] != '_') return NULL;
     for (size_t i = 0; i < sizeof cmath_tab / sizeof cmath_tab[0]; i++) {
@@ -422,6 +442,17 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
 #define IS(s) (strcmp(name, s) == 0)
 #define WRITABLE() do { if (!require_writable(ctx, recv, recv_ast->loc, xfmt("call `%s` on", name), false)) return ce_error(loc); } while (0)
     switch (t->kind) {
+    case TY_PY:
+        return py_call(ctx, py_attr(recv, name, loc), call);
+    case TY_FOREIGN: {
+        Sym *ms = mod_lookup_own(t->decl->module, intern(xfmt("%s.%s", t->decl->name, name)));
+        if (!ms || ms->kind != SYM_FUNC) {
+            error_at(loc, "the import declares no method `%s` for `%s`", name, type_str(t));
+            for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+            return ce_error(loc);
+        }
+        return call_function(ctx, ms->func, NULL, recv, recv_ast, false, call, expected, NULL, 0);
+    }
     case TY_ATOMIC:
         kind = "Atomic";
         if (IS("get")) {
@@ -858,6 +889,9 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
 CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
     Loc loc = e->loc;
     Expr *callee = e->a;
+    if (callee->kind == E_FIELD && callee->a->kind == E_TYPENAME && strcmp(callee->a->name, "Py") == 0 &&
+        strcmp(callee->name, "attempt") == 0 && !mod_lookup(ctx->mod, callee->a->name))
+        return py_attempt(ctx, e);
     switch (callee->kind) {
     case E_IDENT: {
         const char *name = callee->name;
@@ -917,6 +951,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         }
         bool is_case = find_case(ctx->mod, callee->name, NULL, expected, &ed, &idx, loc, true);
         if (s && s->kind == SYM_TYPE && !is_case) {
+            if (s->type->kind == D_FOREIGN) {
+                for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
+                if (s->type->foreign != FOREIGN_CPP) { error_at(loc, "a `%s` comes from C; it can only be made by a function of the import", callee->name); return ce_error(loc); }
+                if (e->nitems) { error_at(loc, "`%s()` makes an empty `%s`; to build one from values, declare a function for it in the import", callee->name, callee->name); return ce_error(loc); }
+                return ce_intr(I_CPP_NEW, type_foreign(s->type), loc, 0);
+            }
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
             if (s->type->kind == D_STRUCT) error_at(loc, "a struct is created by naming its fields: `%s{...}`", callee->name);
             else error_at(loc, "`%s` cannot be called", callee->name);
@@ -1252,6 +1292,7 @@ CExpr *check_conv(FnCtx *ctx, Expr *e) {
         return show_expr(ctx, v, loc);
     }
     if (from == to) return v;
+    if (from->kind == TY_PY && (type_is_number(to) || to == t_bool || to == t_char)) return py_coerce(ctx, v, to);
     bool ok = false;
     if (type_is_number(to)) ok = type_is_number(from) || from == t_char;
     else if (to == t_char) ok = type_is_int(from);

@@ -1,0 +1,11 @@
+// 15.3: a foreign declaration's `requires` is tested at a call that cannot prove it.
+import c "<stdlib.h>" {
+    i32 abs(i32 x) requires x > -2147483648; // STOP
+}
+
+void main() {
+    fixed text = "-2147483648";
+    fixed n = parse_int(text) ?? 0;
+    print(abs(i32(n + 1)));
+    print(abs(i32(n)));
+}

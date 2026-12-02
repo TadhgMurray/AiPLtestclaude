@@ -23,6 +23,8 @@ typedef enum {
     TY_EMPTY_BRACES,   // `{}` before it is known to be a map or a set
     TY_MUTEX,          // Mutex<T>: a value only one task at a time can reach
     TY_ATOMIC,         // Atomic<int>: a counter safe to use from any task
+    TY_FOREIGN,        // a type from a C or C++ import; `decl` says which
+    TY_PY,             // a value that lives in Python
 } TyKind;
 
 struct Type {
@@ -136,6 +138,18 @@ typedef enum {
     I_LIST_UNIQUE,         // (place): make the list's storage private before tasks write its elements
     I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
     I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
+    I_FOREIGN,             // inside a foreign function's wrapper: the call itself, with the wrapper's parameters
+    I_CPP_NEW,             // a C++ object of the expression's type, built with no arguments
+    I_PY_IMPORT,           // sval names the module
+    I_PY_GETATTR, I_PY_SETATTR,    // (obj [, value]); sval names the attribute
+    I_PY_CALL,             // (callable, args...)
+    I_PY_GETITEM, I_PY_SETITEM,    // (obj, key [, value])
+    I_PY_TO,               // (py): converted, with a test, to the expression's type
+    I_PY_FROM,             // (value): a Python copy of a CSafe value
+    I_PY_BINOP,            // (a, b); ival is the COp
+    I_PY_CMP,              // (a, b); ival is the COp; gives bool
+    I_PY_LEN, I_PY_ITER, I_PY_NEXT,
+    I_PY_ATTEMPT,          // (task): run it; none, or the text of the Python error that stopped it
     I_COUNT
 } Intr;
 
@@ -278,6 +292,12 @@ bool type_is_boxed_enum(Type *t);
 bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
 extern bool program_uses_threads;    // has parallel code, a Mutex or an Atomic
+extern bool program_uses_python;
+extern Type *t_py;
+Type *type_foreign(TypeDecl *d);
+typedef VEC(ImportDecl *) ImportList;
+extern ImportList foreign_imports;   // every C, C++ and Python import of the program
+extern char *foreign_cpp_source;     // code generator: the C++ wrapper file to build, or NULL
 enum { EFF_GLOBAL = 1, EFF_HEAP = 2 };
 
 // ---- prove.c

@@ -106,6 +106,8 @@ static const char *ctype(Type *t) {
     case TY_MAP: case TY_SET: need(t); return "cs_map *";
     case TY_FUNC: return "cs_closure *";
     case TY_STREAM: return "cs_gen *";
+    case TY_FOREIGN: return t->decl->foreign == FOREIGN_CPP ? "cs_foreign *" : t->decl->foreign_raw;
+    case TY_PY: return "PyObject *";
     case TY_MUTEX: return "cs_mutex *";
     case TY_ATOMIC: return "cs_atomic *";
     case TY_RANGE: return "cs_range";
@@ -309,6 +311,25 @@ static void gen_helpers(Type *t) {
         sb_puts(&eq, "return a == b;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
         sb_puts(&show, "cs_buf_puts(b, \"<function>\");");
+        break;
+    case TY_PY:
+        sb_puts(&ret, "return cs_py_retain(v);");
+        sb_puts(&rel, "cs_py_release(v);");
+        sb_puts(&eq, "return cs_py_eq(a, b);");
+        sb_puts(&hash, "return cs_py_hash(v);");
+        sb_puts(&show, "cs_py_show(b, v, q);");
+        break;
+    case TY_FOREIGN:
+        if (m) {
+            sb_puts(&ret, "return cs_foreign_retain(v);");
+            sb_puts(&rel, "cs_foreign_release(v);");
+            sb_puts(&eq, "return a == b;");
+            sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
+        } else {
+            sb_puts(&eq, "return memcmp(&a, &b, sizeof a) == 0;");
+            sb_puts(&hash, "return cs_hash_bytes((const uint8_t *)&v, (int64_t)sizeof v);");
+        }
+        sb_printf(&show, "cs_buf_puts(b, \"<%s>\");", t->decl->name);
         break;
     case TY_MUTEX: case TY_ATOMIC: {
         const char *k = t->kind == TY_MUTEX ? "mutex" : "atomic";
@@ -845,6 +866,7 @@ static void need_thunk(Func *f) {
     for (int i = 0; i < f->nparams; i++) sb_printf(&b, ", %s a%d", ctype(f->params[i]->type), i);
     sb_printf(&b, ") { (void)self_; %s%s(", f->ret == t_void ? "" : "return ", f->cname);
     for (int i = 0; i < f->nparams; i++) sb_printf(&b, "%sa%d", i ? ", " : "", i);
+    if (f->decl && f->decl->foreign) sb_printf(&b, "%s-1", f->nparams ? ", " : "");
     sb_printf(&b, "); }\nstatic cs_closure clo_%d = { -1, (void *)thunk_%d, NULL, 0 };\n", f->id, f->id);
     sb_puts(&s_statics, sb_str(&b));
 }
@@ -918,6 +940,7 @@ static char *call_x(CExpr *e) {
     sb_puts(&q.post, sb_str(&after));
     SB args = {0};
     for (int i = 0; i < n; i++) sb_printf(&args, "%s%s", i ? ", " : "", a[i]);
+    if (f->decl && f->decl->foreign) sb_printf(&args, "%s%d", n ? ", " : "", locid(e->loc));     // a stop inside names the call, not the declaration
     if (is_new) {
         Type *ct = f->owner;
         char *ob = tmpn();
@@ -950,6 +973,252 @@ static char *map_put_x(char *m, Type *mt, CExpr *key, char *val) {
                   release_s(mt->elem, k), release_s(mt->val, xfmt("(*%s)", slot)), slot, val);
     }
     return xstrndup(b.data, b.len);
+}
+
+// ---------------------------------------------------------------- foreign code
+
+// C functions are called directly; the header that declares them is included at the top
+// of the generated file. C++ is reached through a wrapper file that this compiler also
+// writes: one `extern "C"` function per declaration, built with the C++ compiler.
+static SB s_cpp;                     // the wrapper file's functions
+static VEC(TypeDecl *) cpp_types;
+
+static const char *cpp_elem(Type *t) { return ctype(t); }      // the fixed-width names are the same in C++
+
+static void cpp_type(TypeDecl *d) {
+    for (int i = 0; i < cpp_types.len; i++) if (cpp_types.data[i] == d) return;
+    vec_push(cpp_types, d);
+    sb_printf(&s_protos, "extern void *csw_new_%s(int loc);\nextern void csw_del_%s(void *p);\n", d->name, d->name);
+    sb_printf(&s_cpp, "typedef %s csw_T_%s;\n", d->foreign_raw, d->name);
+    sb_printf(&s_cpp, "extern \"C\" void *csw_new_%s(int loc_) { CSW_TRY return new csw_T_%s(); CSW_CATCH return 0; }\n", d->name, d->name);
+    sb_printf(&s_cpp, "extern \"C\" void csw_del_%s(void *p) { delete (csw_T_%s *)p; }\n", d->name, d->name);
+}
+
+// The call written out from the declaration: `name(a1, a2)`, `a0.name(a1)`, or the given expression with $n filled in.
+static char *foreign_expr(FuncDecl *d, char **args, int n) {
+    SB b = {0};
+    int off = d->recv_type ? 0 : 1;          // $0 is the object of a method; parameters start at $1
+    if (d->tmpl) {
+        for (const char *c = d->tmpl; *c; c++) {
+            if (*c != '$') { sb_putc(&b, *c); continue; }
+            char *end;
+            int k = (int)strtol(c + 1, &end, 10) - off;
+            sb_printf(&b, "(%s)", k >= 0 && k < n ? args[k] : "0");
+            c = end - 1;
+        }
+    } else {
+        int first = 0;
+        if (d->recv_type) { sb_printf(&b, "%s.%s(", args[0], d->name); first = 1; }
+        else sb_printf(&b, "%s(", d->name);
+        for (int i = first; i < n; i++) sb_printf(&b, "%s%s", i > first ? ", " : "", args[i]);
+        sb_putc(&b, ')');
+    }
+    return xstrndup(b.data, b.len);
+}
+
+static char *foreign_call_c(CExpr *e) {
+    Func *f = e->fn;
+    FuncDecl *d = f->decl;
+    char **args = xalloc(sizeof(char *) * (size_t)(f->nparams + 1));
+    for (int i = 0; i < f->nparams; i++) {
+        CVar *p = f->params[i];
+        Type *t = p->type;
+        const char *n = p->cname;
+        if (t->kind == TY_LIST) {
+            if (p->is_ref) args[i] = xfmt("(cs_list_unique(%s, %s), (%s *)(*%s)->data)", n, td(t->elem), ctype(t->elem), n);
+            else args[i] = xfmt("((%s *)%s->data)", ctype(t->elem), n);
+        }
+        else if (p->is_ref) args[i] = (char *)n;
+        else if (t == t_string) args[i] = xfmt("cs_c_str(%s, loc_)", n);
+        else if (t->kind == TY_OPT && t->elem == t_string) args[i] = xfmt("(%s ? cs_c_str(%s, loc_) : NULL)", n, n);
+        else if (t->kind == TY_OPT) args[i] = xfmt("(%s.has ? %s.v : NULL)", n, n);
+        else args[i] = (char *)n;
+    }
+    char *call = foreign_expr(d, args, f->nparams);
+    Type *rt = f->ret;
+    if (rt == t_void) return xfmt("(void)(%s)", call);
+    if (rt == t_bool) return xfmt("((%s) != 0)", call);
+    if (rt == t_string) return xfmt("cs_str_from_c(%s, loc_)", call);
+    if (rt->kind == TY_OPT && rt->elem == t_string) return xfmt("cs_str_from_c_opt(%s)", call);
+    if (rt->kind == TY_OPT) { char *r = tmpn(); return xfmt("({ %s %s = %s; (%s){ %s != NULL, %s }; })", ctype(rt->elem), r, call, ctype(rt), r, r); }
+    if (rt->kind == TY_FOREIGN) return call;
+    return xfmt("((%s)(%s))", ctype(rt), call);
+}
+
+static char *foreign_call_cpp(CExpr *e) {
+    Func *f = e->fn;
+    FuncDecl *d = f->decl;
+    Type *rt = f->ret;
+    SB proto = {0}, cdef = {0}, cargs = {0}, pre = {0};
+    char **args = xalloc(sizeof(char *) * (size_t)(f->nparams + 1));
+    const char *cret = rt == t_void ? "void" : rt == t_string ? "char *" : rt->kind == TY_FOREIGN ? "void *" : rt->kind == TY_LIST ? xfmt("%s *", cpp_elem(rt->elem)) : ctype(rt);
+    for (int i = 0; i < f->nparams; i++) {
+        CVar *p = f->params[i];
+        Type *t = p->type;
+        const char *n = p->cname;
+        args[i] = xfmt("a%d", i);
+        if (t == t_string) {
+            sb_printf(&proto, "const char *p%d, int64_t n%d, ", i, i);
+            sb_printf(&cargs, "(const char *)%s->d, %s->len, ", n, n);
+            sb_printf(&pre, "std::string a%d(p%d, (size_t)n%d); ", i, i, i);
+        } else if (t->kind == TY_LIST) {
+            sb_printf(&proto, "const %s *p%d, int64_t n%d, ", cpp_elem(t->elem), i, i);
+            sb_printf(&cargs, "(const %s *)%s->data, %s->len, ", ctype(t->elem), n, n);
+            sb_printf(&pre, "std::vector<%s> a%d(p%d, p%d + n%d); ", cpp_elem(t->elem), i, i, i, i);
+        } else if (t->kind == TY_FOREIGN) {
+            cpp_type(t->decl);
+            sb_printf(&proto, "void *p%d, ", i);
+            sb_printf(&cargs, "%s%s->obj, ", p->is_ref ? "(*" : "(", xfmt("%s)", n));
+            sb_printf(&pre, "csw_T_%s &a%d = *(csw_T_%s *)p%d; ", t->decl->name, i, t->decl->name, i);
+        } else if (p->is_ref) {
+            sb_printf(&proto, "%s *p%d, ", ctype(t), i);
+            sb_printf(&cargs, "%s, ", n);
+            sb_printf(&pre, "%s &a%d = *p%d; ", ctype(t), i, i);
+        } else {
+            sb_printf(&proto, "%s a%d, ", ctype(t), i);
+            sb_printf(&cargs, "%s, ", n);
+        }
+    }
+    if (rt == t_string || rt->kind == TY_LIST) sb_puts(&proto, "int64_t *len_, ");
+    sb_puts(&proto, "int loc_");
+    sb_printf(&s_protos, "extern %s csw_%d(%s);\n", cret, f->id, sb_str(&proto));
+    char *call = foreign_expr(d, args, f->nparams);
+    sb_printf(&cdef, "extern \"C\" %s csw_%d(%s) { CSW_TRY %s", cret, f->id, sb_str(&proto), sb_str(&pre));
+    if (rt == t_void) sb_printf(&cdef, "%s; return;", call);
+    else if (rt == t_string)
+        sb_printf(&cdef, "std::string r_ = %s; char *b_ = (char *)malloc(r_.size() + 1); memcpy(b_, r_.data(), r_.size()); *len_ = (int64_t)r_.size(); return b_;", call);
+    else if (rt->kind == TY_LIST)
+        sb_printf(&cdef, "auto &&c_ = %s; std::vector<%s> r_(c_.begin(), c_.end()); %s *b_ = (%s *)malloc(r_.size() * sizeof(%s) + 1); "
+                         "if (!r_.empty()) memcpy(b_, r_.data(), r_.size() * sizeof(%s)); *len_ = (int64_t)r_.size(); return b_;",
+                  call, cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem));
+    else if (rt->kind == TY_FOREIGN) { cpp_type(rt->decl); sb_printf(&cdef, "return new csw_T_%s(%s);", rt->decl->name, call); }
+    else sb_printf(&cdef, "return (%s)(%s);", cret, call);
+    sb_printf(&cdef, " CSW_CATCH %s}\n", rt == t_void ? "" : "return 0; ");
+    sb_puts(&s_cpp, sb_str(&cdef));
+    char *r = tmpn(), *n = tmpn(), *v = tmpn();
+    if (rt == t_string)
+        return xfmt("({ int64_t %s; char *%s = csw_%d(%s&%s, loc_); cs_str *%s = cs_str_new(%s, %s); free(%s); %s; })", n, r, f->id, sb_str(&cargs), n, v, r, n, r, v);
+    if (rt->kind == TY_LIST)
+        return xfmt("({ int64_t %s; %s *%s = csw_%d(%s&%s, loc_); cs_list *%s = cs_list_new(%s, %s); if (%s) memcpy(%s->data, %s, (size_t)%s * sizeof(%s)); %s->len = %s; free(%s); %s; })",
+                    n, ctype(rt->elem), r, f->id, sb_str(&cargs), n, v, td(rt->elem), n, n, v, r, n, ctype(rt->elem), v, n, r, v);
+    if (rt->kind == TY_FOREIGN) return xfmt("cs_foreign_new(csw_%d(%sloc_), csw_del_%s)", f->id, sb_str(&cargs), rt->decl->name);
+    return xfmt("csw_%d(%sloc_)", f->id, sb_str(&cargs));
+}
+
+// Python. For every CSafe type that crosses over, two functions: topy_N makes a Python
+// copy of a value, frompy_N tests a Python value and makes a CSafe one from it.
+static void py_helpers(Type *t) {
+    if (t->emit_state & 4) return;
+    t->emit_state |= 4;
+    int N = t->id;
+    const char *CT = ctype(t);
+    sb_printf(&s_protos, "static PyObject *topy_%d(%s v, int loc);\nstatic %s frompy_%d(PyObject *o, int loc);\n", N, CT, CT, N);
+    SB to = {0}, from = {0};
+    switch (t->kind) {
+    case TY_PY:
+        sb_puts(&to, "return cs_py_retain(v);");
+        sb_puts(&from, "return cs_py_retain(o);");
+        break;
+    case TY_BOOL:
+        sb_puts(&to, "return PyBool_FromLong(v);");
+        sb_puts(&from, "return cs_py_to_bool(o, loc);");
+        break;
+    case TY_U64:
+        sb_puts(&to, "return cs_py_check(PyLong_FromUnsignedLongLong(v), loc);");
+        sb_puts(&from, "return cs_py_to_u64(o, loc);");
+        break;
+    case TY_INT: case TY_I8: case TY_I16: case TY_I32: case TY_U8: case TY_U16: case TY_U32: {
+        int bits = type_bits(t);
+        bool sg = type_is_signed(t);
+        sb_puts(&to, "return cs_py_check(PyLong_FromLongLong((long long)v), loc);");
+        if (bits == 64) sb_printf(&from, "return cs_py_to_int(o, INT64_MIN, INT64_MAX, \"%s\", loc);", type_str(t));
+        else if (sg) sb_printf(&from, "return (%s)cs_py_to_int(o, -(INT64_C(1) << %d), (INT64_C(1) << %d) - 1, \"%s\", loc);", CT, bits - 1, bits - 1, type_str(t));
+        else sb_printf(&from, "return (%s)cs_py_to_int(o, 0, (INT64_C(1) << %d) - 1, \"%s\", loc);", CT, bits, type_str(t));
+        break;
+    }
+    case TY_FLOAT: case TY_F32:
+        sb_puts(&to, "return cs_py_check(PyFloat_FromDouble((double)v), loc);");
+        sb_printf(&from, "return (%s)cs_py_to_float(o, loc);", CT);
+        break;
+    case TY_CHAR:
+        sb_puts(&to, "return cs_py_check(PyUnicode_FromOrdinal((int)v), loc);");
+        sb_puts(&from, "return cs_py_to_char(o, loc);");
+        break;
+    case TY_STRING:
+        sb_puts(&to, "return cs_py_from_str(v, loc);");
+        sb_puts(&from, "return cs_py_to_str(o, loc);");
+        break;
+    case TY_LIST: {
+        Type *et = t->elem;
+        py_helpers(et);
+        sb_printf(&to, "PyObject *l = cs_py_check(PyList_New((Py_ssize_t)v->len), loc); for (int64_t i = 0; i < v->len; i++) PyList_SET_ITEM(l, i, topy_%d(((%s *)v->data)[i], loc)); return l;", et->id, ctype(et));
+        sb_printf(&from, "PyObject *f = cs_py_items(o, \"a list\", loc); int64_t n = (int64_t)PySequence_Fast_GET_SIZE(f); cs_list *l = cs_list_new(%s, n); "
+                         "for (int64_t i = 0; i < n; i++) { ((%s *)l->data)[i] = frompy_%d(PySequence_Fast_GET_ITEM(f, i), loc); l->len = i + 1; } Py_DECREF(f); return l;",
+                  td(et), ctype(et), et->id);
+        break;
+    }
+    case TY_TUPLE:
+        sb_printf(&to, "PyObject *t = cs_py_check(PyTuple_New(%d), loc);", t->nargs);
+        sb_printf(&from, "PyObject *f = cs_py_items(o, \"a tuple\", loc); if (PySequence_Fast_GET_SIZE(f) != %d) cs_stopf(loc, \"a Python sequence of %%d items cannot become a tuple of %d\", (int)PySequence_Fast_GET_SIZE(f)); %s r;",
+                  t->nargs, t->nargs, CT);
+        for (int i = 0; i < t->nargs; i++) {
+            py_helpers(t->args[i]);
+            sb_printf(&to, " PyTuple_SET_ITEM(t, %d, topy_%d(v.f%d, loc));", i, t->args[i]->id, i);
+            sb_printf(&from, " r.f%d = frompy_%d(PySequence_Fast_GET_ITEM(f, %d), loc);", i, t->args[i]->id, i);
+        }
+        sb_puts(&to, " return t;");
+        sb_puts(&from, " Py_DECREF(f); return r;");
+        break;
+    case TY_OPT: {
+        Type *et = t->elem;
+        py_helpers(et);
+        if (type_opt_is_pointer(t)) {
+            sb_printf(&to, "if (!v) Py_RETURN_NONE; return topy_%d(v, loc);", et->id);
+            sb_printf(&from, "if (o == Py_None) return NULL; return frompy_%d(o, loc);", et->id);
+        } else {
+            sb_printf(&to, "if (!v.has) Py_RETURN_NONE; return topy_%d(v.v, loc);", et->id);
+            sb_printf(&from, "if (o == Py_None) return (%s){0}; return (%s){ true, frompy_%d(o, loc) };", CT, CT, et->id);
+        }
+        break;
+    }
+    case TY_MAP: {
+        Type *kt = t->elem, *vt = t->val;
+        py_helpers(kt);
+        py_helpers(vt);
+        sb_printf(&to, "PyObject *d = cs_py_check(PyDict_New(), loc); int64_t n = cs_map_cap(v); for (int64_t i = 0; i < n; i++) { if (!cs_map_live(v, i, %s)) continue; "
+                       "PyObject *k = topy_%d(*(%s *)cs_map_key_at(v, i, %s), loc), *x = topy_%d(*(%s *)cs_map_val_at(v, i, %s), loc); "
+                       "if (PyDict_SetItem(d, k, x) != 0) cs_py_fail(loc); Py_DECREF(k); Py_DECREF(x); } return d;",
+                  map_tds(t), kt->id, ctype(kt), map_tds(t), vt->id, ctype(vt), map_tds(t));
+        sb_printf(&from, "if (!PyDict_Check(o)) cs_py_wrong(o, \"a map\", loc); cs_map *m = cs_map_new(); PyObject *k, *x; Py_ssize_t pos = 0; "
+                         "while (PyDict_Next(o, &pos, &k, &x)) { %s kk = frompy_%d(k, loc); bool ex; %s *slot = cs_map_put(&m, &kk, %s, &ex); "
+                         "if (ex) { %s %s } *slot = frompy_%d(x, loc); } return m;",
+                  ctype(kt), kt->id, ctype(vt), map_tds(t), release_s(kt, "kk"), release_s(vt, "(*slot)"), vt->id);
+        break;
+    }
+    default:
+        sb_puts(&to, "cs_stopf(loc, \"internal error: this type cannot cross to Python\");");
+        sb_puts(&from, "cs_stopf(loc, \"internal error: this type cannot cross from Python\");");
+        break;
+    }
+    sb_printf(&s_helpers, "static PyObject *topy_%d_(%s v, int loc) { %s }\n", N, CT, sb_str(&to));
+    sb_printf(&s_helpers, "static PyObject *topy_%d(%s v, int loc) { CS_PY_IN; PyObject *r_ = topy_%d_(v, loc); CS_PY_OUT; return r_; }\n", N, CT, N);
+    sb_printf(&s_helpers, "static %s frompy_%d_(PyObject *o, int loc) { %s }\n", CT, N, sb_str(&from));
+    sb_printf(&s_helpers, "static %s frompy_%d(PyObject *o, int loc) { CS_PY_IN; %s r_ = frompy_%d_(o, loc); CS_PY_OUT; return r_; }\n", CT, N, CT, N);
+}
+
+static const char *py_cmp_name(int op) {
+    switch (op) {
+    case OP_EQ: return "Py_EQ";
+    case OP_NE: return "Py_NE";
+    case OP_LT: return "Py_LT";
+    case OP_LE: return "Py_LE";
+    case OP_GT: return "Py_GT";
+    default: return "Py_GE";
+    }
+}
+
+static char *foreign_call_x(CExpr *e) {
+    return e->fn->decl->foreign == FOREIGN_CPP ? foreign_call_cpp(e) : foreign_call_c(e);
 }
 
 static char *intr_x(CExpr *e) {
@@ -1120,6 +1389,62 @@ static char *intr_x(CExpr *e) {
     case I_ARGS: return xfmt("cs_args(%s)", td(t_string));
     case I_CLOCK: return "cs_clock()";
     case I_RANDOM: return "cs_random()";
+    case I_PY_IMPORT:
+        return xfmt("cs_py_import(\"%s\", %d)", c_escape(e->sval, e->slen), loc);
+    case I_PY_GETATTR:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_py_getattr(%s, \"%s\", %d)", c[0], c_escape(e->sval, e->slen), loc));
+    case I_PY_SETATTR:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_void, &q, xfmt("cs_py_setattr(%s, \"%s\", %s, %d)", c[0], c_escape(e->sval, e->slen), c[1], loc));
+    case I_PY_CALL: {
+        char **cc = xalloc(sizeof(char *) * (size_t)(e->nargs + 1));
+        borrow_all(a, e->nargs, cc, &q);
+        SB args = {0};
+        for (int i = 1; i < e->nargs; i++) sb_printf(&args, "%s%s", i > 1 ? ", " : "", cc[i]);
+        if (e->nargs == 1) return wrap(e->type, &q, xfmt("cs_py_call(%s, NULL, 0, %d)", cc[0], loc));
+        return wrap(e->type, &q, xfmt("cs_py_call(%s, (PyObject *[]){ %s }, %d, %d)", cc[0], sb_str(&args), e->nargs - 1, loc));
+    }
+    case I_PY_GETITEM:
+        borrow_all(a, 2, c, &q);
+        return wrap(e->type, &q, xfmt("cs_py_getitem(%s, %s, %d)", c[0], c[1], loc));
+    case I_PY_SETITEM:
+        borrow_all(a, 3, c, &q);
+        return wrap(t_void, &q, xfmt("cs_py_setitem(%s, %s, %s, %d)", c[0], c[1], c[2], loc));
+    case I_PY_TO:
+        py_helpers(e->type);
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("frompy_%d(%s, %d)", e->type->id, c[0], loc));
+    case I_PY_FROM:
+        py_helpers(a[0]->type);
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("topy_%d(%s, %d)", a[0]->type->id, c[0], loc));
+    case I_PY_BINOP: {
+        borrow_all(a, 2, c, &q);
+        int op = (int)e->ival;
+        return wrap(e->type, &q, xfmt("cs_py_binop('%c', %s, %s, %d)", op == OP_ADD ? '+' : op == OP_SUB ? '-' : op == OP_MUL ? '*' : op == OP_DIV ? '/' : '%', c[0], c[1], loc));
+    }
+    case I_PY_CMP:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_bool, &q, xfmt("cs_py_cmp(%s, %s, %s, %d)", py_cmp_name((int)e->ival), c[0], c[1], loc));
+    case I_PY_LEN:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_int, &q, xfmt("cs_py_len(%s, %d)", c[0], loc));
+    case I_PY_ITER:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_py_iter(%s, %d)", c[0], loc));
+    case I_PY_NEXT:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_py_next(%s, %d)", c[0], loc));
+    case I_PY_ATTEMPT:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_py_attempt(%s)", c[0]));
+    case I_FOREIGN: return foreign_call_x(e);
+    case I_CPP_NEW: {
+        TypeDecl *d = e->type->decl;
+        cpp_type(d);
+        return xfmt("cs_foreign_new(csw_new_%s(%d), csw_del_%s)", d->name, loc, d->name);
+    }
     case I_PAR_FOR:
         borrow_all(a, 2, c, &q);
         return wrap(t_void, &q, xfmt("cs_parallel_for(%s, %s)", c[0], c[1]));
@@ -2012,6 +2337,7 @@ static char *signature(Func *f) {
         sb_printf(&b, "%s%s %s%s", first ? "" : ", ", ctype(p->type), p->is_ref ? "*" : "", p->cname);
         first = false;
     }
+    if (f->decl && f->decl->foreign) { sb_printf(&b, "%sint loc_", first ? "" : ", "); first = false; }
     if (first) sb_puts(&b, "void");
     sb_puts(&b, ")");
     return xstrndup(b.data, b.len);
@@ -2137,11 +2463,14 @@ char *emit_c_program(void) {
 
     // main
     SB mainb = {0};
-    sb_puts(&mainb, "int main(int argc, char **argv) {\n    cs_rt_init(argc, argv);\n    cs_locp = cs_locs_data;\n    cs_init_globals();\n");
+    sb_puts(&mainb, "int main(int argc, char **argv) {\n    cs_rt_init(argc, argv);\n    cs_locp = cs_locs_data;\n");
+    if (program_uses_python) sb_puts(&mainb, "    cs_py_start();\n");
+    sb_puts(&mainb, "    cs_init_globals();\n");
     if (main_func) {
         const char *arg = main_func->nparams ? xfmt("cs_args(%s)", td(t_string)) : "";
-        if (main_func->ret == t_void) sb_printf(&mainb, "    %s(%s);\n    fflush(stdout);\n    return 0;\n", main_func->cname, arg);
-        else sb_printf(&mainb, "    int64_t r = %s(%s);\n    fflush(stdout);\n    return (int)r;\n", main_func->cname, arg);
+        const char *fin = program_uses_python ? "    cs_py_finish();\n" : "";
+        if (main_func->ret == t_void) sb_printf(&mainb, "    %s(%s);\n    fflush(stdout);\n%s    return 0;\n", main_func->cname, arg, fin);
+        else sb_printf(&mainb, "    int64_t r = %s(%s);\n    fflush(stdout);\n%s    return (int)r;\n", main_func->cname, arg, fin);
     }
     sb_puts(&mainb, "}\n");
 
@@ -2158,7 +2487,31 @@ char *emit_c_program(void) {
     SB out = {0};
     sb_puts(&out, "// Generated by the CSafe compiler. Do not edit.\n");
     if (program_uses_threads) sb_puts(&out, "#define CS_PARALLEL 1\n");
-    sb_puts(&out, "#include \"csafe_rt.h\"\n\n");
+    if (program_uses_python) sb_puts(&out, "#define CS_PYTHON 1\n");
+    if (foreign_imports.len) sb_puts(&out, "#define CS_FOREIGN 1\n");
+    sb_puts(&out, "#include \"csafe_rt.h\"\n");
+    SB cpp = {0};
+    for (int i = 0; i < foreign_imports.len; i++) {
+        ImportDecl *im = foreign_imports.data[i];
+        if (im->foreign == FOREIGN_PYTHON) continue;
+        for (int k = 0; k < im->nheaders; k++) {
+            const char *h = im->headers[k];
+            const char *line = h[0] == '<' ? xfmt("#include %s\n", h) : xfmt("#include \"%s\"\n", h);
+            sb_puts(im->foreign == FOREIGN_C ? &out : &cpp, line);
+        }
+    }
+    sb_puts(&out, "\n");
+    if (s_cpp.len) {
+        SB w = {0};
+        sb_puts(&w, "// Generated by the CSafe compiler: the way into the C++ code this program imports. Do not edit.\n"
+                    "#include <cstdint>\n#include <cstdlib>\n#include <cstring>\n#include <exception>\n#include <string>\n#include <vector>\n");
+        sb_puts(&w, sb_str(&cpp));
+        sb_puts(&w, "extern \"C\" void cs_foreign_fail(const char *what, int loc);\n"
+                    "#define CSW_TRY try {\n"
+                    "#define CSW_CATCH } catch (const std::exception &e_) { cs_foreign_fail(e_.what(), loc_); } catch (...) { cs_foreign_fail(\"an exception that is not a std::exception\", loc_); }\n");
+        sb_puts(&w, sb_str(&s_cpp));
+        foreign_cpp_source = sb_str(&w);
+    }
     sb_puts(&out, sb_str(&s_fwd));
     sb_puts(&out, sb_str(&s_defs));
     sb_puts(&out, "\n");

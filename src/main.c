@@ -117,15 +117,69 @@ int main(int argc, char **argv) {
         char *copy = xstrndup(extra, strlen(extra));
         for (char *tok = strtok(copy, " "); tok; tok = strtok(NULL, " ")) vec_push(cargs, tok);
     }
+    VEC(char *) pylibs = {0};
+    if (program_uses_python) {
+        // the Python that `python3-config` describes is built in
+        const char *cfg = getenv("CSAFE_PYTHON_CONFIG");
+        if (!cfg) cfg = "python3-config";
+        for (int pass = 0; pass < 2; pass++) {
+            FILE *pf = popen(xfmt("%s %s", cfg, pass == 0 ? "--includes" : "--embed --ldflags"), "r");
+            char line[4096];
+            bool got = false;
+            if (pf) {
+                while (fgets(line, sizeof line, pf)) {
+                    char *copy = xstrndup(line, strlen(line));
+                    for (char *tok = strtok(copy, " \t\n"); tok; tok = strtok(NULL, " \t\n")) {
+                        got = true;
+                        if (pass == 0) vec_push(cargs, tok); else vec_push(pylibs, tok);
+                    }
+                }
+                pclose(pf);
+            }
+            if (!got) fatal("`import python` needs Python's development files; `%s` did not answer (set CSAFE_PYTHON_CONFIG to the right command)", cfg);
+        }
+    }
+    // foreign code: headers next to the program are found, the C++ wrapper is built, libraries are linked
+    char tmp_cpp[] = "/tmp/csafe_XXXXXX.cpp", tmp_obj[] = "/tmp/csafe_XXXXXX.o";
+    if (foreign_imports.len) {
+        char *fcopy = xstrndup(file, strlen(file));
+        vec_push(cargs, xfmt("-I%s", dirname(fcopy)));
+    }
     vec_push(cargs, (char *)cpath);
+    if (foreign_cpp_source) {
+        int fd = mkstemps(tmp_cpp, 4);
+        if (fd < 0) fatal("cannot create a temporary file");
+        FILE *w = fdopen(fd, "wb");
+        fwrite(foreign_cpp_source, 1, strlen(foreign_cpp_source), w);
+        fclose(w);
+        fd = mkstemps(tmp_obj, 2);
+        if (fd < 0) fatal("cannot create a temporary file");
+        close(fd);
+        const char *cxx = getenv("CSAFE_CXX");
+        if (!cxx) cxx = "clang++";
+        char *fcopy = xstrndup(file, strlen(file));
+        char *xargs[] = { (char *)cxx, "-std=c++17", xfmt("-O%d", opt), "-w", xfmt("-I%s", dirname(fcopy)), "-c", tmp_cpp, "-o", tmp_obj, NULL };
+        int xrc = run_wait(xargs);
+        unlink(tmp_cpp);
+        if (xrc != 0) { unlink(tmp_obj); fatal("the C++ compiler refused the code for the `import cpp` declarations; its messages are above"); }
+        vec_push(cargs, tmp_obj);
+        vec_push(cargs, "-lstdc++");
+    }
     vec_push(cargs, "-o");
     vec_push(cargs, (char *)out);
+    for (int i = 0; i < foreign_imports.len; i++)
+        for (int k = 0; k < foreign_imports.data[i]->nlinks; k++) vec_push(cargs, xfmt("-l%s", foreign_imports.data[i]->links[k]));
+    for (int i = 0; i < pylibs.len; i++) vec_push(cargs, pylibs.data[i]);
     vec_push(cargs, "-lm");
     if (program_uses_threads) vec_push(cargs, "-pthread");
     vec_push(cargs, NULL);
     int rc = run_wait(cargs.data);
     if (!emit_path) unlink(tmp_c);
-    if (rc != 0) fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
+    if (foreign_cpp_source) unlink(tmp_obj);
+    if (rc != 0) {
+        if (foreign_imports.len) fatal("the C compiler refused the program; if its messages above are about the `import c` declarations, they do not match the header");
+        fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
+    }
     if (!is_run) return 0;
     char **rargv = xalloc(sizeof(char *) * (size_t)(argc - rest + 2));
     rargv[0] = (char *)out;

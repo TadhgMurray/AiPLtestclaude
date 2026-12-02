@@ -28,7 +28,8 @@ typedef enum {
     E_INT, E_FLOAT, E_BOOL, E_CHAR, E_STR, E_NONE, E_THIS, E_SUPER, E_IDENT, E_TYPENAME,
     E_UNARY, E_BINARY, E_CMPCHAIN, E_COND, E_CALL, E_INDEX, E_SLICE, E_FIELD, E_TUPLE_FIELD,
     E_LIST, E_BRACES, E_TUPLE, E_STRUCT_LIT, E_LAMBDA, E_COMP, E_RANGE, E_TRY, E_CONVCALL,
-    E_QUANT
+    E_QUANT,
+    E_CORE                          // checker only: an expression that is already checked (in `core`)
 } EKind;
 
 typedef struct { bool is_expr; const char *text; int len; Expr *e; const char *fmt; } StrPart;
@@ -58,6 +59,7 @@ struct Expr {
     int brace_kind;                 // E_BRACES / E_COMP: 0 list or empty, 1 map, 2 set
     bool open_lo, open_hi;          // slice
     bool is_parallel;               // E_COMP written `parallel [...]`
+    void *core;                     // E_CORE
 };
 
 typedef enum {
@@ -136,7 +138,7 @@ typedef struct {
 } FieldDecl;
 typedef struct { const char *name; Loc loc; FieldDecl *fields; int nfields; } CaseDecl;
 
-typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE } TDKind;
+typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE, D_FOREIGN } TDKind;
 struct TypeDecl {
     TDKind kind;
     const char *name;
@@ -151,6 +153,9 @@ struct TypeDecl {
     CaseDecl *cases; int ncases;
     Module *module;
     void *insts;                // checker: instantiated types
+    int foreign;                // D_FOREIGN: FOREIGN_C or FOREIGN_CPP
+    const char *foreign_raw;    // D_FOREIGN: the type as the foreign language writes it
+    void *import;               // D_FOREIGN: the ImportDecl it came from
 };
 
 typedef struct {
