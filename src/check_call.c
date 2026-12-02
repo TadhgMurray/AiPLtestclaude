@@ -422,6 +422,13 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
 #define IS(s) (strcmp(name, s) == 0)
 #define WRITABLE() do { if (!require_writable(ctx, recv, recv_ast->loc, xfmt("call `%s` on", name), false)) return ce_error(loc); } while (0)
     switch (t->kind) {
+    case TY_STREAM:
+        kind = "stream";
+        if (IS("next")) {
+            if (!arity(call, 0, name)) return ce_error(loc);
+            return ce_intr(I_STREAM_NEXT, type_opt(t->elem), loc, 1, recv);
+        }
+        break;
     case TY_LIST:
         kind = "list";
         if (IS("push")) {

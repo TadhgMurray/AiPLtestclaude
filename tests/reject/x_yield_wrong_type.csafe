@@ -1,0 +1,8 @@
+// Breaks 7.6: each yielded value must have the stream's element type.
+stream<int> numbers() {
+    yield "one"; // ERROR
+}
+
+void main() {
+    for n in numbers() { print(n); }
+}

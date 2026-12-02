@@ -1,0 +1,17 @@
+// 7.6, 11.8: a generator that asks its own stream for a value stops the program.
+class Holder { stream<int>? s; Holder() { s = none; } }
+stream<int> evil(Holder h) {
+    yield 1;
+    fixed inner = h.s;
+    if (inner != none) { print(inner.next()); } // STOP
+    yield 2;
+}
+void main() {
+    fixed h = Holder();
+    h.s = evil(h);
+    fixed s = h.s;
+    if (s != none) {
+        print(s.next());
+        print(s.next());
+    }
+}

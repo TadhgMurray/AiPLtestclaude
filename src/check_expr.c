@@ -1280,7 +1280,12 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     }
     case E_STRUCT_LIT: return check_struct_lit(ctx, e, expected);
     case E_LAMBDA: return check_lambda(ctx, e, expected);
-    case E_COMP: return check_comp(ctx, e, expected);
+    case E_COMP:
+        if (e->is_parallel) { error_at(loc, "`parallel` is not available yet in this version of the compiler"); return ce_error(loc); }
+        return check_comp(ctx, e, expected);
+    case E_QUANT:
+        error_at(loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)e->op));
+        return ce_error(loc);
     case E_RANGE: {
         if (!e->b) { error_at(loc, "a range needs an end: `a..b`"); return ce_error(loc); }
         CExpr *r = ce_new(CE_RANGE, t_range, loc);

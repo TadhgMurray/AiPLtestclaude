@@ -1,0 +1,37 @@
+// 7.6, 16: zip is a stream; streams feed loops and comprehensions and stop with the shorter input.
+stream<int> evens(int limit) {
+    for i in 0..limit {
+        if (i % 2 == 0) { yield i; }
+    }
+}
+
+stream<string> labels(string[] names) requires len(names) > 0 {
+    for n in names { yield n + "!"; }
+}
+
+void main() {
+    fixed xs = [1, 2, 3, 4];
+    fixed ys = ["a", "b", "c"];
+    for (n, s) in zip(xs, ys) { print("{n}{s}"); }
+    fixed pairs = [(s, n * n) for (n, s) in zip(xs, ys) if n != 2];
+    print(pairs);
+    print([e * 10 for e in evens(7)]);
+    map<string, int> sizes = {l: len(l) for l in labels(["x", "yy"])};
+    print(sizes);
+    // a stream held in a list, and shared between two names
+    stream<int>[] many = [evens(3), evens(5)];
+    for s in many {
+        int total = 0;
+        for v in s { total += v; }
+        print(total);
+    }
+    fixed one = evens(100);
+    fixed same = one;
+    print(one.next());
+    print(same.next());
+    print(one == same);
+    // nothing is left after the end
+    fixed done = evens(1);
+    print([v for v in done]);
+    print([v for v in done]);
+}

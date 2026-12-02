@@ -322,11 +322,48 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         Type *it = iter->type;
         if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
-        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE) {
-            if (it->kind == TY_STREAM) error_at(iter_ast->loc, "streams are not available yet in this version of the compiler");
-            else error_at(iter_ast->loc, "cannot loop over a `%s`", type_str(it));
+        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM) {
+            error_at(iter_ast->loc, "cannot loop over a `%s`", type_str(it));
             pop_scope(ctx);
             return;
+        }
+        if (it->kind == TY_STREAM) {
+            // ask the stream for values until it has none left; the first name of two counts them
+            CVar *sv = new_tmp(ctx, it), *cnt = new_tmp(ctx, t_int), *nx = new_tmp(ctx, type_opt(it->elem));
+            emit(ctx, cs_let(sv, iter, loc));
+            emit(ctx, cs_let(cnt, ce_int(0, t_int, loc), loc));
+            vec_push(step, cs_assign(ce_var(cnt, loc), unchecked_add(ce_var(cnt, loc), 1, loc), loc));
+            f0 = ctx->flow;
+            ctx->loop_depth++;
+            ctx->break_seen = false;
+            StmtVec *save = ctx->out;
+            ctx->out = &body;
+            push_scope(ctx);
+            emit(ctx, cs_let(nx, ce_intr(I_STREAM_NEXT, nx->type, loc, 1, ce_var(sv, loc)), loc));
+            CStmt *stop = cs_new(CS_IF, loc);
+            CExpr *has = ce_new(CE_OPT_HAS, t_bool, loc);
+            has->a = ce_var(nx, loc);
+            stop->e = ce_not(has);
+            stop->body = xalloc(sizeof(CStmt *));
+            stop->body[0] = cs_new(CS_BREAK, loc);
+            stop->nbody = 1;
+            emit(ctx, stop);
+            CExpr *elem = ce_new(CE_OPT_GET, it->elem, loc);
+            elem->a = ce_var(nx, loc);
+            if (fv->pat) {
+                CVar *tmp = new_tmp(ctx, elem->type);
+                emit(ctx, cs_let(tmp, elem, loc));
+                bind_pattern(ctx, fv->pat, ce_var(tmp, loc), true);
+            } else if (fv->v2) {
+                declare_loop_var(ctx, fv->v1, ce_var(cnt, loc), fv->loc);
+                declare_loop_var(ctx, fv->v2, elem, fv->loc);
+            } else {
+                declare_loop_var(ctx, fv->v1, elem, fv->loc);
+            }
+            body_fn(ctx, arg);
+            pop_scope(ctx);
+            ctx->out = save;
+            goto finish;
         }
         if (fv->v2 && (it->kind == TY_SET || it->kind == TY_RANGE)) {
             error_at(fv->loc, "a %s has no positions or keys; use one name: `for x in ...`", it->kind == TY_SET ? "set" : "range");
@@ -413,6 +450,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             vec_push(body, live);
         } else body = inner;
     }
+finish:
     if (locked) locked->locked = false;
     (void)lock_root;
     ctx->loop_depth--;
@@ -540,6 +578,12 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     }
     FuncDecl *d = f->decl;
     int nens = d ? d->nensures : 0;
+    if (f->is_generator && s->expr) {
+        error_at(loc, "a generator hands back values with `yield`; its `return` cannot have a value");
+        check_expr(ctx, s->expr, NULL);
+        ctx->flow.dead = true;
+        return;
+    }
     if (!s->expr) {
         if (ctx->ret_unknown) { ctx->ret_type = t_void; ctx->ret_unknown = false; }
         if (ctx->ret_type != t_void && ctx->ret_type->kind != TY_ERROR)
@@ -806,8 +850,20 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         if (is_false_lit(s->cond)) ctx->flow.dead = true;
         return;
     }
-    case S_YIELD:
-        error_at(loc, "`yield` is not available yet in this version of the compiler");
+    case S_YIELD: {
+        Func *f = ctx->fn;
+        if (ctx->in_global_init || !f || !f->is_generator) {
+            error_at(loc, "`yield` can only be used in a function whose return type is `stream<T>`");
+            return;
+        }
+        CStmt *y = cs_new(CS_YIELD, loc);
+        y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
+        f->nyields++;
+        emit(ctx, y);
+        return;
+    }
+    case S_PARALLEL: case S_LOCK:
+        error_at(loc, "`%s` is not available yet in this version of the compiler", s->kind == S_LOCK ? "lock" : "parallel");
         return;
     case S_BLOCK: {
         StmtVec body = {0};
@@ -921,6 +977,14 @@ void check_func(Func *f) {
     FnCtx ctx;
     ctx_init(&ctx, f, d->module, NULL);
     ctx.ret_type = f->is_ctor ? t_void : f->ret;
+    if (!f->is_ctor && f->ret->kind == TY_STREAM) {
+        f->is_generator = true;
+        f->yield_type = f->ret->elem;
+        ctx.ret_type = t_void;
+        if (d->nensures) error_at(d->ensures[0]->loc, "a generator has no single result, so it cannot have `ensures`");
+        for (int i = 0; i < f->nparams; i++)
+            if (f->params[i]->is_ref) error_at(f->params[i]->loc, "a generator cannot take a `ref` parameter: it keeps running after the call returns");
+    }
     f->is_strict = d->is_strict;
     if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
     ctx.in_ctor = f->is_ctor;
@@ -968,6 +1032,8 @@ void check_func(Func *f) {
                     error_at(d->end_loc, "the constructor of `%s` does not give the field `%s` a value on every path", type_str(f->owner), p->name);
             }
         }
+    } else if (f->is_generator) {
+        if (f->mutates_this) error_at(d->loc, "a generator cannot change the struct it is called on: it works on its own copy");
     } else if (f->ret != t_void && f->ret->kind != TY_ERROR && !ctx.flow.dead) {
         error_at(d->end_loc, "`%s` returns `%s`, but this point can be reached without returning a value", f->name, type_str(f->ret));
     } else if (f->ret == t_void && !ctx.flow.dead && d->nensures) {

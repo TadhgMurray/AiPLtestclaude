@@ -1,0 +1,9 @@
+// Breaks 7.6: `yield` belongs to functions whose return type is stream<T>.
+int count() {
+    yield 1; // ERROR
+    return 2;
+}
+
+void main() {
+    print(count());
+}

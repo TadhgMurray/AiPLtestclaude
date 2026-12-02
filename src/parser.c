@@ -852,8 +852,32 @@ static Expr *parse_primary(Parser *p) {
             p->no_struct_lit = save;
             return e;
         }
-        if (t->kind == K_FORALL || t->kind == K_EXISTS || t->kind == K_PARALLEL)
-            perr(p, loc, "`%s` is not available yet in this version of the compiler", tok_name(t->kind));
+        if (t->kind == K_PARALLEL) {
+            p->pos++;
+            if (!at(p, T_LBRACKET)) perr(p, loc_here(p), "`parallel` in an expression must be followed by a list comprehension: `parallel [f(x) for x in xs]`");
+            Expr *e = parse_primary(p);
+            if (e->kind != E_COMP) perr(p, loc, "`parallel` in an expression must be followed by a list comprehension: `parallel [f(x) for x in xs]`");
+            e->is_parallel = true;
+            e->loc = loc;
+            return e;
+        }
+        if (t->kind == K_FORALL || t->kind == K_EXISTS) {
+            p->pos++;
+            Expr *e = mk_expr(E_QUANT, loc);
+            e->op = t->kind;
+            expect(p, T_LPAREN, t->kind == K_FORALL ? "after `forall`" : "after `exists`");
+            Token *name = cur(p);
+            expect(p, T_IDENT, "as the name that goes through the range");
+            e->name = name->text;
+            expect(p, K_IN, "after the name");
+            bool save = p->no_struct_lit;
+            p->no_struct_lit = false;
+            e->a = parse_expr(p);
+            expect(p, T_RPAREN, "to close the range");
+            p->no_struct_lit = save;
+            e->b = parse_expr(p);
+            return e;
+        }
         perr(p, loc, "expected an expression, but found `%s`", tok_name(t->kind));
     }
 }
@@ -1259,13 +1283,28 @@ static Stmt *parse_stmt(Parser *p) {
         s->body = parse_block(p);
         return s;
     }
+    case K_PARALLEL:
+        if (peekn(p, 1)->kind == T_LBRACE) {
+            p->pos++;
+            Stmt *s = mk_stmt(S_PARALLEL, loc);
+            s->body = parse_block(p);
+            return s;
+        }
+        if (peekn(p, 1)->kind != K_FOR) {
+            if (peekn(p, 1)->kind == T_LBRACKET) return parse_simple(p, true);
+            perr(p, loc, "`parallel` must be followed by `for`, a block in `{ }`, or a list comprehension");
+        }
+        p->pos++;
+        // fall through
     case K_FOR: {
+        bool is_parallel = t->kind == K_PARALLEL;
         p->pos++;
         bool is_ref = accept(p, K_REF);
         Stmt *s = NULL;
         if (!is_ref && at(p, T_LPAREN)) {
             Pat *q = try_pattern_in(p);
             if (!q) {
+                if (is_parallel) perr(p, loc, "`parallel for` needs the `for x in xs` form");
                 // C's classic form
                 p->pos++;
                 s = mk_stmt(S_FORC, loc);
@@ -1290,7 +1329,29 @@ static Stmt *parse_stmt(Parser *p) {
         s->is_ref = is_ref;
         expect(p, K_IN, "in the `for` loop");
         s->iter = parse_head_expr(p);
-        if (at(p, K_REDUCE)) perr(p, loc_here(p), "`reduce` is not available yet in this version of the compiler");
+        s->is_parallel = is_parallel;
+        if (at(p, K_REDUCE)) {
+            if (!is_parallel) perr(p, loc_here(p), "`reduce` belongs to `parallel for`");
+            p->pos++;
+            expect(p, T_LPAREN, "after `reduce`");
+            VEC(ReduceVar) rv = {0};
+            do {
+                ReduceVar r = {0};
+                r.loc = loc_here(p);
+                r.name = expect(p, T_IDENT, "as the variable to combine")->text;
+                expect(p, T_COLON, "after the variable's name");
+                Token *o = cur(p);
+                if (o->kind == T_PLUS || o->kind == T_STAR || o->kind == T_ANDAND || o->kind == T_OROR) r.op = o->kind;
+                else if (o->kind == T_IDENT && strcmp(o->text, "min") == 0) r.op = RD_MIN;
+                else if (o->kind == T_IDENT && strcmp(o->text, "max") == 0) r.op = RD_MAX;
+                else perr(p, o->loc, "`reduce` can combine with `+`, `*`, `min`, `max`, `&&` or `||`");
+                p->pos++;
+                vec_push(rv, r);
+            } while (accept(p, T_COMMA));
+            expect(p, T_RPAREN, "to close `reduce (...)`");
+            s->reduces = rv.data;
+            s->nreduces = rv.len;
+        }
         parse_loop_clauses(p, s);
         if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `for` must be in `{ }`");
         s->body = parse_block(p);
@@ -1338,8 +1399,18 @@ static Stmt *parse_stmt(Parser *p) {
         expect(p, T_SEMI, "after `yield`");
         return s;
     }
-    case K_PARALLEL: case K_LOCK:
-        perr(p, loc, "`%s` is not available yet in this version of the compiler", tok_name(t->kind));
+    case K_LOCK: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_LOCK, loc);
+        expect(p, T_LPAREN, "after `lock`");
+        s->expr = parse_expr(p);
+        expect(p, T_RPAREN, "to close `lock (...)`");
+        expect(p, K_AS, "after `lock (...)`: write `lock (m) as name { ... }`");
+        s->name = expect(p, T_IDENT, "as the name for the locked value")->text;
+        if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `lock` must be in `{ }`");
+        s->body = parse_block(p);
+        return s;
+    }
     case K_ELSE:
         perr(p, loc, "`else` without a matching `if`");
     default:
@@ -1564,15 +1635,134 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     return d;
 }
 
+// The text of a foreign type, put back together from its tokens.
+static const char *raw_tokens_until_semi(Parser *p) {
+    SB sb = {0};
+    bool prev_word = false;
+    if (at(p, T_STRING) && peekn(p, 1)->kind == T_SEMI) {
+        Token *t = cur(p);
+        p->pos++;
+        return xfmt("%.*s", t->len, t->text);
+    }
+    while (!at(p, T_SEMI)) {
+        Token *t = cur(p);
+        if (t->kind == T_EOF) perr(p, t->loc, "expected `;` after the foreign type");
+        bool word = t->kind == T_IDENT || t->kind == T_TYPENAME || t->kind == T_INT || (t->kind >= K_AS && t->kind <= K_F64);
+        if (word && prev_word) sb_putc(&sb, ' ');
+        if (t->kind == T_IDENT || t->kind == T_TYPENAME) sb_puts(&sb, t->text);
+        else if (t->kind == T_INT) sb_printf(&sb, "%.*s", t->len, t->text);
+        else sb_puts(&sb, tok_name(t->kind));
+        prev_word = word;
+        p->pos++;
+    }
+    if (sb.len == 0) perr(p, loc_here(p), "expected the foreign type after `=`");
+    return intern(sb_str(&sb));
+}
+
+// import c "header.h" link "lib" { declarations }      and the same with `cpp`
+static void parse_foreign_block(Parser *p, ImportDecl *im) {
+    im->foreign = is_ident(p, "c") ? FOREIGN_C : FOREIGN_CPP;
+    p->pos++;
+    VEC(const char *) headers = {0}, links = {0};
+    do {
+        Token *t = expect(p, T_STRING, "as the header to include");
+        vec_push(headers, xfmt("%.*s", t->len, t->text));
+    } while (accept(p, T_COMMA));
+    if (is_ident(p, "link")) {
+        p->pos++;
+        do {
+            Token *t = expect(p, T_STRING, "as the library to link");
+            vec_push(links, xfmt("%.*s", t->len, t->text));
+        } while (accept(p, T_COMMA));
+    }
+    im->headers = headers.data;
+    im->nheaders = headers.len;
+    im->links = links.data;
+    im->nlinks = links.len;
+    VEC(ForeignType) types = {0};
+    VEC(FuncDecl *) funcs = {0};
+    expect(p, T_LBRACE, "to start the foreign declarations");
+    while (!at(p, T_RBRACE)) {
+        if (is_ident(p, "type") && peekn(p, 1)->kind == T_TYPENAME) {
+            ForeignType ft = {0};
+            p->pos++;
+            ft.loc = loc_here(p);
+            ft.name = cur(p)->text;
+            p->pos++;
+            expect(p, T_ASSIGN, "after the type's name: write `type Name = foreign type;`");
+            ft.raw = raw_tokens_until_semi(p);
+            expect(p, T_SEMI, "after the foreign type");
+            vec_push(types, ft);
+            continue;
+        }
+        TypeExpr *ret = parse_type(p);
+        const char *recv = NULL;
+        if (at(p, T_TYPENAME) && peekn(p, 1)->kind == T_DOT) {
+            recv = cur(p)->text;
+            p->pos += 2;
+        }
+        Token *name = cur(p);
+        if (name->kind != T_IDENT && !(recv && name->kind >= K_AS && name->kind <= K_F64))
+            perr(p, name->loc, "expected the name of a foreign function, but found `%s`", tok_name(name->kind));
+        p->pos++;
+        FuncDecl *f = new_func(p, name->kind == T_IDENT ? name->text : intern(tok_name(name->kind)), name->loc, ret, NULL);
+        f->foreign = im->foreign;
+        f->recv_type = recv;
+        f->params = parse_params(p, &f->nparams);
+        VEC(Expr *) req = {0}, ens = {0};
+        for (;;) {
+            if (accept(p, K_REQUIRES)) vec_push(req, parse_head_expr(p));
+            else if (accept(p, K_ENSURES)) vec_push(ens, parse_head_expr(p));
+            else break;
+        }
+        f->requires = req.data;
+        f->nrequires = req.len;
+        f->ensures = ens.data;
+        f->nensures = ens.len;
+        if (accept(p, T_ASSIGN)) {
+            Token *t = expect(p, T_STRING, "as the foreign expression to use for this call");
+            f->tmpl = xfmt("%.*s", t->len, t->text);
+        }
+        f->is_sig = true;
+        f->end_loc = loc_here(p);
+        expect(p, T_SEMI, "after the foreign declaration");
+        vec_push(funcs, f);
+    }
+    expect(p, T_RBRACE, "to close the foreign declarations");
+    accept(p, T_SEMI);
+    im->ftypes = types.data;
+    im->nftypes = types.len;
+    im->ffuncs = funcs.data;
+    im->nffuncs = funcs.len;
+}
+
 typedef VEC(ImportDecl) ImportVec;
 static void parse_import(Parser *p, Module *m, ImportVec *out) {
     (void)m;
     ImportDecl im = {0};
     im.loc = loc_here(p);
     p->pos++;
-    if ((is_ident(p, "python") || is_ident(p, "c") || is_ident(p, "cpp")) &&
-        (peekn(p, 1)->kind == T_IDENT || peekn(p, 1)->kind == T_STRING))
-        perr(p, im.loc, "foreign imports are not available yet in this version of the compiler");
+    if (is_ident(p, "python") && peekn(p, 1)->kind == T_IDENT) {
+        p->pos++;
+        im.foreign = FOREIGN_PYTHON;
+        VEC(const char *) path = {0};
+        do {
+            Token *t = expect(p, T_IDENT, "as a Python module name");
+            vec_push(path, t->text);
+        } while (accept(p, T_DOT));
+        im.path = path.data;
+        im.npath = path.len;
+        im.alias = path.data[path.len - 1];
+        if (accept(p, K_AS)) im.alias = expect(p, T_IDENT, "after `as`")->text;
+        expect(p, T_SEMI, "after the import");
+        vec_push(*out, im);
+        return;
+    }
+    if ((is_ident(p, "c") || is_ident(p, "cpp")) && peekn(p, 1)->kind == T_STRING) {
+        parse_foreign_block(p, &im);
+        vec_push(*out, im);
+        return;
+    }
     bool names_form = (at(p, T_IDENT) || at(p, T_TYPENAME)) &&
                       (peekn(p, 1)->kind == T_COMMA || (peekn(p, 1)->kind == T_IDENT && strcmp(peekn(p, 1)->text, "from") == 0));
     if (names_form) {

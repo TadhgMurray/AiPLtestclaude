@@ -773,6 +773,36 @@ static inline void cs_clo_release(cs_closure *c) {
     if (c && c->rc > 0 && --c->rc == 0) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
 }
 
+// A stream: the saved state of a generator. `state` is 0 before the first value, the
+// number of the `yield` it is paused at, -1 when finished, -2 while its body is running.
+typedef struct __attribute__((may_alias)) cs_gen {
+    int64_t rc;
+    bool (*resume)(struct cs_gen *, void *out);
+    void (*drop)(struct cs_gen *);
+    size_t size;
+    int32_t state;
+} cs_gen;
+static inline cs_gen *cs_gen_new(size_t size, bool (*resume)(cs_gen *, void *), void (*drop)(cs_gen *)) {
+    cs_gen *g = (cs_gen *)cs_small_alloc(size);
+    memset(g, 0, size);
+    g->rc = 1;
+    g->resume = resume;
+    g->drop = drop;
+    g->size = size;
+    return g;
+}
+static inline cs_gen *cs_gen_retain(cs_gen *g) { if (g) g->rc++; return g; }
+static inline void cs_gen_release(cs_gen *g) {
+    if (g && --g->rc == 0) { g->drop(g); cs_small_free(g, g->size); }
+}
+static inline bool cs_gen_next(cs_gen *g, void *out, int loc) {
+    if (__builtin_expect(g->state < 0, 0)) {
+        if (g->state == -2) cs_stopf(loc, "a stream was asked for its next value while it was still working out the previous one");
+        return false;
+    }
+    return g->resume(g, out);
+}
+
 typedef struct { int id; const void *const *tab; } cs_itab_entry;
 typedef struct cs_class {
     const struct cs_class *parent;

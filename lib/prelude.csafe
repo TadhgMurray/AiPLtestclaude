@@ -15,13 +15,11 @@ T max<T: Ordered>(T a, T b) {
     return a;
 }
 
-(A, B)[] zip<A, B>(A[] xs, B[] ys) {
-    (A, B)[] out = [];
+stream<(A, B)> zip<A, B>(A[] xs, B[] ys) {
     fixed n = min(len(xs), len(ys));
     for i in 0..n {
-        out.push((xs[i], ys[i]));
+        yield (xs[i], ys[i]);
     }
-    return out;
 }
 
 T[] reversed<T>(T[] xs) {

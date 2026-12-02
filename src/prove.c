@@ -694,6 +694,10 @@ static Val ev_intr(State *st, CExpr *e) {
     Val r = NOVAL;
     Lin one = lin_const(1);
     switch ((Intr)e->op) {
+    case I_STREAM_NEXT:
+        // runs a piece of some generator's body
+        clobber_heap(st);
+        return fresh_val(st, e->type);
     case I_LEN:
         if (v[0].has && seq_like(a[0]->type)) return v[0];
         r.has = true;
@@ -1424,6 +1428,11 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         ev(st, s->e, true);
         st->dead = true;
         return;
+    case CS_YIELD:
+        // other code runs before the generator continues: only its own variables are still known
+        ev(st, s->e, true);
+        clobber_heap(st);
+        return;
     case CS_BLOCK:
         ex_stmts(st, s->body, s->nbody, lc);
         return;
@@ -1493,6 +1502,8 @@ void prove_program(void) {
     for (int i = 0; i < all_funcs.len; i++) {
         Func *f = all_funcs.data[i];
         if (f->has_overrides || f->overridden || f == main_func) f->unknown_callers = true;
+        // a generator's body starts later than its call, so its `requires` are tested when it starts
+        if (f->is_generator) f->unknown_callers = true;
     }
     for (int i = 0; i < all_types.len; i++) {
         Type *t = all_types.data[i];

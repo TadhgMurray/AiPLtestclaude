@@ -105,6 +105,7 @@ static const char *ctype(Type *t) {
     case TY_LIST: need(t); return "cs_list *";
     case TY_MAP: case TY_SET: need(t); return "cs_map *";
     case TY_FUNC: return "cs_closure *";
+    case TY_STREAM: return "cs_gen *";
     case TY_RANGE: return "cs_range";
     case TY_TUPLE: case TY_STRUCT: need(t); return xfmt("T%d", t->id);
     case TY_OPT: need(t); return type_opt_is_pointer(t) ? ctype(t->elem) : xfmt("T%d", t->id);
@@ -306,6 +307,13 @@ static void gen_helpers(Type *t) {
         sb_puts(&eq, "return a == b;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
         sb_puts(&show, "cs_buf_puts(b, \"<function>\");");
+        break;
+    case TY_STREAM:
+        sb_puts(&ret, "return cs_gen_retain(v);");
+        sb_puts(&rel, "cs_gen_release(v);");
+        sb_puts(&eq, "return a == b;");
+        sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
+        sb_puts(&show, "cs_buf_puts(b, \"<stream>\");");
         break;
     case TY_RANGE:
         sb_puts(&eq, "return a.lo == b.lo && a.hi == b.hi;");
@@ -1090,6 +1098,16 @@ static char *intr_x(CExpr *e) {
     case I_ARGS: return xfmt("cs_args(%s)", td(t_string));
     case I_CLOCK: return "cs_clock()";
     case I_RANDOM: return "cs_random()";
+    case I_STREAM_NEXT: {
+        // the stream is held for the length of the call: the generator's body is free to drop other holders
+        Type *ot = e->type;
+        char *g = tmpn(), *r = tmpn();
+        if (type_opt_is_pointer(ot))
+            return xfmt("({ cs_gen *%s = %s; %s %s = NULL; if (!cs_gen_next(%s, &%s, %d)) %s = NULL; cs_gen_release(%s); %s; })",
+                        g, ex(a[0]), ctype(ot), r, g, r, locid(e->loc), r, g, r);
+        return xfmt("({ cs_gen *%s = %s; %s %s = {0}; %s.has = cs_gen_next(%s, &%s.v, %d); cs_gen_release(%s); %s; })",
+                    g, ex(a[0]), ctype(ot), r, r, g, r, locid(e->loc), g, r);
+    }
     case I_ENV:
         borrow_all(a, 1, c, &q);
         return wrap(e->type, &q, xfmt("cs_env(%s)", c[0]));
@@ -1467,6 +1485,23 @@ static char *ex(CExpr *e) {
 
 static void st(CStmt *s);
 
+// Generators. A generator's variables live in a block of saved state (`g_`), its body
+// becomes a function that continues from where the last `yield` left off, and dropping
+// an unfinished generator releases whatever was alive at that `yield`.
+static int gen_nyields;
+static SB gen_drop;
+static bool in_frame(CVar *v) { return fn->is_generator && strncmp(v->cname, "g_->", 4) == 0; }
+static void gen_collect(CStmt **ss, int n, VarVec *out) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_LET && s->var->type && s->var->type->kind != TY_ERROR && s->var->type != t_void) vec_push(*out, s->var);
+        if (s->kind == CS_EXPR && s->e->kind == CE_BLOCK && !s->e->a) gen_collect(s->e->stmts, s->e->nstmts, out);
+        gen_collect(s->body, s->nbody, out);
+        gen_collect(s->els, s->nels, out);
+        gen_collect(s->step, s->nstep, out);
+    }
+}
+
 static void st_list(CStmt **ss, int n) {
     for (int i = 0; i < n; i++) st(ss[i]);
 }
@@ -1566,7 +1601,12 @@ static void st(CStmt *s) {
         CVar *v = s->var;
         Type *t = v->type;
         if (!t || t->kind == TY_ERROR || t == t_void) return;
-        if (s->e) line("%s %s = %s;", ctype(t), v->cname, ex(s->e));
+        if (in_frame(v)) {
+            // a generator's variable lives in its saved state, not on the stack
+            if (s->e) line("%s = %s;", v->cname, ex(s->e));
+            else line("memset(&%s, 0, sizeof %s);", v->cname, v->cname);
+        }
+        else if (s->e) line("%s %s = %s;", ctype(t), v->cname, ex(s->e));
         else line("%s %s = %s;", ctype(t), v->cname, zero(t));
         scope_add(v->cname, t);
         if (v->unique && t->kind == TY_LIST && s->e && !uq_is_fresh(s->e)) line("cs_list_unique(&%s, %s);", v->cname, td(t->elem));
@@ -1622,7 +1662,24 @@ static void st(CStmt *s) {
         line("goto cs_cont_%d; }", id);
         return;
     }
+    case CS_YIELD: {
+        // hand back the value, remember where to continue, and come back in at the label
+        int k = ++gen_nyields;
+        char *n = tmpn();
+        line("{ %s %s = %s; *(%s *)out_ = %s; g_->hdr.state = %d; return true; cs_y%d: ; }", ctype(fn->yield_type), n, ex(s->e), ctype(fn->yield_type), n, k, k);
+        sb_printf(&gen_drop, "    case %d:", k);
+        for (EScope *sc = scope; sc; sc = sc->parent)
+            for (int i = sc->vars.len - 1; i >= 0; i--) sb_printf(&gen_drop, " %s", release_s(sc->vars.data[i].type, sc->vars.data[i].cname));
+        sb_puts(&gen_drop, " break;\n");
+        return;
+    }
     case CS_RETURN:
+        if (fn->is_generator) {
+            line("{");
+            release_to_function();
+            line("g_->hdr.state = -1; return false; }");
+            return;
+        }
         line("{");
         if (s->e && !fn->is_ctor && fn->ret != t_void) {
             char *n = tmpn();
@@ -1886,8 +1943,77 @@ static char *signature(Func *f) {
     return xstrndup(b.data, b.len);
 }
 
+static void emit_generator(Func *f) {
+    SB body = {0}, frame = {0}, make = {0};
+    o = &body;
+    scope = NULL;
+    find_unique_locals(f);
+    push_escope(2, 0);
+    char *sig = signature(f);
+    int id = f->id;
+    gen_nyields = 0;
+    gen_drop.len = 0;
+    sb_printf(&frame, "struct Gen_%d { cs_gen hdr;", id);
+    sb_printf(&make, "%s {\n    struct Gen_%d *g_ = (struct Gen_%d *)cs_gen_new(sizeof(struct Gen_%d), gen_%d, gendrop_%d);\n", sig, id, id, id, id, id);
+    line("struct Gen_%d *g_ = (struct Gen_%d *)gb_;", id, id);
+    if (f->this_var) {
+        Type *ot = f->owner;
+        if (ot->kind == TY_STRUCT) {
+            // works on its own copy of the struct
+            sb_printf(&frame, " T%d v_this;", ot->id);
+            sb_printf(&make, "    g_->v_this = %s;\n", retain_x(ot, "(*v_this)"));
+            line("T%d *v_this = &g_->v_this; (void)v_this;", ot->id);
+        } else {
+            sb_printf(&frame, " %s v_this;", ctype(ot));
+            sb_puts(&make, "    g_->v_this = v_this;\n");
+            line("%s v_this = g_->v_this; (void)v_this;", ctype(ot));
+        }
+        scope_add("g_->v_this", ot);
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        CVar *p = f->params[i];
+        sb_printf(&frame, " %s l%d;", ctype(p->type), p->id);
+        sb_printf(&make, "    g_->l%d = %s;\n", p->id, p->cname);
+        p->cname = xfmt("g_->l%d", p->id);
+        scope_add(p->cname, p->type);
+    }
+    VarVec locals = {0};
+    gen_collect(f->body, f->nbody, &locals);
+    for (int i = 0; i < locals.len; i++) {
+        CVar *v = locals.data[i];
+        sb_printf(&frame, " %s l%d;", ctype(v->type), v->id);
+        v->cname = xfmt("g_->l%d", v->id);
+    }
+    sb_puts(&frame, " };\n");
+    sb_puts(&make, "    return &g_->hdr;\n}\n\n");
+    // not started yet: only the arguments are alive
+    sb_puts(&gen_drop, "    case 0:");
+    for (int i = scope->vars.len - 1; i >= 0; i--) sb_printf(&gen_drop, " %s", release_s(scope->vars.data[i].type, scope->vars.data[i].cname));
+    sb_puts(&gen_drop, " break;\n");
+    SB entry = {0};
+    o = &entry;
+    st_list(f->body, f->nbody);
+    release_scope(scope);
+    line("g_->hdr.state = -1; return false;");
+    o = &body;
+    line("int st_ = g_->hdr.state; g_->hdr.state = -2;");
+    line("switch (st_) {");
+    line("case 0: break;");
+    for (int k = 1; k <= gen_nyields; k++) line("case %d: goto cs_y%d;", k, k);
+    line("default: g_->hdr.state = st_; return false;");
+    line("}");
+    sb_puts(&body, sb_str(&entry));
+    scope = NULL;
+    sb_printf(&s_fprotos, "%s;\nstatic bool gen_%d(cs_gen *gb_, void *out_);\nstatic void gendrop_%d(cs_gen *gb_);\n", sig, id, id);
+    sb_puts(&s_statics, sb_str(&frame));
+    sb_printf(&s_funcs, "static bool gen_%d(cs_gen *gb_, void *out_) {\n%s}\n\n", id, sb_str(&body));
+    sb_printf(&s_funcs, "static void gendrop_%d(cs_gen *gb_) {\n    struct Gen_%d *g_ = (struct Gen_%d *)gb_; (void)g_;\n    switch (g_->hdr.state) {\n%s    default: break;\n    }\n}\n\n", id, id, id, sb_str(&gen_drop));
+    sb_puts(&s_funcs, sb_str(&make));
+}
+
 static void emit_func(Func *f) {
     fn = f;
+    if (f->is_generator) { emit_generator(f); return; }
     SB body = {0};
     o = &body;
     scope = NULL;

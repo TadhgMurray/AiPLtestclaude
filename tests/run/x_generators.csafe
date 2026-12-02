@@ -1,0 +1,106 @@
+// 7.6: generators. Functions that return stream<T> hand back values one at a time.
+stream<int> countdown(int from) {
+    int n = from;
+    while (n > 0) {
+        yield n;
+        n--;
+    }
+}
+
+stream<string> words(string text) {
+    for w in text.split(" ") {
+        if (len(w) == 0) { continue; }
+        yield w;
+    }
+}
+
+stream<int> fibs() {
+    int a = 0;
+    int b = 1;
+    while (true) {
+        yield a;
+        fixed next = a + b;
+        a = b;
+        b = next;
+    }
+}
+
+stream<T> take<T>(stream<T> s, int n) {
+    int i = 0;
+    if (n <= 0) { return; }
+    for x in s {
+        yield x;
+        i++;
+        if (i >= n) { return; }
+    }
+}
+
+stream<(int, string)> numbered(string[] names) {
+    for i, name in names {
+        yield (i + 1, name);
+    }
+}
+
+struct Grid {
+    int w;
+    int h;
+    stream<(int, int)> cells() {
+        for y in 0..h {
+            for x in 0..w {
+                yield (x, y);
+            }
+        }
+    }
+}
+
+class Tree {
+    int value;
+    Tree? left;
+    Tree? right;
+    Tree(int v) { value = v; left = none; right = none; }
+    void insert(int v) {
+        if (v < value) {
+            fixed l = left;
+            if (l != none) { l.insert(v); } else { left = Tree(v); }
+        } else {
+            fixed r = right;
+            if (r != none) { r.insert(v); } else { right = Tree(v); }
+        }
+    }
+    stream<int> walk() {
+        fixed l = left;
+        if (l != none) { for v in l.walk() { yield v; } }
+        yield value;
+        fixed r = right;
+        if (r != none) { for u in r.walk() { yield u; } }
+    }
+}
+
+void main() {
+    for n in countdown(3) { print(n); }
+    for w in words("the quick  brown fox") { print(w); }
+    for x in take(fibs(), 10) { write(x); write(" "); }
+    print("");
+    for (i, name) in numbered(["ann", "bob"]) { print("{i}: {name}"); }
+    fixed g = Grid { w: 2, h: 2 };
+    for (x, y) in g.cells() { write("({x},{y}) "); }
+    print("");
+    fixed t = Tree(5);
+    for v in [3, 8, 1, 4, 9, 7] { t.insert(v); }
+    print([v for v in t.walk()]);
+    // asking by hand
+    fixed s = countdown(2);
+    print(s.next());
+    print(s.next());
+    print(s.next());
+    print(s.next());
+    // a stream dropped before it is finished
+    fixed f = fibs();
+    print(f.next() ?? -1);
+    fixed big = words("a b c d e f");
+    for i, w in big { if (i == 2) { break; } print(w); }
+    print(s);
+    int total = 0;
+    for x in take(fibs(), 50) { total = total +% x; }
+    print(total);
+}

@@ -125,6 +125,7 @@ typedef enum {
     I_PRINT, I_WRITE, I_READ_LINE, I_PARSE_INT, I_PARSE_FLOAT, I_ABS,
     I_CMATH,               // sval names a C function taking and giving doubles
     I_EXIT, I_ARGS, I_CLOCK, I_ENV, I_READ_FILE, I_WRITE_FILE, I_RANDOM,
+    I_STREAM_NEXT,         // the next value of a stream as a T?, none when it is finished
     I_COUNT
 } Intr;
 
@@ -158,7 +159,8 @@ struct CExpr {
 
 typedef enum {
     CS_EXPR, CS_LET, CS_ASSIGN, CS_IF, CS_LOOP, CS_BREAK, CS_CONTINUE, CS_RETURN, CS_TAILCALL,
-    CS_BLOCK, CS_CHECK, CS_UNREACHABLE
+    CS_BLOCK, CS_CHECK, CS_UNREACHABLE,
+    CS_YIELD               // generator: hand back `e` and pause here
 } CSKind;
 
 struct CStmt {
@@ -209,6 +211,9 @@ struct Func {
     bool unknown_callers;     // may be called from places the prover cannot see
     bool caller_unproved;     // some call could not show the `requires`
     bool is_strict;
+    bool is_generator;        // returns stream<T>: the body runs piece by piece, pausing at each `yield`
+    Type *yield_type;
+    int nyields;
 };
 
 // ---- types.c

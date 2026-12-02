@@ -27,7 +27,8 @@ struct TypeExpr {
 typedef enum {
     E_INT, E_FLOAT, E_BOOL, E_CHAR, E_STR, E_NONE, E_THIS, E_SUPER, E_IDENT, E_TYPENAME,
     E_UNARY, E_BINARY, E_CMPCHAIN, E_COND, E_CALL, E_INDEX, E_SLICE, E_FIELD, E_TUPLE_FIELD,
-    E_LIST, E_BRACES, E_TUPLE, E_STRUCT_LIT, E_LAMBDA, E_COMP, E_RANGE, E_TRY, E_CONVCALL
+    E_LIST, E_BRACES, E_TUPLE, E_STRUCT_LIT, E_LAMBDA, E_COMP, E_RANGE, E_TRY, E_CONVCALL,
+    E_QUANT
 } EKind;
 
 typedef struct { bool is_expr; const char *text; int len; Expr *e; const char *fmt; } StrPart;
@@ -56,6 +57,7 @@ struct Expr {
     CompClause *comps; int ncomps;
     int brace_kind;                 // E_BRACES / E_COMP: 0 list or empty, 1 map, 2 set
     bool open_lo, open_hi;          // slice
+    bool is_parallel;               // E_COMP written `parallel [...]`
 };
 
 typedef enum {
@@ -80,8 +82,11 @@ struct Pat {
 
 typedef enum {
     S_VARDECL, S_ASSIGN, S_INCDEC, S_IF, S_WHILE, S_FORIN, S_FORC, S_CASE, S_RETURN, S_BREAK,
-    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR
+    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR, S_PARALLEL, S_LOCK
 } SKind;
+// `reduce (name: op)`: op is T_PLUS, T_STAR, T_ANDAND, T_OROR, RD_MIN or RD_MAX
+enum { RD_MIN = -1, RD_MAX = -2 };
+typedef struct { const char *name; int op; Loc loc; } ReduceVar;
 typedef struct { Pat **pats; int npats; Expr *guard; Stmt *body; Loc loc; } Arm;
 struct Stmt {
     SKind kind;
@@ -97,6 +102,7 @@ struct Stmt {
     Expr *msg;                                                                       // S_CHECK
     Stmt **stmts; int nstmts;                                                        // S_BLOCK
     Loc end_loc;                                                                     // S_BLOCK closing brace
+    bool is_parallel; ReduceVar *reduces; int nreduces;                              // S_FORIN written `parallel for`
 };
 
 typedef struct { const char *name; const char *constraint; Loc loc; } TParam;
@@ -118,6 +124,10 @@ struct FuncDecl {
     Module *module;
     void *insts;                // checker: instantiations
     bool is_lib;                // declared in the standard library
+    int foreign;                // 0, or FOREIGN_C / FOREIGN_CPP for a declaration in a foreign import
+    const char *recv_type;      // foreign method: the type it belongs to
+    const char *tmpl;           // foreign: the expression to write instead of a plain call, or NULL
+    void *import;               // foreign: the ImportDecl it came from
 };
 
 typedef struct {
@@ -150,12 +160,19 @@ typedef struct {
     void *var;                  // checker
 } GlobalDecl;
 
+enum { FOREIGN_NONE, FOREIGN_PYTHON, FOREIGN_C, FOREIGN_CPP };
+typedef struct { const char *name; const char *raw; Loc loc; void *type; } ForeignType;
 typedef struct {
     Loc loc;
     const char **path; int npath;
     const char *alias;
     const char **names; int nnames;   // `import a, B from m;`
     Module *target;                    // checker
+    int foreign;                       // FOREIGN_*
+    const char **headers; int nheaders;
+    const char **links; int nlinks;
+    ForeignType *ftypes; int nftypes;
+    FuncDecl **ffuncs; int nffuncs;
 } ImportDecl;
 
 struct Module {

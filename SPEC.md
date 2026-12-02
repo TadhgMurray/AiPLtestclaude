@@ -743,9 +743,13 @@ stream<int> countdown(int from) {
 for n in countdown(3) { print(n); }     // 3, 2, 1
 ```
 
-- The function body runs only as far as each value is asked for.
-- A stream can be gone through once.
-- A generator is compiled into an ordinary loop with saved state. It does not use a separate stack.
+- The function body runs only as far as each value is asked for. Calling the function runs none of it; its `requires` are tested when the first value is asked for.
+- A stream can be gone through once. After its last value, asking again gives nothing.
+- `for x in s` and comprehensions take values until the stream ends. `for i, x in s` also counts them from 0. `s.next()` asks for one value by hand and gives a `T?`, which is `none` at the end.
+- A stream is shared, like a class instance: copying it gives another name for the same stream, not a second pass.
+- A plain `return;` ends the stream early. `return` with a value, `ensures`, and `ref` parameters are not allowed in a generator. A generator method of a struct works on its own copy of the struct and cannot change it.
+- A generator is compiled into an ordinary function with saved state. It does not use a separate stack. Dropping a stream before its end releases everything it was holding.
+- A generator whose body asks its own stream for a value is a stop ([11.8](#118-stops)).
 
 CSafe does not have `callcc` or any other way to capture "the rest of the program" as a value.
 
@@ -1178,6 +1182,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 | `xs * n` | `cannot repeat a list -1 times` |
 | `check` | `check failed`, or the message given after `else` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed` |
+| Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
 | Stack, memory | `out of stack`, `out of memory` (these two are printed without a location) |
 
 ### 11.9 The proof report
