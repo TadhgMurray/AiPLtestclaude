@@ -41,9 +41,9 @@ global require_writable, field_access, place_expr, check_place, show_expr, binar
 
 %ifdef SCRATCH
 extern check_expr
-extern check_binary, check_unary, check_chain
 extern fmt_ok, check_string, check_list_lit, check_braces, check_quant
 global ce_error, int_fits, int_widens, coerce_parts, task_capture, inside_type, field_of_this, check_ident
+global check_binary, check_unary, check_chain
 global neg_literal, is_module_name, fold_int, adapt_literal, op_text, equality, ordering, membership
 %endif
 
@@ -4179,6 +4179,522 @@ binary_values:
     mov rdi, r14
     mov esi, r15d
     call ce_error
+    EPILOGUE
+
+; ===========================================================================
+; Binary, unary and chained comparison expressions
+; ===========================================================================
+
+section .rodata
+s_left_and:     db "the left side of `&&`", 0
+s_left_or:      db "the left side of `||`", 0
+s_right_and:    db "the right side of `&&`", 0
+s_right_or:     db "the right side of `||`", 0
+s_qq_plain:     db "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`", 0
+s_fallback:     db "the fallback after `??`", 0
+s_too_small:    db "this number is too small for `int`", 0
+s_bang_operand: db "the operand of `!`", 0
+s_minus_num:    db "`-` needs a number, but this is `%s`", 0
+s_minus_unsigned: db "`-` cannot be used on `%s`, which has no negative values", 0
+s_tilde_whole:  db "`~` needs a whole number, but this is `%s`", 0
+section .text
+
+; static CExpr *check_binary(FnCtx *ctx, Expr *e, Type *expected)
+;   rdi = ctx, rsi = e, rdx = expected.   `&&`, `||`, `??`, and the operators that are
+;   checked on two finished values (binary_values).
+;   rbx = ctx, r12 = e, r13 = expected / l, r14 = r, r15 = c / mark;
+;   [rsp] = sv (StmtVec: data, len|cap), [rsp+16] = save (the saved ctx->out), [rsp+24] = t,
+;   [rsp+32] = T
+check_binary:
+    PROLOGUE 5, 48
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov eax, [r12+Expr.op]
+    cmp eax, T_ANDAND
+    je .logic
+    cmp eax, T_OROR
+    je .logic
+    cmp eax, T_QQ
+    je .qq
+    ; ---- the ordinary kind: both sides are checked, then combined
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    xor edx, edx
+    call check_expr
+    mov r13, rax                       ; l
+    xor edx, edx                       ; want = NULL ...
+    cmp dword [r12+Expr.op], K_IN
+    je .have_want
+    mov rax, [r13+CExpr.type]
+    mov ecx, [rax+Type.kind]           ; ... unless l is a collection, optional, struct, ...
+    JE_ANY ecx, .typed, TY_OPT, TY_LIST, TY_ENUM, TY_STRUCT, TY_MAP, TY_SET, TY_TUPLE, TY_CLASS
+    jmp .have_want
+.typed:
+    cmp dword [r12+Expr.op], T_STAR    ; (a list times a count has a different right side)
+    je .have_want
+    mov rdx, rax
+.have_want:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    call check_expr
+    mov r14, rax                       ; r
+    mov eax, [r12+Expr.op]
+    cmp eax, T_EQ
+    je .eq_side
+    cmp eax, T_NE
+    jne .combine
+.eq_side:                              ; let an empty literal on the left take its type from the right
+    mov rax, [r13+CExpr.type]
+    mov ecx, [rax+Type.kind]
+    cmp ecx, TY_EMPTY_LIST
+    je .empty_left
+    cmp ecx, TY_EMPTY_BRACES
+    jne .combine
+.empty_left:
+    mov rdx, [r14+CExpr.type]
+    cmp dword [rdx+Type.kind], TY_ERROR
+    je .combine
+    mov rdi, rbx
+    mov rsi, r13
+    call try_coerce
+    test rax, rax
+    jz .combine
+    mov r13, rax
+.combine:
+    mov rdi, rbx
+    mov esi, [r12+Expr.op]
+    mov rdx, r13
+    mov rcx, r14
+    LOC_R8 r12+Expr.loc
+    call binary_values
+    EPILOGUE
+
+.logic:                                ; a && b, a || b: b is checked knowing what a said
+    cmp dword [r12+Expr.op], T_ANDAND
+    lea rdx, [s_left_or]
+    jne .left_what
+    lea rdx, [s_left_and]
+.left_what:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    call check_cond
+    mov r13, rax                       ; l
+    mov r15d, [rbx+FnCtx.narrows+Vec_len]     ; mark
+    xor edx, edx
+    cmp dword [r12+Expr.op], T_ANDAND
+    sete dl
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    call narrow_from_cond
+    cmp dword [r12+Expr.op], T_ANDAND
+    lea rdx, [s_right_or]
+    jne .right_what
+    lea rdx, [s_right_and]
+.right_what:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    call check_cond
+    mov r14, rax                       ; r
+    mov rdi, rbx
+    mov esi, r15d
+    call pop_narrows
+    mov esi, CE_OR
+    cmp dword [r12+Expr.op], T_ANDAND
+    jne .logic_node
+    mov esi, CE_AND
+.logic_node:
+    mov edi, esi
+    mov rsi, [t_bool]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.a], r13
+    mov [rax+CExpr.b], r14
+    EPILOGUE
+
+.qq:                                   ; a ?? b
+    mov rdx, r13                       ; the left side is expected to be T? when T is expected
+    test rdx, rdx
+    jz .qq_left
+    cmp dword [rdx+Type.kind], TY_OPT
+    je .qq_left
+    mov rdi, rdx
+    call type_opt
+    mov rdx, rax
+.qq_left:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    call check_expr
+    mov r14, rax                       ; l
+    mov rcx, [r14+CExpr.type]
+    mov eax, [rcx+Type.kind]
+    cmp eax, TY_ERROR
+    jne .qq_none
+    mov rdi, rbx                       ; the error stands, the fallback is still checked
+    mov rsi, [r12+Expr.b]
+    xor edx, edx
+    call check_expr
+    mov rax, r14
+    EPILOGUE
+.qq_none:
+    cmp eax, TY_NONE
+    jne .qq_opt
+    mov rdi, rbx                       ; none ?? b is b
+    mov rsi, [r12+Expr.b]
+    mov rdx, r13
+    call check_expr
+    EPILOGUE
+.qq_opt:
+    cmp eax, TY_OPT
+    je .qq_ok
+    mov rdi, rcx
+    call type_str
+    mov rcx, rax
+    LOC_DI r12+Expr.loc
+    lea rdx, [s_qq_plain]
+    xor eax, eax
+    call error_at
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    xor edx, edx
+    call check_expr
+    LOC_DI r12+Expr.loc
+    call ce_error
+    EPILOGUE
+.qq_ok:
+    mov rcx, [r14+CExpr.type]
+    mov rax, [rcx+Type.elem]
+    mov [rsp+32], rax                  ; T
+    mov qword [rsp], 0                 ; sv = {0}; the temporary for l is worked out first
+    mov qword [rsp+8], 0
+    mov rax, [rbx+FnCtx.out]
+    mov [rsp+16], rax
+    mov [rbx+FnCtx.out], rsp
+    mov rdi, rbx
+    mov rsi, r14
+    call to_tmp
+    mov [rsp+24], rax                  ; t
+    mov rax, [rsp+16]
+    mov [rbx+FnCtx.out], rax
+    mov rdi, rbx                       ; r = check_expr(ctx, e->b, T)
+    mov rsi, [r12+Expr.b]
+    mov rdx, [rsp+32]
+    call check_expr
+    mov r13, rax                       ; r
+    mov edi, CE_OPT_HAS
+    mov rsi, [t_bool]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov rcx, [rsp+24]
+    mov [rax+CExpr.a], rcx
+    mov r15, rax                       ; has
+    mov edi, CE_COND
+    xor esi, esi
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.a], r15
+    mov r15, rax                       ; c
+    mov rcx, [r13+CExpr.type]
+    mov rdx, [r14+CExpr.type]          ; l->type
+    cmp rcx, rdx
+    je .qq_same
+    cmp dword [rcx+Type.kind], TY_NONE
+    jne .qq_inner
+.qq_same:                              ; the fallback may itself be none: the result may be none too
+    mov rdi, [rsp+24]
+    call ce_copy
+    mov [r15+CExpr.b], rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [r14+CExpr.type]
+    mov rax, [r12+Expr.b]
+    LOC_CX rax+Expr.loc
+    lea r9, [s_fallback]
+    call coerce
+    mov [r15+CExpr.c], rax
+    mov rax, [r14+CExpr.type]
+    mov [r15+CExpr.type], rax
+    jmp .qq_block
+.qq_inner:
+    mov rdi, [rsp+24]
+    call ce_copy
+    mov r14, rax
+    mov edi, CE_OPT_GET
+    mov rsi, [rsp+32]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.a], r14
+    mov [r15+CExpr.b], rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [rsp+32]
+    mov rax, [r12+Expr.b]
+    LOC_CX rax+Expr.loc
+    lea r9, [s_fallback]
+    call coerce
+    mov [r15+CExpr.c], rax
+    mov rax, [rsp+32]
+    mov [r15+CExpr.type], rax
+.qq_block:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, r15
+    mov rcx, [r15+CExpr.type]
+    LOC_R8 r12+Expr.loc
+    call ce_block
+    EPILOGUE
+
+; static CExpr *check_unary(FnCtx *ctx, Expr *e, Type *expected)
+;   rdi = ctx, rsi = e, rdx = expected.   `-x`, `!x`, `~x`.   rbx = ctx, r12 = e, r13 = a
+check_unary:
+    PROLOGUE 3, 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov rax, [r12+Expr.a]
+    cmp dword [r12+Expr.op], T_MINUS
+    jne .not_neg_lit
+    cmp dword [rax+Expr.kind], E_INT
+    jne .not_neg_lit
+    mov rdx, [rax+Expr.ival]           ; -literal: the magnitude may be 2^63
+    mov rcx, 0x8000000000000000
+    cmp rdx, rcx
+    jbe .lit_ok
+    LOC_DI r12+Expr.loc
+    lea rdx, [s_too_small]
+    xor eax, eax
+    call error_at
+    LOC_DI r12+Expr.loc
+    call ce_error
+    EPILOGUE
+.lit_ok:
+    neg rdx
+    mov rdi, rdx
+    mov rsi, [t_int]
+    LOC_DX r12+Expr.loc
+    call ce_int
+    EPILOGUE
+.not_neg_lit:
+    cmp dword [r12+Expr.op], T_BANG
+    jne .operand
+    mov rdi, rbx
+    mov rsi, rax
+    lea rdx, [s_bang_operand]
+    call check_cond
+    mov rdi, rax
+    call ce_not
+    EPILOGUE
+.operand:
+    mov r13, rdx                       ; expected, if it is a number
+    xor edx, edx
+    test r13, r13
+    jz .check_a
+    mov rdi, r13
+    call type_is_number
+    xor edx, edx
+    test al, al
+    jz .check_a
+    mov rdx, r13
+.check_a:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    call check_expr
+    mov r13, rax                       ; a
+    mov rcx, [r13+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .ret_a
+    cmp dword [r12+Expr.op], T_MINUS
+    jne .tilde
+    mov rdi, rcx
+    call type_is_number
+    test al, al
+    jnz .is_number
+    mov rdi, [r13+CExpr.type]
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_minus_num]
+    jmp .say
+.is_number:
+    cmp dword [r13+CExpr.kind], CE_FLOAT
+    jne .not_float
+    mov edi, CE_FLOAT                  ; -(float literal): the sign bit is flipped
+    mov rsi, [r13+CExpr.type]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov rcx, [r13+CExpr.fval]
+    btc rcx, 63
+    mov [rax+CExpr.fval], rcx
+    EPILOGUE
+.not_float:
+    mov rdi, [r13+CExpr.type]
+    call type_is_int
+    test al, al
+    jz .make_neg
+    mov rdi, [r13+CExpr.type]
+    call type_is_signed
+    test al, al
+    jnz .make_neg
+    mov rdi, [r13+CExpr.type]
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_minus_unsigned]
+    jmp .say
+.make_neg:
+    mov edi, CE_UNOP
+    mov rsi, [r13+CExpr.type]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov dword [rax+CExpr.op], OP_NEG
+    mov [rax+CExpr.a], r13
+    mov r12, rax
+    mov rdi, [r13+CExpr.type]
+    call type_is_int
+    mov [r12+CExpr.checked], al
+    mov rax, r12
+    EPILOGUE
+.tilde:
+    mov rdi, rcx
+    call type_is_int
+    test al, al
+    jnz .make_not
+    mov rdi, [r13+CExpr.type]
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_tilde_whole]
+    jmp .say
+.make_not:
+    mov edi, CE_UNOP
+    mov rsi, [r13+CExpr.type]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov dword [rax+CExpr.op], OP_BITNOT
+    mov [rax+CExpr.a], r13
+    EPILOGUE
+.say:
+    LOC_DI r12+Expr.loc
+    xor eax, eax
+    call error_at
+    LOC_DI r12+Expr.loc
+    call ce_error
+    EPILOGUE
+.ret_a:
+    mov rax, r13
+    EPILOGUE
+
+; static CExpr *check_chain(FnCtx *ctx, Expr *e)      rdi = ctx, rsi = e
+;   a < b < c: each operand is worked out once, and later ones only if needed.
+;   rbx = ctx, r12 = e, r13d = n, r14 = result, r15d = i;
+;   [rsp] = outer (StmtVec), [rsp+16] = save, [rsp+24] = prev, [rsp+32] = cmps,
+;   [rsp+40] = blocks, [rsp+48] = cur
+check_chain:
+    PROLOGUE 5, 64
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, [r12+Expr.nitems]
+    xor r14d, r14d
+    mov qword [rsp], 0
+    mov qword [rsp+8], 0
+    mov rax, [rbx+FnCtx.out]
+    mov [rsp+16], rax
+    mov [rbx+FnCtx.out], rsp
+    mov rax, [r12+Expr.items]
+    mov rdi, rbx                       ; prev = to_tmp(ctx, check_expr(ctx, e->items[0], NULL))
+    mov rsi, [rax]
+    xor edx, edx
+    call check_expr
+    mov rdi, rbx
+    mov rsi, rax
+    call to_tmp
+    mov [rsp+24], rax
+    mov rax, [rsp+16]
+    mov [rbx+FnCtx.out], rax
+    movsxd rdi, r13d                   ; cmps = xalloc(8 n); blocks = xalloc(sizeof(StmtVec) n)
+    shl rdi, 3
+    call xalloc
+    mov [rsp+32], rax
+    movsxd rdi, r13d
+    shl rdi, 4
+    call xalloc
+    mov [rsp+40], rax
+    mov r15d, 1
+.operand:                              ; built from the inside out
+    cmp r15d, r13d
+    jge .join
+    mov rax, r15
+    shl rax, 4
+    add rax, [rsp+40]
+    mov [rbx+FnCtx.out], rax           ; this operand's own statements go to blocks[i]
+    mov rax, [r12+Expr.items]
+    mov rdi, rbx
+    mov rsi, [rax+r15*8]
+    xor edx, edx
+    call check_expr
+    mov [rsp+48], rax
+    lea eax, [r15+1]
+    cmp eax, r13d
+    jge .no_tmp
+    mov rdi, rbx
+    mov rsi, [rsp+48]
+    call to_tmp
+    mov [rsp+48], rax
+.no_tmp:
+    mov rax, [rsp+16]
+    mov [rbx+FnCtx.out], rax
+    mov rdi, [rsp+24]                  ; binary_values(ctx, e->ops[i-1], ce_copy(prev), cur, loc)
+    call ce_copy
+    mov rdx, rax
+    mov rax, [r12+Expr.ops]
+    mov esi, [rax+r15*4-4]
+    mov rdi, rbx
+    mov rcx, [rsp+48]
+    LOC_R8 r12+Expr.loc
+    call binary_values
+    mov rcx, [rsp+32]
+    mov [rcx+r15*8], rax
+    mov rax, [rsp+48]
+    mov [rsp+24], rax                  ; prev = cur
+    inc r15d
+    jmp .operand
+.join:
+    lea r15d, [r13-1]                  ; for (i = n - 1; i >= 1; i--)
+.fold:
+    cmp r15d, 1
+    jl .outer
+    mov rax, [rsp+32]
+    mov rdi, [rax+r15*8]
+    test r14, r14
+    jz .have_c
+    mov rsi, r14
+    call ce_and
+    mov rdi, rax
+.have_c:
+    mov rax, r15
+    shl rax, 4
+    add rax, [rsp+40]                  ; &blocks[i]
+    cmp dword [rax+Vec_len], 0
+    je .set_result
+    mov rdx, rdi                       ; ce_block(blocks[i], c, t_bool, loc)
+    mov rdi, [rax]
+    mov rsi, [rax+8]
+    mov rcx, [t_bool]
+    LOC_R8 r12+Expr.loc
+    call ce_block
+    mov rdi, rax
+.set_result:
+    mov r14, rdi
+    dec r15d
+    jmp .fold
+.outer:
+    cmp dword [rsp+8], 0
+    je .done
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, r14
+    mov rcx, [t_bool]
+    LOC_R8 r12+Expr.loc
+    call ce_block
+    mov r14, rax
+.done:
+    mov rax, r14
     EPILOGUE
 
 ; ===========================================================================
