@@ -1,0 +1,9 @@
+// d reaches zero on the last pass.
+int main() {
+    int d = 3;
+    while (d >= 0) {
+        print(12 / d); // STOP
+        d--;
+    }
+    return 0;
+}

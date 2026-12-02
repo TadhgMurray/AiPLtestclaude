@@ -1,0 +1,14 @@
+// A callee that takes the list by ref may shrink it.
+void drop_two(ref int[] xs) {
+    xs.pop();
+    xs.pop();
+}
+
+int main() {
+    int[] xs = [1, 2, 3];
+    if (len(xs) > 2) {
+        drop_two(ref xs);
+        print(xs[2]); // STOP
+    }
+    return 0;
+}

@@ -349,6 +349,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             emit(ctx, cs_let(n, hi, loc));
         } else {
             src = new_tmp(ctx, it);
+            src->is_snapshot = true;
             emit(ctx, cs_let(src, iter, loc));
             emit(ctx, cs_let(i, ce_int(0, t_int, loc), loc));
             if (it->kind == TY_LIST || it->kind == TY_STRING) emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc)), loc));
@@ -511,9 +512,12 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
         }
         CExpr *read = ce_copy(place);
         if (read->kind == CE_MAP_GET) read->checked = true;
+        read->place_read = true;
         CExpr *val = binary_values(ctx, bop, read, rhs, loc);
         val = coerce(ctx, val, place->type, loc, "the assignment");
-        emit(ctx, cs_assign(place, val, loc));
+        CStmt *as = cs_assign(place, val, loc);
+        as->compound = true;
+        emit(ctx, as);
         note_assigned(ctx, place, loc);
         return;
     }

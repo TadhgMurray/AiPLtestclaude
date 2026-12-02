@@ -1,0 +1,9 @@
+contracts.csafe
+  clamp                      3 obligations   3 proved
+  at                         1 obligation    1 proved
+  zeros                      2 obligations   2 proved
+  safe_at                    3 obligations   3 proved
+  smallest                   1 obligation    1 proved
+  main                       2 obligations   2 proved
+foreign code: none
+total: 12 obligations, 12 proved, 0 checked at run time

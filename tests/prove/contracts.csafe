@@ -1,0 +1,39 @@
+// What callers must guarantee, what functions promise, and how both are used.
+int clamp(int x, int lo, int hi)
+    requires lo <= hi
+    ensures lo <= result <= hi
+{
+    if (x < lo) { return lo; }
+    if (x > hi) { return hi; }
+    return x;
+}
+
+int at(int[] xs, int i)
+    requires 0 <= i < len(xs)
+{
+    return xs[i];
+}
+
+int[] zeros(int n)
+    requires 0 <= n <= 1000000
+    ensures len(result) == n
+{
+    return [0] * n;
+}
+
+int safe_at(int[] xs, int i) {
+    if (len(xs) == 0) { return 0; }
+    return at(xs, clamp(i, 0, len(xs) - 1));
+}
+
+int smallest(int a, int b) ensures result <= a && result <= b {
+    return min(a, b);
+}
+
+int main() {
+    fixed xs = zeros(10);
+    print(at(xs, 9));
+    print(safe_at(xs, 500));
+    print(smallest(3, 4));
+    return 0;
+}

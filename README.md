@@ -33,7 +33,7 @@ build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
 ```
 
-Options go before the file name: `--quiet` hides warnings, `--opt N` sets the C optimization level, `--emit-c PATH` keeps the generated C.
+Options go before the file name: `--quiet` hides warnings, `--explain` prints the proof report, `--opt N` sets the C optimization level, `--emit-c PATH` keeps the generated C.
 
 ## Layout
 
@@ -43,7 +43,8 @@ Options go before the file name: `--quiet` hides warnings, `--opt N` sets the C 
 | `src/` | The compiler, in C: lexer, parser, checker, C code generator |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
-| `tests/` | Conformance tests: programs that must run, be refused, or stop |
+| `tests/` | Conformance tests: programs that must run, be refused, or stop, and expected proof reports |
+| `bench/` | Benchmarks, each in CSafe and C++ |
 
 ## Status
 
@@ -52,16 +53,41 @@ The specification describes eight build stages. This table says where the implem
 | Stage | Content | State |
 |---|---|---|
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
-| 2 | Memory management as specified, standard library, generators | Partly: reference counting and copy-on-change are in; `weak`, generators and the `fs`/`os`/`time` modules are not |
-| 3 | The prover | Not started |
+| 2 | Memory management as specified, standard library, generators | Partly: reference counting, copy-on-change and a fast small-block allocator are in; `weak`, generators and the `fs`/`os`/`time` modules are not |
+| 3 | The prover | First version done: see below |
 | 4 | Parallel code | Not started |
 | 5 | Foreign code (C, Python, C++) | Not started |
 | 6 | Extended prover reach | Not started |
 | 7 | Native x86-64 code generator | Not started |
 | 8 | The compiler again in assembly | Not started |
 
-Known gaps inside stage 1:
+### The prover
+
+`csafe build --explain file.csafe` prints, for each function, how many obligations it has, how many were proved, and which are still checked at run time. A proved obligation has no test in the generated code.
+
+What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
+
+What it does not do yet: facts about list contents, termination, class invariants, map keys, and working out a function's needs from its body when it has no `requires`.
+
+Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, and `--no-prove` turns the prover off.
+
+### Speed
+
+`bench/run.sh` builds each benchmark in CSafe and in C++ (`clang++ -O3`) and reports the best of three runs. One run on the development machine:
+
+| Benchmark | What it stresses | Speed relative to C++ | Obligations proved |
+|---|---|---|---|
+| sieve | A large list of flags | 105% | 7 of 7 |
+| nbody | Structs of floats in a list | 100% | 33 of 33 |
+| matmul | Flat matrices, `i * n + j` indexing | 95% | 26 of 27 |
+| fib | Function calls, small arithmetic | 67% | 2 of 3 |
+| words | Short strings and a map | 64% | 4 of 13 |
+| collatz | Arithmetic that could overflow | 62% | 2 of 5 |
+
+Where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+
+### Known gaps
 
 - A tail call is guaranteed to reuse the stack only when a function calls itself, or calls a function with the same parameter types. `tail return` reports an error where it cannot be guaranteed.
-- `assert` and contracts are tested at run time until the prover exists. `decreases`, `old(...)` and class invariants are parsed but not yet used.
+- `decreases`, `old(...)` and class invariants are parsed but not yet used.
 - Releasing a very long chain of linked values (hundreds of thousands of links) uses stack in proportion to its length.

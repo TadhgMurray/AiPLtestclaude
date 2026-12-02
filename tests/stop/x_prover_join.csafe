@@ -1,0 +1,13 @@
+// After the two branches meet, i may equal the length.
+int pick(int[] xs, bool first) {
+    int i = 0;
+    if (first) { i = 0; } else { i = len(xs); }
+    return xs[i]; // STOP
+}
+
+int main() {
+    fixed xs = [5, 6];
+    print(pick(xs, true));
+    print(pick(xs, false));
+    return 0;
+}

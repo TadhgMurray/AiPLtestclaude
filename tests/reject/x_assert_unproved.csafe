@@ -1,0 +1,7 @@
+// Breaks 8.7: an assert must be proved when compiling.
+int main() {
+    fixed line = read_line() ?? "";
+    assert (len(line) > 3); // ERROR
+    print(line);
+    return 0;
+}

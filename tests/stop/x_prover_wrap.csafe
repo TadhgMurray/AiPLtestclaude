@@ -1,0 +1,10 @@
+// A wrapping add says nothing about the result.
+int main() {
+    fixed xs = [1, 2, 3];
+    int i = 9223372036854775807;
+    i = i +% 1;
+    if (i < len(xs)) {
+        print(xs[i]); // STOP
+    }
+    return 0;
+}

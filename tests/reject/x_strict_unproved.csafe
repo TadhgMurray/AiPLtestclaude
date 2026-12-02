@@ -1,0 +1,9 @@
+// Breaks 11.4: in a strict function every obligation must be proved.
+strict int last(int[] xs) {
+    return xs[len(xs) - 1]; // ERROR
+}
+
+int main() {
+    print(last([1, 2, 3]));
+    return 0;
+}

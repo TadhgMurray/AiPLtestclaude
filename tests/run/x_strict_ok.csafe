@@ -1,0 +1,20 @@
+strict int total_wrapping(int[] xs) {
+    int total = 0;
+    for i in 0..len(xs) {
+        total +%= xs[i];
+    }
+    return total;
+}
+
+strict int middle(int[] xs) requires len(xs) > 0 {
+    fixed mid = len(xs) / 2;
+    assert (0 <= mid < len(xs));
+    return xs[mid];
+}
+
+int main() {
+    fixed xs = [4, 8, 15, 16, 23, 42];
+    print(total_wrapping(xs));
+    print(middle(xs));
+    return 0;
+}

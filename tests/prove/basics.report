@@ -1,0 +1,12 @@
+basics.csafe
+  search                     5 obligations   5 proved
+  sum                        2 obligations   1 proved    1 checked  line 14: overflow
+  last                       2 obligations   1 proved    1 checked  line 20: index
+  last_ok                    2 obligations   2 proved
+  squares                    1 obligation    1 proved
+  average                    1 obligation    0 proved    1 checked  line 38: overflow
+  get                        1 obligation    1 proved
+  reverse_in_place           7 obligations   7 proved
+  main                       6 obligations   5 proved    1 checked  line 65: overflow
+foreign code: none
+total: 27 obligations, 23 proved, 4 checked at run time

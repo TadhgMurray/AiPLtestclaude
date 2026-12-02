@@ -1,0 +1,5 @@
+nbody.csafe
+  energy                     3 obligations   3 proved
+  advance                   30 obligations  30 proved
+foreign code: none
+total: 33 obligations, 33 proved, 0 checked at run time

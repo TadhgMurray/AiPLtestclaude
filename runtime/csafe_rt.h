@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
@@ -49,16 +50,62 @@ static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(l
 static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error" };
 static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
 
-static inline void *cs_alloc(size_t n) {
+static inline __attribute__((malloc)) void *cs_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (__builtin_expect(!p, 0)) cs_stopf(-1, "out of memory");
     return p;
 }
-static inline void *cs_alloc0(size_t n) {
+static inline __attribute__((malloc)) void *cs_alloc0(size_t n) {
     void *p = calloc(1, n ? n : 1);
     if (__builtin_expect(!p, 0)) cs_stopf(-1, "out of memory");
     return p;
 }
+
+// Large blocks are lined up so the system can back them with large pages, which
+// matters a great deal for loops that stride through a big list.
+static __attribute__((malloc)) void *cs_alloc_data(size_t n) {
+    if (n >= ((size_t)4 << 20)) {
+        void *p = NULL;
+        if (posix_memalign(&p, (size_t)2 << 20, n) == 0 && p) {
+            madvise(p, n, MADV_HUGEPAGE);
+            return p;
+        }
+    }
+    return cs_alloc(n);
+}
+
+// Small blocks (strings, boxed values, objects, list and map headers) come from
+// per-thread free lists kept by size, which is several times faster than malloc
+// for the short-lived values a program makes all the time. Define CS_USE_MALLOC
+// to use malloc for everything, so that memory checkers see each block.
+#ifndef CS_USE_MALLOC
+#define CS_NCLASS 16
+static __thread void *cs_free_lists[CS_NCLASS];
+static __thread char *cs_chunk;
+static __thread size_t cs_chunk_left;
+static inline __attribute__((malloc)) void *cs_small_alloc(size_t n) {
+    size_t c = (n + 15) >> 4;
+    if (__builtin_expect(c > CS_NCLASS || c == 0, 0)) return cs_alloc(n);
+    void *p = cs_free_lists[c - 1];
+    if (__builtin_expect(p != NULL, 1)) { cs_free_lists[c - 1] = *(void **)p; return p; }
+    size_t sz = c << 4;
+    if (cs_chunk_left < sz) { cs_chunk = cs_alloc(1 << 16); cs_chunk_left = 1 << 16; }
+    p = cs_chunk;
+    cs_chunk += sz;
+    cs_chunk_left -= sz;
+    return p;
+}
+static inline void cs_small_free(void *p, size_t n) {
+    size_t c = (n + 15) >> 4;
+    if (__builtin_expect(c > CS_NCLASS || c == 0, 0)) { free(p); return; }
+    *(void **)p = cs_free_lists[c - 1];
+    cs_free_lists[c - 1] = p;
+}
+#else
+static inline __attribute__((malloc)) void *cs_small_alloc(size_t n) { return cs_alloc(n); }
+static inline void cs_small_free(void *p, size_t n) { (void)n; free(p); }
+#endif
+static inline __attribute__((malloc)) void *cs_small_alloc0(size_t n) { void *p = cs_small_alloc(n); memset(p, 0, n); return p; }
 
 // ---------------------------------------------------------------- checked arithmetic
 
@@ -102,17 +149,21 @@ static inline int64_t cs_idx_end(int64_t k, int64_t n, int loc) {
 
 // ---------------------------------------------------------------- text building
 
-typedef struct { char *p; int64_t len, cap; } cs_buf;
+typedef struct { char *p; int64_t len, cap; char small[104]; } cs_buf;    // start as {0}; short text needs no allocation
 
 static void cs_buf_need(cs_buf *b, int64_t extra) {
     if (b->len + extra <= b->cap) return;
+    if (!b->p && b->len + extra <= (int64_t)sizeof b->small) { b->p = b->small; b->cap = sizeof b->small; return; }
     int64_t nc = b->cap ? b->cap * 2 : 64;
     while (nc < b->len + extra) nc *= 2;
-    char *np = realloc(b->p, (size_t)nc);
+    char *np;
+    if (b->p == b->small) { np = malloc((size_t)nc); if (np) memcpy(np, b->small, (size_t)b->len); }
+    else np = realloc(b->p, (size_t)nc);
     if (!np) cs_stopf(-1, "out of memory");
     b->p = np;
     b->cap = nc;
 }
+static inline void cs_buf_free(cs_buf *b) { if (b->p != b->small) free(b->p); b->p = NULL; b->len = b->cap = 0; }
 static inline void cs_buf_put(cs_buf *b, const char *s, int64_t n) {
     cs_buf_need(b, n);
     memcpy(b->p + b->len, s, (size_t)n);
@@ -123,36 +174,36 @@ static inline void cs_buf_puts(cs_buf *b, const char *s) { cs_buf_put(b, s, (int
 
 // ---------------------------------------------------------------- strings
 
-typedef struct cs_str { int64_t rc; int64_t len; uint8_t d[]; } cs_str;
-#define CS_STRLIT(name, n, text) static struct { int64_t rc; int64_t len; uint8_t d[(n) + 1]; } name = { -1, (n), text }
+typedef struct cs_str { int64_t rc; int64_t len; uint64_t hash; uint8_t d[]; } cs_str;      // hash is 0 until first asked for
+#define CS_STRLIT(name, n, text) static struct { int64_t rc; int64_t len; uint64_t hash; uint8_t d[(n) + 1]; } name = { -1, (n), 0, text }
 CS_STRLIT(cs_empty_str_, 0, "");
 #define cs_empty_str ((cs_str *)&cs_empty_str_)
 
 static inline cs_str *cs_str_retain(cs_str *s) { if (s && s->rc >= 0) s->rc++; return s; }
-static inline void cs_str_release(cs_str *s) { if (s && s->rc > 0 && --s->rc == 0) free(s); }
+static inline void cs_str_release(cs_str *s) { if (s && s->rc > 0 && --s->rc == 0) cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
 
 static cs_str *cs_str_new(const void *p, int64_t n) {
     if (n == 0) return cs_empty_str;
-    cs_str *s = cs_alloc(sizeof(cs_str) + (size_t)n + 1);
+    cs_str *s = cs_small_alloc(sizeof(cs_str) + (size_t)n + 1);
     s->rc = 1;
     s->len = n;
+    s->hash = 0;
     memcpy(s->d, p, (size_t)n);
     s->d[n] = 0;
     return s;
 }
 static cs_str *cs_buf_take(cs_buf *b) {
     cs_str *s = cs_str_new(b->p, b->len);
-    free(b->p);
-    b->p = NULL;
-    b->len = b->cap = 0;
+    cs_buf_free(b);
     return s;
 }
 static cs_str *cs_str_concat(cs_str *a, cs_str *b) {
     if (a->len == 0) return cs_str_retain(b);
     if (b->len == 0) return cs_str_retain(a);
-    cs_str *s = cs_alloc(sizeof(cs_str) + (size_t)(a->len + b->len) + 1);
+    cs_str *s = cs_small_alloc(sizeof(cs_str) + (size_t)(a->len + b->len) + 1);
     s->rc = 1;
     s->len = a->len + b->len;
+    s->hash = 0;
     memcpy(s->d, a->d, (size_t)a->len);
     memcpy(s->d + a->len, b->d, (size_t)b->len);
     s->d[s->len] = 0;
@@ -166,15 +217,34 @@ static inline int cs_str_cmp(cs_str *a, cs_str *b) {
     return a->len < b->len ? -1 : a->len > b->len;
 }
 static inline uint64_t cs_hash_bytes(const uint8_t *p, int64_t n) {
-    uint64_t h = 1469598103934665603ull;
-    for (int64_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)n;
+    while (n >= 8) {
+        uint64_t k;
+        memcpy(&k, p, 8);
+        h = (h ^ k) * 0xff51afd7ed558ccdull;
+        h ^= h >> 32;
+        p += 8;
+        n -= 8;
+    }
+    uint64_t k = 0;
+    if (n) memcpy(&k, p, (size_t)n);
+    h = (h ^ k) * 0xc4ceb9fe1a85ec53ull;
+    h ^= h >> 29;
     return h;
 }
 static inline uint64_t cs_hash_u64(uint64_t x) {
     x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; x ^= x >> 33;
     return x;
 }
-static inline uint64_t cs_str_hash(cs_str *s) { return cs_hash_bytes(s->d, s->len); }
+static inline uint64_t cs_str_hash(cs_str *s) {
+    uint64_t h = s->hash;
+    if (__builtin_expect(h == 0, 0)) {
+        h = cs_hash_bytes(s->d, s->len);
+        if (h == 0) h = 1;
+        s->hash = h;
+    }
+    return h;
+}
 static inline bool cs_is_char_start(cs_str *s, int64_t i) { return i >= s->len || (s->d[i] & 0xC0) != 0x80; }
 static cs_str *cs_str_slice(cs_str *s, int64_t a, int64_t b, int loc, bool checked) {
     if (checked) {
@@ -332,17 +402,17 @@ typedef struct cs_list { int64_t rc; int64_t len; int64_t cap; void *data; } cs_
 
 static inline cs_list *cs_list_retain(cs_list *l) { if (l && l->rc >= 0) l->rc++; return l; }
 static cs_list *cs_list_new(const cs_tdesc *td, int64_t cap) {
-    cs_list *l = cs_alloc(sizeof *l);
+    cs_list *l = cs_small_alloc(sizeof *l);
     l->rc = 1;
     l->len = 0;
     l->cap = cap;
-    l->data = cap ? cs_alloc((size_t)(cap * td->size)) : NULL;
+    l->data = cap ? cs_alloc_data((size_t)(cap * td->size)) : NULL;
     return l;
 }
 static void cs_list_free(cs_list *l, const cs_tdesc *td) {
     if (td->release) for (int64_t i = 0; i < l->len; i++) td->release((char *)l->data + i * td->size);
     free(l->data);
-    free(l);
+    cs_small_free(l, sizeof *l);
 }
 static inline void cs_list_release(cs_list *l, const cs_tdesc *td) { if (l && l->rc > 0 && --l->rc == 0) cs_list_free(l, td); }
 static cs_list *cs_list_copy(cs_list *l, const cs_tdesc *td, int64_t extra) {
@@ -420,8 +490,21 @@ static cs_list *cs_list_repeat(cs_list *a, int64_t k, const cs_tdesc *td, int lo
     __int128 total = (__int128)a->len * k;
     if (total > (__int128)1 << 40) cs_stopf(-1, "out of memory");
     cs_list *n = cs_list_new(td, (int64_t)total);
-    for (int64_t r = 0; r < k; r++) {
-        if (a->len) memcpy((char *)n->data + r * a->len * td->size, a->data, (size_t)(a->len * td->size));
+    char *dst = n->data;
+    const char *src = a->data;
+    size_t unit = (size_t)(a->len * td->size), bytes = unit * (size_t)k;
+    if (bytes) {
+        if (unit == 1) memset(dst, src[0], bytes);
+        else {
+            // copy one block, then keep doubling what is there
+            memcpy(dst, src, unit);
+            size_t filled = unit;
+            while (filled < bytes) {
+                size_t c = filled < bytes - filled ? filled : bytes - filled;
+                memcpy(dst + filled, dst, c);
+                filled += c;
+            }
+        }
     }
     n->len = (int64_t)total;
     if (td->retain) for (int64_t i = 0; i < n->len; i++) td->retain((char *)n->data + i * td->size);
@@ -490,7 +573,7 @@ static inline uint8_t *cs_map_entry(cs_map *m, int64_t i, const cs_tdesc *kd, co
 #define CS_E_VAL(e, kd) ((void *)((e) + 16 + cs_al8((kd)->size)))
 
 static inline cs_map *cs_map_retain(cs_map *m) { if (m && m->rc >= 0) m->rc++; return m; }
-static cs_map *cs_map_new(void) { cs_map *m = cs_alloc0(sizeof *m); m->rc = 1; return m; }
+static cs_map *cs_map_new(void) { cs_map *m = cs_small_alloc0(sizeof *m); m->rc = 1; return m; }
 static void cs_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
     for (int64_t i = 0; i < m->used; i++) {
         uint8_t *e = cs_map_entry(m, i, kd, vd);
@@ -500,7 +583,7 @@ static void cs_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
     }
     free(m->index);
     free(m->entries);
-    free(m);
+    cs_small_free(m, sizeof *m);
 }
 static inline void cs_map_release(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { if (m && m->rc > 0 && --m->rc == 0) cs_map_free(m, kd, vd); }
 static inline int64_t cs_map_cap(cs_map *m) { return m->used; }
@@ -598,7 +681,8 @@ static inline void *cs_map_find(cs_map *m, const void *key, const cs_tdesc *kd, 
 static void *cs_map_get(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, int loc) {
     void *v = cs_map_find(m, key, kd, vd);
     if (__builtin_expect(!v, 0)) {
-        cs_buf b = {0};
+        cs_buf b;
+        b.p = NULL; b.len = b.cap = 0;
         kd->show(&b, key, true);
         cs_buf_putc(&b, 0);
         cs_stopf(loc, "key %s is not in the map", b.p);
@@ -683,10 +767,10 @@ static void cs_map_show(cs_buf *b, cs_map *a, const cs_tdesc *kd, const cs_tdesc
 
 // ---------------------------------------------------------------- function values, objects, interfaces
 
-typedef struct cs_closure { int64_t rc; void *fn; void (*drop)(struct cs_closure *); } cs_closure;
+typedef struct __attribute__((may_alias)) cs_closure { int64_t rc; void *fn; void (*drop)(struct cs_closure *); size_t size; } cs_closure;
 static inline cs_closure *cs_clo_retain(cs_closure *c) { if (c && c->rc >= 0) c->rc++; return c; }
 static inline void cs_clo_release(cs_closure *c) {
-    if (c && c->rc > 0 && --c->rc == 0) { if (c->drop) c->drop(c); free(c); }
+    if (c && c->rc > 0 && --c->rc == 0) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
 }
 
 typedef struct { int id; const void *const *tab; } cs_itab_entry;
@@ -698,11 +782,12 @@ typedef struct cs_class {
     const void *const *vtable;
     const cs_itab_entry *itabs;
     int nitabs;
+    size_t size;
 } cs_class;
-typedef struct cs_obj { int64_t rc; const cs_class *cls; } cs_obj;
+typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *cls; } cs_obj;
 static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && o->rc >= 0) o->rc++; return o; }
 static inline void cs_obj_release(cs_obj *o) {
-    if (o && o->rc > 0 && --o->rc == 0) { o->cls->drop(o); free(o); }
+    if (o && o->rc > 0 && --o->rc == 0) { size_t n = o->cls->size; o->cls->drop(o); cs_small_free(o, n); }
 }
 static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
     for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;
@@ -788,13 +873,14 @@ static cs_str *cs_env(cs_str *name) {
 static cs_str *cs_read_file(cs_str *path) {
     FILE *f = fopen((const char *)path->d, "rb");
     if (!f) return NULL;
-    cs_buf b = {0};
+    cs_buf b;
+    b.p = NULL; b.len = b.cap = 0;
     char tmp[65536];
     size_t n;
     while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) cs_buf_put(&b, tmp, (int64_t)n);
     bool bad = ferror(f);
     fclose(f);
-    if (bad) { free(b.p); return NULL; }
+    if (bad) { cs_buf_free(&b); return NULL; }
     return cs_buf_take(&b);
 }
 static bool cs_write_file(cs_str *path, cs_str *text) {
@@ -806,7 +892,8 @@ static bool cs_write_file(cs_str *path, cs_str *text) {
 }
 static double cs_f2i_check(double d, double lo, double hi, const char *ty, int loc) {
     if (!(d >= lo && d <= hi)) {
-        cs_buf b = {0};
+        cs_buf b;
+        b.p = NULL; b.len = b.cap = 0;
         cs_show_float(&b, d);
         cs_buf_putc(&b, 0);
         cs_stopf(loc, "%s does not fit in %s", b.p, ty);

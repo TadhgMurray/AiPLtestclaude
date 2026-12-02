@@ -1,0 +1,11 @@
+// The loop can leave early, with i still inside the list or one past it.
+int main() {
+    fixed xs = [1, 2, 3];
+    int i = 0;
+    while (true) {
+        if (i >= len(xs)) { break; }
+        i += 2;
+    }
+    print(xs[i]); // STOP
+    return 0;
+}

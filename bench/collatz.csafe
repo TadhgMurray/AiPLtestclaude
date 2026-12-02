@@ -1,0 +1,19 @@
+// Longest Collatz chain for a start below the limit.
+int main() {
+    int best = 0;
+    int best_len = 0;
+    for start in 1..3000000 {
+        int n = start;
+        int steps = 1;
+        while (n != 1) {
+            if (n % 2 == 0) { n = n / 2; } else { n = 3 * n + 1; }
+            steps++;
+        }
+        if (steps > best_len) {
+            best_len = steps;
+            best = start;
+        }
+    }
+    print("{best} {best_len}");
+    return 0;
+}

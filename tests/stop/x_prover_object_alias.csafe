@@ -1,0 +1,18 @@
+// Two names for one object: a change through one must be seen through the other.
+class Box {
+    int[] items = [1, 2, 3];
+}
+
+void shrink(Box b) {
+    b.items.clear();
+}
+
+int main() {
+    fixed a = Box{};
+    fixed b = a;
+    if (len(a.items) == 3) {
+        shrink(b);
+        print(a.items[0]); // STOP
+    }
+    return 0;
+}

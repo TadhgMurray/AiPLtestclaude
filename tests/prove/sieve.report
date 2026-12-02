@@ -1,0 +1,5 @@
+sieve.csafe
+  count_primes               6 obligations   6 proved
+  main                       1 obligation    1 proved
+foreign code: none
+total: 7 obligations, 7 proved, 0 checked at run time

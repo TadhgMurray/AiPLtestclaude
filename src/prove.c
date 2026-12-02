@@ -275,7 +275,7 @@ static Val fresh_val(State *st, Type *t) {
         v.has = true;
         v.lin = lin_sym(fresh_sym());
         i128 lo, hi;
-        if (t->kind != TY_INT && type_range(t, &lo, &hi)) {
+        if (type_range(t, &lo, &hi)) {
             Lin a = v.lin; a.c -= lo; add_fact(st, a);
             Lin b; lin_scale(&b, &v.lin, -1); b.c += hi; add_fact(st, b);
         }
@@ -437,6 +437,52 @@ static void join(State *out, State *a, State *b) {
         }
     }
     *out = r;
+}
+
+// ---------------------------------------------------------------- products of two unknown values
+
+// x*y is not linear, so each distinct product gets a symbol of its own. What makes
+// that useful is comparing products that share a factor: if x <= y and c >= 0 then
+// x*c <= y*c. That is exactly what indexing a table as row*width + column needs.
+typedef struct { Lin a, b; int sym; } Prod;
+static VEC(Prod) prods;
+
+static Val product(State *st, const Lin *a, const Lin *b) {
+    Val r = { true, lin_const(0) };
+    int at = -1;
+    for (int i = 0; i < prods.len; i++) {
+        Prod *q = &prods.data[i];
+        if ((lin_same(&q->a, a) && lin_same(&q->b, b)) || (lin_same(&q->a, b) && lin_same(&q->b, a))) { at = i; break; }
+    }
+    if (at < 0) {
+        if (prods.len >= 24) { r.lin = lin_sym(fresh_sym()); return r; }
+        Prod np = { *a, *b, fresh_sym() };
+        vec_push(prods, np);
+        at = prods.len - 1;
+    }
+    Prod me = prods.data[at];
+    Lin p = lin_sym(me.sym);
+    r.lin = p;
+    if (ent_ge_c(st, a, 0) && ent_ge_c(st, b, 0)) add_fact(st, p);
+    for (int i = 0; i < prods.len; i++) {
+        if (i == at) continue;
+        Prod *q = &prods.data[i];
+        Lin qs = lin_sym(q->sym);
+        for (int mine = 0; mine < 2; mine++) {
+            for (int theirs = 0; theirs < 2; theirs++) {
+                const Lin *c = mine ? &me.b : &me.a, *x = mine ? &me.a : &me.b;
+                const Lin *c2 = theirs ? &q->b : &q->a, *y = theirs ? &q->a : &q->b;
+                if (!lin_same(c, c2) || !ent_ge_c(st, c, 0)) continue;
+                // p = x*c and q = y*c with c >= 0
+                Lin d;
+                if (ent_ge(st, y, x, 1)) { if (lin_addmul(&d, &qs, &p, -1) && lin_addmul(&d, &d, c, -1)) add_fact(st, d); }
+                else if (ent_ge(st, y, x, 0)) add_ge(st, &qs, &p, 0);
+                if (ent_ge(st, x, y, 1)) { if (lin_addmul(&d, &p, &qs, -1) && lin_addmul(&d, &d, c, -1)) add_fact(st, d); }
+                else if (ent_ge(st, x, y, 0)) add_ge(st, &p, &qs, 0);
+            }
+        }
+    }
+    return r;
 }
 
 // ---------------------------------------------------------------- bookkeeping for the report
@@ -624,6 +670,11 @@ static Val ev_call(State *st, CExpr *e) {
     } else {
         if (f->nreq && !recording_off) f->caller_unproved = true;
         res = fresh_val(st, e->type);
+        // the library's min and max, on whole numbers
+        if (f->decl && f->module && f->module->is_lib && n == 2 && res.has && av[0].has && av[1].has && int_like(e->type)) {
+            if (strcmp(f->name, "min") == 0) { add_ge(st, &av[0].lin, &res.lin, 0); add_ge(st, &av[1].lin, &res.lin, 0); }
+            else if (strcmp(f->name, "max") == 0) { add_ge(st, &res.lin, &av[0].lin, 0); add_ge(st, &res.lin, &av[1].lin, 0); }
+        }
     }
     // what the call may have changed
     clobber_heap(st);
@@ -740,6 +791,7 @@ static Val ev_binop(State *st, CExpr *e) {
             else if (e->op == OP_SUB) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, -1);
             else if (a.lin.n == 0) r.has = lin_scale(&r.lin, &b.lin, a.lin.c);
             else if (b.lin.n == 0) r.has = lin_scale(&r.lin, &a.lin, b.lin.c);
+            else r = product(st, &a.lin, &b.lin);
         }
         if (e->checked) {
             bool ok = r.has && ent_ge_c(st, &r.lin, lo) && ent_le_c(st, &r.lin, hi);
@@ -845,6 +897,7 @@ static Val ev(State *st, CExpr *e, bool run) {
             else if (e->op == OP_SUB) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, -1);
             else if (e->op == OP_MUL && a.lin.n == 0) r.has = lin_scale(&r.lin, &b.lin, a.lin.c);
             else if (e->op == OP_MUL && b.lin.n == 0) r.has = lin_scale(&r.lin, &a.lin, b.lin.c);
+            else if (e->op == OP_MUL) r = product(st, &a.lin, &b.lin);
             return r;
         }
         return ev_binop(st, e);
@@ -1208,7 +1261,7 @@ static void ex_loop(State *st, CStmt *s) {
         bind_set(&H, &mks[k_].key, h_, mks[k_].is_len, mks[k_].heap); \
         if (mks[k_].is_len) { add_fact(&H, h_); Lin u_; lin_scale(&u_, &h_, -1); u_.c += LEN_MAX; add_fact(&H, u_); } \
         else { i128 lo_, hi_; Type *t_ = mks[k_].key.nf == 0 ? mks[k_].key.root->type : NULL; \
-               if (t_ && t_->kind != TY_INT && type_range(t_, &lo_, &hi_)) { Lin a_ = h_; a_.c -= lo_; add_fact(&H, a_); Lin b_; lin_scale(&b_, &h_, -1); b_.c += hi_; add_fact(&H, b_); } } \
+               if (t_ && type_range(t_, &lo_, &hi_)) { Lin a_ = h_; a_.c -= lo_; add_fact(&H, a_); Lin b_; lin_scale(&b_, &h_, -1); b_.c += hi_; add_fact(&H, b_); } } \
     }
     // candidate facts about the changing values: true on entry, and to be tested for staying true
     LinVec cands = {0};
@@ -1411,6 +1464,7 @@ static void prove_func(Func *f) {
     State st;
     memset(&st, 0, sizeof st);
     cur_fn = f;
+    prods.len = 0;
     cur_total = cur_proved = 0;
     cur_left.len = 0;
     cur_strict = opt_strict;

@@ -88,6 +88,8 @@ struct CVar {
     bool locked;              // being looped over: cannot be changed
     bool used;
     bool is_field_proxy;      // constructor: stands for a field of `this`
+    bool is_snapshot;         // a `for` loop's private view of what it goes through
+    bool unique;              // code generator: its storage is never shared, so changing it needs no copy test
     int da;                   // assigned-before-use slot, or -1
     int loop_depth;           // how many loops enclose its declaration
     Type *narrowed;           // T when a T? is known not to be none
@@ -151,6 +153,7 @@ struct CExpr {
     bool proved;              // the prover showed the obligation always holds
     bool wrapping;            // +% -% *%
     bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
+    bool place_read;          // the read of the target inside `target op= value`
 };
 
 typedef enum {
@@ -170,6 +173,7 @@ struct CStmt {
     int stop;                 // StopKind for CS_CHECK
     CExpr *msg;
     bool proved;              // CS_CHECK: shown to always hold
+    bool compound;            // CS_ASSIGN made from `target op= value`
 };
 
 struct Func {

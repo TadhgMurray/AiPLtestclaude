@@ -110,7 +110,6 @@ int main(int argc, char **argv) {
     vec_push(cargs, "-std=gnu11");
     vec_push(cargs, xfmt("-O%d", opt));
     vec_push(cargs, "-w");
-    vec_push(cargs, "-fno-strict-aliasing");
     vec_push(cargs, xfmt("-I%s", rt_dir));
     // extra flags for the C compiler, used by the test suite to turn on sanitizers
     const char *extra = getenv("CSAFE_CFLAGS");

@@ -2,6 +2,7 @@
 # Runs the conformance tests. Usage: tests/run_tests.sh [name-filter]
 #   tests/run/NAME.csafe + NAME.out            must build, and print exactly NAME.out
 #   tests/reject/NAME.csafe                    must be refused, with the error on the line marked `// ERROR`
+#   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
 #   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
 #                                              on the line marked `// STOP`
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,6 +32,10 @@ one() {
         if [ -z "$got" ]; then echo "FAIL $kind/$name (no error message: $(head -1 "$exe.err"))"; return; fi
         if [ "$got" != "$want" ]; then echo "FAIL $kind/$name (error on line $got, expected line $want: $(grep -m1 'error:' "$exe.err" | cut -d: -f4-))"; return; fi
         echo "PASS $kind/$name";;
+    prove)
+        ( cd "$dir" && "$CS" check --quiet --explain "$name.csafe" ) >"$exe.out" 2>"$exe.err"
+        if ! cmp -s "$exe.out" "$dir/$name.report"; then echo "FAIL $kind/$name (the proof report changed)"; return; fi
+        echo "PASS $kind/$name";;
     stop)
         want=$(grep -n '// STOP' "$f" | head -1 | cut -d: -f1)
         if ! "$CS" build $CSAFE_FLAGS --quiet --opt "$OPT" "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
@@ -48,7 +53,7 @@ one() {
 }
 export -f one
 
-{ find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" -maxdepth 1 -name '*.csafe' 2>/dev/null
+{ find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" "$ROOT/tests/prove" -maxdepth 1 -name '*.csafe' 2>/dev/null
   find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true

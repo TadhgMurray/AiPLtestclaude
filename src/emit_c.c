@@ -182,7 +182,7 @@ static void define_type(Type *t) {
     case TY_STRUCT: case TY_CLASS: {
         TypeInfo *ti = type_info(t);
         for (int i = 0; i < ti->nfields; i++) define_dep(ti->fields[i].type);
-        sb_printf(&b, "struct T%d {", t->id);
+        sb_printf(&b, "struct %sT%d {", t->kind == TY_CLASS ? "__attribute__((may_alias)) " : "", t->id);
         if (t->kind == TY_CLASS) sb_puts(&b, " cs_obj hdr;");
         for (int i = 0; i < ti->nfields; i++) sb_printf(&b, " %s f%d;", ctype(ti->fields[i].type), i);
         if (t->kind == TY_STRUCT && ti->nfields == 0) sb_puts(&b, " char unused_;");
@@ -359,7 +359,7 @@ static void gen_helpers(Type *t) {
             sb_printf(h, "static const cs_itab_entry itabs_%d[] = {", N);
             for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
             sb_puts(h, " { 0, 0 } };\n");
-            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d };\n", N, t->decl->name, N, N, N, ti->nifaces);
+            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d) };\n", N, t->decl->name, N, N, N, ti->nifaces, N);
         }
         sb_puts(&ret, "return v;");
         sb_puts(&eq, ";");
@@ -436,8 +436,8 @@ static void gen_helpers(Type *t) {
         for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
         sb_puts(h, " { 0, 0 } };\n");
         if (ti->parent) need(ti->parent);
-        sb_printf(h, "static const cs_class cls_%d = { %s, \"%s\", drop_%d, showobj_%d, vtable_%d, itabs_%d, %d };\n", N,
-                  ti->parent ? xfmt("&cls_%d", ti->parent->id) : "NULL", t->decl->name, N, N, N, N, ti->nifaces);
+        sb_printf(h, "static const cs_class cls_%d = { %s, \"%s\", drop_%d, showobj_%d, vtable_%d, itabs_%d, %d, sizeof(T%d) };\n", N,
+                  ti->parent ? xfmt("&cls_%d", ti->parent->id) : "NULL", t->decl->name, N, N, N, N, ti->nifaces, N);
         break;
     }
     case TY_INTERFACE:
@@ -487,7 +487,7 @@ static void gen_helpers(Type *t) {
                 sb_printf(h, "static T%d T%d_c%d = { -1, %d };\n", N, N, i, i);
             }
         }
-        sb_puts(&rel, " } free(v);");
+        sb_printf(&rel, " } cs_small_free(v, sizeof(T%d));", N);
         sb_puts(&eq, " } return false;");
         sb_puts(&hash, " } return h;");
         sb_puts(&show, " }");
@@ -568,6 +568,8 @@ static int release_to_loop(void) {
 
 static char *ex(CExpr *e);
 static void st_list(CStmt **ss, int n);
+static bool uq_is_fresh(CExpr *e);
+static void uq_place(CExpr *p);
 
 static const char *cv(CVar *v) { return v->is_ref ? xfmt("(*%s)", v->cname) : v->cname; }
 
@@ -654,16 +656,57 @@ static char *wrap(Type *rt, Seq *q, char *value) {
     return xfmt("({ %s %s %s = %s; %s %s; })", sb_str(&q->pre), ctype(rt), r, value, sb_str(&q->post), r);
 }
 
+// Can working this out change a variable or anything reachable from one?
+static bool has_effects(CExpr *e) {
+    if (!e) return false;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_BLOCK:
+        return true;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LEN: case I_LIST_CONCAT: case I_LIST_REPEAT: case I_LIST_CONTAINS: case I_STR_CONCAT: case I_STR_CONTAINS:
+        case I_STR_DECODE: case I_STR_CHARLEN: case I_STR_FROM_BYTES: case I_STR_BYTES: case I_STR_FROM_CHAR:
+        case I_MAP_HAS: case I_MAP_GETOPT: case I_MAP_CAP: case I_MAP_LIVE: case I_MAP_KEY_AT: case I_MAP_VAL_AT:
+        case I_RANGE_HAS: case I_PARSE_INT: case I_PARSE_FLOAT: case I_ABS: case I_CMATH:
+            break;
+        default:
+            return true;
+        }
+        break;
+    default: break;
+    }
+    if (has_effects(e->a) || has_effects(e->b) || has_effects(e->c)) return true;
+    for (int i = 0; i < e->nargs; i++) if (has_effects(e->args[i])) return true;
+    return false;
+}
+
+// A path that can be read without any test that might stop the program.
+static bool is_quiet_path(CExpr *e) {
+    switch (e->kind) {
+    case CE_VAR: return true;
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UPCAST: case CE_DOWNCAST:
+        return is_quiet_path(e->a);
+    case CE_INDEX:
+        return !chk(e) && is_quiet_path(e->a) && (is_lit(e->b) || is_quiet_path(e->b));
+    default: return false;
+    }
+}
+
 // Work out operands left to right for a use that only looks at them.
 // Paths after the last operand that has an effect are read in place.
 static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
-    int last = -1;
-    for (int i = 0; i < n; i++) if (!is_path(es[i])) last = i;
+    int last = -1, last_eff = -1;
+    for (int i = 0; i < n; i++) {
+        if (!is_path(es[i])) last = i;
+        if (has_effects(es[i])) last_eff = i;
+    }
     push_escope(0, 0);
     for (int i = 0; i < n; i++) {
         CExpr *e = es[i];
         if (is_lit(e)) { codes[i] = lit_x(e); continue; }
         if (i > last) { codes[i] = peek(e); continue; }
+        // nothing worked out later can change this, and reading it cannot stop: look at it in place
+        if (i > last_eff && managed(e->type) && is_quiet_path(e)) { codes[i] = peek(e); continue; }
         char *t = tmpn();
         sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, ex(e));
         if (managed(e->type)) sb_printf(&q->post, "%s ", release_s(e->type, t));
@@ -736,7 +779,7 @@ static char *lv(CExpr *p, Seq *q) {
         char *i = tmpn();
         int loc = locid(p->loc);
         sb_printf(&q->pre, "int64_t %s = %s; ", i, ex(p->b));
-        sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
+        if (!(p->a->kind == CE_VAR && p->a->var->unique)) sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
         if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, chk(p) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
         else if (chk(p)) sb_printf(&q->pre, "cs_idx(%s, %s->len, %d, false); ", i, l, loc);
         return xfmt("((%s *)%s->data)[%s]", ctype(p->type), l, i);
@@ -772,7 +815,7 @@ static void need_thunk(Func *f) {
     for (int i = 0; i < f->nparams; i++) sb_printf(&b, ", %s a%d", ctype(f->params[i]->type), i);
     sb_printf(&b, ") { (void)self_; %s%s(", f->ret == t_void ? "" : "return ", f->cname);
     for (int i = 0; i < f->nparams; i++) sb_printf(&b, "%sa%d", i ? ", " : "", i);
-    sb_printf(&b, "); }\nstatic cs_closure clo_%d = { -1, (void *)thunk_%d, NULL };\n", f->id, f->id);
+    sb_printf(&b, "); }\nstatic cs_closure clo_%d = { -1, (void *)thunk_%d, NULL, 0 };\n", f->id, f->id);
     sb_puts(&s_statics, sb_str(&b));
 }
 
@@ -820,6 +863,9 @@ static char *call_x(CExpr *e) {
                 char *pt = tmpn();
                 sb_printf(&q.pre, "%s *%s = &%s; ", ctype(arg->type), pt, l);
                 a[i] = pt;
+                // the callee may have left shared storage in a list this function keeps private
+                if (arg->kind == CE_VAR && arg->var->unique && arg->type->kind == TY_LIST)
+                    sb_printf(&after, "cs_list_unique(&%s, %s); ", l, td(arg->type->elem));
             } else {
                 // copy in, copy out
                 char *t = tmpn();
@@ -845,7 +891,7 @@ static char *call_x(CExpr *e) {
     if (is_new) {
         Type *ct = f->owner;
         char *ob = tmpn();
-        return xfmt("({ %s%s = cs_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; %s %s(%s%s%s); %s; })",
+        return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; %s %s(%s%s%s); %s; })",
                     ctype(ct), ob, ct->id, ob, ob, ct->id, sb_str(&q.pre), f->cname, ob, n ? ", " : "", sb_str(&args), ob);
     }
     char *callee = (char *)f->cname;
@@ -1097,7 +1143,7 @@ static char *conv_x(CExpr *e) {
 static char *strbuild_x(CExpr *e) {
     char *b = tmpn();
     SB s = {0};
-    sb_printf(&s, "({ cs_buf %s = {0}; ", b);
+    sb_printf(&s, "({ cs_buf %s; %s.p = NULL; %s.len = %s.cap = 0; ", b, b, b, b);
     for (int i = 0; i < e->nargs; i++) {
         CExpr *p = e->args[i];
         const char *fmt = e->fmts ? e->fmts[i] : NULL;
@@ -1335,7 +1381,7 @@ static char *ex(CExpr *e) {
         if (e->nargs == 0) { need(t); return xfmt("(&T%d_c%d)", t->id, e->index); }
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ %s%s = cs_alloc0(sizeof(T%d)); %s->rc = 1; %s->tag = %d; ", ctype(t), r, t->id, r, r, e->index);
+        sb_printf(&s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); %s->rc = 1; %s->tag = %d; ", ctype(t), r, t->id, r, r, e->index);
         push_escope(0, 0);
         scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s->u.c%d.f%d = %s; ", r, e->index, i, ex(e->args[i]));
@@ -1346,7 +1392,7 @@ static char *ex(CExpr *e) {
     case CE_NEW: {
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ %s%s = cs_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; ", ctype(t), r, t->id, r, r, t->id);
+        sb_printf(&s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; ", ctype(t), r, t->id, r, r, t->id);
         push_escope(0, 0);
         scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s->f%d = %s; ", r, i, ex(e->args[i]));
@@ -1359,8 +1405,8 @@ static char *ex(CExpr *e) {
         if (f->ncaptures == 0) return xfmt("(&clo_%d)", f->id);
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ struct Clo_%d *%s = cs_alloc0(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; ",
-                  f->id, r, f->id, r, r, f->cname, r, f->id);
+        sb_printf(&s, "({ struct Clo_%d *%s = cs_small_alloc0(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; %s->hdr.size = sizeof(struct Clo_%d); ",
+                  f->id, r, f->id, r, r, f->cname, r, f->id, r, f->id);
         for (int i = 0; i < f->ncaptures; i++) sb_printf(&s, "%s->c%d = %s; ", r, f->captures[i]->id, ex(e->args[i]));
         sb_printf(&s, "(cs_closure *)%s; })", r);
         return xstrndup(s.data, s.len);
@@ -1392,7 +1438,7 @@ static char *ex(CExpr *e) {
         if (e->a->type->kind == TY_STRUCT) {
             int sid = e->a->type->id;
             need(e->a->type);
-            return xfmt("({ struct B%d *%s = cs_alloc(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
+            return xfmt("({ struct B%d *%s = cs_small_alloc(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
                         sid, v, sid, v, v, sid, v, ex(e->a), v, sid, t->id);
         }
         sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), v, ex(e->a));
@@ -1433,10 +1479,52 @@ static void st_block(CStmt **ss, int n) {
     line("}");
 }
 
+// In `target op= value`: the node that reads the target, and whether anything else in the
+// expression could change what the target lives in.
+static CExpr **find_place_read(CExpr **pe, bool *others_have_effects) {
+    CExpr *e = *pe;
+    if (!e) return NULL;
+    if (e->place_read) return pe;
+    CExpr **found = NULL;
+    CExpr **kids[3] = { &e->a, &e->b, &e->c };
+    for (int i = 0; i < 3; i++) {
+        if (!*kids[i]) continue;
+        CExpr **f = find_place_read(kids[i], others_have_effects);
+        if (f) found = f; else if (has_effects(*kids[i])) *others_have_effects = true;
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        CExpr **f = find_place_read(&e->args[i], others_have_effects);
+        if (f) found = f; else if (has_effects(e->args[i])) *others_have_effects = true;
+    }
+    if (e->kind == CE_BLOCK || e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE) *others_have_effects = true;
+    return found;
+}
+
 static void st_assign(CStmt *s) {
     CExpr *target = s->target;
     Type *t = target->type;
     if (t->kind == TY_ERROR) return;
+    if (s->compound && target->kind != CE_VAR) {
+        // find the target once, then read and write through that
+        bool effects = false;
+        CExpr **rd = find_place_read(&s->e, &effects);
+        if (rd && !effects) {
+            Seq q = {0};
+            char *l = lv(target, &q);
+            char *slot = tmpn();
+            CVar fake = {0};
+            fake.cname = xfmt("(*%s)", slot);
+            fake.type = t;
+            CExpr fakev = { .kind = CE_VAR, .type = t, .var = &fake, .loc = target->loc };
+            CExpr *saved = *rd;
+            *rd = &fakev;
+            char *n = tmpn();
+            line("{ %s %s *%s = &%s; %s %s = %s; %s *%s = %s; %s }", sb_str(&q.pre), ctype(t), slot, l, ctype(t), n, ex(s->e),
+                 release_s(t, xfmt("(*%s)", slot)), slot, n, sb_str(&q.post));
+            *rd = saved;
+            return;
+        }
+    }
     if (target->kind == CE_MAP_GET) {
         Type *mt = target->a->type;
         Seq q = {0};
@@ -1455,6 +1543,7 @@ static void st_assign(CStmt *s) {
         if (!managed(t)) { line("%s = %s;", v, val); return; }
         char *n = tmpn();
         line("{ %s %s = %s; %s %s = %s; }", ctype(t), n, val, release_s(t, v), v, n);
+        if (target->var->unique && t->kind == TY_LIST && !uq_is_fresh(s->e)) line("cs_list_unique(&%s, %s);", v, td(t->elem));
         return;
     }
     Seq q = {0};
@@ -1480,6 +1569,7 @@ static void st(CStmt *s) {
         if (s->e) line("%s %s = %s;", ctype(t), v->cname, ex(s->e));
         else line("%s %s = %s;", ctype(t), v->cname, zero(t));
         scope_add(v->cname, t);
+        if (v->unique && t->kind == TY_LIST && s->e && !uq_is_fresh(s->e)) line("cs_list_unique(&%s, %s);", v->cname, td(t->elem));
         return;
     }
     case CS_ASSIGN:
@@ -1598,6 +1688,181 @@ static void st(CStmt *s) {
     }
 }
 
+// ---------------------------------------------------------------- locals that are never shared
+
+// A local list, map or set that always holds freshly made storage, and is only ever
+// looked at in place, cannot be sharing that storage with anything. Changing it then
+// needs no "is this shared?" test, which matters in inner loops.
+static VarVec uq_cands, uq_bad, uq_written;
+typedef struct { CVar *outer, *inner; } UqDep;
+static VEC(UqDep) uq_deps;
+
+static bool uq_type(Type *t) { return t && (t->kind == TY_LIST || t->kind == TY_MAP || t->kind == TY_SET); }
+static void uq_disqualify(CVar *v) { if (v && uq_type(v->type)) vec_push(uq_bad, v); }
+static void uq_stmts(CStmt **ss, int n);
+
+// Does e always produce storage nothing else holds? `dep` receives a variable it depends on.
+static bool uq_fresh(CExpr *e, CVar **dep) {
+    *dep = NULL;
+    switch (e->kind) {
+    case CE_LIST: case CE_MAP: case CE_SET: return true;
+    case CE_SLICE: return e->type->kind == TY_LIST;
+    case CE_INTR: return e->op == I_LIST_REPEAT || e->op == I_LIST_CONCAT || e->op == I_STR_BYTES;
+    case CE_BLOCK:
+        if (e->a && e->a->kind == CE_VAR) {
+            for (int i = 0; i < e->nstmts; i++)
+                if (e->stmts[i]->kind == CS_LET && e->stmts[i]->var == e->a->var) { *dep = e->a->var; return true; }
+        }
+        return false;
+    default: return false;
+    }
+}
+
+static void uq_expr(CExpr *e, bool borrowed) {
+    if (!e) return;
+    switch (e->kind) {
+    case CE_VAR:
+        if (!borrowed) uq_disqualify(e->var);
+        return;
+    case CE_INDEX: case CE_SLICE: case CE_MAP_GET:
+        uq_expr(e->a, true);
+        uq_expr(e->b, e->kind == CE_MAP_GET);
+        uq_expr(e->c, false);
+        return;
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UPCAST: case CE_DOWNCAST:
+    case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS:
+        uq_expr(e->a, true);
+        return;
+    case CE_CMP:
+        uq_expr(e->a, true);
+        uq_expr(e->b, true);
+        return;
+    case CE_STRBUILD:
+        for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], true);
+        return;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LEN: case I_LIST_POP: case I_LIST_CLEAR: case I_LIST_CONCAT: case I_LIST_REPEAT: case I_LIST_CONTAINS:
+        case I_STR_CONCAT: case I_STR_CONTAINS: case I_STR_DECODE: case I_STR_CHARLEN: case I_STR_FROM_BYTES: case I_STR_BYTES:
+        case I_MAP_HAS: case I_MAP_GETOPT: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_MAP_CAP: case I_MAP_LIVE:
+        case I_MAP_KEY_AT: case I_MAP_VAL_AT: case I_RANGE_HAS: case I_PRINT: case I_WRITE: case I_LIST_REMOVE_AT:
+            for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], true);
+            return;
+        case I_LIST_PUSH: case I_LIST_INSERT: case I_MAP_SET: case I_SET_ADD:
+            uq_expr(e->args[0], true);
+            for (int i = 1; i < e->nargs; i++) uq_expr(e->args[i], false);
+            return;
+        default:
+            for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], false);
+            return;
+        }
+    case CE_BLOCK:
+        uq_stmts(e->stmts, e->nstmts);
+        if (e->a && e->a->kind == CE_VAR) {
+            // handing back a variable the block itself declared is its last use
+            for (int i = 0; i < e->nstmts; i++) if (e->stmts[i]->kind == CS_LET && e->stmts[i]->var == e->a->var) return;
+        }
+        uq_expr(e->a, false);
+        return;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE:
+        for (int i = 0; i < e->nargs; i++) {
+            if (e->refs && e->refs[i]) {
+                // passed by ref: it is made private again after the call
+                if (e->args[i]->kind == CE_VAR) continue;
+                uq_place(e->args[i]);
+                continue;
+            }
+            uq_expr(e->args[i], false);
+        }
+        return;
+    default:
+        uq_expr(e->a, false);
+        uq_expr(e->b, false);
+        uq_expr(e->c, false);
+        for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], false);
+        return;
+    }
+}
+
+static void uq_place(CExpr *p) {
+    switch (p->kind) {
+    case CE_VAR: return;
+    case CE_INDEX: case CE_MAP_GET:
+        if (p->kind == CE_INDEX && p->a->kind == CE_VAR) vec_push(uq_written, p->a->var);
+        uq_place(p->a);
+        uq_expr(p->b, false);
+        return;
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET:
+        if (p->a->type->kind == TY_CLASS) uq_expr(p->a, true); else uq_place(p->a);
+        return;
+    default: uq_expr(p, false); return;
+    }
+}
+
+static void uq_assigned(CVar *v, CExpr *e) {
+    if (!uq_type(v->type)) return;
+    CVar *dep;
+    if ((v->is_param && !v->is_ref) || v->is_global) { uq_disqualify(v); return; }
+    vec_push(uq_cands, v);
+    // a value that might be shared is made private right after the assignment (see st_assign)
+    if (uq_fresh(e, &dep) && dep) { UqDep d = { v, dep }; vec_push(uq_deps, d); }
+}
+
+static bool uq_is_fresh(CExpr *e) {
+    CVar *dep;
+    return uq_fresh(e, &dep);
+}
+
+static void uq_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        switch (s->kind) {
+        case CS_LET:
+            if (!s->e) { uq_disqualify(s->var); break; }
+            if (s->var->is_snapshot && s->e->kind == CE_VAR) break;      // a loop looking at the variable: no lasting share
+            uq_expr(s->e, false);
+            uq_assigned(s->var, s->e);
+            break;
+        case CS_ASSIGN:
+            uq_expr(s->e, false);
+            if (s->target->kind == CE_VAR) uq_assigned(s->target->var, s->e);
+            else uq_place(s->target);
+            break;
+        case CS_RETURN:
+            if (s->e && s->e->kind == CE_VAR) break;                     // the variable's last use
+            uq_expr(s->e, false);
+            break;
+        default:
+            uq_expr(s->e, false);
+            uq_expr(s->msg, false);
+            break;
+        }
+        uq_stmts(s->body, s->nbody);
+        uq_stmts(s->els, s->nels);
+        uq_stmts(s->step, s->nstep);
+    }
+}
+
+static void find_unique_locals(Func *f) {
+    uq_cands.len = uq_bad.len = uq_deps.len = uq_written.len = 0;
+    for (int i = 0; i < f->nparams; i++)
+        if (f->params[i]->is_ref && f->params[i]->type->kind == TY_LIST) vec_push(uq_cands, f->params[i]);
+    uq_stmts(f->body, f->nbody);
+    // only worth keeping private if it is actually written in place
+    for (int i = 0; i < uq_cands.len; i++) {
+        CVar *v = uq_cands.data[i];
+        v->unique = false;
+        if (v->type->kind != TY_LIST) { v->unique = true; continue; }
+        for (int k = 0; k < uq_written.len; k++) if (uq_written.data[k] == v) v->unique = true;
+    }
+    for (int i = 0; i < uq_bad.len; i++) uq_bad.data[i]->unique = false;
+    for (bool changed = true; changed; ) {
+        changed = false;
+        for (int i = 0; i < uq_deps.len; i++)
+            if (uq_deps.data[i].outer->unique && !uq_deps.data[i].inner->unique) { uq_deps.data[i].outer->unique = false; changed = true; }
+    }
+}
+
 // ---------------------------------------------------------------- functions
 
 static char *signature(Func *f) {
@@ -1626,6 +1891,7 @@ static void emit_func(Func *f) {
     SB body = {0};
     o = &body;
     scope = NULL;
+    find_unique_locals(f);
     push_escope(2, 0);
     if (f->is_lambda) {
         for (int i = 0; i < f->ncaptures; i++) f->captures[i]->cname = xfmt("env_->c%d", f->captures[i]->id);
@@ -1634,6 +1900,10 @@ static void emit_func(Func *f) {
     if (f->this_var && f->owner->kind == TY_CLASS && !f->is_ctor) scope_add("v_this", f->owner);
     for (int i = 0; i < f->nparams; i++)
         if (!f->params[i]->is_ref) scope_add(f->params[i]->cname, f->params[i]->type);
+    for (int i = 0; i < f->nparams; i++) {
+        CVar *pv = f->params[i];
+        if (pv->is_ref && pv->unique && pv->type->kind == TY_LIST) line("cs_list_unique(%s, %s);", pv->cname, td(pv->type->elem));
+    }
     if (f->has_self_tail) line("cs_top: ;");
     st_list(f->body, f->nbody);
     if (f->is_ctor || f->ret == t_void) release_scope(scope);
@@ -1643,7 +1913,7 @@ static void emit_func(Func *f) {
     sb_printf(&s_funcs, "%s {\n%s}\n\n", signature(f), sb_str(&body));
     if (f->is_lambda) {
         if (f->ncaptures == 0) {
-            sb_printf(&s_statics, "static cs_closure clo_%d = { -1, (void *)%s, NULL };\n", f->id, f->cname);
+            sb_printf(&s_statics, "static cs_closure clo_%d = { -1, (void *)%s, NULL, 0 };\n", f->id, f->cname);
         } else {
             SB st_ = {0};
             sb_printf(&st_, "struct Clo_%d { cs_closure hdr;", f->id);

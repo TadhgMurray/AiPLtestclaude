@@ -1,0 +1,21 @@
+// Count the primes below n with the sieve of Eratosthenes.
+int count_primes(int n) requires 2 <= n <= 100000000 {
+    bool[] composite = [false] * n;
+    int count = 0;
+    for i in 2..n {
+        if (!composite[i]) {
+            count++;
+            int j = i * i;
+            while (j < n) {
+                composite[j] = true;
+                j += i;
+            }
+        }
+    }
+    return count;
+}
+
+int main() {
+    print(count_primes(30000000));
+    return 0;
+}

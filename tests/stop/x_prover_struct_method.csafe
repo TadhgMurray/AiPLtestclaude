@@ -1,0 +1,15 @@
+// A method that changes its struct invalidates what was known about its fields.
+struct Bag {
+    int[] items = [];
+
+    void empty() { items.clear(); }
+}
+
+int main() {
+    Bag b = Bag{items: [1, 2]};
+    if (len(b.items) == 2) {
+        b.empty();
+        print(b.items[1]); // STOP
+    }
+    return 0;
+}

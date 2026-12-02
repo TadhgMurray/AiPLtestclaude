@@ -1,0 +1,28 @@
+// Multiply two n-by-n matrices stored row by row.
+float[] matmul(float[] a, float[] b, int n) requires 0 <= n <= 4000 && len(a) == n * n && len(b) == n * n {
+    float[] c = [0.0] * (n * n);
+    for i in 0..n {
+        for k in 0..n {
+            fixed aik = a[i * n + k];
+            for j in 0..n {
+                c[i * n + j] += aik * b[k * n + j];
+            }
+        }
+    }
+    return c;
+}
+
+int main() {
+    fixed n = 400;
+    float[] a = [0.0] * (n * n);
+    float[] b = [0.0] * (n * n);
+    for i in 0..n * n {
+        a[i] = float(i % 7) * 0.5;
+        b[i] = float(i % 5) - 1.0;
+    }
+    fixed c = matmul(a, b, n);
+    float trace = 0.0;
+    for i in 0..n { trace += c[i * n + i]; }
+    print(trace);
+    return 0;
+}
