@@ -14,7 +14,11 @@ static void usage(void) {
         "options:\n"
         "  --emit-c PATH   also keep the generated C at PATH\n"
         "  --opt N         C optimization level 0-3 (default 2)\n"
-        "  --quiet         do not print warnings\n");
+        "  --quiet         do not print warnings\n"
+        "  --explain       print what was proved and what is still checked at run time\n"
+        "  --strict        every obligation must be proved\n"
+        "  --checked       test proved obligations at run time anyway (to check the prover)\n"
+        "  --no-prove      skip the prover: every obligation is checked at run time\n");
     exit(2);
 }
 
@@ -39,12 +43,17 @@ int main(int argc, char **argv) {
     if (!is_build && !is_run && !is_check) usage();
     const char *file = NULL, *out = NULL, *emit_path = NULL;
     int opt = 2;
+    bool explain = false;
     int rest = argc;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
         else if (strcmp(argv[i], "--emit-c") == 0 && i + 1 < argc) emit_path = argv[++i];
         else if (strcmp(argv[i], "--opt") == 0 && i + 1 < argc) opt = atoi(argv[++i]);
         else if (strcmp(argv[i], "--quiet") == 0) quiet_warnings = true;
+        else if (strcmp(argv[i], "--explain") == 0) explain = true;
+        else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
+        else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
+        else if (strcmp(argv[i], "--no-prove") == 0) opt_no_prove = true;
         else if (!file) { file = argv[i]; if (is_run) { rest = i + 1; break; } }
         else usage();
     }
@@ -62,6 +71,8 @@ int main(int argc, char **argv) {
     const char *rt_dir = env_rt ? env_rt : xfmt("%s/runtime", root);
 
     check_program(file);
+    prove_program();
+    if (explain) { prove_report(); fflush(stdout); }
     if (is_check) return 0;
 
     char *c = emit_c_program();

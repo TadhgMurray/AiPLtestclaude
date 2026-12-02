@@ -8,6 +8,9 @@
 
 extern Func *init_func;
 
+// An obligation is tested at run time unless it was proved (or --checked asks for every test anyway).
+static bool chk(CExpr *e) { return e->checked && !(e->proved && !opt_checked); }
+
 static SB s_fwd, s_defs, s_protos, s_lits, s_statics, s_helpers, s_fprotos, s_funcs;
 static SB *o;                       // where statements currently go
 static int tmp_counter, loop_counter;
@@ -631,8 +634,8 @@ static char *peek(CExpr *e) {
         bool is_str = e->a->type == t_string;
         char *i = peek(e->b), *idx;
         int loc = locid(e->loc);
-        if (e->index2) idx = e->checked ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("(%s->len - %s)", l, i);
-        else idx = e->checked ? xfmt("cs_idx(%s, %s->len, %d, %s)", i, l, loc, is_str ? "true" : "false") : i;
+        if (e->index2) idx = chk(e) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("(%s->len - %s)", l, i);
+        else idx = chk(e) ? xfmt("cs_idx(%s, %s->len, %d, %s)", i, l, loc, is_str ? "true" : "false") : i;
         if (is_str) return xfmt("%s->d[%s]", l, idx);
         return xfmt("((%s *)%s->data)[%s]", ctype(e->type), l, idx);
     }
@@ -734,8 +737,8 @@ static char *lv(CExpr *p, Seq *q) {
         int loc = locid(p->loc);
         sb_printf(&q->pre, "int64_t %s = %s; ", i, ex(p->b));
         sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
-        if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, p->checked ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
-        else if (p->checked) sb_printf(&q->pre, "cs_idx(%s, %s->len, %d, false); ", i, l, loc);
+        if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, chk(p) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
+        else if (chk(p)) sb_printf(&q->pre, "cs_idx(%s, %s->len, %d, false); ", i, l, loc);
         return xfmt("((%s *)%s->data)[%s]", ctype(p->type), l, i);
     }
     case CE_MAP_GET: {
@@ -1075,7 +1078,7 @@ static char *conv_x(CExpr *e) {
         }
         return xfmt("((%s)cs_f2i_check(trunc((double)(%s)), %s, %s, \"%s\", %d))", CT, v, lo, hi, type_str(to), loc);
     }
-    if (!e->checked) return xfmt("((%s)(%s))", CT, v);
+    if (!chk(e)) return xfmt("((%s)(%s))", CT, v);
     const char *lo, *hi;
     switch (to->kind) {
     case TY_I8: lo = "INT8_MIN"; hi = "INT8_MAX"; break;
@@ -1173,8 +1176,8 @@ static char *ex(CExpr *e) {
             CExpr *ops[2] = { e->a, e->b };
             borrow_all(ops, 2, c, &q);
             bool is_str = e->a->type == t_string;
-            char *idx = e->index2 ? (e->checked ? xfmt("cs_idx_end(%s, %s->len, %d)", c[1], c[0], loc) : xfmt("(%s->len - %s)", c[0], c[1]))
-                                  : (e->checked ? xfmt("cs_idx(%s, %s->len, %d, %s)", c[1], c[0], loc, is_str ? "true" : "false") : c[1]);
+            char *idx = e->index2 ? (chk(e) ? xfmt("cs_idx_end(%s, %s->len, %d)", c[1], c[0], loc) : xfmt("(%s->len - %s)", c[0], c[1]))
+                                  : (chk(e) ? xfmt("cs_idx(%s, %s->len, %d, %s)", c[1], c[0], loc, is_str ? "true" : "false") : c[1]);
             if (is_str) return wrap(t, &q, xfmt("%s->d[%s]", c[0], idx));
             return wrap(t, &q, retain_x(t, xfmt("((%s *)%s->data)[%s]", ctype(t), c[0], idx)));
         }
@@ -1193,7 +1196,7 @@ static char *ex(CExpr *e) {
         return xfmt("((%s)%s)", ctype(t), ex(e->a));
     case CE_UNOP:
         if (e->op == OP_BITNOT) return xfmt("((%s)~(%s))", ctype(t), ex(e->a));
-        if (e->checked && type_is_int(t)) return xfmt("CS_NEG(%s, %s, %s, %d)", ctype(t), int_min(t), ex(e->a), loc);
+        if (chk(e) && type_is_int(t)) return xfmt("CS_NEG(%s, %s, %s, %d)", ctype(t), int_min(t), ex(e->a), loc);
         return xfmt("(-(%s))", ex(e->a));
     case CE_BINOP: {
         CExpr *ops[2] = { e->a, e->b };
@@ -1212,18 +1215,23 @@ static char *ex(CExpr *e) {
             const char *nm = e->op == OP_ADD ? "ADD" : e->op == OP_SUB ? "SUB" : "MUL";
             const char *op = e->op == OP_ADD ? "+" : e->op == OP_SUB ? "-" : "*";
             if (e->wrapping) r = xfmt("CS_WRAP(%s, %s, %s, %s, %s)", CT, uint_of(t), c[0], op, c[1]);
-            else if (e->checked) r = xfmt("CS_%s(%s, %s, %s, %d)", nm, CT, c[0], c[1], loc);
+            else if (chk(e)) r = xfmt("CS_%s(%s, %s, %s, %d)", nm, CT, c[0], c[1], loc);
             else r = xfmt("(%s %s %s)", c[0], op, c[1]);
             break;
         }
         case OP_DIV: case OP_MOD: {
             const char *nm = e->op == OP_DIV ? "DIV" : "MOD";
-            if (sg) r = xfmt("CS_%sS(%s, %s, %s, %s, %d)", nm, CT, int_min(t), c[0], c[1], loc);
+            if (!chk(e)) r = xfmt("((%s)(%s %s %s))", CT, c[0], e->op == OP_DIV ? "/" : "%", c[1]);
+            else if (sg) r = xfmt("CS_%sS(%s, %s, %s, %s, %d)", nm, CT, int_min(t), c[0], c[1], loc);
             else r = xfmt("CS_%sU(%s, %s, %s, %d)", nm, CT, c[0], c[1], loc);
             break;
         }
-        case OP_SHL: r = xfmt("CS_SHL(%s, %s, %d, %s, %s, %d)", CT, uint_of(t), type_bits(t), c[0], c[1], loc); break;
-        case OP_SHR: r = xfmt("CS_SHR(%s, %d, %s, %s, %d)", CT, type_bits(t), c[0], c[1], loc); break;
+        case OP_SHL:
+            r = chk(e) ? xfmt("CS_SHL(%s, %s, %d, %s, %s, %d)", CT, uint_of(t), type_bits(t), c[0], c[1], loc) : xfmt("((%s)((%s)%s << %s))", CT, uint_of(t), c[0], c[1]);
+            break;
+        case OP_SHR:
+            r = chk(e) ? xfmt("CS_SHR(%s, %d, %s, %s, %d)", CT, type_bits(t), c[0], c[1], loc) : xfmt("((%s)(%s >> %s))", CT, c[0], c[1]);
+            break;
         case OP_BAND: r = xfmt("((%s)(%s & %s))", CT, c[0], c[1]); break;
         case OP_BOR: r = xfmt("((%s)(%s | %s))", CT, c[0], c[1]); break;
         default: r = xfmt("((%s)(%s ^ %s))", CT, c[0], c[1]); break;
@@ -1401,8 +1409,8 @@ static char *ex(CExpr *e) {
         char *base = tmpn(), *lo = tmpn(), *hi = tmpn();
         sb_printf(&q.pre, "%s %s = %s; int64_t %s = %s; int64_t %s = %s; ", ctype(e->a->type), base, b, lo, e->b ? ex(e->b) : "0", hi,
                   e->c ? ex(e->c) : xfmt("%s->len", base));
-        if (e->a->type == t_string) return wrap(t, &q, xfmt("cs_str_slice(%s, %s, %s, %d, %s)", base, lo, hi, loc, e->checked ? "true" : "false"));
-        return wrap(t, &q, xfmt("cs_list_slice(%s, %s, %s, %s, %d, %s)", base, lo, hi, td(t->elem), loc, e->checked ? "true" : "false"));
+        if (e->a->type == t_string) return wrap(t, &q, xfmt("cs_str_slice(%s, %s, %s, %d, %s)", base, lo, hi, loc, chk(e) ? "true" : "false"));
+        return wrap(t, &q, xfmt("cs_list_slice(%s, %s, %s, %s, %d, %s)", base, lo, hi, td(t->elem), loc, chk(e) ? "true" : "false"));
     }
     default:
         return "0";
@@ -1575,6 +1583,7 @@ static void st(CStmt *s) {
         st_block(s->body, s->nbody);
         return;
     case CS_CHECK: {
+        if (s->proved && !opt_checked) return;
         int loc = locid(s->loc);
         char *c = ex(s->e);
         if (s->msg) {

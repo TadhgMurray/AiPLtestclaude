@@ -254,9 +254,17 @@ static CExpr *unchecked_add(CExpr *a, int64_t k, Loc loc) {
 static void emit_contract_checks(FnCtx *ctx, Expr **conds, int n, int stop) {
     bool save = ctx->in_contract;
     ctx->in_contract = true;
+    Func *f = ctx->fn;
+    bool record_req = stop == STOP_REQUIRES && n && !f->req;
+    bool record_ens = stop == STOP_ENSURES && n && !f->ens;
+    if (record_req) { f->req = xalloc(sizeof(CStmt *) * (size_t)n); f->nreq = n; }
+    if (record_ens) { f->ens = xalloc(sizeof(CExpr *) * (size_t)n); f->nens = n; f->ens_result = ctx->result_var; }
     for (int i = 0; i < n; i++) {
         CExpr *c = check_cond(ctx, conds[i], "a contract");
-        emit(ctx, cs_check(c, stop, NULL, conds[i]->loc));
+        CStmt *s = cs_check(c, stop, NULL, conds[i]->loc);
+        emit(ctx, s);
+        if (record_req) f->req[i] = s;
+        if (record_ens) f->ens[i] = c;
     }
     ctx->in_contract = save;
 }
@@ -909,6 +917,7 @@ void check_func(Func *f) {
     FnCtx ctx;
     ctx_init(&ctx, f, d->module, NULL);
     ctx.ret_type = f->is_ctor ? t_void : f->ret;
+    f->is_strict = d->is_strict;
     if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
     ctx.in_ctor = f->is_ctor;
     StmtVec body = {0};

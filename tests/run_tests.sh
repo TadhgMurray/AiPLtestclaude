@@ -19,21 +19,21 @@ one() {
     exe="$TMP/$kind-$name"
     case "$kind" in
     run)
-        if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
+        if ! "$CS" build $CSAFE_FLAGS --quiet --opt "$OPT" "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
         timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
         if ! cmp -s "$exe.out" "$expected"; then echo "FAIL $kind/$name (wrong output)"; return; fi
         if [ $rc -ge 70 ] || { [ -n "$CSAFE_TEST_STRICT" ] && [ $rc -ne 0 ]; }; then echo "FAIL $kind/$name (exit status $rc: $(grep -m1 -E "ERROR|SUMMARY|runtime error" "$exe.err2" || head -1 "$exe.err2"))"; return; fi
         echo "PASS $kind/$name";;
     reject)
         want=$(grep -n '// ERROR' "$f" | head -1 | cut -d: -f1)
-        if "$CS" build "$f" -o "$exe" --quiet --opt 0 2>"$exe.err"; then echo "FAIL $kind/$name (was accepted)"; return; fi
+        if "$CS" build $CSAFE_FLAGS --quiet --opt 0 "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (was accepted)"; return; fi
         got=$(grep -m1 -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$exe.err" | cut -d: -f2)
         if [ -z "$got" ]; then echo "FAIL $kind/$name (no error message: $(head -1 "$exe.err"))"; return; fi
         if [ "$got" != "$want" ]; then echo "FAIL $kind/$name (error on line $got, expected line $want: $(grep -m1 'error:' "$exe.err" | cut -d: -f4-))"; return; fi
         echo "PASS $kind/$name";;
     stop)
         want=$(grep -n '// STOP' "$f" | head -1 | cut -d: -f1)
-        if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
+        if ! "$CS" build $CSAFE_FLAGS --quiet --opt "$OPT" "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
         timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
         if [ $rc -ne 70 ]; then echo "FAIL $kind/$name (exit status $rc, expected 70)"; return; fi
         if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output before the stop)"; return; fi

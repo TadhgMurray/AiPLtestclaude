@@ -147,7 +147,8 @@ struct CExpr {
     int index, index2;        // field / case / slot numbers
     CStmt **stmts; int nstmts;   // CE_BLOCK
     const char **fmts;        // CE_STRBUILD
-    bool checked;             // obligation still tested at run time
+    bool checked;             // carries an obligation that must be tested at run time unless proved
+    bool proved;              // the prover showed the obligation always holds
     bool wrapping;            // +% -% *%
     bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
 };
@@ -168,6 +169,7 @@ struct CStmt {
     CStmt **step; int nstep;
     int stop;                 // StopKind for CS_CHECK
     CExpr *msg;
+    bool proved;              // CS_CHECK: shown to always hold
 };
 
 struct Func {
@@ -196,6 +198,13 @@ struct Func {
     Func *overridden;         // class method: what it overrides
     bool has_overrides;
     bool reachable;
+    // contracts, for the prover
+    CStmt **req; int nreq;    // the `requires` checks at the start of the body
+    CExpr **ens; int nens;    // the `ensures` conditions, as written at the first return
+    CVar *ens_result;         // the variable standing for `result` in them
+    bool unknown_callers;     // may be called from places the prover cannot see
+    bool caller_unproved;     // some call could not show the `requires`
+    bool is_strict;
 };
 
 // ---- types.c
@@ -238,6 +247,11 @@ TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum o
 bool type_is_boxed_enum(Type *t);
 bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
+
+// ---- prove.c
+void prove_program(void);
+void prove_report(void);
+extern bool opt_strict, opt_checked, opt_no_prove;
 
 // ---- emit_c.c
 char *emit_c_program(void);

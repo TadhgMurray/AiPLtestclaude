@@ -1,0 +1,1498 @@
+// The prover. It walks each function keeping a set of facts known to be true
+// (linear inequalities over whole-number values and lengths), and uses them to
+// show that obligations always hold. A proved obligation is not tested at run
+// time. See SPEC.md section 11.
+//
+// Soundness rule: a fact is only ever recorded when it is certainly true on
+// every execution reaching that point; when in doubt the prover forgets.
+#include "core.h"
+
+bool opt_strict, opt_checked, opt_no_prove;
+
+typedef __int128 i128;
+
+// ---------------------------------------------------------------- linear expressions
+
+#define MAXT 8
+typedef struct { int n; int sym[MAXT]; int64_t coef[MAXT]; i128 c; } Lin;   // sum(coef*sym) + c
+#define CMAX ((int64_t)1 << 60)
+#define KMAX ((i128)1 << 100)
+
+static Lin lin_const(i128 c) { Lin l; memset(&l, 0, sizeof l); l.c = c; return l; }
+static Lin lin_sym(int s) { Lin l = lin_const(0); l.n = 1; l.sym[0] = s; l.coef[0] = 1; return l; }
+
+// out = a + k*b. False if the result does not fit (too many terms or too large).
+static bool lin_addmul(Lin *out, const Lin *a, const Lin *b, i128 k) {
+    Lin r = lin_const(0);
+    int i = 0, j = 0;
+    while (i < a->n || j < b->n) {
+        int s;
+        i128 c;
+        if (j >= b->n || (i < a->n && a->sym[i] < b->sym[j])) { s = a->sym[i]; c = a->coef[i]; i++; }
+        else if (i >= a->n || b->sym[j] < a->sym[i]) { s = b->sym[j]; c = k * b->coef[j]; j++; }
+        else { s = a->sym[i]; c = a->coef[i] + k * b->coef[j]; i++; j++; }
+        if (c == 0) continue;
+        if (c > CMAX || c < -CMAX || r.n >= MAXT) return false;
+        r.sym[r.n] = s;
+        r.coef[r.n] = (int64_t)c;
+        r.n++;
+    }
+    r.c = a->c + k * b->c;
+    if (r.c > KMAX || r.c < -KMAX) return false;
+    *out = r;
+    return true;
+}
+static bool lin_scale(Lin *out, const Lin *a, i128 k) {
+    Lin z = lin_const(0);
+    return lin_addmul(out, &z, a, k);
+}
+static bool lin_same(const Lin *a, const Lin *b) {
+    if (a->n != b->n || a->c != b->c) return false;
+    for (int i = 0; i < a->n; i++) if (a->sym[i] != b->sym[i] || a->coef[i] != b->coef[i]) return false;
+    return true;
+}
+static bool lin_has_sym(const Lin *a, int s) {
+    for (int i = 0; i < a->n; i++) if (a->sym[i] == s) return true;
+    return false;
+}
+
+// ---------------------------------------------------------------- deciding: do these inequalities contradict?
+
+typedef struct { Lin *v; int n, cap; } LinVec;
+static void lv_push(LinVec *v, Lin l) {
+    if (v->n == v->cap) {
+        v->cap = v->cap ? v->cap * 2 : 32;
+        v->v = realloc(v->v, sizeof(Lin) * (size_t)v->cap);
+        if (!v->v) fatal("out of memory");
+    }
+    v->v[v->n++] = l;
+}
+
+static i128 gcd128(i128 a, i128 b) {
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b) { i128 t = a % b; a = b; b = t; }
+    return a;
+}
+static i128 floordiv(i128 a, i128 b) {      // b > 0
+    i128 q = a / b;
+    if (a % b != 0 && a < 0) q--;
+    return q;
+}
+
+// Each row means row >= 0 over whole numbers. Fourier-Motzkin elimination with
+// rounding; returns true only when the rows certainly cannot all hold.
+static bool fm_unsat(LinVec *w) {
+    for (int round = 0; round < 80; round++) {
+        int m = 0;
+        for (int i = 0; i < w->n; i++) {
+            Lin l = w->v[i];
+            if (l.n == 0) { if (l.c < 0) return true; continue; }
+            i128 g = 0;
+            for (int k = 0; k < l.n; k++) g = gcd128(g, l.coef[k]);
+            if (g > 1) { for (int k = 0; k < l.n; k++) l.coef[k] = (int64_t)(l.coef[k] / g); l.c = floordiv(l.c, g); }
+            bool dup = false;
+            for (int j = 0; j < m; j++) {
+                Lin *o = &w->v[j];
+                if (o->n != l.n) continue;
+                bool same = true;
+                for (int k = 0; k < l.n; k++) if (o->sym[k] != l.sym[k] || o->coef[k] != l.coef[k]) { same = false; break; }
+                if (same) { if (l.c < o->c) o->c = l.c; dup = true; break; }
+            }
+            if (!dup) w->v[m++] = l;
+        }
+        w->n = m;
+        if (m == 0) return false;
+        // choose the symbol that creates the fewest new rows
+        int best = -1;
+        long bestcost = 0;
+        {
+            int syms[512], pos[512], neg[512], ns = 0;
+            for (int i = 0; i < m; i++) {
+                for (int k = 0; k < w->v[i].n; k++) {
+                    int s = w->v[i].sym[k], at = -1;
+                    for (int q = 0; q < ns; q++) if (syms[q] == s) { at = q; break; }
+                    if (at < 0) {
+                        if (ns == 512) continue;
+                        at = ns++;
+                        syms[at] = s;
+                        pos[at] = neg[at] = 0;
+                    }
+                    if (w->v[i].coef[k] > 0) pos[at]++; else neg[at]++;
+                }
+            }
+            for (int q = 0; q < ns; q++) {
+                long cost = (long)pos[q] * neg[q] - pos[q] - neg[q];
+                if (best < 0 || cost < bestcost) { best = syms[q]; bestcost = cost; }
+            }
+        }
+        if (best < 0) return false;
+        LinVec nw = {0};
+        for (int i = 0; i < m; i++) if (!lin_has_sym(&w->v[i], best)) lv_push(&nw, w->v[i]);
+        for (int i = 0; i < m; i++) {
+            Lin *p = &w->v[i];
+            int64_t cp = 0;
+            for (int q = 0; q < p->n; q++) if (p->sym[q] == best) cp = p->coef[q];
+            if (cp <= 0) continue;
+            for (int j = 0; j < m; j++) {
+                Lin *ng = &w->v[j];
+                int64_t cn = 0;
+                for (int q = 0; q < ng->n; q++) if (ng->sym[q] == best) cn = ng->coef[q];
+                if (cn >= 0) continue;
+                Lin a, r;
+                if (!lin_scale(&a, p, -(i128)cn)) continue;
+                if (!lin_addmul(&r, &a, ng, cp)) continue;
+                lv_push(&nw, r);
+                if (nw.n > 900) { free(nw.v); return false; }
+            }
+        }
+        free(w->v);
+        *w = nw;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- what is known at a point in the program
+
+typedef struct FactNode { Lin l; struct FactNode *next; int depth; } FactNode;
+typedef struct { CVar *root; int nf; int f[3]; } Key;
+typedef struct { Key key; Lin val; bool is_len; bool heap; } Bind;
+typedef struct {
+    FactNode *facts;       // each: l >= 0
+    FactNode *diseq;       // each: l != 0
+    Bind *env;
+    int nenv, capenv;
+    bool dead;             // this point cannot be reached
+} State;
+typedef struct { bool has; Lin lin; } Val;
+
+static int nsyms = 1;
+static int fresh_sym(void) { return nsyms++; }
+
+static const i128 LEN_MAX = (i128)1 << 48;
+
+static State st_copy(const State *s) {
+    State r = *s;
+    r.capenv = s->nenv + 8;
+    r.env = xalloc(sizeof(Bind) * (size_t)r.capenv);
+    if (s->nenv) memcpy(r.env, s->env, sizeof(Bind) * (size_t)s->nenv);
+    return r;
+}
+static void add_fact(State *st, Lin l) {
+    if (l.n == 0) { if (l.c < 0) st->dead = true; return; }
+    FactNode *n = xalloc(sizeof *n);
+    n->l = l;
+    n->next = st->facts;
+    n->depth = st->facts ? st->facts->depth + 1 : 1;
+    st->facts = n;
+}
+static void add_diseq(State *st, Lin l) {
+    if (l.n == 0) { if (l.c == 0) st->dead = true; return; }
+    FactNode *n = xalloc(sizeof *n);
+    n->l = l;
+    n->next = st->diseq;
+    n->depth = st->diseq ? st->diseq->depth + 1 : 1;
+    st->diseq = n;
+}
+// a - b >= k
+static void add_ge(State *st, const Lin *a, const Lin *b, i128 k) {
+    Lin d;
+    if (!lin_addmul(&d, a, b, -1)) return;
+    d.c -= k;
+    add_fact(st, d);
+}
+
+static bool key_same(const Key *a, const Key *b) {
+    if (a->root != b->root || a->nf != b->nf) return false;
+    for (int i = 0; i < a->nf; i++) if (a->f[i] != b->f[i]) return false;
+    return true;
+}
+static bool key_under(const Key *k, const Key *prefix) {
+    if (k->root != prefix->root || k->nf < prefix->nf) return false;
+    for (int i = 0; i < prefix->nf; i++) if (k->f[i] != prefix->f[i]) return false;
+    return true;
+}
+static Bind *bind_find(State *st, const Key *k) {
+    for (int i = 0; i < st->nenv; i++) if (key_same(&st->env[i].key, k)) return &st->env[i];
+    return NULL;
+}
+static void bind_set(State *st, const Key *k, Lin val, bool is_len, bool heap) {
+    Bind *b = bind_find(st, k);
+    if (!b) {
+        if (st->nenv == st->capenv) {
+            int nc = st->capenv ? st->capenv * 2 : 16;
+            Bind *ne = xalloc(sizeof(Bind) * (size_t)nc);
+            if (st->nenv) memcpy(ne, st->env, sizeof(Bind) * (size_t)st->nenv);
+            st->env = ne;
+            st->capenv = nc;
+        }
+        b = &st->env[st->nenv++];
+        b->key = *k;
+    }
+    b->val = val;
+    b->is_len = is_len;
+    b->heap = heap;
+}
+static void forget_under(State *st, const Key *prefix) {
+    int m = 0;
+    for (int i = 0; i < st->nenv; i++) if (!key_under(&st->env[i].key, prefix)) st->env[m++] = st->env[i];
+    st->nenv = m;
+}
+static void forget_root(State *st, CVar *root) {
+    int m = 0;
+    for (int i = 0; i < st->nenv; i++) if (st->env[i].key.root != root) st->env[m++] = st->env[i];
+    st->nenv = m;
+}
+// Anything reachable through an object may have been changed by code we did not follow.
+static void clobber_heap(State *st) {
+    int m = 0;
+    for (int i = 0; i < st->nenv; i++) if (!st->env[i].heap) st->env[m++] = st->env[i];
+    st->nenv = m;
+}
+
+static bool int_like(Type *t) { return type_is_int(t) || t->kind == TY_CHAR; }
+static bool seq_like(Type *t) { return t->kind == TY_LIST || t->kind == TY_STRING; }
+
+static bool type_range(Type *t, i128 *lo, i128 *hi) {
+    switch (t->kind) {
+    case TY_I8: *lo = -128; *hi = 127; return true;
+    case TY_I16: *lo = -32768; *hi = 32767; return true;
+    case TY_I32: *lo = INT32_MIN; *hi = INT32_MAX; return true;
+    case TY_U8: *lo = 0; *hi = 255; return true;
+    case TY_U16: *lo = 0; *hi = 65535; return true;
+    case TY_U32: *lo = 0; *hi = UINT32_MAX; return true;
+    case TY_U64: *lo = 0; *hi = ((i128)1 << 64) - 1; return true;
+    case TY_CHAR: *lo = 0; *hi = 0x10FFFF; return true;
+    case TY_INT: *lo = INT64_MIN; *hi = INT64_MAX; return true;
+    default: return false;
+    }
+}
+
+// A new unknown value of type t, with what its type alone guarantees.
+static Val fresh_val(State *st, Type *t) {
+    Val v = { false, lin_const(0) };
+    if (int_like(t)) {
+        v.has = true;
+        v.lin = lin_sym(fresh_sym());
+        i128 lo, hi;
+        if (t->kind != TY_INT && type_range(t, &lo, &hi)) {
+            Lin a = v.lin; a.c -= lo; add_fact(st, a);
+            Lin b; lin_scale(&b, &v.lin, -1); b.c += hi; add_fact(st, b);
+        }
+    } else if (seq_like(t)) {
+        v.has = true;
+        v.lin = lin_sym(fresh_sym());
+        add_fact(st, v.lin);
+        Lin b; lin_scale(&b, &v.lin, -1); b.c += LEN_MAX; add_fact(st, b);
+    }
+    return v;
+}
+
+// ---------------------------------------------------------------- asking: does the state guarantee g >= 0 ?
+
+static long nqueries;
+
+static bool entails_raw(State *st, const Lin *goal, bool use_diseq) {
+    if (st->dead) return true;
+    if (goal->n == 0) return goal->c >= 0;
+    nqueries++;
+    Lin neg;
+    if (!lin_scale(&neg, goal, -1)) return false;
+    neg.c -= 1;
+    // gather the facts connected to the goal through shared symbols
+    int rel[256], nrel = 0;
+    for (int i = 0; i < neg.n && nrel < 256; i++) rel[nrel++] = neg.sym[i];
+    LinVec w = {0};
+    lv_push(&w, neg);
+    int nf = 0;
+    for (FactNode *f = st->facts; f; f = f->next) nf++;
+    bool *used = calloc((size_t)nf + 1, 1);
+    for (int pass = 0; pass < 5; pass++) {
+        bool grew = false;
+        int idx = 0;
+        for (FactNode *f = st->facts; f; f = f->next, idx++) {
+            if (used[idx] || w.n > 220) continue;
+            bool hit = false;
+            for (int k = 0; k < f->l.n && !hit; k++)
+                for (int r = 0; r < nrel; r++) if (rel[r] == f->l.sym[k]) { hit = true; break; }
+            if (!hit) continue;
+            used[idx] = true;
+            lv_push(&w, f->l);
+            grew = true;
+            for (int k = 0; k < f->l.n; k++) {
+                bool known = false;
+                for (int r = 0; r < nrel; r++) if (rel[r] == f->l.sym[k]) { known = true; break; }
+                if (!known && nrel < 256) rel[nrel++] = f->l.sym[k];
+            }
+        }
+        if (!grew) break;
+    }
+    free(used);
+    if (use_diseq) {
+        int tried = 0;
+        for (FactNode *d = st->diseq; d && tried < 6; d = d->next) {
+            bool hit = false;
+            for (int k = 0; k < d->l.n && !hit; k++)
+                for (int r = 0; r < nrel; r++) if (rel[r] == d->l.sym[k]) { hit = true; break; }
+            if (!hit) continue;
+            tried++;
+            // t != 0 together with t >= 0 gives t >= 1 (and likewise below zero)
+            Lin m;
+            lin_scale(&m, &d->l, -1);
+            if (entails_raw(st, &d->l, false)) { Lin t = d->l; t.c -= 1; lv_push(&w, t); }
+            else if (entails_raw(st, &m, false)) { m.c -= 1; lv_push(&w, m); }
+        }
+    }
+    bool r = fm_unsat(&w);
+    free(w.v);
+    return r;
+}
+static bool entails(State *st, const Lin *goal) { return entails_raw(st, goal, true); }
+
+// a - b >= k ?
+static bool ent_ge(State *st, const Lin *a, const Lin *b, i128 k) {
+    Lin d;
+    if (!lin_addmul(&d, a, b, -1)) return false;
+    d.c -= k;
+    return entails(st, &d);
+}
+static bool ent_ge_c(State *st, const Lin *a, i128 k) { Lin z = lin_const(0); return ent_ge(st, a, &z, k); }
+static bool ent_le_c(State *st, const Lin *a, i128 k) { Lin z = lin_const(k); return ent_ge(st, &z, a, 0); }
+
+static bool prove_ne0(State *st, const Lin *d) {
+    if (st->dead) return true;
+    if (d->n == 0) return d->c != 0;
+    Lin m;
+    if (!lin_scale(&m, d, -1)) return false;
+    for (FactNode *q = st->diseq; q; q = q->next) if (lin_same(&q->l, d) || lin_same(&q->l, &m)) return true;
+    if (ent_ge_c(st, d, 1)) return true;
+    return ent_ge_c(st, &m, 1);
+}
+
+// ---------------------------------------------------------------- joining two ways of getting here
+
+static FactNode *common_tail(FactNode *a, FactNode *b) {
+    while (a && b && a != b) {
+        if (a->depth > b->depth) a = a->next;
+        else if (b->depth > a->depth) b = b->next;
+        else { a = a->next; b = b->next; }
+    }
+    return (a == b) ? a : NULL;
+}
+
+static void join(State *out, State *a, State *b) {
+    if (a->dead) { *out = st_copy(b); return; }
+    if (b->dead) { *out = st_copy(a); return; }
+    State r;
+    memset(&r, 0, sizeof r);
+    // bindings: keep what agrees; give a new symbol to what differs
+    typedef struct { int sym; Lin va, vb; } Diff;
+    Diff diffs[24];
+    int ndiff = 0;
+    for (int i = 0; i < a->nenv; i++) {
+        Bind *ba = &a->env[i];
+        Bind *bb = bind_find(b, &ba->key);
+        if (!bb || bb->is_len != ba->is_len) continue;
+        if (lin_same(&ba->val, &bb->val)) { bind_set(&r, &ba->key, ba->val, ba->is_len, ba->heap || bb->heap); continue; }
+        if (ndiff >= 24) continue;
+        int s = fresh_sym();
+        diffs[ndiff++] = (Diff){ s, ba->val, bb->val };
+        bind_set(&r, &ba->key, lin_sym(s), ba->is_len, ba->heap || bb->heap);
+    }
+    // facts: everything from before the split, plus whatever each side learned that the other also guarantees
+    FactNode *ct = common_tail(a->facts, b->facts);
+    r.facts = ct;
+    int budget = 30;
+    for (FactNode *f = a->facts; f && f != ct && budget > 0; f = f->next, budget--)
+        if (entails(b, &f->l)) add_fact(&r, f->l);
+    budget = 30;
+    for (FactNode *f = b->facts; f && f != ct && budget > 0; f = f->next, budget--)
+        if (entails(a, &f->l)) add_fact(&r, f->l);
+    FactNode *dt = common_tail(a->diseq, b->diseq);
+    r.diseq = dt;
+    for (FactNode *f = a->diseq; f && f != dt; f = f->next)
+        for (FactNode *g = b->diseq; g && g != dt; g = g->next)
+            if (lin_same(&f->l, &g->l)) { add_diseq(&r, f->l); break; }
+    // what can be said about each value that differs: compare it with the values that agree
+    Lin others[14];
+    int nothers = 0;
+    others[nothers++] = lin_const(0);
+    for (int i = 0; i < r.nenv && nothers < 14; i++) {
+        bool is_diff = false;
+        for (int k = 0; k < ndiff; k++) if (r.env[i].val.n == 1 && r.env[i].val.sym[0] == diffs[k].sym) is_diff = true;
+        if (!is_diff) others[nothers++] = r.env[i].val;
+    }
+    for (int k = 0; k < ndiff; k++) {
+        Lin s = lin_sym(diffs[k].sym);
+        for (int side = 0; side < 2 + nothers; side++) {
+            Lin u = side == 0 ? diffs[k].va : side == 1 ? diffs[k].vb : others[side - 2];
+            // s >= u ?
+            if (ent_ge(a, &diffs[k].va, &u, 0) && ent_ge(b, &diffs[k].vb, &u, 0)) add_ge(&r, &s, &u, 0);
+            // s <= u ?
+            if (ent_ge(a, &u, &diffs[k].va, 0) && ent_ge(b, &u, &diffs[k].vb, 0)) add_ge(&r, &u, &s, 0);
+            if (side >= 2) {
+                if (ent_ge(a, &diffs[k].va, &u, 1) && ent_ge(b, &diffs[k].vb, &u, 1)) add_ge(&r, &s, &u, 1);
+                if (ent_ge(a, &u, &diffs[k].va, 1) && ent_ge(b, &u, &diffs[k].vb, 1)) add_ge(&r, &u, &s, 1);
+            }
+        }
+    }
+    *out = r;
+}
+
+// ---------------------------------------------------------------- bookkeeping for the report
+
+typedef struct { Loc loc; const char *what; } Left;
+typedef struct { Func *fn; int total, proved; Left *left; int nleft; } FnReport;
+static VEC(FnReport) reports;
+static int cur_total, cur_proved;
+static VEC(Left) cur_left;
+static Func *cur_fn;
+static bool cur_strict;
+static int recording_off;
+
+static const char *owner_name(Func *f) {
+    while (f->is_lambda && f->outer) f = f->outer;
+    return f->name;
+}
+
+static void oblige_at(Loc loc, bool proved, const char *what, const char *detail) {
+    if (recording_off) return;
+    cur_total++;
+    if (proved) { cur_proved++; return; }
+    Left l = { loc, what };
+    vec_push(cur_left, l);
+    if (cur_strict)
+        error_at(loc, "%s; `%s` is strict, so this must be proved. Add a test, a `requires`, or an `invariant` that settles it", detail, owner_name(cur_fn));
+}
+
+static void oblige(CExpr *e, bool proved, const char *what, const char *detail) {
+    if (recording_off) return;
+    e->proved = proved;
+    oblige_at(e->loc, proved, what, detail);
+}
+
+// ---------------------------------------------------------------- expressions
+
+typedef struct LoopCtx { State *breaks; int nbreaks; State *conts; int nconts; } LoopCtx;
+
+static Val ev(State *st, CExpr *e, bool run);
+static void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc);
+static void assume(State *st, CExpr *c, bool truth);
+static bool prove(State *st, CExpr *c);
+
+static const Val NOVAL = { false, { 0 } };
+
+static bool key_of(CExpr *e, Key *k, bool *heap) {
+    switch (e->kind) {
+    case CE_VAR:
+        if (e->var->is_global || e->var->alias) return false;
+        k->root = e->var;
+        k->nf = 0;
+        return true;
+    case CE_FIELD:
+        if (!key_of(e->a, k, heap) || k->nf >= 3) return false;
+        if (e->a->type->kind == TY_CLASS) *heap = true;
+        k->f[k->nf++] = e->index;
+        return true;
+    case CE_TUPLE_GET:
+        if (!key_of(e->a, k, heap) || k->nf >= 3) return false;
+        k->f[k->nf++] = 1000 + e->index;
+        return true;
+    case CE_OPT_GET:
+        if (!key_of(e->a, k, heap) || k->nf >= 3) return false;
+        k->f[k->nf++] = -2;
+        return true;
+    case CE_UPCAST: case CE_DOWNCAST:
+        return key_of(e->a, k, heap);
+    default:
+        return false;
+    }
+}
+
+static CVar *place_root_var(CExpr *p, bool *heap) {
+    for (;;) {
+        switch (p->kind) {
+        case CE_VAR: if (p->var->is_global) *heap = true; return p->var;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) *heap = true;
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST:
+            p = p->a;
+            break;
+        default: *heap = true; return NULL;
+        }
+    }
+}
+
+// The value (or length) held at a place that has a key.
+static Val ev_loc(State *st, CExpr *e, bool run) {
+    Key k;
+    bool heap = false;
+    Type *t = e->type;
+    if (!int_like(t) && !seq_like(t)) return NOVAL;
+    if (!key_of(e, &k, &heap)) return NOVAL;
+    Bind *b = bind_find(st, &k);
+    if (b) { Val v = { true, b->val }; return v; }
+    (void)run;      // naming a value that is not known yet is harmless, and lets later reads agree with this one
+    Val v = fresh_val(st, t);
+    bind_set(st, &k, v.lin, seq_like(t), heap);
+    return v;
+}
+
+static void set_place(State *st, CExpr *place, Val v) {
+    // the place has just been given a new value (or, for a list, a new length)
+    Key k;
+    bool heap = false;
+    bool has_key = key_of(place, &k, &heap);
+    bool through = false;
+    place_root_var(place, &through);
+    if (through) clobber_heap(st);
+    if (!has_key) return;
+    forget_under(st, &k);
+    Type *t = place->type;
+    if (!int_like(t) && !seq_like(t)) return;
+    if (!v.has) v = fresh_val(st, t);
+    bind_set(st, &k, v.lin, seq_like(t), heap);
+}
+
+static bool in_range(State *st, Val v, Type *t) {
+    i128 lo, hi;
+    if (!v.has || !type_range(t, &lo, &hi)) return false;
+    return ent_ge_c(st, &v.lin, lo) && ent_le_c(st, &v.lin, hi);
+}
+
+static Val ev_call(State *st, CExpr *e) {
+    Func *f = e->fn;
+    int n = e->nargs;
+    Val *av = xalloc(sizeof(Val) * (size_t)(n + 1));
+    for (int i = 0; i < n; i++) av[i] = ev(st, e->args[i], true);
+    bool is_new = f->is_ctor && n == f->nparams;
+    int off = (f->is_method && !is_new) ? 1 : 0;
+    bool direct = e->kind == CE_CALL || !f->has_overrides;
+    Val res = NOVAL;
+    Val *post = xalloc(sizeof(Val) * (size_t)(n + 1));     // what each `ref` argument holds afterwards
+    if (direct && (f->nreq || f->nens)) {
+        FactNode *base = st->facts, *dbase = st->diseq;
+        State sc = st_copy(st);
+        if (f->this_var) forget_root(&sc, f->this_var);
+        for (int i = 0; i < f->nparams && i + off < n; i++) {
+            Key k = { f->params[i], 0, {0} };
+            forget_root(&sc, f->params[i]);
+            if (av[i + off].has) bind_set(&sc, &k, av[i + off].lin, seq_like(f->params[i]->type), false);
+        }
+        if (f->nreq) {
+            recording_off++;
+            bool all = true;
+            for (int i = 0; i < f->nreq; i++) {
+                ev(&sc, f->req[i]->e, true);
+                if (!prove(&sc, f->req[i]->e)) all = false;
+                assume(&sc, f->req[i]->e, true);       // it holds once the call has returned: proved here, or tested there
+            }
+            recording_off--;
+            if (!recording_off) {
+                if (!all) f->caller_unproved = true;
+                oblige_at(e->loc, all, xfmt("requires of %s", f->name), xfmt("cannot show that the `requires` of `%s` holds here", f->name));
+            }
+        }
+        res = fresh_val(&sc, e->type);
+        // `ensures` talks about the values after the call: `ref` parameters get new unknown values first
+        for (int i = 0; i < f->nparams && i + off < n; i++) {
+            if (!f->params[i]->is_ref) continue;
+            Key k = { f->params[i], 0, {0} };
+            forget_root(&sc, f->params[i]);
+            post[i + off] = fresh_val(&sc, f->params[i]->type);
+            if (post[i + off].has) bind_set(&sc, &k, post[i + off].lin, seq_like(f->params[i]->type), false);
+        }
+        if (f->nens && f->ens_result) {
+            Key rk = { f->ens_result, 0, {0} };
+            forget_root(&sc, f->ens_result);
+            if (res.has) bind_set(&sc, &rk, res.lin, seq_like(e->type), false);
+            recording_off++;
+            for (int i = 0; i < f->nens; i++) { ev(&sc, f->ens[i], true); assume(&sc, f->ens[i], true); }
+            recording_off--;
+        }
+        // carry what was learned over to the caller, oldest first
+        Lin tmp[96];
+        int nt = 0;
+        for (FactNode *x = sc.facts; x && x != base && nt < 96; x = x->next) tmp[nt++] = x->l;
+        for (int i = nt - 1; i >= 0; i--) add_fact(st, tmp[i]);
+        nt = 0;
+        for (FactNode *x = sc.diseq; x && x != dbase && nt < 96; x = x->next) tmp[nt++] = x->l;
+        for (int i = nt - 1; i >= 0; i--) add_diseq(st, tmp[i]);
+        if (sc.dead) st->dead = true;
+    } else {
+        if (f->nreq && !recording_off) f->caller_unproved = true;
+        res = fresh_val(st, e->type);
+    }
+    // what the call may have changed
+    clobber_heap(st);
+    for (int i = 0; i < n; i++) {
+        bool is_ref = e->refs && e->refs[i];
+        bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT;
+        if (!is_ref && !recv) continue;
+        set_place(st, e->args[i], is_ref ? post[i] : NOVAL);
+    }
+    return res;
+}
+
+static Val ev_intr(State *st, CExpr *e) {
+    CExpr **a = e->args;
+    Val v[4] = { NOVAL, NOVAL, NOVAL, NOVAL };
+    for (int i = 0; i < e->nargs && i < 4; i++) v[i] = ev(st, a[i], true);
+    Val r = NOVAL;
+    Lin one = lin_const(1);
+    switch ((Intr)e->op) {
+    case I_LEN:
+        if (v[0].has && seq_like(a[0]->type)) return v[0];
+        r.has = true;
+        r.lin = lin_sym(fresh_sym());
+        add_fact(st, r.lin);
+        return r;
+    case I_LIST_PUSH:
+        if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, 1)) r.has = true;
+        set_place(st, a[0], r);
+        return NOVAL;
+    case I_LIST_POP: {
+        bool ok = v[0].has && ent_ge_c(st, &v[0].lin, 1);
+        oblige(e, ok, "empty list", "cannot show that the list is not empty");
+        if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, -1)) r.has = true;
+        set_place(st, a[0], r);
+        return fresh_val(st, e->type);
+    }
+    case I_LIST_INSERT: {
+        bool ok = v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 0);
+        oblige(e, ok, "index", "cannot show that the position is inside the list");
+        if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, 1)) r.has = true;
+        set_place(st, a[0], r);
+        return NOVAL;
+    }
+    case I_LIST_REMOVE_AT: {
+        bool ok = v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 1);
+        oblige(e, ok, "index", "cannot show that the position is inside the list");
+        if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, -1)) r.has = true;
+        set_place(st, a[0], r);
+        return fresh_val(st, e->type);
+    }
+    case I_LIST_CLEAR:
+        r.has = true;
+        r.lin = lin_const(0);
+        set_place(st, a[0], r);
+        return NOVAL;
+    case I_LIST_CONCAT: case I_STR_CONCAT:
+        if (v[0].has && v[1].has && lin_addmul(&r.lin, &v[0].lin, &v[1].lin, 1)) { r.has = true; return r; }
+        return fresh_val(st, e->type);
+    case I_LIST_REPEAT: {
+        bool ok = v[1].has && ent_ge_c(st, &v[1].lin, 0);
+        oblige(e, ok, "repeat count", "cannot show that the repeat count is not negative");
+        if (v[0].has && v[1].has) {
+            if (v[0].lin.n == 0 && lin_scale(&r.lin, &v[1].lin, v[0].lin.c)) { r.has = true; return r; }
+            if (v[1].lin.n == 0 && lin_scale(&r.lin, &v[0].lin, v[1].lin.c)) { r.has = true; return r; }
+        }
+        return fresh_val(st, e->type);
+    }
+    case I_STR_FROM_BYTES: case I_STR_BYTES:
+        if (v[0].has) return v[0];
+        return fresh_val(st, e->type);
+    case I_STR_CHARLEN:
+        r = fresh_val(st, t_int);
+        { Lin lo = r.lin; lo.c -= 1; add_fact(st, lo); Lin hi; lin_scale(&hi, &r.lin, -1); hi.c += 4; add_fact(st, hi); }
+        return r;
+    case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+        set_place(st, a[0], NOVAL);
+        return NOVAL;
+    case I_MAP_CAP:
+        r = fresh_val(st, t_int);
+        add_fact(st, r.lin);
+        return r;
+    case I_ABS: {
+        Type *t = e->type;
+        if (!type_is_int(t)) return NOVAL;
+        i128 lo, hi;
+        type_range(t, &lo, &hi);
+        bool ok = !type_is_signed(t) || (v[0].has && ent_ge_c(st, &v[0].lin, lo + 1));
+        oblige(e, ok, "overflow", "cannot show that this does not overflow");
+        r = fresh_val(st, t);
+        add_fact(st, r.lin);
+        if (v[0].has) { add_ge(st, &r.lin, &v[0].lin, 0); Lin m; if (lin_scale(&m, &v[0].lin, -1)) add_ge(st, &r.lin, &m, 0); }
+        return r;
+    }
+    case I_EXIT:
+        st->dead = true;
+        return NOVAL;
+    default:
+        return fresh_val(st, e->type);
+    }
+}
+
+static Val ev_binop(State *st, CExpr *e) {
+    Val a = ev(st, e->a, true), b = ev(st, e->b, true);
+    Type *t = e->type;
+    if (!type_is_int(t)) return NOVAL;
+    i128 lo, hi;
+    type_range(t, &lo, &hi);
+    Val r = NOVAL;
+    switch (e->op) {
+    case OP_ADD: case OP_SUB: case OP_MUL: {
+        if (e->wrapping) return fresh_val(st, t);
+        if (a.has && b.has) {
+            if (e->op == OP_ADD) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, 1);
+            else if (e->op == OP_SUB) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, -1);
+            else if (a.lin.n == 0) r.has = lin_scale(&r.lin, &b.lin, a.lin.c);
+            else if (b.lin.n == 0) r.has = lin_scale(&r.lin, &a.lin, b.lin.c);
+        }
+        if (e->checked) {
+            bool ok = r.has && ent_ge_c(st, &r.lin, lo) && ent_le_c(st, &r.lin, hi);
+            if (!ok && e->op == OP_MUL && t->kind == TY_INT && a.has && b.has) {
+                // two factors that each stay within 31 bits cannot overflow 64
+                i128 lim = (i128)1 << 31;
+                ok = ent_ge_c(st, &a.lin, -lim) && ent_le_c(st, &a.lin, lim) && ent_ge_c(st, &b.lin, -lim) && ent_le_c(st, &b.lin, lim);
+            }
+            oblige(e, ok, "overflow", "cannot show that this calculation does not overflow");
+        }
+        if (r.has) return r;
+        r = fresh_val(st, t);
+        if (e->op == OP_MUL && a.has && b.has && ent_ge_c(st, &a.lin, 0) && ent_ge_c(st, &b.lin, 0)) add_fact(st, r.lin);
+        return r;
+    }
+    case OP_DIV: case OP_MOD: {
+        bool nonzero = b.has && prove_ne0(st, &b.lin);
+        bool safe = false;
+        if (nonzero) {
+            if (!type_is_signed(t)) safe = true;
+            else if (b.lin.n == 0) safe = b.lin.c != -1 || (a.has && ent_ge_c(st, &a.lin, lo + 1));
+            else safe = ent_ge_c(st, &b.lin, 1) || ent_le_c(st, &b.lin, -2) || (a.has && ent_ge_c(st, &a.lin, lo + 1));
+        }
+        if (e->checked) oblige(e, safe, "division", "cannot show that the divisor is not zero");
+        r = fresh_val(st, t);
+        if (!a.has || !b.has) return r;
+        bool a_nonneg = ent_ge_c(st, &a.lin, 0);
+        bool b_pos = ent_ge_c(st, &b.lin, 1);
+        if (e->op == OP_DIV) {
+            if (a_nonneg && b_pos) {
+                add_fact(st, r.lin);
+                add_ge(st, &a.lin, &r.lin, 0);
+                if (b.lin.n == 0) {
+                    // c*q <= a <= c*q + c - 1
+                    Lin cq;
+                    if (lin_scale(&cq, &r.lin, b.lin.c)) { add_ge(st, &a.lin, &cq, 0); Lin up = cq; up.c += b.lin.c - 1; add_ge(st, &up, &a.lin, 0); }
+                }
+            }
+        } else {
+            if (b_pos) {
+                if (a_nonneg) { add_fact(st, r.lin); add_ge(st, &a.lin, &r.lin, 0); }
+                add_ge(st, &b.lin, &r.lin, 1);              // r <= b - 1
+                Lin nb;
+                if (lin_scale(&nb, &b.lin, -1)) add_ge(st, &r.lin, &nb, 1);   // r >= -(b - 1)
+            }
+        }
+        return r;
+    }
+    case OP_SHL: case OP_SHR: {
+        bool ok = b.has && ent_ge_c(st, &b.lin, 0) && ent_le_c(st, &b.lin, type_bits(t) - 1);
+        if (e->checked) oblige(e, ok, "shift", "cannot show that the shift amount is in range");
+        r = fresh_val(st, t);
+        if (e->op == OP_SHR && a.has && ent_ge_c(st, &a.lin, 0)) { add_fact(st, r.lin); add_ge(st, &a.lin, &r.lin, 0); }
+        return r;
+    }
+    case OP_BAND: {
+        r = fresh_val(st, t);
+        bool an = a.has && ent_ge_c(st, &a.lin, 0), bn = b.has && ent_ge_c(st, &b.lin, 0);
+        if (an || bn) add_fact(st, r.lin);
+        if (an) add_ge(st, &a.lin, &r.lin, 0);
+        if (bn) add_ge(st, &b.lin, &r.lin, 0);
+        return r;
+    }
+    default: {
+        r = fresh_val(st, t);
+        if (a.has && b.has && ent_ge_c(st, &a.lin, 0) && ent_ge_c(st, &b.lin, 0)) add_fact(st, r.lin);
+        return r;
+    }
+    }
+}
+
+static Val ev(State *st, CExpr *e, bool run) {
+    if (!e) return NOVAL;
+    Type *t = e->type;
+    switch (e->kind) {
+    case CE_INT:
+        if (int_like(t)) { Val v = { true, lin_const(t->kind == TY_U64 ? (i128)(uint64_t)e->ival : (i128)e->ival) }; return v; }
+        return NOVAL;
+    case CE_STR: { Val v = { true, lin_const(e->slen) }; return v; }
+    case CE_FLOAT: case CE_BOOL: case CE_NONE: return NOVAL;
+    case CE_VAR:
+        return ev_loc(st, e, run);
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST: {
+        Key k;
+        bool heap = false;
+        if (key_of(e, &k, &heap)) return ev_loc(st, e, run);
+        if (!run) return NOVAL;
+        ev(st, e->a, true);
+        return fresh_val(st, t);
+    }
+    case CE_INTR:
+        if (!run) {
+            if (e->op == I_LEN && seq_like(e->args[0]->type)) return ev(st, e->args[0], false);
+            return NOVAL;
+        }
+        return ev_intr(st, e);
+    case CE_BINOP:
+        if (!run) {
+            if (!type_is_int(t) || e->wrapping) return NOVAL;
+            Val a = ev(st, e->a, false), b = ev(st, e->b, false), r = NOVAL;
+            if (!a.has || !b.has) return NOVAL;
+            if (e->op == OP_ADD) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, 1);
+            else if (e->op == OP_SUB) r.has = lin_addmul(&r.lin, &a.lin, &b.lin, -1);
+            else if (e->op == OP_MUL && a.lin.n == 0) r.has = lin_scale(&r.lin, &b.lin, a.lin.c);
+            else if (e->op == OP_MUL && b.lin.n == 0) r.has = lin_scale(&r.lin, &a.lin, b.lin.c);
+            return r;
+        }
+        return ev_binop(st, e);
+    case CE_CONV: {
+        Val v = ev(st, e->a, run);
+        Type *from = e->a->type;
+        if (!int_like(t)) return NOVAL;
+        if (!int_like(from)) return run ? fresh_val(st, t) : NOVAL;
+        if (!run) return v;
+        if (e->checked) oblige(e, in_range(st, v, t), "conversion", xfmt("cannot show that the value fits in `%s`", type_str(t)));
+        if (v.has) return v;
+        return fresh_val(st, t);
+    }
+    case CE_BLOCK:
+        if (!run) return ev(st, e->a, false);
+        ex_stmts(st, e->stmts, e->nstmts, NULL);
+        return ev(st, e->a, true);
+    default:
+        break;
+    }
+    if (!run) return NOVAL;
+    switch (e->kind) {
+    case CE_ENUM_GET:
+        ev(st, e->a, true);
+        return fresh_val(st, t);
+    case CE_INDEX: {
+        Val l = ev(st, e->a, true), i = ev(st, e->b, true);
+        if (e->checked) {
+            bool ok = false;
+            if (l.has && i.has) {
+                if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
+                else ok = ent_ge_c(st, &i.lin, 0) && ent_ge(st, &l.lin, &i.lin, 1);
+            }
+            oblige(e, ok, "index", e->a->type == t_string ? "cannot show that the index is inside the string" : "cannot show that the index is inside the list");
+        }
+        return fresh_val(st, t);
+    }
+    case CE_MAP_GET:
+        ev(st, e->a, true);
+        ev(st, e->b, true);
+        if (e->checked) oblige(e, false, "map key", "cannot show that the key is in the map");
+        return fresh_val(st, t);
+    case CE_UNOP: {
+        Val a = ev(st, e->a, true);
+        if (!type_is_int(t) || e->op != OP_NEG) return type_is_int(t) ? fresh_val(st, t) : NOVAL;
+        i128 lo, hi;
+        type_range(t, &lo, &hi);
+        if (e->checked) oblige(e, a.has && ent_ge_c(st, &a.lin, lo + 1), "overflow", "cannot show that negating this does not overflow");
+        Val r = NOVAL;
+        if (a.has && lin_scale(&r.lin, &a.lin, -1)) { r.has = true; return r; }
+        return fresh_val(st, t);
+    }
+    case CE_CMP:
+        ev(st, e->a, true);
+        ev(st, e->b, true);
+        return NOVAL;
+    case CE_NOT:
+        ev(st, e->a, true);
+        return NOVAL;
+    case CE_AND: case CE_OR: {
+        ev(st, e->a, true);
+        State rhs = st_copy(st);
+        assume(&rhs, e->a, e->kind == CE_AND);
+        ev(&rhs, e->b, true);
+        State skip = st_copy(st);
+        assume(&skip, e->a, e->kind != CE_AND);
+        join(st, &skip, &rhs);
+        return NOVAL;
+    }
+    case CE_COND: {
+        ev(st, e->a, true);
+        State s1 = st_copy(st), s2 = st_copy(st);
+        assume(&s1, e->a, true);
+        assume(&s2, e->a, false);
+        Val v1 = ev(&s1, e->b, true), v2 = ev(&s2, e->c, true);
+        // route the two results through a scratch binding so that the join relates them
+        static CVar scratch;
+        Key k = { &scratch, 0, {0} };
+        bool track = (int_like(t) || seq_like(t)) && v1.has && v2.has;
+        if (track) { bind_set(&s1, &k, v1.lin, seq_like(t), false); bind_set(&s2, &k, v2.lin, seq_like(t), false); }
+        join(st, &s1, &s2);
+        Val r = NOVAL;
+        if (track) {
+            Bind *b = bind_find(st, &k);
+            if (b) { r.has = true; r.lin = b->val; }
+            forget_root(st, &scratch);
+        }
+        if (!r.has) r = fresh_val(st, t);
+        return r;
+    }
+    case CE_CALL: case CE_CALL_VIRT:
+        return ev_call(st, e);
+    case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        if (e->kind == CE_CALL_CLOSURE) ev(st, e->a, true);
+        for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
+        clobber_heap(st);
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) set_place(st, e->args[i], NOVAL);
+        return fresh_val(st, t);
+    case CE_LIST: {
+        for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
+        Val v = { true, lin_const(e->nargs) };
+        return v;
+    }
+    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_STRUCT: case CE_ENUM: case CE_NEW: case CE_CLOSURE: case CE_STRBUILD:
+        for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
+        return fresh_val(st, t);
+    case CE_FUNCREF:
+        e->fn->unknown_callers = true;
+        return NOVAL;
+    case CE_OPT_WRAP: case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_TO_IFACE:
+        ev(st, e->a, true);
+        return NOVAL;
+    case CE_RANGE:
+        ev(st, e->a, true);
+        ev(st, e->b, true);
+        return NOVAL;
+    case CE_SLICE: {
+        Val l = ev(st, e->a, true);
+        Val lo = e->b ? ev(st, e->b, true) : (Val){ true, lin_const(0) };
+        Val hi = e->c ? ev(st, e->c, true) : l;
+        bool ok = l.has && lo.has && hi.has && ent_ge_c(st, &lo.lin, 0) && ent_ge(st, &hi.lin, &lo.lin, 0) && ent_ge(st, &l.lin, &hi.lin, 0);
+        if (e->checked) {
+            // a string slice must also fall between characters, which is not tracked
+            if (e->a->type == t_string) oblige(e, false, "slice", "cannot show that the slice falls between characters");
+            else oblige(e, ok, "slice", "cannot show that the slice is inside the list");
+        }
+        Val r = NOVAL;
+        if (lo.has && hi.has && lin_addmul(&r.lin, &hi.lin, &lo.lin, -1)) { r.has = true; return r; }
+        return fresh_val(st, t);
+    }
+    default:
+        return fresh_val(st, t);
+    }
+}
+
+// ---------------------------------------------------------------- conditions as facts, and proving conditions
+
+static int negate_op(int op) {
+    switch (op) {
+    case OP_EQ: return OP_NE;
+    case OP_NE: return OP_EQ;
+    case OP_LT: return OP_GE;
+    case OP_LE: return OP_GT;
+    case OP_GT: return OP_LE;
+    default: return OP_LT;
+    }
+}
+
+static bool cmp_terms(State *st, CExpr *c, Lin *d) {
+    if (!int_like(c->a->type) || !int_like(c->b->type)) return false;
+    Val a = ev(st, c->a, false), b = ev(st, c->b, false);
+    if (!a.has || !b.has) return false;
+    return lin_addmul(d, &a.lin, &b.lin, -1);
+}
+
+static void assume(State *st, CExpr *c, bool truth) {
+    if (!c || st->dead) return;
+    switch (c->kind) {
+    case CE_BOOL:
+        if ((c->ival != 0) != truth) st->dead = true;
+        return;
+    case CE_NOT: assume(st, c->a, !truth); return;
+    case CE_AND:
+        if (truth) { assume(st, c->a, true); assume(st, c->b, true); }
+        return;
+    case CE_OR:
+        if (!truth) { assume(st, c->a, false); assume(st, c->b, false); }
+        return;
+    case CE_BLOCK: assume(st, c->a, truth); return;
+    case CE_CMP: {
+        Lin d, m;
+        if (!cmp_terms(st, c, &d) || !lin_scale(&m, &d, -1)) return;
+        int op = truth ? c->op : negate_op(c->op);
+        switch (op) {
+        case OP_EQ: add_fact(st, d); add_fact(st, m); break;
+        case OP_NE: add_diseq(st, d); break;
+        case OP_LT: m.c -= 1; add_fact(st, m); break;
+        case OP_LE: add_fact(st, m); break;
+        case OP_GT: d.c -= 1; add_fact(st, d); break;
+        default: add_fact(st, d); break;
+        }
+        return;
+    }
+    default: return;
+    }
+}
+
+static bool prove_not(State *st, CExpr *c);
+
+static bool prove_cmp(State *st, CExpr *c, int op) {
+    Lin d, m;
+    if (!cmp_terms(st, c, &d) || !lin_scale(&m, &d, -1)) return false;
+    switch (op) {
+    case OP_EQ: return entails(st, &d) && entails(st, &m);
+    case OP_NE: return prove_ne0(st, &d);
+    case OP_LT: m.c -= 1; return entails(st, &m);
+    case OP_LE: return entails(st, &m);
+    case OP_GT: d.c -= 1; return entails(st, &d);
+    default: return entails(st, &d);
+    }
+}
+
+static bool prove(State *st, CExpr *c) {
+    if (st->dead) return true;
+    if (!c) return false;
+    switch (c->kind) {
+    case CE_BOOL: return c->ival != 0;
+    case CE_NOT: return prove_not(st, c->a);
+    case CE_AND: return prove(st, c->a) && prove(st, c->b);
+    case CE_OR: return prove(st, c->a) || prove(st, c->b);
+    case CE_BLOCK: return prove(st, c->a);
+    case CE_CMP: return prove_cmp(st, c, c->op);
+    default: return false;
+    }
+}
+static bool prove_not(State *st, CExpr *c) {
+    if (st->dead) return true;
+    switch (c->kind) {
+    case CE_BOOL: return c->ival == 0;
+    case CE_NOT: return prove(st, c->a);
+    case CE_AND: return prove_not(st, c->a) || prove_not(st, c->b);
+    case CE_OR: return prove_not(st, c->a) && prove_not(st, c->b);
+    case CE_BLOCK: return prove_not(st, c->a);
+    case CE_CMP: return prove_cmp(st, c, negate_op(c->op));
+    default: return false;
+    }
+}
+
+// ---------------------------------------------------------------- loops
+
+typedef struct { VarVec roots; bool clobber; } ModSet;
+
+static void mod_root(ModSet *m, CVar *v) {
+    if (!v) return;
+    for (int i = 0; i < m->roots.len; i++) if (m->roots.data[i] == v) return;
+    vec_push(m->roots, v);
+}
+static void mod_place(ModSet *m, CExpr *p) {
+    bool heap = false;
+    CVar *r = place_root_var(p, &heap);
+    if (heap) m->clobber = true;
+    mod_root(m, r);
+}
+static void mods_stmts(CStmt **ss, int n, ModSet *m);
+static void mods_expr(CExpr *e, ModSet *m) {
+    if (!e) return;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        m->clobber = true;
+        for (int i = 0; i < e->nargs; i++) {
+            bool recv = i == 0 && e->fn && e->fn->is_method && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->nargs > e->fn->nparams;
+            if ((e->refs && e->refs[i]) || recv) mod_place(m, e->args[i]);
+        }
+        break;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
+        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+            mod_place(m, e->args[0]);
+            break;
+        default: break;
+        }
+        break;
+    case CE_BLOCK:
+        mods_stmts(e->stmts, e->nstmts, m);
+        break;
+    default: break;
+    }
+    mods_expr(e->a, m);
+    mods_expr(e->b, m);
+    mods_expr(e->c, m);
+    for (int i = 0; i < e->nargs; i++) mods_expr(e->args[i], m);
+}
+static void mods_stmts(CStmt **ss, int n, ModSet *m) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_LET) mod_root(m, s->var);
+        if (s->kind == CS_ASSIGN) mod_place(m, s->target);
+        mods_expr(s->e, m);
+        mods_expr(s->target, m);
+        mods_expr(s->msg, m);
+        mods_stmts(s->body, s->nbody, m);
+        mods_stmts(s->els, s->nels, m);
+        mods_stmts(s->step, s->nstep, m);
+    }
+}
+static bool in_mods(ModSet *m, Bind *b) {
+    if (b->heap && m->clobber) return true;
+    for (int i = 0; i < m->roots.len; i++) if (m->roots.data[i] == b->key.root) return true;
+    return false;
+}
+
+typedef struct { Key key; Lin entry; int head; bool is_len, heap; } MK;
+
+static bool lin_subst_heads(Lin *out, const Lin *c, MK *mks, int nmk, State *back) {
+    Lin r = lin_const(c->c);
+    for (int i = 0; i < c->n; i++) {
+        Lin term = lin_sym(c->sym[i]);
+        for (int k = 0; k < nmk; k++) {
+            if (mks[k].head != c->sym[i]) continue;
+            Bind *b = bind_find(back, &mks[k].key);
+            if (!b) return false;
+            term = b->val;
+            break;
+        }
+        if (!lin_addmul(&r, &r, &term, c->coef[i])) return false;
+    }
+    *out = r;
+    return true;
+}
+
+static void cond_candidates(State *entry, State *head, CExpr *c, LinVec *cands) {
+    if (!c) return;
+    if (c->kind == CE_AND) { cond_candidates(entry, head, c->a, cands); cond_candidates(entry, head, c->b, cands); return; }
+    if (c->kind == CE_BLOCK) { cond_candidates(entry, head, c->a, cands); return; }
+    if (c->kind != CE_CMP || c->op == OP_EQ || c->op == OP_NE) return;
+    Lin de, dh;
+    if (!cmp_terms(entry, c, &de) || !cmp_terms(head, c, &dh)) return;   // a - b
+    Lin me, mh;
+    if (!lin_scale(&me, &de, -1) || !lin_scale(&mh, &dh, -1)) return;
+    // the loosened condition: a < b gives a <= b, and so on
+    Lin ge, gh;
+    switch (c->op) {
+    case OP_LT: ge = me; gh = mh; break;
+    case OP_LE: ge = me; gh = mh; ge.c += 1; gh.c += 1; break;
+    case OP_GT: ge = de; gh = dh; break;
+    default: ge = de; gh = dh; ge.c += 1; gh.c += 1; break;
+    }
+    if (entails(entry, &ge)) lv_push(cands, gh);
+}
+
+static void ex_loop(State *st, CStmt *s) {
+    ModSet ms;
+    memset(&ms, 0, sizeof ms);
+    mods_stmts(s->body, s->nbody, &ms);
+    mods_stmts(s->step, s->nstep, &ms);
+    mods_expr(s->e, &ms);
+    MK mks[16];
+    int nmk = 0;
+    for (int i = 0; i < st->nenv && nmk < 16; i++) {
+        Bind *b = &st->env[i];
+        if (!in_mods(&ms, b)) continue;
+        mks[nmk++] = (MK){ b->key, b->val, fresh_sym(), b->is_len, b->heap };
+    }
+    // values that stay the same through the loop, to compare the changing ones against
+    Lin others[10];
+    int nothers = 0;
+    others[nothers++] = lin_const(0);
+    for (int i = 0; i < st->nenv && nothers < 10; i++) {
+        Bind *b = &st->env[i];
+        if (in_mods(&ms, b)) continue;
+        bool dup = false;
+        for (int k = 0; k < nothers; k++) if (lin_same(&others[k], &b->val)) dup = true;
+        if (!dup) others[nothers++] = b->val;
+    }
+#define MAKE_HEAD(H) \
+    State H = st_copy(st); \
+    for (int i_ = 0; i_ < H.nenv; ) { if (in_mods(&ms, &H.env[i_])) { H.env[i_] = H.env[--H.nenv]; } else i_++; } \
+    for (int k_ = 0; k_ < nmk; k_++) { \
+        Lin h_ = lin_sym(mks[k_].head); \
+        bind_set(&H, &mks[k_].key, h_, mks[k_].is_len, mks[k_].heap); \
+        if (mks[k_].is_len) { add_fact(&H, h_); Lin u_; lin_scale(&u_, &h_, -1); u_.c += LEN_MAX; add_fact(&H, u_); } \
+        else { i128 lo_, hi_; Type *t_ = mks[k_].key.nf == 0 ? mks[k_].key.root->type : NULL; \
+               if (t_ && t_->kind != TY_INT && type_range(t_, &lo_, &hi_)) { Lin a_ = h_; a_.c -= lo_; add_fact(&H, a_); Lin b_; lin_scale(&b_, &h_, -1); b_.c += hi_; add_fact(&H, b_); } } \
+    }
+    // candidate facts about the changing values: true on entry, and to be tested for staying true
+    LinVec cands = {0};
+    for (int k = 0; k < nmk; k++) {
+        Lin h = lin_sym(mks[k].head), d;
+        Lin *E = &mks[k].entry;
+        if (lin_addmul(&d, &h, E, -1)) { lv_push(&cands, d); Lin m; if (lin_scale(&m, &d, -1)) lv_push(&cands, m); }
+        for (int u = 0; u < nothers; u++) {
+            Lin *U = &others[u];
+            if (lin_same(U, E)) continue;
+            for (int strict = 0; strict < 2; strict++) {
+                if (ent_ge(st, E, U, strict)) { if (lin_addmul(&d, &h, U, -1)) { d.c -= strict; lv_push(&cands, d); } }
+                if (ent_ge(st, U, E, strict)) { if (lin_addmul(&d, U, &h, -1)) { d.c -= strict; lv_push(&cands, d); } }
+            }
+        }
+        for (int j = k + 1; j < nmk; j++) {
+            Lin diff;
+            if (!lin_addmul(&diff, E, &mks[j].entry, -1) || diff.n != 0) continue;
+            Lin hj = lin_sym(mks[j].head);
+            if (lin_addmul(&d, &h, &hj, -1)) {
+                d.c -= diff.c;
+                lv_push(&cands, d);
+                Lin m;
+                if (lin_scale(&m, &d, -1)) lv_push(&cands, m);
+            }
+        }
+    }
+    {
+        MAKE_HEAD(h0)
+        cond_candidates(st, &h0, s->e, &cands);
+    }
+    // drop candidates until the rest survive a pass through the loop
+    bool settled = false;
+    recording_off++;
+    for (int iter = 0; iter < 12 && !settled; iter++) {
+        MAKE_HEAD(head)
+        for (int i = 0; i < cands.n; i++) add_fact(&head, cands.v[i]);
+        State body = st_copy(&head);
+        if (s->e) { ev(&body, s->e, true); assume(&body, s->e, true); }
+        LoopCtx lc;
+        memset(&lc, 0, sizeof lc);
+        ex_stmts(&body, s->body, s->nbody, &lc);
+        State back = body;
+        for (int i = 0; i < lc.nconts; i++) { State j; join(&j, &back, &lc.conts[i]); back = j; }
+        ex_stmts(&back, s->step, s->nstep, NULL);
+        settled = true;
+        if (!back.dead) {
+            int m = 0;
+            for (int i = 0; i < cands.n; i++) {
+                Lin sub;
+                if (lin_subst_heads(&sub, &cands.v[i], mks, nmk, &back) && entails(&back, &sub)) cands.v[m++] = cands.v[i];
+                else settled = false;
+            }
+            cands.n = m;
+        }
+    }
+    recording_off--;
+    if (!settled) cands.n = 0;
+    // the pass that counts
+    MAKE_HEAD(head)
+#undef MAKE_HEAD
+    for (int i = 0; i < cands.n; i++) add_fact(&head, cands.v[i]);
+    free(cands.v);
+    if (s->e) ev(&head, s->e, true);
+    State exit_ = st_copy(&head);
+    State body = st_copy(&head);
+    if (s->e) { assume(&exit_, s->e, false); assume(&body, s->e, true); }
+    else exit_.dead = true;
+    LoopCtx lc;
+    memset(&lc, 0, sizeof lc);
+    ex_stmts(&body, s->body, s->nbody, &lc);
+    State back = body;
+    for (int i = 0; i < lc.nconts; i++) { State j; join(&j, &back, &lc.conts[i]); back = j; }
+    ex_stmts(&back, s->step, s->nstep, NULL);
+    State result = exit_;
+    for (int i = 0; i < lc.nbreaks; i++) { State j; join(&j, &result, &lc.breaks[i]); result = j; }
+    // variables declared inside the loop are gone
+    *st = result;
+}
+
+// ---------------------------------------------------------------- statements
+
+static void push_state(State **arr, int *n, State *s) {
+    State *na = xalloc(sizeof(State) * (size_t)(*n + 1));
+    if (*n) memcpy(na, *arr, sizeof(State) * (size_t)*n);
+    na[*n] = st_copy(s);
+    *arr = na;
+    (*n)++;
+}
+
+static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
+    if (st->dead) {
+        // unreachable code is still walked once so that its obligations are counted (as proved)
+    }
+    switch (s->kind) {
+    case CS_EXPR:
+        ev(st, s->e, true);
+        return;
+    case CS_LET: {
+        CVar *v = s->var;
+        Val val = s->e ? ev(st, s->e, true) : NOVAL;
+        if (!v->type) return;
+        Key k = { v, 0, {0} };
+        forget_root(st, v);
+        if (!s->e) return;
+        if (int_like(v->type) || seq_like(v->type)) {
+            if (!val.has) val = fresh_val(st, v->type);
+            bind_set(st, &k, val.lin, seq_like(v->type), false);
+        }
+        return;
+    }
+    case CS_ASSIGN: {
+        Val val = ev(st, s->e, true);
+        CExpr *t = s->target;
+        // the target's own indexes are worked out (and tested) too
+        if (t->kind == CE_INDEX) { Val l = ev(st, t->a, true), i = ev(st, t->b, true);
+            if (t->checked) {
+                bool ok = false;
+                if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ent_ge_c(st, &i.lin, 0) && ent_ge(st, &l.lin, &i.lin, 1));
+                oblige(t, ok, "index", "cannot show that the index is inside the list");
+            }
+        } else if (t->kind == CE_MAP_GET) { ev(st, t->a, true); ev(st, t->b, true); }
+        else if (t->kind != CE_VAR) ev(st, t->a, true);
+        if (t->kind == CE_INDEX || t->kind == CE_MAP_GET) {
+            // contents are not tracked; only note that something behind an object changed
+            bool through = false;
+            place_root_var(t, &through);
+            if (through) clobber_heap(st);
+            return;
+        }
+        set_place(st, t, val);
+        return;
+    }
+    case CS_IF: {
+        ev(st, s->e, true);
+        State a = st_copy(st), b = st_copy(st);
+        assume(&a, s->e, true);
+        assume(&b, s->e, false);
+        ex_stmts(&a, s->body, s->nbody, lc);
+        ex_stmts(&b, s->els, s->nels, lc);
+        join(st, &a, &b);
+        return;
+    }
+    case CS_LOOP:
+        ex_loop(st, s);
+        return;
+    case CS_BREAK:
+        if (lc) push_state(&lc->breaks, &lc->nbreaks, st);
+        st->dead = true;
+        return;
+    case CS_CONTINUE:
+        if (lc) push_state(&lc->conts, &lc->nconts, st);
+        st->dead = true;
+        return;
+    case CS_RETURN:
+        ev(st, s->e, true);
+        st->dead = true;
+        return;
+    case CS_TAILCALL:
+        ev(st, s->e, true);
+        st->dead = true;
+        return;
+    case CS_BLOCK:
+        ex_stmts(st, s->body, s->nbody, lc);
+        return;
+    case CS_CHECK: {
+        ev(st, s->e, true);
+        if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
+        bool ok = prove(st, s->e);
+        if (!recording_off) {
+            s->proved = ok;
+            if (s->stop == STOP_ASSERT) {
+                cur_total++;
+                if (ok) cur_proved++;
+                else error_at(s->loc, "cannot prove this `assert`. An `assert` must be shown true when compiling; use `check` to test it while running instead");
+            } else {
+                const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : "check";
+                if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }
+                else oblige_at(s->loc, ok, what, xfmt("cannot show that this `%s` holds", what));
+            }
+        }
+        assume(st, s->e, true);
+        return;
+    }
+    case CS_UNREACHABLE:
+        st->dead = true;
+        return;
+    }
+}
+
+static void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc) {
+    for (int i = 0; i < n; i++) ex_stmt(st, ss[i], lc);
+}
+
+// ---------------------------------------------------------------- driver and report
+
+extern Func *init_func;
+
+static void prove_func(Func *f) {
+    State st;
+    memset(&st, 0, sizeof st);
+    cur_fn = f;
+    cur_total = cur_proved = 0;
+    cur_left.len = 0;
+    cur_strict = opt_strict;
+    for (Func *g = f; g; g = g->is_lambda ? g->outer : NULL) if (g->is_strict) cur_strict = true;
+    if (f->module && f->module->is_lib) cur_strict = false;
+    // name the parameters' values up front, so every path through the function talks about the same ones
+    for (int i = 0; i < f->nparams; i++) {
+        Type *pt = f->params[i]->type;
+        if (!int_like(pt) && !seq_like(pt)) continue;
+        Key k = { f->params[i], 0, {0} };
+        Val v = fresh_val(&st, pt);
+        bind_set(&st, &k, v.lin, seq_like(pt), false);
+    }
+    ex_stmts(&st, f->body, f->nbody, NULL);
+    FnReport r = { f, cur_total, cur_proved, NULL, cur_left.len };
+    if (cur_left.len) {
+        r.left = xalloc(sizeof(Left) * (size_t)cur_left.len);
+        memcpy(r.left, cur_left.data, sizeof(Left) * (size_t)cur_left.len);
+    }
+    vec_push(reports, r);
+}
+
+void prove_program(void) {
+    if (opt_no_prove) return;
+    // functions that can be reached in ways the prover does not follow keep their own `requires` tests
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (f->has_overrides || f->overridden || f == main_func) f->unknown_callers = true;
+    }
+    for (int i = 0; i < all_types.len; i++) {
+        Type *t = all_types.data[i];
+        if ((t->kind != TY_CLASS && t->kind != TY_STRUCT) || !t->info || t->info->state != 2 || type_has_param(t)) continue;
+        TypeInfo *ti = t->info;
+        for (int k = 0; k < ti->nifaces; k++) {
+            TypeInfo *ii = type_info(ti->ifaces[k]);
+            for (int m = 0; m < ii->nmethods; m++)
+                for (int q = 0; q < ti->nmethods; q++)
+                    if (ti->methods[q].name == ii->methods[m].name && ti->methods[q].impl) ti->methods[q].impl->unknown_callers = true;
+        }
+    }
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (f->state != 2) continue;
+        prove_func(f);
+    }
+    if (init_func) prove_func(init_func);
+    // a `requires` that every caller was shown to meet needs no test of its own
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (!f->nreq || f->unknown_callers || f->caller_unproved) continue;
+        for (int k = 0; k < f->nreq; k++) f->req[k]->proved = true;
+    }
+    if (error_count) exit(1);
+}
+
+void prove_report(void) {
+    int total = 0, proved = 0, lib_total = 0, lib_proved = 0;
+    for (int m = 0; m < modules.len; m++) {
+        Module *mod = modules.data[m];
+        if (mod->is_lib) continue;
+        bool header = false;
+        for (int i = 0; i < reports.len; i++) {
+            FnReport *r = &reports.data[i];
+            Func *f = r->fn;
+            if (f->module != mod || f == init_func || r->total == 0) continue;
+            if (!header) { printf("%s\n", mod->path); header = true; }
+            const char *name = f->is_lambda ? xfmt("lambda in %s", owner_name(f)) : f->owner ? xfmt("%s.%s", f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
+            printf("  %-24s %3d obligation%s %3d proved", name, r->total, r->total == 1 ? " " : "s", r->proved);
+            if (r->nleft) {
+                printf("  %3d checked  ", r->nleft);
+                for (int k = 0; k < r->nleft && k < 6; k++) printf("%sline %d: %s", k ? ", " : "", r->left[k].loc.line, r->left[k].what);
+                if (r->nleft > 6) printf(", ...");
+            }
+            printf("\n");
+        }
+    }
+    for (int i = 0; i < reports.len; i++) {
+        FnReport *r = &reports.data[i];
+        if (r->fn->module && r->fn->module->is_lib) { lib_total += r->total; lib_proved += r->proved; }
+        else { total += r->total; proved += r->proved; }
+    }
+    if (lib_total) printf("standard library used: %d obligations, %d proved, %d checked at run time\n", lib_total, lib_proved, lib_total - lib_proved);
+    printf("foreign code: none\n");
+    printf("total: %d obligation%s, %d proved, %d checked at run time\n", total, total == 1 ? "" : "s", proved, total - proved);
+}
