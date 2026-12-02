@@ -36,15 +36,16 @@ extern check_parallel_comp, check_try, check_conv, tok_name
 global ce_new, ce_var, ce_int, ce_bool, ce_str, ce_intr, ce_bin, ce_cmp, ce_not, ce_and
 global field_read, ce_field, ce_index, ce_block, ce_copy, is_pure, to_tmp, stabilize_place
 global place_root, place_through_object, expr_mentions, unify_types, try_coerce, coerce
-global check_expr_to, check_cond
+global check_expr_to, check_cond, capture_by_ref, read_var, resolve_this
+global require_writable, field_access, place_expr, check_place
 
 %ifdef SCRATCH
-extern capture_by_ref, read_var, resolve_this, require_writable, field_access, place_expr
-extern check_place, show_expr, binary_values, check_expr
-extern task_capture, inside_type, field_of_this, check_ident, neg_literal, is_module_name, fold_int
+extern show_expr, binary_values, check_expr
+extern fold_int
 extern adapt_literal, op_text, equality, ordering, membership, check_binary, check_unary, check_chain
 extern fmt_ok, check_string, check_list_lit, check_braces, check_quant
-global ce_error, int_fits, int_widens, coerce_parts
+global ce_error, int_fits, int_widens, coerce_parts, task_capture, inside_type, field_of_this, check_ident
+global neg_literal, is_module_name
 %endif
 
 section .text
@@ -1479,6 +1480,1676 @@ check_cond:
     EPILOGUE
 .ret_c:
     mov rax, r14
+    EPILOGUE
+
+; ===========================================================================
+; Names: variables, captures, `this`, fields of `this`
+; ===========================================================================
+
+section .rodata
+s_c_name:       db "c_%s_%d", 0
+s_this:         db "this", 0
+s_result:       db "result", 0
+s_print:        db "print", 0
+s_len:          db "len", 0
+s_write:        db "write", 0
+s_global_early: db "the global `%s` is used here before its own starting value is set; a global's starting value may use only earlier globals", 0
+s_no_value:     db "`%s` may not have a value yet here; it must be assigned on every path before it is used", 0
+s_priv_field:   db "the field `%s` is private to `%s`", 0
+s_ctor_field:   db "the field `%s` has no value yet at this point in the constructor", 0
+s_generic_val:  db "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", 0
+s_ref_val:      db "`%s` has a `ref` parameter and cannot be used as a value", 0
+s_is_module:    db "`%s` is a module; use something from it, as in `%s.name`", 0
+s_is_method:    db "`%s` is a method; call it with `(...)`, or wrap it in a lambda to use it as a value", 0
+s_builtin:      db "`%s` is built in and can only be called; wrap it in a lambda to use it as a value", 0
+s_no_name:      db "there is no variable or function named `%s` here", 0
+section .text
+
+; static void vec_push_ptr(VEC *v, void *x)       rdi = v, rsi = x
+;   vec_push for a vector of pointers: grows to 8, then doubles, with xgrow.
+;   rbx = v, r12 = x, r13d = new capacity
+vec_push_ptr:
+    PROLOGUE 3, 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov eax, [rbx+Vec_len]
+    cmp eax, [rbx+Vec_cap]
+    jne .room
+    mov r13d, [rbx+Vec_cap]
+    add r13d, r13d
+    jnz .grow
+    mov r13d, 8
+.grow:
+    mov rdi, [rbx+Vec_data]
+    mov esi, [rbx+Vec_cap]
+    shl rsi, 3
+    mov edx, r13d
+    shl rdx, 3
+    call xgrow
+    mov [rbx+Vec_data], rax
+    mov [rbx+Vec_cap], r13d
+.room:
+    movsxd rax, dword [rbx+Vec_len]
+    mov rdx, [rbx+Vec_data]
+    mov [rdx+rax*8], r12
+    inc dword [rbx+Vec_len]
+    EPILOGUE
+
+; Definite assignment bits. FnCtx.flow.assigned / .maybe are four qwords each; slot `da` of
+; a variable is bit da % 64 of word da / 64. rdi = the FnCtx, esi = da (never negative).
+; The three helpers change only rax, rcx, rdx, rsi.
+
+; static bool da_is_assigned(FnCtx *c, int da)
+da_is_assigned:
+    mov ecx, esi
+    shr esi, 6
+    mov rax, [rdi+FnCtx.flow+Flow.assigned+rsi*8]
+    shr rax, cl
+    and eax, 1
+    ret
+
+; static void da_set_assigned(FnCtx *c, int da)
+da_set_assigned:
+    mov ecx, esi
+    shr esi, 6
+    mov eax, 1
+    shl rax, cl
+    or [rdi+FnCtx.flow+Flow.assigned+rsi*8], rax
+    ret
+
+; static void da_clear_both(FnCtx *c, int da)     clears the `assigned` and the `maybe` bit
+da_clear_both:
+    mov ecx, esi
+    shr esi, 6
+    mov eax, 1
+    shl rax, cl
+    not rax
+    and [rdi+FnCtx.flow+Flow.assigned+rsi*8], rax
+    and [rdi+FnCtx.flow+Flow.maybe+rsi*8], rax
+    ret
+
+; CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc)
+;   rdi = ctx, rsi = v, rdx = owner, rcx:r8d = loc.
+;   A parallel task reaches the variables around it in place, through a pointer: the code
+;   that started the tasks waits for them, so the variables outlive every task.
+;   rbx = ctx, r12 = v, r13 = owner, r14:r15d = loc;
+;   [rsp] = src, [rsp+8] = inner, [rsp+16] = unassigned
+capture_by_ref:
+    PROLOGUE 5, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15d, r8d
+    xor ecx, ecx                       ; already captured?
+.known:
+    cmp ecx, [rbx+FnCtx.cap_outer+Vec_len]
+    jge .new
+    mov rax, [rbx+FnCtx.cap_outer+Vec_data]
+    cmp [rax+rcx*8], r12
+    je .found
+    inc ecx
+    jmp .known
+.found:
+    mov rax, [rbx+FnCtx.cap_inner+Vec_data]
+    mov rax, [rax+rcx*8]
+    EPILOGUE
+.new:
+    mov [rsp], r12                     ; src = v
+    mov qword [rsp+16], 0              ; unassigned = false
+    mov rdi, [rbx+FnCtx.outer]
+    cmp rdi, r13
+    je .same_owner
+    mov rsi, r12                       ; src = capture_by_ref(ctx->outer, v, owner, loc)
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call capture_by_ref
+    mov [rsp], rax
+    jmp .alloc
+.same_owner:                           ; v is declared right outside: has it a value yet?
+    mov esi, [r12+CVar.da]
+    test esi, esi
+    js .alloc
+    call da_is_assigned                ; (rdi = ctx->outer)
+    test eax, eax
+    jnz .alloc
+    mov qword [rsp+16], 1
+.alloc:
+    mov edi, CVar_size
+    call xalloc
+    mov [rsp+8], rax
+    mov rdx, [r12+CVar.name]           ; inner->name = v->name; ->type; ->id; ->loc
+    mov [rax+CVar.name], rdx
+    mov rdx, [r12+CVar.type]
+    mov [rax+CVar.type], rdx
+    call next_id
+    mov rdx, [rsp+8]
+    mov [rdx+CVar.id], eax
+    mov rax, [r12+CVar.loc]
+    mov [rdx+CVar.loc], rax
+    mov eax, [r12+CVar.loc+8]
+    mov [rdx+CVar.loc+8], eax
+    mov rax, [rbx+FnCtx.fn]
+    mov [rdx+CVar.fn], rax
+    mov byte [rdx+CVar.is_ref], 1
+    mov rcx, [rsp]                     ; is_fixed = src->is_fixed || (src->is_param && !src->is_ref)
+    movzx eax, byte [rcx+CVar.is_fixed]    ;                       || (src->is_this && !src->is_ref)
+    test al, al
+    jnz .fixed_set
+    cmp byte [rcx+CVar.is_ref], 0
+    jne .fixed_set
+    movzx eax, byte [rcx+CVar.is_param]
+    or al, [rcx+CVar.is_this]
+.fixed_set:
+    mov [rdx+CVar.is_fixed], al
+    mov al, [r12+CVar.is_this]
+    mov [rdx+CVar.is_this], al
+    mov al, [rcx+CVar.locked]
+    mov [rdx+CVar.locked], al
+    mov byte [rdx+CVar.has_init], 1
+    mov byte [rdx+CVar.used], 1
+    mov dword [rdx+CVar.da], -1
+    cmp qword [rsp+16], 0
+    je .name
+    mov byte [rdx+CVar.has_init], 0    ; the task may give it its first value
+    cmp dword [rbx+FnCtx.nda], 256
+    jge .name
+    mov esi, [rbx+FnCtx.nda]
+    mov [rdx+CVar.da], esi
+    inc dword [rbx+FnCtx.nda]
+    mov rdi, rbx
+    call da_clear_both
+.name:                                 ; inner->cname = xfmt("c_%s_%d", this or name, id)
+    mov rdx, [rsp+8]
+    lea rsi, [s_this]
+    cmp byte [r12+CVar.is_this], 0
+    jne .have_name
+    mov rsi, [r12+CVar.name]
+.have_name:
+    lea rdi, [s_c_name]
+    mov edx, [rdx+CVar.id]
+    xor eax, eax
+    call xfmt
+    mov rdx, [rsp+8]
+    mov [rdx+CVar.cname], rax
+    lea rdi, [rbx+FnCtx.cap_outer]     ; vec_push(ctx->cap_outer, v) ...
+    mov rsi, r12
+    call vec_push_ptr
+    lea rdi, [rbx+FnCtx.cap_inner]
+    mov rsi, [rsp+8]
+    call vec_push_ptr
+    mov rdi, [rsp]                     ; vec_push(ctx->cap_init, ce_var(src, loc))
+    mov rsi, r14
+    mov edx, r15d
+    call ce_var
+    lea rdi, [rbx+FnCtx.cap_init]
+    mov rsi, rax
+    call vec_push_ptr
+    mov rax, [rsp+8]
+    EPILOGUE
+
+; static CVar *task_capture(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc)
+;   rdi = ctx, rsi = v, rdx = owner, rcx:r8d = loc.
+;   In a parallel task, the task's handle on an outer variable; NULL where it gets a copy
+;   instead.   rbx = ctx
+task_capture:
+    cmp byte [rdi+FnCtx.is_task], 0
+    je .null
+    cmp qword [rsi+CVar.narrowed], 0
+    jne .null
+    cmp qword [rsi+CVar.alias], 0
+    jne .null
+    cmp byte [rsi+CVar.is_tmp], 0
+    jne .null
+    cmp byte [rsi+CVar.is_field_proxy], 0
+    jne .null
+    cmp byte [rsi+CVar.is_this], 0     ; (v->is_this && !v->is_ref)
+    je .scan
+    cmp byte [rsi+CVar.is_ref], 0
+    je .null
+.scan:
+    mov rax, [rdi+FnCtx.outer]         ; for (c = ctx->outer; c && c != owner; c = c->outer)
+.walk:
+    test rax, rax
+    jz .go
+    cmp rax, rdx
+    je .go
+    cmp byte [rax+FnCtx.is_task], 0    ;   a lambda in between has its own copy
+    je .null
+    mov rax, [rax+FnCtx.outer]
+    jmp .walk
+.go:
+    jmp capture_by_ref
+.null:
+    xor eax, eax
+    ret
+
+; CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc)
+;   rdi = ctx, rsi = v, rdx = owner, rcx:r8d = loc.
+;   The expression that reads variable v from inside ctx: a lambda or task that mentions
+;   a variable of a function around it gets a private copy (or, in a task, a handle on the
+;   variable itself).
+;   rbx = ctx, r12 = v, r13 = owner, r14:r15d = loc;  [rsp] = outer_read / e, [rsp+8] = inner
+read_var:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15d, r8d
+    mov byte [r12+CVar.used], 1
+    test r13, r13
+    jz .own
+    cmp r13, rbx
+    je .own
+    cmp byte [r12+CVar.is_global], 0
+    jne .own
+    xor ecx, ecx                       ; already copied in?
+.known:
+    cmp ecx, [rbx+FnCtx.cap_outer+Vec_len]
+    jge .make
+    mov rax, [rbx+FnCtx.cap_outer+Vec_data]
+    cmp [rax+rcx*8], r12
+    je .found
+    inc ecx
+    jmp .known
+.found:
+    mov rax, [rbx+FnCtx.cap_inner+Vec_data]
+    mov rdi, [rax+rcx*8]
+    cmp byte [rdi+CVar.is_ref], 0
+    je .known_copy
+    mov r12, rdi                       ; a handle in place: read that
+    jmp .own
+.known_copy:
+    mov rsi, r14
+    mov edx, r15d
+    call ce_var
+    EPILOGUE
+.make:
+    mov rdi, rbx                       ; in_place = task_capture(ctx, v, owner, loc)
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call task_capture
+    test rax, rax
+    jz .copy
+    mov r12, rax
+    jmp .own
+.copy:
+    mov rdi, [rbx+FnCtx.outer]         ; outer_read = read_var(ctx->outer, v, owner, loc)
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call read_var
+    mov [rsp], rax
+    mov edi, CVar_size
+    call xalloc
+    mov [rsp+8], rax
+    mov rdx, [r12+CVar.name]
+    mov [rax+CVar.name], rdx
+    mov rdx, [rsp]
+    mov rdx, [rdx+CExpr.type]
+    mov [rax+CVar.type], rdx
+    call next_id
+    mov rdx, [rsp+8]
+    mov [rdx+CVar.id], eax
+    mov rax, [r12+CVar.loc]
+    mov [rdx+CVar.loc], rax
+    mov eax, [r12+CVar.loc+8]
+    mov [rdx+CVar.loc+8], eax
+    mov rax, [rbx+FnCtx.fn]
+    mov [rdx+CVar.fn], rax
+    mov byte [rdx+CVar.is_fixed], 1
+    mov byte [rdx+CVar.has_init], 1
+    mov byte [rdx+CVar.used], 1
+    mov dword [rdx+CVar.da], -1
+    mov byte [rdx+CVar.is_tmp], 1      ; its own copy; not a declared local
+    lea rsi, [s_this]
+    cmp byte [r12+CVar.is_this], 0
+    jne .have_name
+    mov rsi, [r12+CVar.name]
+.have_name:
+    lea rdi, [s_c_name]
+    mov edx, [rdx+CVar.id]
+    xor eax, eax
+    call xfmt
+    mov rdx, [rsp+8]
+    mov [rdx+CVar.cname], rax
+    lea rdi, [rbx+FnCtx.cap_outer]
+    mov rsi, r12
+    call vec_push_ptr
+    lea rdi, [rbx+FnCtx.cap_inner]
+    mov rsi, [rsp+8]
+    call vec_push_ptr
+    lea rdi, [rbx+FnCtx.cap_init]
+    mov rsi, [rsp]
+    call vec_push_ptr
+    mov rdi, [rsp+8]
+    mov rsi, r14
+    mov edx, r15d
+    call ce_var
+    EPILOGUE
+.own:
+    cmp byte [r12+CVar.is_global], 0
+    je .flow
+    cmp byte [rbx+FnCtx.in_global_init], 0
+    je .flow
+    cmp qword [r12+CVar.ginit], 0
+    jne .flow
+    mov rdi, r14                       ; the global is read before it has its value
+    mov esi, r15d
+    lea rdx, [s_global_early]
+    mov rcx, [r12+CVar.name]
+    xor eax, eax
+    call error_at
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
+    EPILOGUE
+.flow:
+    mov esi, [r12+CVar.da]
+    test esi, esi
+    js .alias
+    mov rax, [r12+CVar.fn]
+    cmp rax, [rbx+FnCtx.fn]
+    jne .alias
+    cmp byte [rbx+FnCtx.flow+Flow.dead], 0
+    jne .alias
+    mov rdi, rbx
+    call da_is_assigned
+    test eax, eax
+    jnz .alias
+    mov rdi, r14                       ; used before it has a value
+    mov esi, r15d
+    lea rdx, [s_no_value]
+    mov rcx, [r12+CVar.name]
+    xor eax, eax
+    call error_at
+    mov rdi, rbx
+    mov esi, [r12+CVar.da]
+    call da_set_assigned
+.alias:
+    mov rdi, [r12+CVar.alias]
+    test rdi, rdi
+    jz .plain
+    call ce_copy
+    EPILOGUE
+.plain:
+    mov rdi, r12                       ; e = ce_var(v, loc)
+    mov rsi, r14
+    mov edx, r15d
+    call ce_var
+    mov [rsp], rax
+    mov rcx, [r12+CVar.narrowed]
+    test rcx, rcx
+    jz .done
+    cmp rcx, [r12+CVar.type]
+    je .done
+    mov [rsp+8], rcx
+    mov r13, [r12+CVar.type]           ; t = v->type; while (t != v->narrowed && t is optional)
+.unwrap:
+    cmp r13, [rsp+8]
+    je .done
+    cmp dword [r13+Type.kind], TY_OPT
+    jne .done
+    mov edi, CE_OPT_GET                ;   g = ce_new(CE_OPT_GET, t->elem, loc); g->a = e
+    mov rsi, [r13+Type.elem]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_new
+    mov rdx, [rsp]
+    mov [rax+CExpr.a], rdx
+    mov [rsp], rax
+    mov r13, [r13+Type.elem]
+    jmp .unwrap
+.done:
+    mov rax, [rsp]
+    EPILOGUE
+
+; CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx)
+;   rdi = ctx, rsi:edx = loc, rcx = method_ctx.
+;   `this` as seen from ctx: found by going outwards to the method; NULL outside one.
+;   rbx = ctx, r12 = c, r13:r14d = loc, r15 = method_ctx
+resolve_this:
+    PROLOGUE 5, 0
+    mov rbx, rdi
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    mov r15, rcx
+.walk:
+    test r12, r12
+    jz .none
+    cmp qword [r12+FnCtx.this_type], 0
+    jne .found
+    mov r12, [r12+FnCtx.outer]
+    jmp .walk
+.found:
+    test r15, r15
+    jz .read
+    mov [r15], r12
+.read:
+    mov rdi, rbx
+    mov rsi, [r12+FnCtx.this_var]
+    mov rdx, r12
+    mov rcx, r13
+    mov r8d, r14d
+    call read_var
+    EPILOGUE
+.none:
+    xor eax, eax
+    EPILOGUE
+
+; static bool inside_type(FnCtx *ctx, Type *owner)    rdi = ctx, rsi = owner
+;   Is the code inside a method of the type declared by owner->decl?
+inside_type:
+    mov rdx, [rsi+Type.decl]
+.walk:
+    test rdi, rdi
+    jz .no
+    mov rax, [rdi+FnCtx.this_type]
+    test rax, rax
+    jz .next
+    cmp [rax+Type.decl], rdx
+    je .yes
+.next:
+    mov rdi, [rdi+FnCtx.outer]
+    jmp .walk
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; static CExpr *field_of_this(FnCtx *ctx, const char *name, Loc loc, bool reading)
+;   rdi = ctx, rsi = name, rdx:ecx = loc, r8b = reading.
+;   A bare name that is a field of `this` (of the method or of one it is nested in).
+;   rbx = ctx, r12 = name, r13 = c, r14:r15d = loc;
+;   [rsp] = f, [rsp+8] = idx (int), [rsp+12] = reading
+field_of_this:
+    PROLOGUE 5, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov r14, rdx
+    mov r15d, ecx
+    movzx eax, r8b
+    mov [rsp+12], eax
+    mov r13, rdi
+.walk:
+    test r13, r13
+    jz .none
+    cmp qword [r13+FnCtx.this_type], 0
+    jne .have_this
+    mov r13, [r13+FnCtx.outer]
+    jmp .walk
+.have_this:
+    mov rdi, [r13+FnCtx.this_type]     ; f = find_field(c->this_type, name, &idx)
+    mov rsi, r12
+    lea rdx, [rsp+8]
+    call find_field
+    mov [rsp], rax
+    test rax, rax
+    jz .none
+    cmp byte [rax+Field.is_private], 0
+    je .access_ok
+    mov rdx, [rax+Field.owner]
+    mov rcx, [r13+FnCtx.this_type]
+    mov rdx, [rdx+Type.decl]
+    cmp rdx, [rcx+Type.decl]
+    je .access_ok
+    mov rdi, [rax+Field.owner]         ; private to another class
+    call type_str
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [s_priv_field]
+    mov rcx, r12
+    mov r8, rax
+    xor eax, eax
+    call error_at
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
+    EPILOGUE
+.access_ok:
+    cmp dword [rsp+12], 0              ; inside a constructor, a field must have a value before it is read
+    je .read
+    cmp r13, rbx
+    jne .read
+    cmp byte [r13+FnCtx.in_ctor], 0
+    je .read
+    mov rax, [r13+FnCtx.field_proxy]
+    test rax, rax
+    jz .read
+    mov ecx, [rsp+8]
+    cmp ecx, [r13+FnCtx.nfield_proxy]
+    jge .read
+    mov rax, [rax+rcx*8]               ; p = c->field_proxy[idx]
+    mov esi, [rax+CVar.da]
+    test esi, esi
+    js .read
+    cmp byte [r13+FnCtx.flow+Flow.dead], 0
+    jne .read
+    mov rdi, r13
+    call da_is_assigned
+    test eax, eax
+    jnz .read
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [s_ctor_field]
+    mov rcx, r12
+    xor eax, eax
+    call error_at
+    mov rax, [r13+FnCtx.field_proxy]   ; c->flow.assigned |= bit
+    mov ecx, [rsp+8]
+    mov rax, [rax+rcx*8]
+    mov esi, [rax+CVar.da]
+    mov rdi, r13
+    call da_set_assigned
+.read:
+    mov rdi, rbx                       ; self = read_var(ctx, c->this_var, c, loc)
+    mov rsi, [r13+FnCtx.this_var]
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call read_var
+    mov rdi, rax                       ; field_read(self, idx, f->type, loc)
+    mov esi, [rsp+8]
+    mov rdx, [rsp]
+    mov rdx, [rdx+Field.type]
+    mov rcx, r14
+    mov r8d, r15d
+    call field_read
+    EPILOGUE
+.none:
+    xor eax, eax
+    EPILOGUE
+
+; static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading)
+;   rdi = ctx, rsi = e, dl = reading.   A bare name: variable, field of this, global,
+;   function or module; or a message saying it is none of them.
+;   rbx = ctx, r12 = e, r13 = name, r14 = v / s / c, r15d = reading;  [rsp] = owner
+check_ident:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    movzx r15d, dl
+    mov r13, [r12+Expr.name]
+    cmp byte [rbx+FnCtx.in_contract], 0
+    je .local
+    cmp qword [rbx+FnCtx.result_var], 0
+    je .local
+    mov rdi, r13
+    lea rsi, [s_result]
+    ccall strcmp
+    test eax, eax
+    jne .local
+    mov rdi, [rbx+FnCtx.result_var]    ; inside a contract, `result` is the result
+    LOC_SI r12+Expr.loc
+    call ce_var
+    EPILOGUE
+.local:
+    mov qword [rsp], 0
+    mov rdi, rbx                       ; v = lookup_local(ctx, name, &owner)
+    mov rsi, r13
+    mov rdx, rsp
+    call lookup_local
+    test rax, rax
+    jz .field
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp]
+    LOC_CX r12+Expr.loc
+    call read_var
+    EPILOGUE
+.field:
+    mov rdi, rbx
+    mov rsi, r13
+    LOC_DX r12+Expr.loc
+    mov r8d, r15d
+    call field_of_this
+    test rax, rax
+    jnz .out
+    mov rdi, [rbx+FnCtx.mod]           ; s = mod_lookup(ctx->mod, name)
+    mov rsi, r13
+    call mod_lookup
+    mov r14, rax
+    test r14, r14
+    jz .method
+    mov eax, [r14+Sym.kind]
+    cmp eax, SYM_GLOBAL
+    je .global
+    cmp eax, SYM_FUNC
+    je .func
+    cmp eax, SYM_MODULE
+    jne .method
+    lea rdx, [s_is_module]             ; `%s` is a module
+    mov rcx, r13
+    mov r8, r13
+    jmp .fail
+.global:
+    mov rdi, rbx
+    mov rsi, [r14+Sym.global]
+    xor edx, edx
+    LOC_CX r12+Expr.loc
+    call read_var
+    jmp .out
+.func:
+    mov rax, [r14+Sym.func]
+    cmp dword [rax+FuncDecl.ntparams], 0
+    je .instance
+    lea rdx, [s_generic_val]
+    mov rcx, r13
+    jmp .fail
+.instance:
+    mov rdi, rax                       ; fn = func_instance(s->func, NULL, 0)
+    xor esi, esi
+    xor edx, edx
+    call func_instance
+    mov r14, rax
+    xor ecx, ecx
+.param:
+    cmp ecx, [r14+Func.nparams]
+    jge .funcref
+    mov rax, [r14+Func.params]
+    mov rax, [rax+rcx*8]
+    cmp byte [rax+CVar.is_ref], 0
+    jne .ref_param
+    inc ecx
+    jmp .param
+.ref_param:
+    lea rdx, [s_ref_val]
+    mov rcx, r13
+    jmp .fail
+.funcref:
+    mov edi, CE_FUNCREF
+    mov rsi, [r14+Func.ftype]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.fn], r14
+    jmp .out
+.method:
+    mov r14, rbx                       ; for (c = ctx; c; c = c->outer)
+.method_walk:
+    test r14, r14
+    jz .unknown
+    cmp qword [r14+FnCtx.this_type], 0
+    je .method_next
+    mov rdi, [r14+FnCtx.this_type]
+    mov rsi, r13
+    call find_method
+    test rax, rax
+    jnz .is_method
+.method_next:
+    mov r14, [r14+FnCtx.outer]
+    jmp .method_walk
+.is_method:
+    lea rdx, [s_is_method]
+    mov rcx, r13
+    jmp .fail
+.unknown:
+    mov rdi, r13                       ; print, len and write are built in
+    lea rsi, [s_print]
+    ccall strcmp
+    test eax, eax
+    jz .builtin
+    mov rdi, r13
+    lea rsi, [s_len]
+    ccall strcmp
+    test eax, eax
+    jz .builtin
+    mov rdi, r13
+    lea rsi, [s_write]
+    ccall strcmp
+    test eax, eax
+    jz .builtin
+    lea rdx, [s_no_name]
+    mov rcx, r13
+    jmp .fail
+.builtin:
+    LOC_DI r12+Expr.loc
+    lea rdx, [s_builtin]
+    mov rcx, r13
+    xor eax, eax
+    call error_at
+    jmp .error_expr
+.fail:                                 ; error_at(loc, rdx, rcx, r8) and an error expression
+    LOC_DI r12+Expr.loc
+    xor eax, eax
+    call error_at
+.error_expr:
+    LOC_DI r12+Expr.loc
+    call ce_error
+.out:
+    EPILOGUE
+
+; ===========================================================================
+; Places
+; ===========================================================================
+
+section .rodata
+s_cant_this:    db "cannot %s `this`", 0
+s_lambda_this:  db "a lambda cannot change the struct it was created in; it has its own copy", 0
+s_cant_this_here: db "cannot %s `this` here", 0
+s_from_here:    db "cannot %s `%s` from here", 0
+s_task_cap:     db "cannot %s `%s` in a parallel task: it was narrowed or copied in from outside", 0
+s_lambda_cap:   db "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", 0
+s_locked:       db "cannot %s `%s` while a `for` loop is going through it", 0
+s_param_fixed:  db "cannot %s `%s`: a parameter is fixed. Copy it into a local variable, or declare it `ref` to change the caller's variable", 0
+s_var_fixed:    db "cannot %s `%s`: it is fixed", 0
+s_field_fixed:  db "cannot %s the field `%s`: it is fixed", 0
+s_text_fixed:   db "text cannot be changed in place; build a new string instead", 0
+s_temporary:    db "cannot %s this: it is a temporary value, not a variable", 0
+s_is_method_of: db "`%s` is a method of `%s`; call it with `(...)`", 0
+s_no_field:     db "`%s` has no field named `%s`", 0
+s_opt_field:    db "this `%s` may be `none`; test it against `none` before using `.%s`", 0
+s_iface_field:  db "an interface has methods only; `%s` has no field `%s`", 0
+s_other_field:  db "a `%s` has no field named `%s`", 0
+s_mod_nothing:  db "the module `%s` has nothing named `%s`", 0
+s_mod_private:  db "`%s` is private to the module `%s`", 0
+s_is_type:      db "`%s.%s` is a type, not a value", 0
+s_tuple_pick:   db "`.%llu` picks a part of a tuple, but this is `%s`", 0
+s_tuple_range:  db "this tuple has %d parts, so there is no `.%llu`", 0
+s_py_key:       db "a `%s` cannot be handed to Python as a key", 0
+s_an_index:     db "an index", 0
+s_the_key:      db "the key", 0
+s_idx_opt:      db "this `%s` may be `none`; test it against `none` before indexing", 0
+s_idx_set:      db "a set has no positions; use `x in s` to test membership", 0
+s_idx_tuple:    db "use `.0`, `.1`, ... to pick a part of a tuple", 0
+s_idx_else:     db "a `%s` cannot be indexed", 0
+section .text
+
+; bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool direct)
+;   rdi = ctx, rsi = p, rdx:ecx = loc, r8 = what, r9b = direct.
+;   May the place p be changed ("assign to", "change", ...: `what`)? Says why not if it
+;   may not, and notes that the variable it belongs to is changed if it may.
+;   rbx = ctx, r12 = p (then v), r13 = what, r14:r15d = loc;  [rsp] = direct, [rsp+8] = bt
+require_writable:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r14, rdx
+    mov r15d, ecx
+    mov r13, r8
+    movzx eax, r9b
+    mov [rsp], eax
+    mov eax, [r12+CExpr.kind]
+    cmp eax, CE_VAR
+    je .var
+    cmp eax, CE_FIELD
+    je .field
+    cmp eax, CE_INDEX
+    je .index
+    JE_ANY eax, .inner, CE_MAP_GET, CE_TUPLE_GET, CE_OPT_GET
+    mov rax, [r12+CExpr.type]          ; anything else is a temporary value
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .false
+    lea rdx, [s_temporary]
+    mov rcx, r13
+    jmp .say
+.var:
+    mov r12, [r12+CExpr.var]           ; v
+    mov rax, [r12+CVar.type]
+    test rax, rax
+    jz .typed
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .false
+.typed:
+    cmp byte [r12+CVar.is_this], 0
+    je .not_this
+    cmp byte [r12+CVar.is_ref], 0
+    jne .this_ref
+    lea rdx, [s_cant_this]
+    mov rcx, r13
+    jmp .say
+.this_ref:
+    mov rcx, [rbx+FnCtx.fn]
+    cmp [r12+CVar.fn], rcx
+    je .this_fn
+    lea rdx, [s_lambda_this]
+    jmp .say
+.this_fn:
+    cmp byte [r12+CVar.is_fixed], 0
+    je .this_ok
+    lea rdx, [s_cant_this_here]
+    mov rcx, r13
+    jmp .say
+.this_ok:
+    mov byte [rcx+Func.mutates_this], 1
+    mov byte [r12+CVar.mutated], 1
+    jmp .true
+.not_this:
+    mov rax, [rbx+FnCtx.fn]
+    cmp [r12+CVar.fn], rax
+    je .scope_ok
+    cmp byte [r12+CVar.is_global], 0
+    jne .scope_ok
+    lea rdx, [s_from_here]
+    mov rcx, r13
+    mov r8, [r12+CVar.name]
+    jmp .say
+.scope_ok:
+    xor ecx, ecx                       ; a copy made for a lambda or task cannot be changed
+.caps:
+    cmp ecx, [rbx+FnCtx.cap_inner+Vec_len]
+    jge .locked
+    mov rax, [rbx+FnCtx.cap_inner+Vec_data]
+    cmp [rax+rcx*8], r12
+    jne .cap_next
+    cmp byte [r12+CVar.is_ref], 0
+    jne .cap_next
+    mov rcx, r13
+    mov r8, [r12+CVar.name]
+    cmp byte [rbx+FnCtx.is_task], 0
+    je .in_lambda
+    lea rdx, [s_task_cap]
+    jmp .say
+.in_lambda:
+    lea rdx, [s_lambda_cap]
+    jmp .say
+.cap_next:
+    inc ecx
+    jmp .caps
+.locked:
+    cmp byte [r12+CVar.locked], 0
+    je .param
+    lea rdx, [s_locked]
+    mov rcx, r13
+    mov r8, [r12+CVar.name]
+    jmp .say
+.param:
+    cmp byte [r12+CVar.is_param], 0
+    je .fixed
+    cmp byte [r12+CVar.is_ref], 0
+    jne .fixed
+    lea rdx, [s_param_fixed]
+    mov rcx, r13
+    mov r8, [r12+CVar.name]
+    jmp .say
+.fixed:
+    cmp byte [r12+CVar.is_fixed], 0
+    je .mutated
+    cmp dword [rsp], 0                 ; a fixed variable may be given its first value
+    je .fixed_err
+    cmp dword [r12+CVar.da], 0
+    jge .mutated
+.fixed_err:
+    lea rdx, [s_var_fixed]
+    mov rcx, r13
+    mov r8, [r12+CVar.name]
+    jmp .say
+.mutated:
+    cmp dword [rsp], 0                 ; if (!(direct && v->da >= 0)) v->mutated = true;
+    je .set_mutated                    ; else if (v->has_init) v->mutated = true;
+    cmp dword [r12+CVar.da], 0
+    jl .set_mutated
+    cmp byte [r12+CVar.has_init], 0
+    je .true
+.set_mutated:
+    mov byte [r12+CVar.mutated], 1
+.true:
+    mov eax, 1
+    EPILOGUE
+.field:
+    mov rax, [r12+CExpr.a]
+    mov rax, [rax+CExpr.type]          ; bt
+    mov ecx, [rax+Type.kind]
+    cmp ecx, TY_STRUCT
+    je .field_ok
+    cmp ecx, TY_CLASS
+    jne .false
+.field_ok:
+    mov [rsp+8], rax
+    mov rdi, rax
+    call type_info
+    movsxd rcx, dword [r12+CExpr.index]    ; f = &type_info(bt)->fields[p->index]
+    imul rcx, rcx, Field_size
+    add rcx, [rax+TypeInfo.fields]
+    mov rax, [rsp+8]
+    cmp dword [rax+Type.kind], TY_CLASS
+    jne .struct_field
+    cmp byte [rcx+Field.is_fixed], 0       ; an object's fixed field: only its own constructor sets it
+    je .true
+    cmp byte [rbx+FnCtx.in_ctor], 0
+    je .field_err
+    cmp dword [rsp], 0
+    je .field_err
+    mov rax, [r12+CExpr.a]
+    cmp dword [rax+CExpr.kind], CE_VAR
+    jne .field_err
+    mov rax, [rax+CExpr.var]
+    cmp rax, [rbx+FnCtx.this_var]
+    je .true
+.field_err:
+    mov r8, [rcx+Field.name]
+    lea rdx, [s_field_fixed]
+    mov rcx, r13
+    jmp .say
+.struct_field:
+    cmp byte [rcx+Field.is_fixed], 0
+    jne .field_err
+.inner:                                ; the place is a part of p->a
+    mov rdi, rbx
+    mov rsi, [r12+CExpr.a]
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8, r13
+    xor r9d, r9d
+    call require_writable
+    EPILOGUE
+.index:
+    mov rax, [r12+CExpr.a]
+    mov rax, [rax+CExpr.type]
+    cmp rax, [t_string]
+    jne .inner
+    lea rdx, [s_text_fixed]
+.say:                                  ; error_at(loc, rdx, rcx, r8); return false
+    mov rdi, r14
+    mov esi, r15d
+    xor eax, eax
+    call error_at
+.false:
+    xor eax, eax
+    EPILOGUE
+
+; CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc)
+;   rdi = ctx, rsi = base, rdx = name, rcx:r8d = loc.   base.name
+;   rbx = ctx, r12 = base, r13 = name, r14:r15d = loc;  [rsp] = idx (int), [rsp+8] = bt / f
+field_access:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15d, r8d
+    mov rax, [r12+CExpr.type]
+    mov [rsp+8], rax                   ; bt
+    mov ecx, [rax+Type.kind]
+    cmp ecx, TY_ERROR
+    je .error
+    cmp ecx, TY_PY
+    je .py
+    cmp ecx, TY_STRUCT
+    je .nominal
+    cmp ecx, TY_CLASS
+    je .nominal
+    cmp ecx, TY_OPT
+    jne .other
+    mov rdx, [rax+Type.elem]
+    mov edx, [rdx+Type.kind]
+    cmp edx, TY_STRUCT
+    je .opt
+    cmp edx, TY_CLASS
+    jne .other
+.opt:                                  ; a T? with fields: must be tested first
+    mov rdi, rax
+    call type_str
+    lea rdx, [s_opt_field]
+    mov rcx, rax
+    mov r8, r13
+    jmp .say
+.other:
+    mov rdi, [rsp+8]
+    call type_str
+    mov rcx, rax
+    mov r8, r13
+    mov rax, [rsp+8]
+    cmp dword [rax+Type.kind], TY_INTERFACE
+    lea rdx, [s_iface_field]
+    je .say
+    lea rdx, [s_other_field]
+    jmp .say
+.nominal:
+    mov rdi, rax                       ; f = find_field(bt, name, &idx)
+    mov rsi, r13
+    mov rdx, rsp
+    call find_field
+    test rax, rax
+    jz .method
+    cmp byte [rax+Field.is_private], 0
+    je .read
+    mov [rsp+8], rax                   ; f
+    mov rdi, rbx
+    mov rsi, [rax+Field.owner]
+    call inside_type
+    test eax, eax
+    jnz .read_f
+    mov rax, [rsp+8]
+    mov rdi, [rax+Field.owner]
+    call type_str
+    lea rdx, [s_priv_field]
+    mov rcx, r13
+    mov r8, rax
+    jmp .say
+.read_f:
+    mov rax, [rsp+8]
+.read:
+    mov rdi, r12                       ; field_read(base, idx, f->type, loc)
+    mov esi, [rsp]
+    mov rdx, [rax+Field.type]
+    mov rcx, r14
+    mov r8d, r15d
+    call field_read
+    EPILOGUE
+.method:
+    mov rdi, [rsp+8]
+    mov rsi, r13
+    call find_method
+    test rax, rax
+    jz .nofield
+    mov rdi, [rsp+8]
+    call type_str
+    lea rdx, [s_is_method_of]
+    mov rcx, r13
+    mov r8, rax
+    jmp .say
+.nofield:
+    mov rdi, [rsp+8]
+    call type_str
+    lea rdx, [s_no_field]
+    mov rcx, rax
+    mov r8, r13
+.say:
+    mov rdi, r14
+    mov esi, r15d
+    xor eax, eax
+    call error_at
+.error:
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
+    EPILOGUE
+.py:
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    mov ecx, r15d
+    call py_attr
+    EPILOGUE
+
+; static bool neg_literal(Expr *e, int64_t *k)    rdi = e, rsi = k
+;   Is e a minus sign in front of a plain integer literal 1 .. INT64_MAX?  Sets *k.
+neg_literal:
+    cmp dword [rdi+Expr.kind], E_UNARY
+    jne .no
+    cmp dword [rdi+Expr.op], T_MINUS
+    jne .no
+    mov rax, [rdi+Expr.a]
+    cmp dword [rax+Expr.kind], E_INT
+    jne .no
+    mov rax, [rax+Expr.ival]
+    test rax, rax
+    jle .no                            ; 0, or beyond INT64_MAX (as a signed number)
+    mov [rsi], rax
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; static bool is_module_name(FnCtx *ctx, Expr *e)    rdi = ctx, rsi = e
+;   Is e a bare name that means a module (and nothing nearer)?
+;   rbx = ctx, r12 = e, r13 = c
+is_module_name:
+    cmp dword [rsi+Expr.kind], E_IDENT
+    je .ident
+    xor eax, eax
+    ret
+.ident:
+    PROLOGUE 3, 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov rsi, [r12+Expr.name]           ; a local variable of that name wins
+    xor edx, edx
+    call lookup_local
+    test rax, rax
+    jnz .no
+    mov r13, rbx                       ; so does a field of `this`
+.walk:
+    test r13, r13
+    jz .module
+    cmp qword [r13+FnCtx.this_type], 0
+    je .next
+    mov rdi, [r13+FnCtx.this_type]
+    mov rsi, [r12+Expr.name]
+    xor edx, edx
+    call find_field
+    test rax, rax
+    jnz .no
+.next:
+    mov r13, [r13+FnCtx.outer]
+    jmp .walk
+.module:
+    mov rdi, [rbx+FnCtx.mod]
+    mov rsi, [r12+Expr.name]
+    call mod_lookup
+    test rax, rax
+    jz .no
+    cmp dword [rax+Sym.kind], SYM_MODULE
+    jne .no
+    mov eax, 1
+    EPILOGUE
+.no:
+    xor eax, eax
+    EPILOGUE
+
+; CExpr *place_expr(FnCtx *ctx, Expr *e, bool final)    rdi = ctx, rsi = e, dl = final
+;   Checks an expression that may be a place (a variable, field, element, ...): the
+;   part before a `.` or `[` is read, the last part (`final`) is what an assignment
+;   would change.
+;   rbx = ctx, r12 = e, r13d = final, r14 = base / v, r15 = f / bt;
+;   [rsp] = outgoing stack argument, [rsp+8] = owner, [rsp+16] = k, [rsp+24] = temp,
+;   [rsp+32] = element type
+place_expr:
+    PROLOGUE 5, 48
+    mov rbx, rdi
+    mov r12, rsi
+    movzx r13d, dl
+    mov eax, [r12+Expr.kind]
+    cmp eax, E_IDENT
+    je .ident
+    cmp eax, E_FIELD
+    je .field
+    cmp eax, E_TUPLE_FIELD
+    je .tfield
+    cmp eax, E_INDEX
+    je .index
+    mov rdi, rbx                       ; anything else is an ordinary expression
+    mov rsi, r12
+    xor edx, edx
+    call check_expr
+    EPILOGUE
+
+    ; ---- a name
+.ident:
+    test r13d, r13d
+    jz .ident_plain
+    mov qword [rsp+8], 0
+    mov rdi, rbx                       ; v = lookup_local(ctx, e->name, &owner)
+    mov rsi, [r12+Expr.name]
+    lea rdx, [rsp+8]
+    call lookup_local
+    mov r14, rax
+    test r14, r14
+    jz .ident_plain
+    cmp [rsp+8], rbx
+    jne .outer_var
+    cmp byte [rbx+FnCtx.in_contract], 0    ; (`result` in a contract is not a variable)
+    je .own_var
+    cmp qword [rbx+FnCtx.result_var], 0
+    je .own_var
+    mov rdi, [r12+Expr.name]
+    lea rsi, [s_result]
+    ccall strcmp
+    test eax, eax
+    jz .ident_plain
+.own_var:
+    mov byte [r14+CVar.used], 1
+    mov rdi, [r14+CVar.alias]
+    test rdi, rdi
+    jz .own_plain
+    call ce_copy
+    EPILOGUE
+.own_plain:
+    mov rdi, r14
+    LOC_SI r12+Expr.loc
+    call ce_var
+    EPILOGUE
+.outer_var:                            ; a variable of a function around this one
+    xor ecx, ecx
+    xor edx, edx                       ; known = already copied in or captured here
+.known:
+    cmp ecx, [rbx+FnCtx.cap_outer+Vec_len]
+    jge .scanned
+    mov rax, [rbx+FnCtx.cap_outer+Vec_data]
+    cmp [rax+rcx*8], r14
+    jne .known_next
+    mov edx, 1
+.known_next:
+    inc ecx
+    jmp .known
+.scanned:
+    xor eax, eax                       ; in_place = known ? NULL : task_capture(...)
+    test edx, edx
+    jnz .have_place
+    mov rdi, rbx
+    mov rsi, r14
+    mov rdx, [rsp+8]
+    LOC_CX r12+Expr.loc
+    call task_capture
+.have_place:
+    test rax, rax
+    jz .by_handle
+    mov byte [r14+CVar.used], 1        ; a task giving an outer variable its value
+    mov rdi, rax
+    LOC_SI r12+Expr.loc
+    call ce_var
+    EPILOGUE
+.by_handle:
+    xor ecx, ecx
+.handle:
+    cmp ecx, [rbx+FnCtx.cap_outer+Vec_len]
+    jge .ident_plain
+    mov rax, [rbx+FnCtx.cap_outer+Vec_data]
+    cmp [rax+rcx*8], r14
+    jne .handle_next
+    mov rax, [rbx+FnCtx.cap_inner+Vec_data]
+    mov rdi, [rax+rcx*8]
+    cmp byte [rdi+CVar.is_ref], 0
+    je .handle_next
+    LOC_SI r12+Expr.loc
+    call ce_var
+    EPILOGUE
+.handle_next:
+    inc ecx
+    jmp .handle
+.ident_plain:                          ; return check_ident(ctx, e, !final)
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    test r13d, r13d
+    sete dl
+    call check_ident
+    EPILOGUE
+
+    ; ---- a.b
+.field:
+    xor r14d, r14d                     ; py_name: m.T, np.ndarray: Python names may be capitalized
+    cmp dword [r12+Expr.op], 1
+    jne .py_known
+    cmp byte [program_uses_python], 0
+    je .py_known
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    call py_starts_in
+    movzx r14d, al
+.py_known:
+    test r14d, r14d
+    jnz .field_base
+    cmp dword [r12+Expr.op], 1
+    je .qualified
+    mov rax, [r12+Expr.a]
+    cmp dword [rax+Expr.kind], E_TYPENAME
+    je .qualified
+    mov rdi, rbx
+    mov rsi, rax
+    call is_module_name
+    test eax, eax
+    jz .field_base
+.qualified:                            ; Enum.Case, module.name
+    mov rax, [r12+Expr.a]
+    cmp dword [rax+Expr.kind], E_IDENT
+    jne .typename
+    cmp dword [r12+Expr.op], 1
+    je .typename
+    mov rdi, rbx
+    mov rsi, rax
+    call is_module_name
+    test eax, eax
+    jz .typename
+    mov rax, [r12+Expr.a]              ; ms = mod_lookup(ctx->mod, e->a->name)
+    mov rdi, [rbx+FnCtx.mod]
+    mov rsi, [rax+Expr.name]
+    call mod_lookup
+    mov rdi, [rax+Sym.module]          ; s = mod_lookup_own(ms->module, e->name)
+    mov rsi, [r12+Expr.name]
+    call mod_lookup_own
+    mov r14, rax
+    test r14, r14
+    jz .nothing
+    cmp byte [r14+Sym.imported], 0
+    jne .nothing
+    cmp dword [r14+Sym.kind], SYM_MODULE
+    je .nothing
+    cmp byte [r14+Sym.is_private], 0
+    jne .private
+    mov eax, [r14+Sym.kind]
+    cmp eax, SYM_GLOBAL
+    jne .mod_func
+    mov rdi, rbx
+    mov rsi, [r14+Sym.global]
+    xor edx, edx
+    LOC_CX r12+Expr.loc
+    call read_var
+    EPILOGUE
+.mod_func:
+    cmp eax, SYM_FUNC
+    jne .mod_type
+    mov rax, [r14+Sym.func]
+    cmp dword [rax+FuncDecl.ntparams], 0
+    je .mod_instance
+    lea rdx, [s_generic_val]
+    mov rcx, [r12+Expr.name]
+    jmp .say
+.mod_instance:
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    call func_instance
+    mov r14, rax
+    mov edi, CE_FUNCREF
+    mov rsi, [r14+Func.ftype]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.fn], r14
+    EPILOGUE
+.mod_type:
+    lea rdx, [s_is_type]
+    mov rax, [r12+Expr.a]
+    mov rcx, [rax+Expr.name]
+    mov r8, [r12+Expr.name]
+    jmp .say
+.nothing:
+    lea rdx, [s_mod_nothing]
+    mov rax, [r12+Expr.a]
+    mov rcx, [rax+Expr.name]
+    mov r8, [r12+Expr.name]
+    jmp .say
+.private:
+    lea rdx, [s_mod_private]
+    mov rcx, [r12+Expr.name]
+    mov rax, [r12+Expr.a]
+    mov r8, [rax+Expr.name]
+    jmp .say
+.typename:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call check_typename
+    EPILOGUE
+.field_base:
+    mov rdi, rbx                       ; base = place_expr(ctx, e->a, false)
+    mov rsi, [r12+Expr.a]
+    xor edx, edx
+    call place_expr
+    mov r14, rax
+    mov rax, [r14+CExpr.type]
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .ret_base
+    mov rdi, rbx                       ; f = field_access(ctx, base, e->name, loc)
+    mov rsi, r14
+    mov rdx, [r12+Expr.name]
+    LOC_CX r12+Expr.loc
+    call field_access
+    mov r15, rax
+    test r13d, r13d                    ; inside a constructor, a field of `this` must have a
+    jnz .ret_f                         ; value before it is read
+    cmp dword [r15+CExpr.kind], CE_FIELD
+    jne .ret_f
+    cmp byte [rbx+FnCtx.in_ctor], 0
+    je .ret_f
+    mov rax, [rbx+FnCtx.field_proxy]
+    test rax, rax
+    jz .ret_f
+    cmp dword [r14+CExpr.kind], CE_VAR
+    jne .ret_f
+    mov rcx, [r14+CExpr.var]
+    cmp rcx, [rbx+FnCtx.this_var]
+    jne .ret_f
+    mov ecx, [r15+CExpr.index]
+    cmp ecx, [rbx+FnCtx.nfield_proxy]
+    jge .ret_f
+    mov rax, [rax+rcx*8]               ; p = ctx->field_proxy[f->index]
+    mov esi, [rax+CVar.da]
+    test esi, esi
+    js .ret_f
+    cmp byte [rbx+FnCtx.flow+Flow.dead], 0
+    jne .ret_f
+    mov rdi, rbx
+    call da_is_assigned
+    test eax, eax
+    jnz .ret_f
+    LOC_DI r12+Expr.loc
+    lea rdx, [s_ctor_field]
+    mov rcx, [r12+Expr.name]
+    xor eax, eax
+    call error_at
+    mov ecx, [r15+CExpr.index]
+    mov rax, [rbx+FnCtx.field_proxy]
+    mov rax, [rax+rcx*8]
+    mov esi, [rax+CVar.da]
+    mov rdi, rbx
+    call da_set_assigned
+.ret_f:
+    mov rax, r15
+    EPILOGUE
+.ret_base:
+    mov rax, r14
+    EPILOGUE
+
+    ; ---- t.0
+.tfield:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    xor edx, edx
+    call place_expr
+    mov r14, rax
+    mov r15, [r14+CExpr.type]
+    cmp dword [r15+Type.kind], TY_ERROR
+    je .ret_base
+    cmp dword [r15+Type.kind], TY_TUPLE
+    je .is_tuple
+    mov rdi, r15
+    call type_str
+    mov r8, rax
+    lea rdx, [s_tuple_pick]
+    mov rcx, [r12+Expr.ival]
+    jmp .say
+.is_tuple:
+    mov rax, [r12+Expr.ival]
+    movsxd rcx, dword [r15+Type.nargs]
+    cmp rax, rcx
+    jb .tuple_ok
+    lea rdx, [s_tuple_range]
+    mov ecx, [r15+Type.nargs]
+    mov r8, rax
+    jmp .say
+.tuple_ok:
+    mov rcx, [r15+Type.args]
+    mov rsi, [rcx+rax*8]
+    mov edi, CE_TUPLE_GET
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.a], r14
+    mov rcx, [r12+Expr.ival]
+    mov [rax+CExpr.index], ecx
+    EPILOGUE
+
+    ; ---- a[i]
+.index:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.a]
+    xor edx, edx
+    call place_expr
+    mov r14, rax                       ; base
+    mov r15, [r14+CExpr.type]          ; bt
+    mov eax, [r15+Type.kind]
+    cmp eax, TY_ERROR
+    jne .ix_py
+    mov rdi, rbx                       ; the index is still checked
+    mov rsi, [r12+Expr.b]
+    xor edx, edx
+    call check_expr
+    jmp .ret_base
+.ix_py:
+    cmp eax, TY_PY
+    jne .ix_seq
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    xor edx, edx
+    call check_expr
+    mov [rsp+24], rax                  ; k
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .have_pk
+    mov rdi, rbx                       ; pk = py_from(ctx, k, e->b->loc)
+    mov rsi, rax
+    mov rax, [r12+Expr.b]
+    LOC_DX rax+Expr.loc
+    call py_from
+.have_pk:
+    test rax, rax
+    jnz .pk_ok
+    mov rax, [rsp+24]
+    mov rdi, [rax+CExpr.type]
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_py_key]
+    mov rax, [r12+Expr.b]
+    LOC_DI rax+Expr.loc
+    xor eax, eax
+    call error_at
+    LOC_DI r12+Expr.loc
+    call ce_error
+    EPILOGUE
+.pk_ok:
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .ret_rax
+    mov [rsp], rax                     ; ce_intr(I_PY_GETITEM, t_py, loc, 2, base, pk)
+    mov edi, I_PY_GETITEM
+    mov rsi, [t_py]
+    LOC_DX r12+Expr.loc
+    mov r8d, 2
+    mov r9, r14
+    xor eax, eax
+    call ce_intr
+.ret_rax:
+    EPILOGUE
+.ix_seq:
+    cmp eax, TY_LIST
+    je .ix_list
+    cmp eax, TY_STRING
+    jne .ix_map
+.ix_list:
+    mov rax, [t_byte]                  ; et = list ? bt->elem : byte
+    cmp dword [r15+Type.kind], TY_LIST
+    jne .have_et
+    mov rax, [r15+Type.elem]
+.have_et:
+    mov [rsp+32], rax
+    mov rdi, [r12+Expr.b]              ; `a[-1]`: counted from the end
+    lea rsi, [rsp+16]
+    call neg_literal
+    test al, al
+    jz .plain_index
+    mov rdi, [rsp+16]
+    mov rsi, [t_int]
+    LOC_DX r12+Expr.loc
+    call ce_int
+    mov rdi, r14
+    mov rsi, rax
+    mov rdx, [rsp+32]
+    mov ecx, 1
+    LOC_R8 r12+Expr.loc
+    call ce_index
+    mov dword [rax+CExpr.index2], 1    ; counted from the end
+    EPILOGUE
+.plain_index:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    mov rdx, [t_int]
+    lea rcx, [s_an_index]
+    call check_expr_to
+    mov rdi, r14
+    mov rsi, rax
+    mov rdx, [rsp+32]
+    mov ecx, 1
+    LOC_R8 r12+Expr.loc
+    call ce_index
+    EPILOGUE
+.ix_map:
+    cmp eax, TY_MAP
+    jne .ix_other
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    mov rdx, [r15+Type.elem]
+    lea rcx, [s_the_key]
+    call check_expr_to
+    mov [rsp+24], rax
+    mov edi, CE_MAP_GET
+    mov rsi, [r15+Type.val]
+    LOC_DX r12+Expr.loc
+    call ce_new
+    mov [rax+CExpr.a], r14
+    mov rcx, [rsp+24]
+    mov [rax+CExpr.b], rcx
+    mov byte [rax+CExpr.checked], 1
+    EPILOGUE
+.ix_other:
+    mov rdi, rbx
+    mov rsi, [r12+Expr.b]
+    xor edx, edx
+    call check_expr
+    mov eax, [r15+Type.kind]
+    cmp eax, TY_OPT
+    jne .o_set
+    mov rdi, r15
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_idx_opt]
+    jmp .say
+.o_set:
+    cmp eax, TY_SET
+    jne .o_tuple
+    lea rdx, [s_idx_set]
+    jmp .say
+.o_tuple:
+    cmp eax, TY_TUPLE
+    jne .o_else
+    lea rdx, [s_idx_tuple]
+    jmp .say
+.o_else:
+    mov rdi, r15
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_idx_else]
+.say:                                  ; error_at(e->loc, rdx, rcx, r8) and an error expression
+    LOC_DI r12+Expr.loc
+    xor eax, eax
+    call error_at
+    LOC_DI r12+Expr.loc
+    call ce_error
+    EPILOGUE
+
+; CExpr *check_place(FnCtx *ctx, Expr *e, bool for_write, const char *what)
+;   rdi = ctx, rsi = e, dl = for_write, rcx = what.   rbx = ctx, r12 = e, r13 = what, r14d = for_write
+;   The place an assignment (or a ref argument) changes, with the checks that it may.
+check_place:
+    PROLOGUE 4, 0
+    mov rbx, rdi
+    mov r12, rsi
+    movzx r14d, dl
+    mov r13, rcx
+    call place_expr                    ; (ctx, e, for_write in place)
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .out
+    test r14d, r14d
+    jz .out
+    cmp dword [rax+CExpr.kind], CE_INTR    ; assigning to a `weak` field: the cell is what is stored
+    jne .check
+    cmp dword [rax+CExpr.op], I_WEAK_GET
+    jne .check
+    mov rcx, [rax+CExpr.args]
+    mov rax, [rcx]
+.check:
+    mov r14, rax
+    mov rdi, rbx
+    mov rsi, rax
+    LOC_DX r12+Expr.loc
+    mov r8, r13
+    mov r9d, 1
+    call require_writable
+    test al, al
+    mov rax, r14
+    jnz .out
+    LOC_DI r12+Expr.loc
+    call ce_error
+.out:
     EPILOGUE
 
 ; ===========================================================================
