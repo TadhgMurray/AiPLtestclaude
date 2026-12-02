@@ -17,10 +17,11 @@ static int al(int n, int a) { return (n + a - 1) / a * a; }
 
 // ---------------------------------------------------------------- locations of values
 
-typedef enum { L_NONE, L_IMM, L_ADDR, L_FRAME, L_IND, L_ABS } LK;
+typedef enum { L_NONE, L_IMM, L_ADDR, L_FRAME, L_IND, L_ABS, L_REG, L_XREG } LK;
 // L_IMM: the value itself; L_ADDR: the value is the address label+disp;
-// L_FRAME: memory at [rbp+off]; L_IND: memory at [[rbp+off]+disp]; L_ABS: memory at label+disp
-typedef struct { LK k; int64_t imm; int off; int32_t disp; int label; } VL;
+// L_FRAME: memory at [rbp+off]; L_IND: memory at [[rbp+off]+disp]; L_ABS: memory at label+disp;
+// L_REG / L_XREG: a variable kept in a register (whole numbers and floats only)
+typedef struct { LK k; int64_t imm; int off; int32_t disp; int label; int reg; } VL;
 
 static VL limm(int64_t v) { VL l = { L_IMM, v, 0, 0, -1 }; return l; }
 static VL laddr(int label) { VL l = { L_ADDR, 0, 0, 0, label }; return l; }
@@ -28,6 +29,8 @@ static VL lframe(int off) { VL l = { L_FRAME, 0, off, 0, -1 }; return l; }
 static VL lind(int off, int32_t disp) { VL l = { L_IND, 0, off, disp, -1 }; return l; }
 static VL labs_(int label, int32_t disp) { VL l = { L_ABS, 0, 0, disp, label }; return l; }
 static bool is_mem(VL l) { return l.k == L_FRAME || l.k == L_IND || l.k == L_ABS; }
+static VL lreg(int r) { VL l = { L_REG, 0, 0, 0, -1, r }; return l; }
+static VL lxreg(int x) { VL l = { L_XREG, 0, 0, 0, -1, x }; return l; }
 
 static VL lplus(VL l, int d) {
     switch (l.k) {
@@ -152,6 +155,31 @@ static void emit_stubs(void) {
     stubs.len = 0;
 }
 
+// ---------------------------------------------------------------- variables kept in registers
+
+// Whole-number variables go in the callee-saved rbx, r12-r15; floats in xmm8-15,
+// which every call clobbers, so they are saved to a home slot around each call.
+static const int var_gprs[5] = { RBX, R12, R13, R14, R15 };
+static PMap reg_of;                 // CVar -> int* (a register; xmm n is 100 + n)
+static int n_saved;                 // how many of var_gprs this function uses
+static int gpr_slot[5];
+static int n_fregs;                 // float registers in use: xmm8 ..
+static int freg_home[8];
+
+static bool var_reg(CVar *v, VL *out);
+static void restore_regs(void);
+
+static void xcall(int label) {
+    for (int i = 0; i < n_fregs; i++) x_movf_mr(mb(RBP, freg_home[i]), 8 + i, 0);
+    x_call(label);
+    for (int i = 0; i < n_fregs; i++) x_movf_rm(8 + i, mb(RBP, freg_home[i]), 0);
+}
+static void xcall_r(int r) {
+    for (int i = 0; i < n_fregs; i++) x_movf_mr(mb(RBP, freg_home[i]), 8 + i, 0);
+    x_call_r(r);
+    for (int i = 0; i < n_fregs; i++) x_movf_rm(8 + i, mb(RBP, freg_home[i]), 0);
+}
+
 // ---------------------------------------------------------------- loading and storing values
 
 static TL *L(Type *t) { return tl(t); }
@@ -162,12 +190,22 @@ static void load_int(int r, VL l, Type *t) {
     switch (l.k) {
     case L_IMM: x_mov_ri(r, l.imm); return;
     case L_ADDR: x_lea(r, mabs(l.label, l.disp)); return;
+    case L_REG: x_mov_rr(r, l.reg); return;
     default: x_load(r, lmem(l, R11), tt->size, tt->sign); return;
     }
 }
-static void load_flt(int x, VL l, Type *t) { x_movf_rm(x, lmem(l, R11), vc(t) == VC_F32); }
-static void store_int(VL l, Type *t, int r) { x_store(lmem(l, R10), r, L(t)->size); }
-static void store_flt(VL l, Type *t, int x) { x_movf_mr(lmem(l, R10), x, vc(t) == VC_F32); }
+static void load_flt(int x, VL l, Type *t) {
+    if (l.k == L_XREG) { x_movf_rr(x, l.reg); return; }
+    x_movf_rm(x, lmem(l, R11), vc(t) == VC_F32);
+}
+static void store_int(VL l, Type *t, int r) {
+    if (l.k == L_REG) { x_mov_rr(l.reg, r); return; }
+    x_store(lmem(l, R10), r, L(t)->size);
+}
+static void store_flt(VL l, Type *t, int x) {
+    if (l.k == L_XREG) { x_movf_rr(l.reg, x); return; }
+    x_movf_mr(lmem(l, R10), x, vc(t) == VC_F32);
+}
 
 static void copy_bytes(VL dst, VL src, int size) {
     Mem s = lmem(src, R11), d = lmem(dst, R10);
@@ -235,7 +273,7 @@ static void release_rax(Type *t) {
     if (t->kind == TY_ENUM) {     // boxed enum: the run time knows the cases
         x_mov_rr(RSI, RAX);
         x_lea_label(RDI, td_label(t));
-        x_call(rt("csn_benum_release"));
+        xcall(rt("csn_benum_release"));
         return;
     }
     int done = new_label();
@@ -249,13 +287,13 @@ static void release_rax(Type *t) {
     x_jcc(CC_NE, done);
     x_mov_rr(RDI, RAX);
     switch (t->kind) {
-    case TY_STRING: x_call(rt("csn_str_free")); break;
-    case TY_LIST: x_lea_label(RSI, td_label(t->elem)); x_call(rt("csn_list_free")); break;
-    case TY_MAP: x_lea_label(RSI, td_label(t->elem)); x_lea_label(RDX, td_label(t->val)); x_call(rt("csn_map_free")); break;
-    case TY_SET: x_lea_label(RSI, td_label(t->elem)); x_mov_ri(RDX, 0); x_call(rt("csn_map_free")); break;
-    case TY_FUNC: x_call(rt("csn_clo_free")); break;
-    case TY_STREAM: x_call(rt("csn_gen_free")); break;
-    default: x_call(rt("csn_obj_free")); break;     // classes, interface objects
+    case TY_STRING: xcall(rt("csn_str_free")); break;
+    case TY_LIST: x_lea_label(RSI, td_label(t->elem)); xcall(rt("csn_list_free")); break;
+    case TY_MAP: x_lea_label(RSI, td_label(t->elem)); x_lea_label(RDX, td_label(t->val)); xcall(rt("csn_map_free")); break;
+    case TY_SET: x_lea_label(RSI, td_label(t->elem)); x_mov_ri(RDX, 0); xcall(rt("csn_map_free")); break;
+    case TY_FUNC: xcall(rt("csn_clo_free")); break;
+    case TY_STREAM: xcall(rt("csn_gen_free")); break;
+    default: xcall(rt("csn_obj_free")); break;     // classes, interface objects
     }
     bind_label(done);
 }
@@ -303,7 +341,7 @@ static void release_at(VL l, Type *t) {
         if (nm > 3) {
             lea_loc(RSI, l);
             x_lea_label(RDI, td_label(t));
-            x_call(rt("csn_g_release"));
+            xcall(rt("csn_g_release"));
             return;
         }
         for (int i = 0; i < tt->nf; i++) {
@@ -495,9 +533,14 @@ static void arg_f64(Args *a, VL src) { Arg x = { VC_F64, src, false, t_float }; 
 static const int gpr_args[6] = { RDI, RSI, RDX, RCX, R8, R9 };
 
 static void put_arg(Arg *a, int reg, bool is_x) {
-    if (is_x) { x_movf_rm(reg, lmem(a->src, R11), a->cls == VC_F32); return; }
+    if (is_x) {
+        if (a->src.k == L_XREG) x_movf_rr(reg, a->src.reg);
+        else x_movf_rm(reg, lmem(a->src, R11), a->cls == VC_F32);
+        return;
+    }
     if (a->addr) { lea_loc(reg, a->src); return; }
     switch (a->src.k) {
+    case L_REG: x_mov_rr(reg, a->src.reg); break;
     case L_IMM: x_mov_ri(reg, a->src.imm); break;
     case L_ADDR: x_lea(reg, mabs(a->src.label, a->src.disp)); break;
     default:
@@ -531,8 +574,8 @@ static void do_call(Args *a, int label, VL ind) {
         if (g->cls != VC_INT) put_arg(g, where[i], true);
         else put_arg(g, gpr_args[where[i]], false);
     }
-    if (label >= 0) x_call(label);
-    else { x_load(R11, lmem(ind, R11), 8, false); x_call_r(R11); }
+    if (label >= 0) xcall(label);
+    else { x_load(R11, lmem(ind, R11), 8, false); xcall_r(R11); }
 }
 
 // call a run-time function; the result (if any) is normalized to type `ret`
@@ -699,6 +742,7 @@ static VL borrow1(CExpr *e, Post *q) { VL l; borrow_all(&e, 1, &l, q); return l;
 static VL in_mem(VL l, Type *t) {
     if (is_mem(l)) return l;
     VL s = tmp_for(t);
+    if (l.k == L_XREG) { x_movf_mr(mb(RBP, s.off), l.reg, 0); return s; }
     load_int(RAX, l, t);
     store_int(s, t, RAX);
     return s;
@@ -1349,7 +1393,7 @@ static void conv_x(CExpr *e) {
         const char *ty = type_str(to);
         x_lea_label(RDI, cstr_label(ty, (int)strlen(ty)));
         x_mov_ri(RSI, loc);
-        x_call(rt("csn_f2i_check"));
+        xcall(rt("csn_f2i_check"));
         if (to->kind == TY_U64) {
             // past 2^63: subtract it first, then put the top bit back
             int big = new_label(), done = new_label();
@@ -1470,7 +1514,7 @@ static void strbuild_x(CExpr *e) {
                 }
                 lea_loc(RDI, b);
                 x_mov_ri(RSI, prec);
-                x_call(rt("csn_show_fixed"));
+                xcall(rt("csn_show_fixed"));
             } else {
                 arg_lab(&a, td_label(t));
                 arg_ptr(&a, b);
@@ -1534,48 +1578,119 @@ static bool is_scalar(Type *t) {
     return type_is_number(t) || t->kind == TY_BOOL || t->kind == TY_CHAR || (t->kind == TY_ENUM && !type_is_boxed_enum(t));
 }
 
-// float comparison of xmm0 with xmm1 (C semantics: false when either is NaN, except !=)
-static void fcmp(int op, int f32) {
-    switch (op) {
-    case OP_LT: x_ucomi(1, 0, f32); x_setcc(CC_A, RAX); break;
-    case OP_LE: x_ucomi(1, 0, f32); x_setcc(CC_AE, RAX); break;
-    case OP_GT: x_ucomi(0, 1, f32); x_setcc(CC_A, RAX); break;
-    case OP_GE: x_ucomi(0, 1, f32); x_setcc(CC_AE, RAX); break;
-    case OP_EQ:
-        x_ucomi(0, 1, f32);
-        x_setcc(CC_E, RAX);
-        x_setcc(CC_NP, RCX);
-        x_alu_rr(ALU_AND, RAX, RCX);
-        break;
-    default:
-        x_ucomi(0, 1, f32);
-        x_setcc(CC_NE, RAX);
-        x_setcc(CC_P, RCX);
-        x_alu_rr(ALU_OR, RAX, RCX);
-        break;
+// ---- operands that need no code
+
+// A whole number or float that can be read where it is, with no code and no test
+// that could stop: a literal, a variable, a field of a struct variable.
+static bool simple_loc(CExpr *e, VL *out) {
+    switch (e->kind) {
+    case CE_INT: case CE_BOOL: case CE_FLOAT: *out = lit_loc(e); return true;
+    case CE_VAR: {
+        VL *p = pmap_get(&var_locs, e->var);
+        if (!p) return false;
+        *out = *p;
+        return true;
+    }
+    case CE_FIELD: case CE_TUPLE_GET: {
+        if (e->a->type->kind == TY_CLASS) return false;
+        VL b;
+        if (!simple_loc(e->a, &b) || !is_mem(b)) return false;
+        if (e->kind == CE_TUPLE_GET && e->a->type->kind == TY_RANGE) *out = lplus(b, e->index * 8);
+        else *out = lplus(b, L(e->a->type)->foff[e->index]);
+        return true;
+    }
+    default: return false;
+    }
+}
+static bool fits32(int64_t v) { return v == (int32_t)v; }
+
+// rax = rax <op> b, for the ALU operations
+static void alu_with(int op, VL b, Type *bt) {
+    if (b.k == L_IMM && fits32(b.imm)) { x_alu_ri(op, RAX, b.imm); return; }
+    if (b.k == L_REG) { x_alu_rr(op, RAX, b.reg); return; }
+    if (is_mem(b) && L(bt)->size == 8) { x_alu_rm(op, RAX, lmem(b, R11)); return; }
+    load_int(RCX, b, bt);
+    x_alu_rr(op, RAX, RCX);
+}
+
+// Work out two whole-number or float operands for an operation that only looks at
+// them: the first ends up in rax / xmm0, the second is described by *b (a simple
+// location, or rcx / xmm1). Same order of work as borrow_all.
+static void two_operands(CExpr *ea, CExpr *eb, VL *b) {
+    VL a;
+    bool fl = type_is_float(ea->type);
+    if (simple_loc(eb, b)) {
+        ev(ea);
+        if (fl && b->k == L_IMM) *b = in_mem(*b, eb->type);
+        return;
+    }
+    // (a plain value read before b in borrow_all; reading it after is the same when b changes nothing)
+    if (!has_effects(eb) && simple_loc(ea, &a)) {
+        ev(eb);
+        if (fl) { x_movf_rr(1, 0); load_flt(0, a.k == L_IMM ? in_mem(a, ea->type) : a, ea->type); *b = lxreg(1); }
+        else { x_mov_rr(RCX, RAX); load_int(RAX, a, ea->type); *b = lreg(RCX); }
+        return;
+    }
+    ev(ea);
+    VL t = save_v(ea->type);
+    ev(eb);
+    if (fl) { x_movf_rr(1, 0); load_flt(0, t, ea->type); *b = lxreg(1); }
+    else { x_mov_rr(RCX, RAX); load_int(RAX, t, ea->type); *b = lreg(RCX); }
+}
+
+// ---- comparison
+
+static void fop_with(int op, VL b, Type *t) {
+    int f32 = t == t_f32;
+    if (b.k == L_XREG) x_fop(op, 0, b.reg, f32);
+    else x_fop_m(op, 0, lmem(b, R11), f32);
+}
+static void ucomi_with(VL b, Type *t, bool swap) {
+    int f32 = t == t_f32;
+    if (!swap) {
+        if (b.k == L_XREG) x_ucomi(0, b.reg, f32);
+        else { load_flt(1, b, t); x_ucomi(0, 1, f32); }
+    } else {
+        load_flt(1, b, t);
+        x_ucomi(1, 0, f32);
     }
 }
 
+// Compare two scalars: the flags are set, and the condition that means "true" is
+// returned. For floats, == and != also need the parity flag (see the callers).
+static int scalar_cmp_flags(CExpr *e) {
+    VL b;
+    Type *ot = e->a->type;
+    two_operands(e->a, e->b, &b);
+    if (type_is_float(ot)) {
+        switch (e->op) {
+        case OP_LT: ucomi_with(b, ot, true); return CC_A;
+        case OP_LE: ucomi_with(b, ot, true); return CC_AE;
+        case OP_GT: ucomi_with(b, ot, false); return CC_A;
+        case OP_GE: ucomi_with(b, ot, false); return CC_AE;
+        default: ucomi_with(b, ot, false); return e->op == OP_EQ ? CC_E : CC_NE;
+        }
+    }
+    alu_with(ALU_CMP, b, e->b->type);
+    return cc_for(e->op, type_is_signed(ot) || ot->kind == TY_ENUM);
+}
+
 static void cmp_x(CExpr *e) {
+    Type *ot = e->a->type;
+    if (is_scalar(ot)) {
+        int cc = scalar_cmp_flags(e);
+        if (type_is_float(ot) && (e->op == OP_EQ || e->op == OP_NE)) {
+            // equal only when ordered
+            x_setcc(cc, RAX);
+            x_setcc(e->op == OP_EQ ? CC_NP : CC_P, RCX);
+            if (e->op == OP_EQ) x_alu_rr(ALU_AND, RAX, RCX); else x_alu_rr(ALU_OR, RAX, RCX);
+        } else x_setcc(cc, RAX);
+        return;
+    }
     Post q = { 0 };
     VL c[2];
     CExpr *ops[2] = { e->a, e->b };
     borrow_all(ops, 2, c, &q);
-    Type *ot = e->a->type;
-    if (is_scalar(ot)) {
-        if (type_is_float(ot)) {
-            load_flt(0, c[0].k == L_IMM ? in_mem(c[0], ot) : c[0], ot);
-            load_flt(1, c[1].k == L_IMM ? in_mem(c[1], ot) : c[1], ot);
-            fcmp(e->op, ot == t_f32);
-        } else {
-            load_int(RAX, c[0], ot);
-            load_int(RCX, c[1], e->b->type);
-            x_alu_rr(ALU_CMP, RAX, RCX);
-            x_setcc(cc_for(e->op, type_is_signed(ot) || (ot->kind == TY_ENUM)), RAX);
-        }
-        run_post(&q, t_bool);
-        return;
-    }
     Args a = { 0 };
     if (ot == t_string && (e->op == OP_EQ || e->op == OP_NE)) {
         arg_word(&a, c[0]);
@@ -1599,45 +1714,97 @@ static void cmp_x(CExpr *e) {
     run_post(&q, t_bool);
 }
 
+static int cc_not(int cc) { return cc ^ 1; }
+
+// Jump to `label` when e is `when`; fall through otherwise.
+static void cond_jump(CExpr *e, bool when, int label) {
+    switch (e->kind) {
+    case CE_BOOL:
+        if ((e->ival != 0) == when) x_jmp(label);
+        return;
+    case CE_NOT:
+        cond_jump(e->a, !when, label);
+        return;
+    case CE_AND: case CE_OR: {
+        bool is_and = e->kind == CE_AND;
+        if (is_and != when) {
+            // and/false, or/true: either side decides
+            cond_jump(e->a, when, label);
+            cond_jump(e->b, when, label);
+        } else {
+            int skip = new_label();
+            cond_jump(e->a, !when, skip);
+            cond_jump(e->b, when, label);
+            bind_label(skip);
+        }
+        return;
+    }
+    case CE_CMP:
+        if (is_scalar(e->a->type)) {
+            int mark = fdepth;
+            int cc = scalar_cmp_flags(e);
+            fdepth = mark;
+            if (type_is_float(e->a->type) && (e->op == OP_EQ || e->op == OP_NE)) {
+                bool jump_if_equal = (e->op == OP_EQ) == when;
+                if (jump_if_equal) { int skip = new_label(); x_jcc(CC_P, skip); x_jcc(CC_E, label); bind_label(skip); }
+                else { x_jcc(CC_P, label); x_jcc(CC_NE, label); }
+                return;
+            }
+            x_jcc(when ? cc : cc_not(cc), label);
+            return;
+        }
+        break;
+    default: break;
+    }
+    ev(e);
+    x_test_rr(RAX, RAX);
+    x_jcc(when ? CC_NE : CC_E, label);
+}
+
 // ---- arithmetic
 
+static int log2_exact(int64_t v) {
+    if (v <= 1 || (v & (v - 1))) return -1;
+    int k = 0;
+    while ((1LL << k) != v) k++;
+    return k;
+}
+
 static void binop_x(CExpr *e) {
-    Post q = { 0 };
-    VL c[2];
-    CExpr *ops[2] = { e->a, e->b };
-    borrow_all(ops, 2, c, &q);
     Type *t = e->type;
     int loc = locid(e->loc);
+    VL b;
+    two_operands(e->a, e->b, &b);
     if (type_is_float(t)) {
         int f32 = t == t_f32;
-        load_flt(0, c[0].k == L_IMM ? in_mem(c[0], t) : c[0], t);
-        load_flt(1, c[1].k == L_IMM ? in_mem(c[1], t) : c[1], t);
         switch (e->op) {
-        case OP_ADD: x_fop(0x58, 0, 1, f32); break;
-        case OP_SUB: x_fop(0x5C, 0, 1, f32); break;
-        case OP_MUL: x_fop(0x59, 0, 1, f32); break;
-        case OP_DIV: x_fop(0x5E, 0, 1, f32); break;
+        case OP_ADD: fop_with(0x58, b, t); break;
+        case OP_SUB: fop_with(0x5C, b, t); break;
+        case OP_MUL: fop_with(0x59, b, t); break;
+        case OP_DIV: fop_with(0x5E, b, t); break;
         default:
+            load_flt(1, b, t);
             if (f32) { x_cvtf2f(0, 0, 0); x_cvtf2f(1, 1, 0); }
-            x_call(rt("csn_m_fmod"));
+            xcall(rt("csn_m_fmod"));
             if (f32) x_cvtf2f(0, 0, 1);
             break;
         }
-        run_post(&q, t);
         return;
     }
     TL *tt = L(t);
     bool sg = type_is_signed(t);
     bool wide = tt->size == 8;
-    load_int(RAX, c[0], e->a->type);
-    load_int(RCX, c[1], e->b->type);
+    Type *bt = e->b->type;
+    bool cb = b.k == L_IMM;
     switch (e->op) {
     case OP_ADD: case OP_SUB: case OP_MUL: {
         bool c_ = chk(e) && !e->wrapping;
         if (e->op == OP_MUL) {
-            if (c_ && wide && !sg) { x_unary(4, RCX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); break; }
-            x_imul_rr(RAX, RCX);
-        } else x_alu_rr(e->op == OP_ADD ? ALU_ADD : ALU_SUB, RAX, RCX);
+            if (c_ && wide && !sg) { load_int(RCX, b, bt); x_unary(4, RCX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); break; }
+            if (cb && fits32(b.imm)) x_imul_rri(RAX, RAX, (int32_t)b.imm);
+            else if (b.k == L_REG) x_imul_rr(RAX, b.reg);
+            else { load_int(RCX, b, bt); x_imul_rr(RAX, RCX); }
+        } else alu_with(e->op == OP_ADD ? ALU_ADD : ALU_SUB, b, bt);
         if (c_) {
             if (wide) x_jcc(sg ? CC_O : CC_B, stub(ST_OVERFLOW, loc, 0, 0));
             else {
@@ -1650,24 +1817,47 @@ static void binop_x(CExpr *e) {
         break;
     }
     case OP_DIV: case OP_MOD: {
+        int k = cb ? log2_exact(b.imm) : -1;
+        if (cb && b.imm == 1) { if (e->op == OP_MOD) x_mov_ri(RAX, 0); break; }
+        if (k > 0 && (wide || !sg)) {
+            // by a power of two: shifts and masks (rounding toward zero for signed numbers)
+            if (!sg) {
+                if (e->op == OP_DIV) x_shift_ri(5, RAX, k);
+                else if (k < 32) x_alu_ri(ALU_AND, RAX, (1LL << k) - 1);
+                else { x_mov_ri(RCX, (1LL << k) - 1); x_alu_rr(ALU_AND, RAX, RCX); }
+                break;
+            }
+            x_mov_rr(RDX, RAX);
+            x_shift_ri(7, RDX, 63);
+            x_shift_ri(5, RDX, 64 - k);
+            x_alu_rr(ALU_ADD, RAX, RDX);
+            if (e->op == OP_DIV) x_shift_ri(7, RAX, k);
+            else {
+                if (k < 32) x_alu_ri(ALU_AND, RAX, (1LL << k) - 1);
+                else { x_mov_ri(RCX, (1LL << k) - 1); x_alu_rr(ALU_AND, RAX, RCX); }
+                x_alu_rr(ALU_SUB, RAX, RDX);
+            }
+            break;
+        }
         bool c_ = chk(e);
         int done = new_label();
-        if (c_) {
+        load_int(RCX, b, bt);
+        if (c_ && !(cb && b.imm != 0)) {
             x_test_rr(RCX, RCX);
             x_jcc(CC_E, stub(ST_DIV, loc, 0, 0));
-            if (sg) {
-                int ok = new_label();
-                x_alu_ri(ALU_CMP, RCX, -1);
-                x_jcc(CC_NE, ok);
-                if (e->op == OP_MOD) { x_mov_ri(RAX, 0); x_jmp(done); }
-                else {
-                    int64_t mn = wide ? INT64_MIN : -(1LL << (tt->size * 8 - 1));
-                    x_mov_ri(RDX, mn);
-                    x_alu_rr(ALU_CMP, RAX, RDX);
-                    x_jcc(CC_E, stub(ST_OVERFLOW, loc, 0, 0));
-                }
-                bind_label(ok);
+        }
+        if (c_ && sg && !(cb && b.imm != -1)) {
+            int ok = new_label();
+            x_alu_ri(ALU_CMP, RCX, -1);
+            x_jcc(CC_NE, ok);
+            if (e->op == OP_MOD) { x_mov_ri(RAX, 0); x_jmp(done); }
+            else {
+                int64_t mn = wide ? INT64_MIN : -(1LL << (tt->size * 8 - 1));
+                x_mov_ri(RDX, mn);
+                x_alu_rr(ALU_CMP, RAX, RDX);
+                x_jcc(CC_E, stub(ST_OVERFLOW, loc, 0, 0));
             }
+            bind_label(ok);
         }
         if (sg) { x_cqo(); x_unary(7, RCX); }
         else { x_mov_ri(RDX, 0); x_unary(6, RCX); }
@@ -1677,6 +1867,12 @@ static void binop_x(CExpr *e) {
         break;
     }
     case OP_SHL: case OP_SHR:
+        if (cb && b.imm >= 0 && b.imm < tt->size * 8) {
+            if (b.imm) x_shift_ri(e->op == OP_SHL ? 4 : sg ? 7 : 5, RAX, (int)b.imm);
+            norm(RAX, t);
+            break;
+        }
+        load_int(RCX, b, bt);
         if (chk(e)) {
             x_alu_ri(ALU_CMP, RCX, tt->size * 8);
             x_jcc(CC_AE, stub(ST_SHIFT, loc, 0, 0));
@@ -1684,11 +1880,10 @@ static void binop_x(CExpr *e) {
         x_shift_cl(e->op == OP_SHL ? 4 : sg ? 7 : 5, RAX);
         norm(RAX, t);
         break;
-    case OP_BAND: x_alu_rr(ALU_AND, RAX, RCX); break;
-    case OP_BOR: x_alu_rr(ALU_OR, RAX, RCX); break;
-    default: x_alu_rr(ALU_XOR, RAX, RCX); break;
+    case OP_BAND: alu_with(ALU_AND, b, bt); break;
+    case OP_BOR: alu_with(ALU_OR, b, bt); break;
+    default: alu_with(ALU_XOR, b, bt); break;
     }
-    run_post(&q, t);
 }
 
 static void unop_x(CExpr *e) {
@@ -1946,7 +2141,7 @@ static void to_iface_x(CExpr *e, VL *dst) {
     x_store(mb(RBP, v.off), RAX, 8);
     x_load(RDI, mb(RAX, 8), 8, false);
     x_mov_ri(RSI, t->id);
-    x_call(rt("csn_find_itab"));
+    xcall(rt("csn_find_itab"));
     x_store(lmem(lplus(d, 8), R10), RAX, 8);
     load_int(RAX, v, t_int);
     x_store(lmem(d, R10), RAX, 8);
@@ -2133,9 +2328,7 @@ static void gen(CExpr *e, VL *dst) {
     case CE_NOT: ev(e->a); x_alu_ri(ALU_XOR, RAX, 1); break;
     case CE_COND: {
         int els = new_label(), done = new_label();
-        ev(e->a);
-        x_test_rr(RAX, RAX);
-        x_jcc(CC_E, els);
+        cond_jump(e->a, false, els);
         gen(e->b, dst);
         x_jmp(done);
         bind_label(els);
@@ -2324,9 +2517,9 @@ static void st_assign(CStmt *s) {
 }
 
 static void cond_false(CExpr *e, int label) {
-    ev(e);
-    x_test_rr(RAX, RAX);
-    x_jcc(CC_E, label);
+    int mark = fdepth;
+    cond_jump(e, false, label);
+    fdepth = mark;
 }
 
 // a tail call: arguments go where the callee expects them, then this frame is reused
@@ -2426,6 +2619,7 @@ static void tailcall(CStmt *s) {
         if (gg->cls != VC_INT) put_arg(gg, where[i], true);
         else put_arg(gg, gpr_args[where[i]], false);
     }
+    restore_regs();
     x_leave();
     x_jmp(func_label(g));
 }
@@ -2440,9 +2634,12 @@ static void st(CStmt *s) {
         VL l;
         VL *pre = pmap_get(&var_locs, v);
         if (fn->is_generator && pre) l = *pre;        // a generator's variable lives in its saved state
+        else if (var_reg(v, &l)) set_var(v, l);
         else { l = tmp_for(t); set_var(v, l); }
         int m2 = fdepth;
         if (s->e) ev_to(s->e, l);
+        else if (l.k == L_REG) x_mov_ri(l.reg, 0);
+        else if (l.k == L_XREG) x_xorp(l.reg, l.reg);
         else zero_bytes(l, L(t)->size);
         sc_add(l, t);
         if (v->unique && t->kind == TY_LIST && s->e && !uq_is_fresh(s->e)) list_unique(l, t);
@@ -2550,9 +2747,7 @@ static void st(CStmt *s) {
         if (s->proved && !opt_checked) break;
         int loc = locid(s->loc);
         int ok = new_label();
-        ev(s->e);
-        x_test_rr(RAX, RAX);
-        x_jcc(CC_NE, ok);
+        cond_jump(s->e, true, ok);
         if (s->msg) {
             ev(s->msg);
             x_mov_rr(RSI, RAX);
@@ -2575,6 +2770,97 @@ static void st(CStmt *s) {
 }
 
 // ---------------------------------------------------------------- functions
+
+// ---- choosing which variables live in registers
+
+typedef struct { CVar *v; double w; bool bad; } Cand;
+static VEC(Cand) cands;
+static PMap cand_of;
+
+static bool reg_type(Type *t) {
+    if (!t || t->kind == TY_ERROR) return false;
+    int k = vc(t);
+    return (k == VC_INT && !managed(t)) || k == VC_F64 || k == VC_F32;
+}
+static void ra_cand(CVar *v) {
+    if (!reg_type(v->type) || v->is_ref || v->is_global) return;
+    if (pmap_get(&cand_of, v)) return;
+    Cand c = { v, 0, false };
+    vec_push(cands, c);
+    pmap_put(&cand_of, v, (void *)(intptr_t)cands.len);
+}
+static Cand *ra_get(CVar *v) {
+    intptr_t i = (intptr_t)pmap_get(&cand_of, v);
+    return i ? &cands.data[i - 1] : NULL;
+}
+static void ra_stmts(CStmt **ss, int n, double w);
+static void ra_expr(CExpr *e, double w) {
+    if (!e) return;
+    if (e->kind == CE_VAR) { Cand *c = ra_get(e->var); if (c) c->w += w; return; }
+    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE) && e->refs)
+        for (int i = 0; i < e->nargs; i++)
+            if (e->refs[i] && e->args[i]->kind == CE_VAR) { Cand *c = ra_get(e->args[i]->var); if (c) c->bad = true; }
+    ra_expr(e->a, w);
+    ra_expr(e->b, w);
+    ra_expr(e->c, w);
+    for (int i = 0; i < e->nargs; i++) ra_expr(e->args[i], w);
+    if (e->kind == CE_BLOCK) ra_stmts(e->stmts, e->nstmts, w);
+}
+static void ra_stmts(CStmt **ss, int n, double w) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        double wl = s->kind == CS_LOOP ? w * 8 : w;
+        if (s->kind == CS_LET) { ra_cand(s->var); Cand *c = ra_get(s->var); if (c) c->w += w; }
+        if (s->kind == CS_TAILCALL && s->e->refs)
+            for (int k = 0; k < s->e->nargs; k++)
+                if (s->e->refs[k] && s->e->args[k]->kind == CE_VAR) { Cand *c = ra_get(s->e->args[k]->var); if (c) c->bad = true; }
+        ra_expr(s->target, wl);
+        ra_expr(s->e, wl);
+        ra_expr(s->msg, w);
+        ra_stmts(s->body, s->nbody, wl);
+        ra_stmts(s->els, s->nels, w);
+        ra_stmts(s->step, s->nstep, wl);
+    }
+}
+static int cmp_cand(const void *a, const void *b) {
+    double x = ((const Cand *)a)->w, y = ((const Cand *)b)->w;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+// Pick the registers, save the callee-saved ones this function will use.
+static void alloc_regs(Func *f) {
+    cands.len = 0;
+    memset(&cand_of, 0, sizeof cand_of);
+    for (int i = 0; i < f->nparams; i++) ra_cand(f->params[i]);
+    // CS_LET first, so a variable declared inside a loop is known before its uses there
+    ra_stmts(f->body, f->nbody, 1);
+    // a second walk: uses that came before the declaration was seen (loops)
+    for (int i = 0; i < cands.len; i++) cands.data[i].w = 0;
+    ra_stmts(f->body, f->nbody, 1);
+    qsort(cands.data, (size_t)cands.len, sizeof(Cand), cmp_cand);
+    int ng = 0, nf = 0;
+    for (int i = 0; i < cands.len; i++) {
+        Cand *c = &cands.data[i];
+        if (c->bad || c->w < 3) continue;
+        bool fl = vc(c->v->type) != VC_INT;
+        int *r = xalloc(sizeof(int));
+        if (fl) { if (nf >= 8) continue; *r = 100 + 8 + nf++; }
+        else { if (ng >= 5) continue; *r = var_gprs[ng++]; }
+        pmap_put(&reg_of, c->v, r);
+    }
+    n_saved = ng;
+    n_fregs = nf;
+    for (int i = 0; i < ng; i++) { gpr_slot[i] = tmp(8, 8); x_store(mb(RBP, gpr_slot[i]), var_gprs[i], 8); }
+    for (int i = 0; i < nf; i++) freg_home[i] = tmp(8, 8);
+}
+static bool var_reg(CVar *v, VL *out) {
+    int *r = pmap_get(&reg_of, v);
+    if (!r) return false;
+    *out = *r >= 100 ? lxreg(*r - 100) : lreg(*r);
+    return true;
+}
+static void restore_regs(void) {
+    for (int i = 0; i < n_saved; i++) x_load(var_gprs[i], mb(RBP, gpr_slot[i]), 8, false);
+}
 
 // the classes of a function's incoming arguments, in order
 typedef struct { int cls; CVar *v; int what; } InArg;     // what: 0 param, 1 sret, 2 self, 3 this
@@ -2620,6 +2906,8 @@ static void begin_function(Func *f) {
     ret_label = new_label();
     top_label = new_label();
     stubs.len = 0;
+    memset(&reg_of, 0, sizeof reg_of);
+    n_saved = n_fregs = 0;
 }
 
 // store the incoming arguments and give each its location
@@ -2642,10 +2930,13 @@ static void bind_args(Func *f, bool in_frame_vars) {
             if (f->owner->kind == TY_STRUCT) set_var(a->v, lind(slot, 0));
             else set_var(a->v, lframe(slot));
             break;
-        default:
+        default: {
+            VL r;
             if (a->v->is_ref || vc(a->v->type) == VC_AGG) set_var(a->v, lind(slot, 0));
+            else if (var_reg(a->v, &r)) { load_v(lframe(slot), a->v->type); store_v(r, a->v->type); set_var(a->v, r); }
             else set_var(a->v, lframe(slot));
             break;
+        }
         }
     }
     (void)in_frame_vars;
@@ -2654,6 +2945,7 @@ static void bind_args(Func *f, bool in_frame_vars) {
 static void epilogue(void) {
     bind_label(ret_label);
     if (fn && ret_in_mem(fn)) x_load(RAX, mb(RBP, sret_slot), 8, false);
+    restore_regs();
     x_leave();
     x_ret();
     emit_stubs();
@@ -2780,11 +3072,17 @@ static void emit_generator(Func *f) {
     epilogue();
 }
 
+typedef struct { int label; const char *name; } MapEnt;
+static VEC(MapEnt) code_map;
+
 static void emit_func(Func *f) {
+    MapEnt me = { func_label(f), f->cname };
+    vec_push(code_map, me);
     if (f->is_generator) { emit_generator(f); return; }
     find_unique_locals(f);
     begin_function(f);
     prologue(func_label(f));
+    alloc_regs(f);
     bind_args(f, false);
     push_sc(2);
     if (f->is_lambda) {
@@ -2890,7 +3188,7 @@ static int emit_entry(void) {
     begin_function(NULL);
     fn = NULL;
     prologue(l);
-    x_call(func_label(init_func));
+    xcall(func_label(init_func));
     if (main_func) {
         Args a = { 0 };
         if (main_func->nparams) {
@@ -2973,5 +3271,15 @@ void x64_build(const char *out) {
     if (seg_base[SEG_DATA] + (uint64_t)segs[SEG_DATA].len > 0x7fff0000ull) fatal("the program is too big for the native code generator");
     apply_fixups();
     write_executable(out, label_addr(entry), label_addr(loctab));
+    // CSAFE_NATIVE_MAP=path: where each function went, for reading the machine code
+    const char *mp = getenv("CSAFE_NATIVE_MAP");
+    if (mp) {
+        FILE *f = fopen(mp, "w");
+        if (f) {
+            fprintf(f, "%llx code %llx ro %llx data\n", (unsigned long long)seg_base[SEG_CODE], (unsigned long long)seg_base[SEG_RO], (unsigned long long)seg_base[SEG_DATA]);
+            for (int i = 0; i < code_map.len; i++) fprintf(f, "%llx %s\n", (unsigned long long)label_addr(code_map.data[i].label), code_map.data[i].name);
+            fclose(f);
+        }
+    }
     (void)func_lab_map_dummy;
 }
