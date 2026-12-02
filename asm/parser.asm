@@ -20,15 +20,6 @@
 %include "layouts.inc"
 %include "parser_macros.inc"
 
-; While the file is being developed it can be linked with a partial C parser; the
-; HYBRID switch then makes the internal functions visible to it.
-%macro FUNC 1
-%ifdef HYBRID
-    global %1
-%endif
-%1:
-%endmacro
-
 extern lex, tok_name, decode_char
 extern xalloc, xgrow, xstrndup, xfmt, intern
 extern sb_putc, sb_puts, sb_printf, sb_str
@@ -64,7 +55,7 @@ section .text
 ; While speculating it longjmps to p->spec_jmp; otherwise it formats the message
 ; into a 512-byte buffer (as vsnprintf does in the C), reports it with
 ; error_at(loc, "%s", buf) and exits with status 1.
-FUNC perr
+perr:
     cmp dword [rdi + P.spec], 0
     jle .report
     mov rdi, [rdi + P.spec_jmp]
@@ -98,7 +89,7 @@ FUNC perr
 
 ; bool accept(Parser *p, Tok k)
 ;   rdi = p, esi = k. Leaf. If the current token is k, steps over it and returns 1.
-FUNC accept
+accept:
     CUR rdi
     cmp [rax + Token.kind], esi
     jne .no
@@ -112,7 +103,7 @@ FUNC accept
 ; Token *expect(Parser *p, Tok k, const char *where)
 ;   rbx = p, r12d = k, r13 = where, r14 = current token, r15 = text of what was found
 ; Returns the token of kind k and steps over it, or reports what was expected.
-FUNC expect
+expect:
     FENTER 0
     mov rbx, rdi
     mov r12d, esi
@@ -188,7 +179,7 @@ FUNC expect
 ; void rewind_to(Parser *p, int pos, int nsplits)
 ;   rdi = p, esi = pos, edx = nsplits. Leaf. Undoes the `>>` splits made since the
 ; split log had nsplits entries, then goes back to token pos.
-FUNC rewind_to
+rewind_to:
 .loop:
     mov eax, [rdi + P.splits + V.len]
     cmp eax, edx
@@ -207,7 +198,7 @@ FUNC rewind_to
 
 ; bool is_ident(Parser *p, const char *word)
 ;   rbx = p. True if the current token is the plain name `word`.
-FUNC is_ident
+is_ident:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -229,7 +220,7 @@ FUNC is_ident
 ; Makes room for one more element exactly as vec_push in util.h does (capacity
 ; 8, then doubling, through xgrow) and returns the address of the new element,
 ; counting it in v->len.
-FUNC vec_slot
+vec_slot:
     FENTER 0
     mov rbx, rdi
     mov r12d, esi
@@ -257,7 +248,7 @@ FUNC vec_slot
     FLEAVE
 
 ; void vec_push8(Vec *v, uint64_t x)   push an 8-byte element (a pointer)
-FUNC vec_push8
+vec_push8:
     push rbx
     sub rsp, 16
     mov rbx, rsi
@@ -269,7 +260,7 @@ FUNC vec_push8
     ret
 
 ; void vec_push4(Vec *v, uint32_t x)   push an int
-FUNC vec_push4
+vec_push4:
     push rbx
     sub rsp, 16
     mov ebx, esi
@@ -281,7 +272,7 @@ FUNC vec_push4
     ret
 
 ; void vec_push1(Vec *v, uint8_t x)    push a bool
-FUNC vec_push1
+vec_push1:
     push rbx
     sub rsp, 16
     mov ebx, esi
@@ -294,7 +285,7 @@ FUNC vec_push1
 
 ; void vec_push_n(Vec *v, const void *elem, int size)   push a copy of a struct
 ;   rbx = elem, r12 = size
-FUNC vec_push_n
+vec_push_n:
     push rbx
     push r12
     sub rsp, 8
@@ -314,7 +305,7 @@ FUNC vec_push_n
 ; void *new_node(size_t size, int kind, Loc loc)
 ;   rdi = size, esi = kind, rdx:rcx = loc. A zeroed node with its kind (first int)
 ; and location (bytes 4..15) filled in: TypeExpr, Pat, Expr and Stmt all start so.
-FUNC new_node
+new_node:
     push rbx
     push r12
     push r13
@@ -331,7 +322,7 @@ FUNC new_node
     ret
 
 ; TypeExpr *mk_te(TEKind k, Loc loc)        edi = k, rsi:rdx = loc
-FUNC mk_te
+mk_te:
     sub rsp, 8
     mov rcx, rdx
     mov rdx, rsi
@@ -342,7 +333,7 @@ FUNC mk_te
     ret
 
 ; Pat *mk_pat(PKind k, Loc loc)             edi = k, rsi:rdx = loc; rest = -1
-FUNC mk_pat
+mk_pat:
     sub rsp, 8
     mov rcx, rdx
     mov rdx, rsi
@@ -354,7 +345,7 @@ FUNC mk_pat
     ret
 
 ; Expr *mk_expr(EKind k, Loc loc)           edi = k, rsi:rdx = loc
-FUNC mk_expr
+mk_expr:
     sub rsp, 8
     mov rcx, rdx
     mov rdx, rsi
@@ -365,7 +356,7 @@ FUNC mk_expr
     ret
 
 ; Stmt *mk_stmt(SKind k, Loc loc)           edi = k, rsi:rdx = loc
-FUNC mk_stmt
+mk_stmt:
     sub rsp, 8
     mov rcx, rdx
     mov rdx, rsi
@@ -377,7 +368,7 @@ FUNC mk_stmt
 
 ; Expr *mk_binary(int op, Expr *a, Expr *b, Loc loc)
 ;   edi = op, rsi = a, rdx = b, rcx:r8 = loc; rbx = op, r12 = a, r13 = b
-FUNC mk_binary
+mk_binary:
     FENTER 0
     mov ebx, edi
     mov r12, rsi
@@ -396,7 +387,7 @@ FUNC mk_binary
 ; void expect_gt(Parser *p)
 ;   rbx = p. Closes a generic list: a `>`, or one half of a `>>` (the token is
 ; turned into `>` and its position logged so that rewind_to can undo it).
-FUNC expect_gt
+expect_gt:
     FENTER 0
     mov rbx, rdi
     AT T_GT
@@ -419,7 +410,7 @@ FUNC expect_gt
 
 ; void parse_type_args(Parser *p, TypeExpr ***out, int *n)
 ;   rbx = p, r12 = out, r13 = n; [rsp] = the Vec of types
-FUNC parse_type_args
+parse_type_args:
     FENTER V_size
     mov rbx, rdi
     mov r12, rsi
@@ -442,7 +433,7 @@ FUNC parse_type_args
     FLEAVE
 
 ; bool is_basic_type_tok(Tok k)     edi = k. Leaf.
-FUNC is_basic_type_tok
+is_basic_type_tok:
     mov eax, 1
     cmp edi, K_INT
     je .yes
@@ -475,7 +466,7 @@ FUNC is_basic_type_tok
 %define TP_INNER  16
 %define TP_SAVE   32
 %define TP_FIRST  40
-FUNC parse_type_primary
+parse_type_primary:
     FENTER 48
     mov rbx, rdi
     CUR rbx
@@ -692,7 +683,7 @@ FUNC parse_type_primary
 
 ; TypeExpr *parse_type(Parser *p)
 ;   rbx = p, r12 = the type so far. A primary type followed by `[]` and `?` suffixes.
-FUNC parse_type
+parse_type:
     FENTER 0
     mov rbx, rdi
     call parse_type_primary
@@ -730,7 +721,7 @@ FUNC parse_type
 ; Parses a type if one is there; otherwise consumes nothing and returns NULL.
 ; rbx, r12-r14 are set before setjmp and not changed after, so they are still
 ; right when longjmp comes back.
-FUNC try_type
+try_type:
     FENTER JMPBUF_SIZE
     mov rbx, rdi
     mov r12d, [rbx + P.pos]
@@ -770,7 +761,7 @@ FUNC try_type
 %define TT_F2    JMPBUF_SIZE + 12
 %define TT_F3    JMPBUF_SIZE + 16
 %define TT_OK    JMPBUF_SIZE + 20      ; set once the list has parsed
-FUNC try_targs
+try_targs:
     FENTER JMPBUF_SIZE + 24
     mov rbx, rdi
     mov r12, rsi
@@ -824,7 +815,7 @@ FUNC try_targs
 ;   rbx = p, r12d = save, r13d = slog, r14 = the type.
 ; A declaration starts with `type name` followed by `=` or `;`; otherwise nothing
 ; is consumed and NULL is returned.
-FUNC try_decl_start
+try_decl_start:
     FENTER 0
     mov rbx, rdi
     mov r12d, [rbx + P.pos]
@@ -855,7 +846,7 @@ FUNC try_decl_start
 
 ; void utf8_put(SB *b, int64_t cp)
 ;   rbx = b, r12 = cp. Appends the UTF-8 encoding of cp.
-FUNC utf8_put
+utf8_put:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -917,7 +908,7 @@ FUNC utf8_put
 %define PS_B     0
 %define PS_A     24
 %define PS_BYTE  28
-FUNC plain_string
+plain_string:
     FENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -979,7 +970,7 @@ FUNC plain_string
 ; bool pat_number(Parser *p, int64_t *out, bool *is_char)
 ;   rbx = p, r12 = out, r13 = is_char, r14d = neg, r15 = the magnitude.
 ; A character, or an integer with an optional `-` in front.
-FUNC pat_number
+pat_number:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -1029,7 +1020,7 @@ FUNC pat_number
 ;   After `(`: patterns separated by commas up to `)`, stored as q->subs/q->nsubs.
 ;   An empty list leaves them NULL/0. rbx = p, r12 = q, [rsp] = Vec.
 ;   (Shared by the three places in the C that read `Case(...)` sub-patterns.)
-FUNC parse_pattern_list
+parse_pattern_list:
     FENTER V_size
     mov rbx, rdi
     mov r12, rsi
@@ -1063,7 +1054,7 @@ FUNC parse_pattern_list
 %define PP_NAME   56       ; const char *name
 %define PP_QUAL   64       ; const char *qual
 %define PP_TOK    72       ; Token *f (a field name)
-FUNC parse_pattern_primary
+parse_pattern_primary:
     FENTER 80
     mov rbx, rdi
     CUR rbx
@@ -1421,7 +1412,7 @@ FUNC parse_pattern_primary
 ; Pat *parse_pattern(Parser *p)
 ;   rbx = p, r12 = the pattern so far, r13 = the `as` node's name token.
 ;   A primary pattern followed by any number of `as name`.
-FUNC parse_pattern
+parse_pattern:
     FENTER 0
     mov rbx, rdi
     call parse_pattern_primary
@@ -1451,7 +1442,7 @@ FUNC parse_pattern
 ;   A pattern directly followed by `in`; otherwise nothing is consumed (NULL).
 ;   rbx = p, r12d = save, r13d = slog, r14 = previous spec_jmp, r15 = the pattern;
 ;   [rsp] = jmp_buf. (Same shape as try_type.)
-FUNC try_pattern_in
+try_pattern_in:
     FENTER JMPBUF_SIZE
     mov rbx, rdi
     mov r12d, [rbx + P.pos]
@@ -1489,7 +1480,7 @@ FUNC try_pattern_in
 ; ForVars parse_forvars(Parser *p)
 ;   Returned in memory: rdi = the ForVars to fill (returned in rax), rsi = p.
 ;   rbx = p, r12 = out. `x in`, `k, v in`, or a pattern.
-FUNC parse_forvars
+parse_forvars:
     FENTER 0
     mov r12, rdi
     mov rbx, rsi
@@ -1543,7 +1534,7 @@ FUNC parse_forvars
 ;   s is just past a `{` inside text; returns the matching `}` (or end). Strings
 ;   and characters inside are skipped, and so are `{...}` nested in strings.
 ;   rbx = s, r12 = end, r13d = depth
-FUNC skip_nested
+skip_nested:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -1618,7 +1609,7 @@ FUNC skip_nested
 ; void push_text_part(Vec *parts, const char *data, size_t len)
 ;   Appends the StrPart { false, xstrndup(data, len), len, NULL, NULL }.
 ;   rbx = parts, r12 = data, r13 = len; [rsp] = the StrPart
-FUNC push_text_part
+push_text_part:
     FENTER StrPart_size
     mov rbx, rdi
     mov r12, rsi
@@ -1649,7 +1640,7 @@ FUNC push_text_part
 %define PSR_CLOSE   56      ; const char *close
 %define PSR_SUB     64      ; Parser sp_ (64 bytes)
 %define PSR_PART    128     ; StrPart part (40 bytes)
-FUNC parse_string
+parse_string:
     FENTER 168
     mov rbx, rdi
     mov r12, rsi
@@ -1865,7 +1856,7 @@ FUNC parse_string
 ;   rdi = p. Leaf. `x =>`, or a parenthesized list whose `)` is followed by `=>`
 ;   before any `;`, `{`, `}` or the end.
 ;   rdx = toks, esi = i, r8d = ntoks, r9d = depth
-FUNC lambda_ahead
+lambda_ahead:
     CUR rdi
     cmp dword [rax + Token.kind], T_IDENT
     jne .not_ident
@@ -1925,7 +1916,7 @@ FUNC lambda_ahead
 ;   [rsp + 0] Vec params, [rsp + 16] Param pa (40 bytes)
 %define LM_V   0
 %define LM_PA  16
-FUNC parse_lambda
+parse_lambda:
     FENTER 56
     mov rbx, rdi
     LOC_HERE
@@ -2027,7 +2018,7 @@ FUNC parse_lambda
 ; void parse_args(Parser *p, Expr *call)
 ;   After `(`: the arguments, each maybe marked `ref`, up to `)`.
 ;   rbx = p, r12 = call, r13b = saved no_struct_lit; [rsp] Vec args, [rsp+16] Vec refs
-FUNC parse_args
+parse_args:
     FENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -2066,7 +2057,7 @@ FUNC parse_args
 ;   rbx = p, r12 = e; [rsp] Vec of CompClause, [rsp+16] CompClause c (56 bytes)
 %define CC_V  0
 %define CC_C  16
-FUNC parse_comp_clauses
+parse_comp_clauses:
     FENTER 72
     mov rbx, rdi
     mov r12, rsi
@@ -2109,7 +2100,7 @@ FUNC parse_comp_clauses
 ;   `{ name: value, ... }` after a type name.
 ;   rbx = p, r12 = the E_STRUCT_LIT node, r13b = saved no_struct_lit, r14 = name token
 ;   [rsp] Vec vals, [rsp+16] Vec names
-FUNC parse_struct_lit
+parse_struct_lit:
     FENTER 32
     mov rbx, rdi
     mov r12, rsi                    ; te for a moment
@@ -2160,7 +2151,7 @@ FUNC parse_struct_lit
 %define PR_NT     48       ; int ntargs
 %define PR_K      56       ; Expr *: the first element / key
 %define PR_VAL    64       ; Expr *: the first value
-FUNC parse_primary
+parse_primary:
     FENTER 72
     mov rbx, rdi
     CUR rbx
@@ -2628,7 +2619,7 @@ FUNC parse_primary
 %define PF_HI     16       ; Expr *hi
 %define PF_DOT    24       ; const char *: the `.` inside a float token
 %define PF_F1     32       ; Expr *f1
-FUNC parse_postfix
+parse_postfix:
     FENTER 40
     mov rbx, rdi
     call parse_primary
@@ -2875,7 +2866,7 @@ FUNC parse_postfix
 
 ; Expr *parse_unary(Parser *p)
 ;   rbx = p, r12 = t, r13 = the node. `-x`, `!x`, `~x`, `try x`, or a postfix expression.
-FUNC parse_unary
+parse_unary:
     FENTER 0
     mov rbx, rdi
     CUR rbx
@@ -2920,7 +2911,7 @@ FUNC parse_unary
 ;   The left-associative operators of bin_levels[level] and tighter.
 ;   rbx = p, r12d = level, r13 = left operand, r14d = operator, r15 = loc (file, line);
 ;   [rsp] = loc col
-FUNC parse_bin
+parse_bin:
     FENTER 8
     mov rbx, rdi
     mov r12d, esi
@@ -2971,7 +2962,7 @@ FUNC parse_bin
 
 ; Expr *parse_range(Parser *p)
 ;   rbx = p, r12 = the left side, r13 = the E_RANGE node. `a..b`, or `a..` before `]`.
-FUNC parse_range
+parse_range:
     FENTER 0
     mov rbx, rdi
     xor esi, esi
@@ -2998,7 +2989,7 @@ FUNC parse_range
     FLEAVE
 
 ; bool is_cmp_tok(Tok k)    edi = k. Leaf.
-FUNC is_cmp_tok
+is_cmp_tok:
     mov eax, 1
     cmp edi, T_EQ
     je .yes
@@ -3022,7 +3013,7 @@ FUNC is_cmp_tok
 ;   One comparison (E_BINARY) or a chain of them (E_CMPCHAIN).
 ;   rbx = p, r12 = the first operand, r13:r14d = loc of the first operator;
 ;   [rsp] Vec operands, [rsp+16] Vec ops
-FUNC parse_compare
+parse_compare:
     FENTER 32
     mov rbx, rdi
     call parse_range
@@ -3089,7 +3080,7 @@ FUNC parse_compare
 ;   parse_fallback of the C are this with `&&`, `||` and `??`.
 ;   rbx = p, r12d = op, r13 = operand, r14 = left side, r15 = loc (file, line);
 ;   [rsp] = loc col
-FUNC parse_left_assoc
+parse_left_assoc:
     FENTER 8
     mov rbx, rdi
     mov r12d, esi
@@ -3119,7 +3110,7 @@ FUNC parse_left_assoc
     FLEAVE
 
 ; Expr *parse_and(Parser *p)        comparisons joined by `&&`
-FUNC parse_and
+parse_and:
     sub rsp, 8
     mov esi, T_ANDAND
     mov rdx, parse_compare
@@ -3128,7 +3119,7 @@ FUNC parse_and
     ret
 
 ; Expr *parse_or(Parser *p)         `&&` expressions joined by `||`
-FUNC parse_or
+parse_or:
     sub rsp, 8
     mov esi, T_OROR
     mov rdx, parse_and
@@ -3137,7 +3128,7 @@ FUNC parse_or
     ret
 
 ; Expr *parse_fallback(Parser *p)   `||` expressions joined by `??`
-FUNC parse_fallback
+parse_fallback:
     sub rsp, 8
     mov esi, T_QQ
     mov rdx, parse_or
@@ -3148,7 +3139,7 @@ FUNC parse_fallback
 ; Expr *parse_expr(Parser *p)
 ;   rbx = p, r12 = the condition, r13 = the E_COND node.
 ;   A lambda, or `c ? a : b`, or a `??` expression.
-FUNC parse_expr
+parse_expr:
     FENTER 0
     mov rbx, rdi
     call lambda_ahead
@@ -3184,7 +3175,7 @@ FUNC parse_expr
 ; Expr *parse_head_expr(Parser *p)
 ;   An expression where `Name {` is not read as a struct literal (before a `{` body).
 ;   rbx = p, r12b = saved no_struct_lit
-FUNC parse_head_expr
+parse_head_expr:
     FENTER 0
     mov rbx, rdi
     mov r12b, [rbx + P.no_struct_lit]
@@ -3196,7 +3187,7 @@ FUNC parse_head_expr
 ; ======================================================================== statements
 
 ; bool is_assign_op(Tok k)      edi = k. Leaf. `=` and the compound assignments.
-FUNC is_assign_op
+is_assign_op:
     xor eax, eax
     cmp edi, T_ASSIGN
     jl .no
@@ -3207,7 +3198,7 @@ FUNC is_assign_op
     ret
 
 ; bool is_target(Expr *e)       rdi = e. Leaf. Something that can be assigned to.
-FUNC is_target
+is_target:
     mov ecx, [rdi + Expr.kind]
     mov eax, 1
     cmp ecx, E_IDENT
@@ -3225,7 +3216,7 @@ FUNC is_target
 ; Stmt *parse_vardecl(Parser *p, bool need_semi)
 ;   `var x = e`, `var (a, b) = e`, `fixed x = e`, `fixed pattern = e`, `T x = e`, `T x`.
 ;   rbx = p, r12d = need_semi, r13:r14d = loc of the start, r15 = the S_VARDECL node
-FUNC parse_vardecl
+parse_vardecl:
     FENTER 0
     mov rbx, rdi
     movzx r12d, sil
@@ -3330,7 +3321,7 @@ FUNC parse_vardecl
 %define SM_I     32       ; int i
 %define SM_SAVE  36       ; int save
 %define SM_SLOG  40       ; int slog
-FUNC parse_simple
+parse_simple:
     FENTER 48
     mov rbx, rdi
     movzx r12d, sil
@@ -3514,7 +3505,7 @@ FUNC parse_simple
 ; void parse_loop_clauses(Parser *p, Stmt *s)
 ;   `invariant e` and `decreases e` between a loop's head and its body.
 ;   rbx = p, r12 = s, r13:r14d = loc of `decreases`; [rsp] = Vec invariants
-FUNC parse_loop_clauses
+parse_loop_clauses:
     FENTER V_size
     mov rbx, rdi
     mov r12, rsi
@@ -3557,7 +3548,7 @@ FUNC parse_loop_clauses
 %define AR_V     0        ; Vec of Arm
 %define AR_PATS  16       ; Vec of Pat *
 %define AR_A     32       ; Arm a (48 bytes)
-FUNC parse_arms
+parse_arms:
     FENTER 80
     mov rbx, rdi
     mov r12, rsi
@@ -3624,7 +3615,7 @@ FUNC parse_arms
 ; Stmt *parse_block(Parser *p)
 ;   `{ statements }`. rbx = p, r12:r13d = loc of `{`, r14 = the S_BLOCK node;
 ;   [rsp] = Vec of statements
-FUNC parse_block
+parse_block:
     FENTER V_size
     mov rbx, rdi
     LOC_HERE
@@ -3670,7 +3661,7 @@ FUNC parse_block
 %define ST_R     16       ; ReduceVar r (24 bytes)
 %define ST_PAR   40       ; bool is_parallel
 %define ST_REF   41       ; bool is_ref
-FUNC parse_stmt
+parse_stmt:
     FENTER 48
     mov rbx, rdi
     CUR rbx
@@ -4097,7 +4088,7 @@ FUNC parse_stmt
 ; TParam *parse_tparams(Parser *p, int *n)
 ;   `<T, U: Iface, ...>` after a function or type name.
 ;   rbx = p, r12 = n, r13 = the token; [rsp] Vec, [rsp+16] TParam tp (32 bytes)
-FUNC parse_tparams
+parse_tparams:
     FENTER 48
     mov rbx, rdi
     mov r12, rsi
@@ -4156,7 +4147,7 @@ FUNC parse_tparams
 ; Param *parse_params(Parser *p, int *n)
 ;   `(ref T name = default, ...)` of a function.
 ;   rbx = p, r12 = n, r13 = the name token; [rsp] Vec, [rsp+16] Param pa (40 bytes)
-FUNC parse_params
+parse_params:
     FENTER 56
     mov rbx, rdi
     mov r12, rsi
@@ -4218,7 +4209,7 @@ FUNC parse_params
 ;   parameters; stored in f. (Shared by parse_func_tail and parse_foreign_block.)
 ;   rbx = p, r12 = f, r13d = decreases_ok, r14:r15d = loc of `decreases`
 ;   [rsp] Vec requires, [rsp+16] Vec ensures
-FUNC parse_contracts
+parse_contracts:
     FENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -4274,7 +4265,7 @@ FUNC parse_contracts
 ; void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only)
 ;   Parameters, contracts and the body (a block, or arms) of a function.
 ;   rbx = p, r12 = f, r13d = sig_only
-FUNC parse_func_tail
+parse_func_tail:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -4324,7 +4315,7 @@ FUNC parse_func_tail
 ; FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner)
 ;   rdi = p, rsi = name, rdx:rcx = loc, r8 = ret, r9 = owner
 ;   rbx = p, r12 = name, r13:r14d = loc, r15 = ret, [rsp] = owner
-FUNC new_func
+new_func:
     FENTER 8
     mov rbx, rdi
     mov r12, rsi
@@ -4361,7 +4352,7 @@ FUNC new_func
 %define MB_STRICT   68
 %define MB_TYPE     72      ; TypeExpr *t
 %define MB_FD       80      ; FieldDecl fd (40 bytes)
-FUNC parse_members
+parse_members:
     FENTER 120
     mov rbx, rdi
     mov r12, rsi
@@ -4606,7 +4597,7 @@ FUNC parse_members
 %define TD_FS     16       ; Vec of FieldDecl (a case's data)
 %define TD_CD     32       ; CaseDecl cd (40 bytes)
 %define TD_FD     72       ; FieldDecl fd (40 bytes)
-FUNC parse_typedecl
+parse_typedecl:
     FENTER 112
     mov rbx, rdi
     mov [rsp], sil                  ; is_private, kept in TD_V until it is used
@@ -4786,7 +4777,7 @@ FUNC parse_typedecl
 ; const char *raw_tokens_until_semi(Parser *p)
 ;   The text of a foreign type, put back together from its tokens (or a string).
 ;   rbx = p, r12 = the token, r13d = prev_word, r14d = word; [rsp] = SB
-FUNC raw_tokens_until_semi
+raw_tokens_until_semi:
     FENTER SB_size
     mov rbx, rdi
     xor eax, eax
@@ -4886,7 +4877,7 @@ FUNC raw_tokens_until_semi
 ; void push_quoted(Parser *p, Vec *v, const char *where)
 ;   expect(p, T_STRING, where), then push its text (as xfmt("%.*s") makes a copy).
 ;   rbx = p, r12 = v, r13 = where
-FUNC push_quoted
+push_quoted:
     FENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -4912,7 +4903,7 @@ FUNC push_quoted
 %define FB_TYPES    32      ; Vec of ForeignType
 %define FB_FUNCS    48      ; Vec of FuncDecl *
 %define FB_FT       64      ; ForeignType ft (40 bytes)
-FUNC parse_foreign_block
+parse_foreign_block:
     FENTER 104
     mov rbx, rdi
     mov r12, rsi
@@ -5096,7 +5087,7 @@ FUNC parse_foreign_block
 ; void parse_module_path(Parser *p, ImportDecl *im, const char *where)
 ;   name.name.name (each expected with `where`) into im->path / im->npath.
 ;   rbx = p, r12 = im, r13 = where; [rsp] = Vec
-FUNC parse_module_path
+parse_module_path:
     FENTER V_size
     mov rbx, rdi
     mov r12, rsi
@@ -5123,7 +5114,7 @@ FUNC parse_module_path
 ;   rbx = p, r12 = out, r13d = names_form; [rsp] = ImportDecl im, then a Vec
 %define IM_IM     0                  ; ImportDecl im (136 bytes)
 %define IM_NAMES  ImportDecl_size    ; Vec of names
-FUNC parse_import
+parse_import:
     FENTER ImportDecl_size + V_size
     mov rbx, rdi
     mov r12, rdx
@@ -5255,35 +5246,35 @@ FUNC parse_import
 ;   The parser's entry point: lexes the source of `file` and parses the whole module.
 ;   rbx = p (the Parser, in this frame), r12 = m, r13:r14d = loc of the declaration,
 ;   r15 = function / name token / global
-%define PF_P        0                ; Parser P (64 bytes)
-%define PF_IMPORTS  64               ; Vec of ImportDecl
-%define PF_FUNCS    80               ; Vec of FuncDecl *
-%define PF_TYPES    96               ; Vec of TypeDecl *
-%define PF_GLOBALS  112              ; Vec of GlobalDecl *
-%define PF_PRIVATE  128              ; bool flags
-%define PF_STRICT   129
-%define PF_FIXED    130
-%define PF_TYPE     136              ; TypeExpr *t
-%define PF_FILE     144              ; int file
-%define PF_ISLIB    148              ; bool is_lib
-%define PF_NAME     152              ; const char *name
-%define PF_TEXT     160              ; const char *text
+%define FL_P        0                ; Parser P (64 bytes)
+%define FL_IMPORTS  64               ; Vec of ImportDecl
+%define FL_FUNCS    80               ; Vec of FuncDecl *
+%define FL_TYPES    96               ; Vec of TypeDecl *
+%define FL_GLOBALS  112              ; Vec of GlobalDecl *
+%define FL_PRIVATE  128              ; bool flags
+%define FL_STRICT   129
+%define FL_FIXED    130
+%define FL_TYPE     136              ; TypeExpr *t
+%define FL_FILE     144              ; int file
+%define FL_ISLIB    148              ; bool is_lib
+%define FL_NAME     152              ; const char *name
+%define FL_TEXT     160              ; const char *text
 parse_file:
     FENTER 168
-    mov [rsp + PF_FILE], edi
-    mov [rsp + PF_NAME], rsi
-    mov [rsp + PF_ISLIB], dl
+    mov [rsp + FL_FILE], edi
+    mov [rsp + FL_NAME], rsi
+    mov [rsp + FL_ISLIB], dl
     call src_text
-    mov [rsp + PF_TEXT], rax
+    mov [rsp + FL_TEXT], rax
     mov rdi, rax
     call strlen
-    mov edi, [rsp + PF_FILE]
-    mov rsi, [rsp + PF_TEXT]
+    mov edi, [rsp + FL_FILE]
+    mov rsi, [rsp + FL_TEXT]
     mov rdx, rax
     mov ecx, 1
     mov r8d, 1
     call lex
-    lea rbx, [rsp + PF_P]
+    lea rbx, [rsp + FL_P]
     mov [rbx + P.toks], rax
     mov [rbx + P.ntoks], edx
     xor eax, eax
@@ -5297,25 +5288,25 @@ parse_file:
     call xalloc
     mov r12, rax
     mov [rbx + P.mod], r12
-    mov rdi, [rsp + PF_NAME]
+    mov rdi, [rsp + FL_NAME]
     call intern
     mov [r12 + Module.name], rax
-    mov edi, [rsp + PF_FILE]
+    mov edi, [rsp + FL_FILE]
     call src_path
     mov [r12 + Module.path], rax
-    mov eax, [rsp + PF_FILE]
+    mov eax, [rsp + FL_FILE]
     mov [r12 + Module.file], eax
-    mov al, [rsp + PF_ISLIB]
+    mov al, [rsp + FL_ISLIB]
     mov [r12 + Module.is_lib], al
     xor eax, eax
-    mov [rsp + PF_IMPORTS + V.data], rax
-    mov [rsp + PF_IMPORTS + V.len], rax
-    mov [rsp + PF_FUNCS + V.data], rax
-    mov [rsp + PF_FUNCS + V.len], rax
-    mov [rsp + PF_TYPES + V.data], rax
-    mov [rsp + PF_TYPES + V.len], rax
-    mov [rsp + PF_GLOBALS + V.data], rax
-    mov [rsp + PF_GLOBALS + V.len], rax
+    mov [rsp + FL_IMPORTS + V.data], rax
+    mov [rsp + FL_IMPORTS + V.len], rax
+    mov [rsp + FL_FUNCS + V.data], rax
+    mov [rsp + FL_FUNCS + V.len], rax
+    mov [rsp + FL_TYPES + V.data], rax
+    mov [rsp + FL_TYPES + V.len], rax
+    mov [rsp + FL_GLOBALS + V.data], rax
+    mov [rsp + FL_GLOBALS + V.len], rax
 .decl:
     AT T_EOF
     je .end
@@ -5323,9 +5314,9 @@ parse_file:
     mov r14d, [rax + Token.loc + 8]
     cmp dword [rax + Token.kind], K_IMPORT
     jne .not_import
-    mov eax, [rsp + PF_FUNCS + V.len]
-    or eax, [rsp + PF_TYPES + V.len]
-    or eax, [rsp + PF_GLOBALS + V.len]
+    mov eax, [rsp + FL_FUNCS + V.len]
+    or eax, [rsp + FL_TYPES + V.len]
+    or eax, [rsp + FL_GLOBALS + V.len]
     jz .import
     mov rsi, r13
     mov edx, r14d
@@ -5333,25 +5324,25 @@ parse_file:
 .import:
     mov rdi, rbx
     mov rsi, r12
-    lea rdx, [rsp + PF_IMPORTS]
+    lea rdx, [rsp + FL_IMPORTS]
     call parse_import
     jmp .decl
 .not_import:
-    mov dword [rsp + PF_PRIVATE], 0
+    mov dword [rsp + FL_PRIVATE], 0
 .modifier:
     ACCEPT K_PRIVATE
     jz .not_private
-    mov byte [rsp + PF_PRIVATE], 1
+    mov byte [rsp + FL_PRIVATE], 1
     jmp .modifier
 .not_private:
     ACCEPT K_STRICT
     jz .not_strict
-    mov byte [rsp + PF_STRICT], 1
+    mov byte [rsp + FL_STRICT], 1
     jmp .modifier
 .not_strict:
     ACCEPT K_FIXED
     jz .modifiers_done
-    mov byte [rsp + PF_FIXED], 1
+    mov byte [rsp + FL_FIXED], 1
     jmp .modifier
 .modifiers_done:
     CURKIND
@@ -5369,13 +5360,13 @@ parse_file:
     mov edx, r14d
     PERR "`var` is only for local variables; a global needs its type written out"
 .typedecl:
-    cmp byte [rsp + PF_STRICT], 0
+    cmp byte [rsp + FL_STRICT], 0
     jne .typedecl_bad
-    cmp byte [rsp + PF_FIXED], 0
+    cmp byte [rsp + FL_FIXED], 0
     je .typedecl_ok
 .typedecl_bad:
     STRLIT r8, "strict"
-    cmp byte [rsp + PF_STRICT], 0
+    cmp byte [rsp + FL_STRICT], 0
     jne .typedecl_report
     STRLIT r8, "fixed"
 .typedecl_report:
@@ -5384,14 +5375,14 @@ parse_file:
     PERR "a type cannot be `%s`"
 .typedecl_ok:
     mov rdi, rbx
-    movzx esi, byte [rsp + PF_PRIVATE]
+    movzx esi, byte [rsp + FL_PRIVATE]
     call parse_typedecl
-    VPUSH rsp + PF_TYPES, rax
+    VPUSH rsp + FL_TYPES, rax
     jmp .decl
 .not_var:
     mov rdi, rbx
     call parse_type
-    mov [rsp + PF_TYPE], rax
+    mov [rsp + FL_TYPE], rax
     CUR rbx
     mov r15, rax                    ; the name token
     cmp dword [r15 + Token.kind], T_TYPENAME
@@ -5411,15 +5402,15 @@ parse_file:
     mov rsi, [r15 + Token.text]
     mov rdx, [r15 + Token.loc]
     mov ecx, [r15 + Token.loc + 8]
-    mov r8, [rsp + PF_TYPE]
+    mov r8, [rsp + FL_TYPE]
     xor r9d, r9d
     call new_func
     mov r15, rax                    ; f
-    mov al, [rsp + PF_PRIVATE]
+    mov al, [rsp + FL_PRIVATE]
     mov [r15 + FuncDecl.is_private], al
-    mov al, [rsp + PF_STRICT]
+    mov al, [rsp + FL_STRICT]
     mov [r15 + FuncDecl.is_strict], al
-    cmp byte [rsp + PF_FIXED], 0
+    cmp byte [rsp + FL_FIXED], 0
     je .function_ok
     mov rsi, r13
     mov edx, r14d
@@ -5436,7 +5427,7 @@ parse_file:
     mov rsi, r15
     xor edx, edx
     call parse_func_tail
-    VPUSH rsp + PF_FUNCS, r15
+    VPUSH rsp + FL_FUNCS, r15
     jmp .decl
 .global:
     mov edi, GlobalDecl_size
@@ -5448,14 +5439,14 @@ parse_file:
     mov ecx, [r15 + Token.loc + 8]
     mov [rax + GlobalDecl.loc + 8], ecx
     mov r15, rax                    ; g
-    mov rax, [rsp + PF_TYPE]
+    mov rax, [rsp + FL_TYPE]
     mov [r15 + GlobalDecl.type], rax
-    mov al, [rsp + PF_FIXED]
+    mov al, [rsp + FL_FIXED]
     mov [r15 + GlobalDecl.is_fixed], al
-    mov al, [rsp + PF_PRIVATE]
+    mov al, [rsp + FL_PRIVATE]
     mov [r15 + GlobalDecl.is_private], al
     mov [r15 + GlobalDecl.module], r12
-    cmp byte [rsp + PF_STRICT], 0
+    cmp byte [rsp + FL_STRICT], 0
     je .global_ok
     mov rsi, r13
     mov edx, r14d
@@ -5470,24 +5461,24 @@ parse_file:
     call parse_expr
     mov [r15 + GlobalDecl.init], rax
     EXPECT T_SEMI, "after the global variable"
-    VPUSH rsp + PF_GLOBALS, r15
+    VPUSH rsp + FL_GLOBALS, r15
     jmp .decl
 .end:
-    mov rax, [rsp + PF_IMPORTS + V.data]
+    mov rax, [rsp + FL_IMPORTS + V.data]
     mov [r12 + Module.imports], rax
-    mov eax, [rsp + PF_IMPORTS + V.len]
+    mov eax, [rsp + FL_IMPORTS + V.len]
     mov [r12 + Module.nimports], eax
-    mov rax, [rsp + PF_FUNCS + V.data]
+    mov rax, [rsp + FL_FUNCS + V.data]
     mov [r12 + Module.funcs], rax
-    mov eax, [rsp + PF_FUNCS + V.len]
+    mov eax, [rsp + FL_FUNCS + V.len]
     mov [r12 + Module.nfuncs], eax
-    mov rax, [rsp + PF_TYPES + V.data]
+    mov rax, [rsp + FL_TYPES + V.data]
     mov [r12 + Module.types], rax
-    mov eax, [rsp + PF_TYPES + V.len]
+    mov eax, [rsp + FL_TYPES + V.len]
     mov [r12 + Module.ntypes], eax
-    mov rax, [rsp + PF_GLOBALS + V.data]
+    mov rax, [rsp + FL_GLOBALS + V.data]
     mov [r12 + Module.globals], rax
-    mov eax, [rsp + PF_GLOBALS + V.len]
+    mov eax, [rsp + FL_GLOBALS + V.len]
     mov [r12 + Module.nglobals], eax
     mov rax, r12
     FLEAVE
