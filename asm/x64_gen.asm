@@ -65,19 +65,7 @@ extern opt_checked, init_func, main_func, all_funcs, modules
 ; the C library
 extern memcpy, memset, strcmp, strlen, qsort, getenv, fopen, fprintf, fclose, exit
 
-%ifndef DEV
 global x64_build, func_label, box_thunk
-%endif
-
-; FUNC name: the start of a function. (While the file is being written, the
-; development build also exports it as a_name for the C still around it.)
-%macro FUNC 1
-%ifdef DEV
-global a_%1
-a_%1:
-%endif
-%1:
-%endmacro
 
 ; FATAL "text": fatal("text") from anywhere (it does not return)
 %macro FATAL 1
@@ -228,7 +216,7 @@ vslot:
 
 ; static bool chk(CExpr *e): a run-time test is needed (not proved, or --checked)
 ;   rdi = e
-FUNC chk
+chk:
     xor eax, eax
     cmp byte [rdi + CExpr.checked], 0
     je .done
@@ -241,7 +229,7 @@ FUNC chk
 
 ; static bool par_chk(CExpr *e): in a parallel task, the index must stay in the
 ; pass's own stripe, unless that was proved.   rdi = e
-FUNC par_chk
+par_chk:
     xor eax, eax
     cmp byte [rdi + CExpr.par_check], 0
     je .done
@@ -277,7 +265,7 @@ size_of:
     ret
 
 ; bool is_mem(VL *l): L_FRAME, L_IND, L_ABS or L_RMEM
-FUNC is_mem
+is_mem:
     mov ecx, [rdi + VL.k]
     xor eax, eax
     cmp ecx, L_FRAME
@@ -297,7 +285,7 @@ FUNC is_mem
 
 ; static VL lplus(VL l, int d): the location d bytes further on
 ;   rdi = out, rsi = l (may be the same), edx = d
-FUNC lplus
+lplus:
     VLCOPY rdi, rsi
     mov eax, [rdi + VL.k]
     cmp eax, L_FRAME
@@ -321,7 +309,7 @@ FUNC lplus
 ; static Mem lmem(VL l, int scratch): the memory operand of a location in memory; an
 ; L_IND loads its pointer into `scratch` first.
 ;   rdi = out (Mem *), rsi = l, edx = scratch.   rbx = out, r12 = l, r13d = scratch
-FUNC lmem
+lmem:
     GENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -367,7 +355,7 @@ FUNC lmem
 ; static void lea_loc(int r, VL l): r = the address of the location
 ;   edi = r, rsi = l.   ebx = r, r12 = l
 %define m_ rsp+LOC
-FUNC lea_loc
+lea_loc:
     GENTER 32
     mov ebx, edi
     mov r12, rsi
@@ -408,7 +396,7 @@ FUNC lea_loc
 
 ; static int tmp(int size, int align): a fresh frame slot; returns its rbp offset
 ;   edi = size, esi = align
-FUNC tmp
+tmp:
     mov eax, 1
     cmp edi, 1
     cmovl edi, eax
@@ -431,7 +419,7 @@ FUNC tmp
 
 ; static VL tmp_for(Type *t): a slot for a value of type t (at least a word)
 ;   rdi = out, rsi = t.   rbx = out
-FUNC tmp_for
+tmp_for:
     push rbx
     mov rbx, rdi
     mov rdi, rsi
@@ -448,7 +436,7 @@ FUNC tmp_for
     ret
 
 ; static VL tmp8(void): a word-sized slot.   rdi = out
-FUNC tmp8
+tmp8:
     push rbx
     mov rbx, rdi
     mov edi, 8
@@ -461,7 +449,7 @@ FUNC tmp8
 
 ; static void set_var(CVar *v, VL l): v lives at l from now on (var_locs)
 ;   rdi = v, rsi = l.   rbx = v, r12 = l
-FUNC set_var
+set_var:
     push rbx
     push r12
     sub rsp, 8
@@ -483,7 +471,7 @@ FUNC set_var
 ; the data segment the first time it is asked for (zero until its initializer runs).
 ;   rdi = out, rsi = v.   rbx = out, r12 = v, r13 = the data segment, r14 = tl(type),
 ;   r15d = the new label
-FUNC var_loc
+var_loc:
     GENTER VL_size
     mov rbx, rdi
     mov r12, rsi
@@ -537,7 +525,7 @@ FUNC var_loc
 ; static int locid(Loc l): the index of l in the location table (one of the last 64
 ; entries when it is already there)
 ;   rdi = file | line << 32, esi = col.   r8d = file, r9d = line, r10d = col
-FUNC locid
+locid:
     mov r8d, edi
     mov r9, rdi
     shr r9, 32
@@ -588,7 +576,7 @@ FUNC locid
 ; static int stub(int kind, int loc, int a, int64_t b): the label of a stop's cold
 ; code; overflow and division stops at the same place share one.
 ;   edi = kind, esi = loc, edx = a, rcx = b.   r12d..r15 = the arguments, ebx = label
-FUNC stub
+stub:
     GENTER 0
     mov r12d, edi
     mov r13d, esi
@@ -631,7 +619,7 @@ FUNC stub
 
 ; static void emit_stubs(void): the cold code of every stop of the function
 ;   ebx = index, r12 = the stub
-FUNC emit_stubs
+emit_stubs:
     GENTER 0
     xor ebx, ebx
 .loop:
@@ -707,7 +695,7 @@ FUNC emit_stubs
 ; static void xcall(int label): call label; the float variables (xmm8 ..), which
 ; every call clobbers, are saved to their home slots around it.
 ;   r12d = label, ebx = index
-FUNC xcall
+xcall:
     GENTER 0
     mov r12d, edi
     xor ebx, ebx
@@ -734,7 +722,7 @@ FUNC xcall
     GLEAVE
 
 ; static void xcall_r(int r): the same for a call through register r
-FUNC xcall_r
+xcall_r:
     GENTER 0
     mov r12d, edi
     xor ebx, ebx
@@ -765,7 +753,7 @@ FUNC xcall_r
 ; static void load_int(int r, VL l, Type *t): a whole number (or pointer) into r
 ;   edi = r, rsi = l, rdx = t.   ebx = r, r12 = l, r13 = tl(t)
 %define m_ rsp+LOC
-FUNC load_int
+load_int:
     GENTER 32
     mov ebx, edi
     mov r12, rsi
@@ -803,7 +791,7 @@ FUNC load_int
 
 ; static void load_flt(int x, VL l, Type *t): a float into xmm x
 ;   edi = x, rsi = l, rdx = t.   ebx = x, r12 = l, r13 = t
-FUNC load_flt
+load_flt:
     GENTER 32
     mov ebx, edi
     mov r12, rsi
@@ -828,7 +816,7 @@ FUNC load_flt
 
 ; static void store_int(VL l, Type *t, int r): r into the location
 ;   rdi = l, rsi = t, edx = r.   r12 = l, r13 = t, ebx = r
-FUNC store_int
+store_int:
     GENTER 32
     mov r12, rdi
     mov r13, rsi
@@ -850,7 +838,7 @@ FUNC store_int
 
 ; static void store_flt(VL l, Type *t, int x): xmm x into the location
 ;   rdi = l, rsi = t, edx = x.   r12 = l, r13 = t, ebx = x
-FUNC store_flt
+store_flt:
     GENTER 32
     mov r12, rdi
     mov r13, rsi
@@ -880,7 +868,7 @@ FUNC store_flt
 %define d_ rsp+LOC+24           ; Mem of dst
 %define a_ rsp+LOC+48           ; s + i
 %define b_ rsp+LOC+72           ; d + i
-FUNC copy_bytes
+copy_bytes:
     GENTER 96
     mov r13, rdi
     mov r14, rsi
@@ -950,7 +938,7 @@ two_mems_plus:
 ;   rdi = dst, esi = size.   r12d = size, ebx = i
 %define d_ rsp+LOC
 %define b_ rsp+LOC+24
-FUNC zero_bytes
+zero_bytes:
     GENTER 48
     mov r12d, esi
     mov rsi, rdi
@@ -983,7 +971,7 @@ FUNC zero_bytes
 
 ; static void load_v(VL l, Type *t): the value at l into rax / xmm0
 ;   rdi = l, rsi = t.   rbx = l, r12 = t
-FUNC load_v
+load_v:
     push rbx
     push r12
     sub rsp, 8
@@ -1016,7 +1004,7 @@ FUNC load_v
 
 ; static void store_v(VL l, Type *t): rax / xmm0 to l
 ;   rdi = l, rsi = t.   rbx = l, r12 = t
-FUNC store_v
+store_v:
     push rbx
     push r12
     sub rsp, 8
@@ -1049,7 +1037,7 @@ FUNC store_v
 
 ; static void copy_loc(VL dst, VL src, Type *t): copy a value (no change to reference
 ; counts); clobbers rax, xmm0.   rdi = dst, rsi = src, rdx = t.   rbx, r12, r13 = them
-FUNC copy_loc
+copy_loc:
     push rbx
     push r12
     push r13
@@ -1083,7 +1071,7 @@ FUNC copy_loc
 
 ; static void norm(int r, Type *t): a whole number in r back to the width of its type
 ;   edi = r, rsi = t.   ebx = r
-FUNC norm
+norm:
     push rbx
     mov ebx, edi
     mov rdi, rsi
@@ -1105,7 +1093,7 @@ FUNC norm
 ; static void retain_rax(void): a counted block whose pointer is in rax is counted
 ; once more (rax is kept); null and static (negative count) blocks are skipped
 ;   ebx = the skip label
-FUNC retain_rax
+retain_rax:
     GENTER 0
     NEWLABEL
     mov ebx, eax
@@ -1120,7 +1108,7 @@ FUNC retain_rax
 ; static void release_rax(Type *t): release the value of pointer-like type t held in
 ; rax (clobbers everything)
 ;   rbx = t, r12d = the done label
-FUNC release_rax
+release_rax:
     GENTER 0
     mov rbx, rdi
     cmp dword [rbx + Type.kind], TY_OPT
@@ -1238,7 +1226,7 @@ field_type:
 ;   [p_] = a part of l
 %define p_ rsp+LOC
 %define nm_ rsp+LOC+32
-FUNC retain_at
+retain_at:
     GENTER 48
     mov rbx, rdi
     mov r12, rsi
@@ -1323,7 +1311,7 @@ FUNC retain_at
 .done:
     GLEAVE
 
-FUNC release_at
+release_at:
     GENTER 48
     mov rbx, rdi
     mov r12, rsi
@@ -1440,7 +1428,7 @@ FUNC release_at
 
 ; static void push_sc(int kind): a new innermost scope (0 block, 1 loop body, 2 function)
 ;   ebx = kind
-FUNC push_sc
+push_sc:
     push rbx
     mov ebx, edi
     mov edi, Sc_size
@@ -1471,7 +1459,7 @@ rv_push:
 
 ; static void sc_add(VL l, Type *t): the scope releases l when it ends (counted types only)
 ;   rdi = l, rsi = t
-FUNC sc_add
+sc_add:
     push rbx
     push r12
     sub rsp, 8
@@ -1494,7 +1482,7 @@ FUNC sc_add
 
 ; static void release_sc(Sc *s): release a scope's values, the last first
 ;   rbx = s, r12d = i
-FUNC release_sc
+release_sc:
     push rbx
     push r12
     sub rsp, 8
@@ -1515,7 +1503,7 @@ FUNC release_sc
     ret
 
 ; static void pop_sc(bool emit): leave the innermost scope, releasing its values if emit
-FUNC pop_sc
+pop_sc:
     sub rsp, 8
     test dil, dil
     je .pop
@@ -1530,7 +1518,7 @@ FUNC pop_sc
 
 ; static void release_to_function(void): release every scope up to the function's
 ;   rbx = s
-FUNC release_to_function
+release_to_function:
     push rbx
     mov rbx, [rel scope]
 .loop:
@@ -1547,7 +1535,7 @@ FUNC release_to_function
     ret
 
 ; static bool releases_to_function(void): would release_to_function emit anything?
-FUNC releases_to_function
+releases_to_function:
     mov rax, [rel scope]
 .loop:
     test rax, rax
@@ -1566,7 +1554,7 @@ FUNC releases_to_function
     ret
 
 ; static void release_locals_only(void): the scopes inside the function's own
-FUNC release_locals_only
+release_locals_only:
     push rbx
     mov rbx, [rel scope]
 .loop:
@@ -1583,7 +1571,7 @@ FUNC release_locals_only
     ret
 
 ; static Sc *release_to_loop(void): release up to the innermost loop body; returns it
-FUNC release_to_loop
+release_to_loop:
     push rbx
     mov rbx, [rel scope]
 .loop:
@@ -1609,7 +1597,7 @@ FUNC release_to_loop
 ; ---- releases to run after a value has been used (Post = VEC(RV))
 
 ; static void post_add(Post *p, VL l, Type *t)   rdi = p, rsi = l, rdx = t
-FUNC post_add
+post_add:
     push rbx
     push r12
     push r13
@@ -1634,7 +1622,7 @@ FUNC post_add
 ; rax / xmm0 (of type rt_, NULL for none) is kept across them
 ;   rbx = p, r12d = vc(rt_), r13d = i, [save_] = the slot the result waits in
 %define save_ rsp+LOC
-FUNC run_post
+run_post:
     GENTER VL_size
     mov rbx, rdi
     cmp dword [rbx + Vec.len], 0
@@ -1690,7 +1678,7 @@ FUNC run_post
 ; ======================================================================== analysis of expressions (as in emit_c.c)
 
 ; static bool is_lit(CExpr *e): an int, float, bool, none or string literal
-FUNC is_lit
+is_lit:
     mov ecx, [rdi + CExpr.kind]
     xor eax, eax
     cmp ecx, CE_INT
@@ -1710,7 +1698,7 @@ FUNC is_lit
 
 ; static bool is_path(CExpr *e): literals, variables, and parts of paths
 ;   rbx = e
-FUNC is_path
+is_path:
     push rbx
 .again:
     mov rbx, rdi
@@ -1751,7 +1739,7 @@ FUNC is_path
 
 ; static bool has_effects(CExpr *e): could working out e do anything (calls, blocks,
 ; intrinsics that are not pure)?   rbx = e, r12d = i
-FUNC has_effects
+has_effects:
     push rbx
     push r12
     sub rsp, 8
@@ -1828,7 +1816,7 @@ section .text
 
 ; static bool is_quiet_path(CExpr *e): a path whose reading cannot stop the program
 ;   rbx = e
-FUNC is_quiet_path
+is_quiet_path:
     push rbx
 .again:
     mov rbx, rdi
@@ -1881,7 +1869,7 @@ FUNC is_quiet_path
 
 ; static bool through_object(CExpr *p): is the place reached through an object (or
 ; is it a global)?
-FUNC through_object
+through_object:
 .again:
     mov eax, [rdi + CExpr.kind]
     cmp eax, CE_VAR
@@ -1915,7 +1903,7 @@ FUNC through_object
     ret
 
 ; static bool is_place(CExpr *p): can p be written to?
-FUNC is_place
+is_place:
 .again:
     mov eax, [rdi + CExpr.kind]
     cmp eax, CE_VAR
@@ -1954,7 +1942,7 @@ FUNC is_place
     ret
 
 ; static bool sig_compatible(Func *a, Func *b): the same parameters and result
-FUNC sig_compatible
+sig_compatible:
     xor eax, eax
     mov ecx, [rdi + Func.nparams]
     cmp ecx, [rsi + Func.nparams]
@@ -2014,7 +2002,7 @@ arg_new:
 ; static void arg_val(Args *a, Type *t, VL src): a value of type t (by address when
 ; it is kept in memory, in an xmm register when it is a float)
 ;   rdi = a, rsi = t, rdx = src.   rbx = t, r12 = src, r13 = the Arg
-FUNC arg_val
+arg_val:
     push rbx
     push r12
     push r13
@@ -2045,7 +2033,7 @@ FUNC arg_val
     ret
 
 ; static void arg_ptr(Args *a, VL src): the address of src
-FUNC arg_ptr
+arg_ptr:
     push rbx
     mov rbx, rsi
     call arg_new
@@ -2056,7 +2044,7 @@ FUNC arg_ptr
     ret
 
 ; static void arg_word(Args *a, VL src): the word at src
-FUNC arg_word
+arg_word:
     push rbx
     mov rbx, rsi
     call arg_new
@@ -2066,7 +2054,7 @@ FUNC arg_word
     ret
 
 ; static void arg_imm(Args *a, int64_t v)
-FUNC arg_imm
+arg_imm:
     push rbx
     mov rbx, rsi
     call arg_new
@@ -2076,7 +2064,7 @@ FUNC arg_imm
     ret
 
 ; static void arg_lab(Args *a, int label): the address of a label
-FUNC arg_lab
+arg_lab:
     push rbx
     mov ebx, esi
     call arg_new
@@ -2086,7 +2074,7 @@ FUNC arg_lab
     ret
 
 ; static void arg_f64(Args *a, VL src): a double
-FUNC arg_f64
+arg_f64:
     push rbx
     mov rbx, rsi
     call arg_new
@@ -2099,7 +2087,7 @@ FUNC arg_f64
 
 ; static void put_arg(Arg *a, int reg, bool is_x): one argument into its register
 ;   rdi = a, esi = reg, edx = is_x.   rbx = a, r12d = reg
-FUNC put_arg
+put_arg:
     GENTER 32
     mov rbx, rdi
     mov r12d, esi
@@ -2178,7 +2166,7 @@ FUNC put_arg
 %define ns_ rsp+LOC+8
 %define pass_ rsp+LOC+12
 %define m_ rsp+LOC+16
-FUNC do_call
+do_call:
     GENTER 48
     mov rbx, rdi
     mov r12d, esi
@@ -2327,7 +2315,7 @@ FUNC do_call
 ; static void call_rt(const char *name, Args *a, Type *ret): call a run-time
 ; function; the result (if any) is normalized to type `ret`
 ;   rbx = ret, r12 = tl(ret)
-FUNC call_rt
+call_rt:
     push rbx
     push r12
     sub rsp, 8
@@ -2376,13 +2364,13 @@ FUNC call_rt
 ; ======================================================================== expressions: helpers
 
 ; static void ev(CExpr *e) { gen(e, NULL); }   (the value in rax / xmm0)
-FUNC ev
+ev:
     xor esi, esi
     jmp gen
 
 ; static void ev_to(CExpr *e, VL dst): the value of e written to dst
 ;   rdi = e, rsi = dst.   rbx = e, r12 = dst
-FUNC ev_to
+ev_to:
     push rbx
     push r12
     sub rsp, 8
@@ -2411,7 +2399,7 @@ FUNC ev_to
 
 ; static VL ev_tmp(CExpr *e): the value of e in a fresh temporary
 ;   rdi = out, rsi = e.   rbx = out, r12 = e
-FUNC ev_tmp
+ev_tmp:
     push rbx
     push r12
     sub rsp, 8
@@ -2430,7 +2418,7 @@ FUNC ev_tmp
 
 ; static VL save_v(Type *t): a value in rax / xmm0 into a fresh temporary
 ;   rdi = out, rsi = t.   rbx = out, r12 = t
-FUNC save_v
+save_v:
     push rbx
     push r12
     sub rsp, 8
@@ -2448,7 +2436,7 @@ FUNC save_v
 
 ; int func_label(Func *f): the label of a function's code (made the first time)
 ;   rbx = f, r12 = the int holding the label
-FUNC func_label
+func_label:
     push rbx
     push r12
     sub rsp, 8
@@ -2479,7 +2467,7 @@ FUNC func_label
 ; memory it points at (+disp)
 ;   rdi = out, rsi = p, edx = disp.   rbx = out, r12d = disp, [t_] = the pointer's slot
 %define t_ rsp+LOC
-FUNC deref
+deref:
     GENTER VL_size
     mov rbx, rdi
     mov r12d, edx
@@ -2515,7 +2503,7 @@ FUNC deref
 ; static VL lit_loc(CExpr *e): where a literal's value is (an immediate, a constant,
 ; a string, or a zeroed temporary for a `none` held by value)
 ;   rdi = out, rsi = e.   rbx = out, r12 = e, r13 = e->type
-FUNC lit_loc
+lit_loc:
     GENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -2635,7 +2623,7 @@ section .text
 
 ; static bool has_par_chk(CExpr *e): does e hold an index with a stripe test?
 ;   rbx = e, r12d = i
-FUNC has_par_chk
+has_par_chk:
     push rbx
     push r12
     sub rsp, 8
@@ -2688,7 +2676,7 @@ FUNC has_par_chk
 %define w_ rsp+LOC
 %define a_ rsp+LOC+32
 %define v_ rsp+LOC+48
-FUNC stripe_test
+stripe_test:
     GENTER 80
     mov rbx, rdi
     mov r12, rsi
@@ -2726,7 +2714,7 @@ FUNC stripe_test
 ;   rbx = out, r12 = e, r13 = elem, r14d = is_str, r15d = loc
 %define sa_ rsp+LOC
 %define sc_ rsp+LOC+32
-FUNC index_mem
+index_mem:
     GENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -2828,7 +2816,7 @@ FUNC index_mem
 ; static void index_addr(CExpr *e, Type *elem, bool is_str): the element's address in rax
 ;   rdi = e, rsi = elem, edx = is_str
 %define m_ rsp+LOC
-FUNC index_addr
+index_addr:
     GENTER 32
     mov rcx, rdx
     mov rdx, rsi
@@ -2850,7 +2838,7 @@ FUNC index_addr
 ;   rdi = e, rsi = m.   rbx = e, r12 = m, r13 = e->a
 %define l_ rsp+LOC
 %define i_ rsp+LOC+32
-FUNC path_mem
+path_mem:
     GENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -2934,7 +2922,7 @@ FUNC path_mem
 ; code (bounds tests, loading the object a field belongs to); the location stays
 ; valid while nothing changes.
 ;   rdi = out, rsi = e.   rbx = out, r12 = e, r13 = e->a, [l_], [i_] = parts
-FUNC peek
+peek:
     GENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -3085,7 +3073,7 @@ FUNC peek
 %define last_eff_ rsp+LOC+4
 %define defer_ rsp+LOC+8
 %define t_ rsp+LOC+16
-FUNC borrow_all
+borrow_all:
     GENTER 48
     mov rbx, rdi
     mov r12d, esi
@@ -3190,7 +3178,7 @@ FUNC borrow_all
 
 ; static VL borrow1(CExpr *e, Post *q): borrow_all for one operand
 ;   rdi = out, rsi = e, rdx = q
-FUNC borrow1
+borrow1:
     push rbx
     push rsi                          ; es = { e } on the stack
     sub rsp, 8
@@ -3209,7 +3197,7 @@ FUNC borrow1
 ; run-time functions that take pointers)
 ;   rdi = out, rsi = l, rdx = t.   rbx = out, r12 = t, [l_] = a copy of l
 %define l_ rsp+LOC
-FUNC in_mem
+in_mem:
     GENTER 32
     mov rbx, rdi
     mov r12, rdx
@@ -3245,7 +3233,7 @@ FUNC in_mem
 ; (emit_c's addr_of)
 ;   rdi = out, rsi = e, rdx = q.   rbx = out, r12 = e, r13 = q, [p_] = a peek
 %define p_ rsp+LOC
-FUNC addr_of
+addr_of:
     GENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -3279,7 +3267,7 @@ FUNC addr_of
 ; static void list_unique(VL l, Type *lt): make the list at l private (copy on write)
 ;   rdi = l, rsi = lt.   [a_] = Args
 %define a_ rsp+LOC
-FUNC list_unique
+list_unique:
     GENTER 16
     mov rbx, rsi
     mov qword [a_], 0
@@ -3298,7 +3286,7 @@ FUNC list_unique
 ; static void map_tds(Args *a, Type *mt): the key and value descriptions of a map (0
 ; for a set's value)
 ;   rbx = a, r12 = mt
-FUNC map_tds
+map_tds:
     push rbx
     push r12
     sub rsp, 8
@@ -3336,7 +3324,7 @@ FUNC map_tds
 %define t_ rsp+LOC+64
 %define a_ rsp+LOC+96
 %define pc_ rsp+LOC+112
-FUNC lv
+lv:
     GENTER 128
     mov rbx, rdi
     mov r12, rsi
@@ -3553,7 +3541,7 @@ FUNC lv
 ; ======================================================================== calls to CSafe functions
 
 ; static bool ret_in_mem(Func *f): the result is written through a hidden pointer
-FUNC ret_in_mem
+ret_in_mem:
     xor eax, eax
     cmp byte [rdi + Func.is_ctor], 0
     jne .done
@@ -3573,7 +3561,7 @@ FUNC ret_in_mem
 ;   [wq_] = Post, [l_] = the place
 %define wq_ rsp+LOC
 %define l_ rsp+LOC+16
-FUNC run_after
+run_after:
     GENTER 48
     mov rbx, rdi
     xor r12d, r12d
@@ -3626,7 +3614,7 @@ FUNC run_after
 ; static bool later_effects(CExpr *e, int i): does any argument after i do anything
 ; (so that reading argument i later would differ)?
 ;   rbx = e, r12d = k
-FUNC later_effects
+later_effects:
     push rbx
     push r12
     sub rsp, 8
@@ -3663,7 +3651,7 @@ FUNC later_effects
 ; `return <math function>(its float parameters)` becomes that intrinsic in place
 ;   rbx = e, r12 = f, r13 = the intrinsic, r14d = i, [c_] = a copy of it
 %define c_ rsp+LOC
-FUNC inline_wrapper
+inline_wrapper:
     GENTER CExpr_size
     mov rbx, rdi
     mov r12, [rbx + CExpr.fn]
@@ -3749,7 +3737,7 @@ FUNC inline_wrapper
 %define k_ rsp+LOC+208             ; int
 %define arg_ rsp+LOC+216           ; CExpr *
 %define rt_ rsp+LOC+224            ; Type *
-FUNC call_x
+call_x:
     GENTER 232
     mov rbx, rdi
     mov [dst_], rsi
@@ -4286,7 +4274,7 @@ arg_flt:
 %define q_ rsp+LOC
 %define a_ rsp+LOC+16
 %define t_ rsp+LOC+32
-FUNC simple_intr
+simple_intr:
     GENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -4496,7 +4484,7 @@ map_put_slot:
 ; map; val where the owned value is (NULL for a set)
 ;   rbx = m, r12 = mt, r13 = key, r14 = val, [k_] = the key
 %define k_ rsp+LOC
-FUNC map_put_x
+map_put_x:
     GENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -4525,7 +4513,7 @@ FUNC map_put_x
 %define n1_ rsp+LOC+320         ; int: a label
 %define n2_ rsp+LOC+324         ; int: a label
 %define et_ rsp+LOC+328         ; Type *
-FUNC intr_x
+intr_x:
     GENTER 336
     mov rbx, rdi
     mov r12, rsi
@@ -5462,7 +5450,7 @@ movf_const:
 %define big_ rsp+LOC
 %define done_ rsp+LOC+4
 %define uns_ rsp+LOC+8
-FUNC conv_x
+conv_x:
     GENTER 16
     mov rbx, rdi
     mov rax, [rbx + CExpr.a]
@@ -5647,7 +5635,7 @@ FUNC conv_x
 %define width_ rsp+LOC+180      ; int
 %define prec_ rsp+LOC+184       ; int
 %define hex_ rsp+LOC+188        ; int
-FUNC strbuild_x
+strbuild_x:
     GENTER 192
     mov rbx, rdi
     mov edi, CSN_BUF_SIZE
@@ -5882,7 +5870,7 @@ FUNC strbuild_x
 ; static void block_x(CExpr *e, VL *dst): a block with a value
 ;   rbx = e, r12 = dst, r13d = saved, [r_] = where the value waits
 %define r_ rsp+LOC
-FUNC block_x
+block_x:
     GENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -5931,7 +5919,7 @@ FUNC block_x
 ; ======================================================================== comparison helpers
 
 ; static int cc_for(int op, bool sign): the condition that means op holds
-FUNC cc_for
+cc_for:
     cmp edi, OP_EQ
     je .eq
     cmp edi, OP_NE
@@ -5971,7 +5959,7 @@ FUNC cc_for
 
 ; static bool is_scalar(Type *t): numbers, bools, chars, plain enums
 ;   rbx = t
-FUNC is_scalar
+is_scalar:
     push rbx
     mov rbx, rdi
     call type_is_number
@@ -6002,7 +5990,7 @@ FUNC is_scalar
 ; field of a struct variable
 ;   rbx = e, r12 = out, [b_] = the base
 %define b_ rsp+LOC
-FUNC simple_loc
+simple_loc:
     GENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -6085,7 +6073,7 @@ fits32:
 ; static void alu_with(int op, VL b, Type *bt): rax = rax <op> b
 ;   edi = op, rsi = b, rdx = bt.   ebx = op, r12 = b, r13 = bt
 %define m_ rsp+LOC
-FUNC alu_with
+alu_with:
     GENTER 32
     mov ebx, edi
     mov r12, rsi
@@ -6131,7 +6119,7 @@ FUNC alu_with
 ; static bool no_calls(CExpr *e): can e be worked out without calling anything (so
 ; that caller-saved registers survive)?
 ;   rbx = e
-FUNC no_calls
+no_calls:
     push rbx
     mov rbx, rdi
     test rbx, rbx
@@ -6259,7 +6247,7 @@ FUNC no_calls
 %define a_ rsp+LOC
 %define t_ rsp+LOC+32
 %define m_ rsp+LOC+64
-FUNC two_operands_c
+two_operands_c:
     GENTER 96
     mov rbx, rdi
     mov r12, rsi
@@ -6447,14 +6435,14 @@ FUNC two_operands_c
     GLEAVE
 
 ; static void two_operands(CExpr *ea, CExpr *eb, VL *b)
-FUNC two_operands
+two_operands:
     xor ecx, ecx
     jmp two_operands_c
 
 ; static void fop_with(int op, VL b, Type *t): xmm0 = xmm0 <op> b
 ;   ebx = op, r12 = b, r13d = f32
 %define m_ rsp+LOC
-FUNC fop_with
+fop_with:
     GENTER 32
     mov ebx, edi
     mov r12, rsi
@@ -6476,7 +6464,7 @@ FUNC fop_with
 
 ; static void ucomi_with(VL b, Type *t, bool swap): compare xmm0 with b (or b with xmm0)
 ;   rbx = b, r12 = t, r13d = f32, r14d = swap
-FUNC ucomi_with
+ucomi_with:
     GENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -6513,7 +6501,7 @@ FUNC ucomi_with
 %define a_ rsp+LOC
 %define b_ rsp+LOC+32
 %define m_ rsp+LOC+64
-FUNC scalar_cmp_flags
+scalar_cmp_flags:
     GENTER 96
     mov rbx, rdi
     mov rax, [rbx + CExpr.a]
@@ -6649,7 +6637,7 @@ FUNC scalar_cmp_flags
 %define ops_ rsp+LOC+32
 %define c_ rsp+LOC+48
 %define m_ rsp+LOC+112
-FUNC cmp_x
+cmp_x:
     GENTER 144
     mov rbx, rdi
     mov rax, [rbx + CExpr.a]
@@ -6759,7 +6747,7 @@ FUNC cmp_x
     GLEAVE
 
 ; static int log2_exact(int64_t v): k when v = 2^k (v > 1), else -1
-FUNC log2_exact
+log2_exact:
     mov eax, -1
     cmp rdi, 1
     jle .done
@@ -6773,7 +6761,7 @@ FUNC log2_exact
 ; static void cond_jump(CExpr *e, bool when, int label): jump to label when e is
 ; `when`; fall through otherwise
 ;   rbx = e, r12d = when, r13d = label, r14d = a label / mark / cc
-FUNC cond_jump
+cond_jump:
     GENTER 0
     mov rbx, rdi
     movzx r12d, sil
@@ -7019,7 +7007,7 @@ magic_signed:
 %define M_ rsp+LOC+56           ; int64
 %define sh_ rsp+LOC+64          ; int
 %define bt_ rsp+LOC+72          ; Type *: e->b->type
-FUNC binop_x
+binop_x:
     GENTER 80
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
@@ -7499,7 +7487,7 @@ FUNC binop_x
 
 ; static void unop_x(CExpr *e): - and ~
 ;   rbx = e, r12 = t, r13d = loc
-FUNC unop_x
+unop_x:
     GENTER 0
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
@@ -7582,7 +7570,7 @@ FUNC unop_x
 ; static void tuple_x(CExpr *e, VL *dst): a tuple or struct value, field by field
 ;   rbx = e, r12 = dst, r13 = tl(type), r14d = i, r15d = the frame depth mark, [p_]
 %define p_ rsp+LOC
-FUNC tuple_x
+tuple_x:
     GENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -7626,7 +7614,7 @@ FUNC tuple_x
 %define v_ rsp+LOC+32
 %define el_ rsp+LOC+64
 %define a_ rsp+LOC+96
-FUNC list_x
+list_x:
     GENTER 112
     mov rbx, rdi
     mov rax, [rbx + CExpr.type]
@@ -7719,7 +7707,7 @@ FUNC list_x
 %define k_ rsp+LOC+32
 %define v_ rsp+LOC+64
 %define a_ rsp+LOC+96
-FUNC map_x
+map_x:
     GENTER 112
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
@@ -7781,7 +7769,7 @@ FUNC map_x
 ; pointer stays in rax and goes to a fresh slot
 ;   rdi = out, esi = size.   rbx = out
 %define a_ rsp+LOC
-FUNC new_block
+new_block:
     GENTER 16
     mov rbx, rdi
     mov qword [a_], 0
@@ -7801,7 +7789,7 @@ FUNC new_block
 ;   rbx = e, r12 = its type, r13 = tl(type), r14d = i, r15d = the mark, [r_], [p_]
 %define r_ rsp+LOC
 %define p_ rsp+LOC+32
-FUNC enum_x
+enum_x:
     GENTER 64
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
@@ -7860,7 +7848,7 @@ FUNC enum_x
 
 ; static void new_x(CExpr *e): a new object of a class, field by field
 ;   rbx = e, r12 = its type, r13 = tl(type), r14d = i, r15d = the mark
-FUNC new_x
+new_x:
     GENTER 64
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
@@ -7905,7 +7893,7 @@ FUNC new_x
 
 ; static CloInfo *clo_info(Func *f): the layout of a lambda's captured values
 ;   rbx = f, r12 = the CloInfo, r13d = pos, r14d = i, r15 = the capture
-FUNC clo_info
+clo_info:
     GENTER 0
     mov rbx, rdi
     lea rdi, [rel clo_infos]
@@ -7964,7 +7952,7 @@ FUNC clo_info
 ; static int static_closure(int fn_label): a closure that never goes away:
 ; { rc = -1, fn, drop = NULL, size = 0 } in the data segment
 ;   ebx = fn_label, r12 = the data segment, r13d = the new label
-FUNC static_closure
+static_closure:
     push rbx
     push r12
     push r13
@@ -8004,7 +7992,7 @@ FUNC static_closure
 %define p_ rsp+LOC+32
 %define v_ rsp+LOC+64
 %define m_ rsp+LOC+96
-FUNC closure_x
+closure_x:
     GENTER 128
     mov rbx, rdi
     mov r12, [rbx + CExpr.fn]
@@ -8119,7 +8107,7 @@ FUNC closure_x
 ; static void funcref_x(CExpr *e): a named function used as a value: a static closure
 ; around a forwarder (made later, between functions)
 ;   rbx = e, r12 = the int holding the closure's label
-FUNC funcref_x
+funcref_x:
     push rbx
     push r12
     sub rsp, 8
@@ -8167,7 +8155,7 @@ FUNC funcref_x
 %define p_ rsp+LOC+32
 %define m_ rsp+LOC+64
 %define a_ rsp+LOC+96
-FUNC to_iface_x
+to_iface_x:
     GENTER 112
     mov rbx, rdi
     mov r12, rsi
@@ -8252,7 +8240,7 @@ FUNC to_iface_x
 %define r_ rsp+LOC+32
 %define t_ rsp+LOC+64
 %define m_ rsp+LOC+96
-FUNC call_iface_x
+call_iface_x:
     GENTER 128
     mov rbx, rdi
     mov r12, rsi
@@ -8342,7 +8330,7 @@ FUNC call_iface_x
 %define t_ rsp+LOC+64
 %define m_ rsp+LOC+96
 %define mr_ rsp+LOC+128
-FUNC call_closure_x
+call_closure_x:
     GENTER 144
     mov rbx, rdi
     mov r12, rsi
@@ -8436,7 +8424,7 @@ FUNC call_closure_x
 %define base_ rsp+LOC+64
 %define lo_ rsp+LOC+96
 %define hi_ rsp+LOC+128
-FUNC slice_x
+slice_x:
     GENTER 160
     mov rbx, rdi
     mov qword [q_], 0
@@ -8540,7 +8528,7 @@ FUNC slice_x
 %define base_ rsp+LOC+208+CVar_size                 ; CExpr
 %define tmpv_ rsp+LOC+208+CVar_size+CExpr_size      ; CExpr
 %define GEN_FRAME 208+CVar_size+2*CExpr_size
-FUNC gen
+gen:
     GENTER GEN_FRAME
     mov rbx, rdi
     mov r12, rsi
@@ -9195,7 +9183,7 @@ section .text
 
 ; static void st_list(CStmt **ss, int n)
 ;   rbx = ss, r12d = n, r13d = i
-FUNC st_list
+st_list:
     push rbx
     push r12
     push r13
@@ -9217,7 +9205,7 @@ FUNC st_list
 
 ; static void st_block(CStmt **ss, int n): statements in a scope of their own
 ;   rbx = ss, r12d = n, r13d = the frame depth mark
-FUNC st_block
+st_block:
     push rbx
     push r12
     push r13
@@ -9241,7 +9229,7 @@ FUNC st_block
 ; target of a compound assignment is read in its value (others: whether anything else
 ; in the value does something)
 ;   rbx = pe / e, r12 = others, r13 = found, r14d = i
-FUNC find_place_read
+find_place_read:
     GENTER 0
     mov r12, rsi
     mov rax, [rdi]
@@ -9333,7 +9321,7 @@ section .text
 ; static void store_plain(Mem m, VL v, Type *t, Type *vt): store a plain value
 ; (described by v) at m; m's registers are not touched
 ;   rdi = m, rsi = v, rdx = t, rcx = vt.   rbx = m, r12 = v, r13 = t, r14 = vt
-FUNC store_plain
+store_plain:
     GENTER 0
     mov rbx, rdi
     mov r12, rsi
@@ -9381,7 +9369,7 @@ FUNC store_plain
 ;   rbx = var, r12 = v, r13 = e, r14 = e->type, r15d = op, [b_] = y's location
 %define b_ rsp+LOC
 %define m_ rsp+LOC+32
-FUNC assign_in_place
+assign_in_place:
     GENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -9554,7 +9542,7 @@ FUNC assign_in_place
 %define pc_ rsp+LOC+200         ; int
 %define fake_ rsp+LOC+208       ; CVar
 %define fakev_ rsp+LOC+208+CVar_size                ; CExpr
-FUNC st_assign
+st_assign:
     GENTER 208+CVar_size+CExpr_size
     mov rbx, rdi
     mov r12, [rbx + CStmt.target]
@@ -9920,7 +9908,7 @@ section .text
 
 ; static void cond_false(CExpr *e, int label): jump to label when e is false
 ;   rbx = the frame depth mark
-FUNC cond_false
+cond_false:
     push rbx
     mov ebx, [rel fdepth]
     mov edx, esi
@@ -9943,7 +9931,7 @@ FUNC cond_false
 %define nx_ rsp+LOC+124
 %define ns_ rsp+LOC+128
 %define m_ rsp+LOC+136          ; Mem
-FUNC tailcall
+tailcall:
     GENTER 160
     mov rbx, [rdi + CStmt.e]
     mov r12, [rbx + CExpr.fn]
@@ -10332,7 +10320,7 @@ FUNC tailcall
 %define a_ rsp+LOC+64           ; Args
 %define y_ rsp+LOC+80           ; YieldPt
 %define lb_ rsp+LOC+104         ; int, int, int: labels
-FUNC stmt
+stmt:
     GENTER 128
     mov rbx, rdi
     mov r12d, [rel fdepth]
@@ -10907,7 +10895,7 @@ ra_bad_refs:
 ; static void ra_expr(CExpr *e, double w): count the uses in e with weight w
 ;   rdi = e, xmm0 = w.   rbx = e, r12d = i, [w_] = w
 %define w_ rsp+LOC
-FUNC ra_expr
+ra_expr:
     GENTER 16
     mov rbx, rdi
     movsd [w_], xmm0
@@ -10972,7 +10960,7 @@ FUNC ra_expr
 ;   rbx = ss, r12d = n, r13d = i, r14 = the statement, [w_] = w, [wl_] = w in its loops
 %define w_ rsp+LOC
 %define wl_ rsp+LOC+8
-FUNC ra_stmts
+ra_stmts:
     GENTER 16
     mov rbx, rdi
     mov r12d, esi
@@ -11057,7 +11045,7 @@ cmp_cand:
 ; static void alloc_regs(Func *f): pick the registers, save the callee-saved ones this
 ; function will use
 ;   rbx = f, r12d = i, r13 = the Cand, r14d = ng, r15d = nf
-FUNC alloc_regs
+alloc_regs:
     GENTER 16
     mov rbx, rdi
     mov dword [rel cands + Vec.len], 0
@@ -11177,7 +11165,7 @@ FUNC alloc_regs
 
 ; static bool var_reg(CVar *v, VL *out): the register v lives in, if any
 ;   rbx = out
-FUNC var_reg
+var_reg:
     push rbx
     mov rbx, rsi
     mov rsi, rdi
@@ -11204,7 +11192,7 @@ FUNC var_reg
 
 ; static void restore_regs(void): reload the callee-saved registers this function used
 ;   ebx = i
-FUNC restore_regs
+restore_regs:
     GENTER 0
     xor ebx, ebx
 .loop:
@@ -11225,7 +11213,7 @@ FUNC restore_regs
 ; incoming arguments, in order: the hidden result pointer, a lambda's closure, `this`,
 ; then the parameters
 ;   rdi = out (VEC(InArg)), rsi = f.   rbx = out, r12 = f, r13d = i
-FUNC in_args
+in_args:
     push rbx
     push r12
     push r13
@@ -11305,7 +11293,7 @@ FUNC in_args
 ; static void prologue(int label): push rbp; mov rbp, rsp; sub rsp, imm32 (patched
 ; when the frame size is known)
 ;   ebx = label, r12 = the code segment
-FUNC prologue
+prologue:
     push rbx
     push r12
     sub rsp, 8
@@ -11337,7 +11325,7 @@ FUNC prologue
     ret
 
 ; static void finish_frame(void): the frame size into the prologue's `sub rsp`
-FUNC finish_frame
+finish_frame:
     sub rsp, 8
     mov edi, [rel fmax]
     add edi, [rel out_max]
@@ -11350,7 +11338,7 @@ FUNC finish_frame
     ret
 
 ; static void begin_function(Func *f)
-FUNC begin_function
+begin_function:
     sub rsp, 8
     mov [rel fn], rdi
     xor eax, eax
@@ -11382,7 +11370,7 @@ FUNC begin_function
 %define x_ rsp+LOC+28           ; int: a float argument
 %define rv_ rsp+LOC+32          ; VL
 %define l_ rsp+LOC+64           ; VL
-FUNC bind_args
+bind_args:
     GENTER 96
     mov rbx, rdi
     lea rdi, [ia_]
@@ -11530,7 +11518,7 @@ FUNC bind_args
     ret
 
 ; static void epilogue(void): the return path, the cold code, the frame size
-FUNC epilogue
+epilogue:
     sub rsp, 8
     BIND [rel ret_label]
     mov rdi, [rel fn]
@@ -11551,7 +11539,7 @@ FUNC epilogue
 
 ; static void gen_collect(CStmt **ss, int n, VarVec *out): a generator's local variables
 ;   rbx = ss, r12d = n, r13 = out, r14d = i, r15 = the statement
-FUNC gen_collect
+gen_collect:
     GENTER 0
     mov rbx, rdi
     mov r12d, esi
@@ -11629,7 +11617,7 @@ FUNC gen_collect
 %define next_ rsp+LOC+188
 %define ys_ rsp+LOC+192         ; YieldPt *
 %define nys_ rsp+LOC+200        ; int
-FUNC emit_generator
+emit_generator:
     GENTER 208
     mov rbx, rdi
     NEWLABEL
@@ -11969,7 +11957,7 @@ FUNC emit_generator
 ;   rbx = f, r12 = its CloInfo, r13d = i, r14 = scratch, [p_], [l_] = locations
 %define p_ rsp+LOC
 %define l_ rsp+LOC+32
-FUNC emit_func
+emit_func:
     GENTER 64
     mov rbx, rdi
     call func_label
@@ -12145,7 +12133,7 @@ FUNC emit_func
 %define p_ rsp+LOC+80           ; VL
 %define save_ rsp+LOC+112       ; VL
 %define k2_ rsp+LOC+144
-FUNC forwarder_at
+forwarder_at:
     GENTER 160
     mov [l__], edi
     mov rbx, rsi
@@ -12338,7 +12326,7 @@ FUNC forwarder_at
 ; int box_thunk(Func *impl): the forwarder that calls a struct's method for an
 ; interface box (generated now: we are between functions)
 ;   rbx = impl, r12 = the int holding its label
-FUNC box_thunk
+box_thunk:
     push rbx
     push r12
     sub rsp, 8
@@ -12376,7 +12364,7 @@ FUNC box_thunk
 ;   ebx = its label, [a_] = Args, [t_] = a slot
 %define a_ rsp+LOC
 %define t_ rsp+LOC+16
-FUNC emit_entry
+emit_entry:
     GENTER 48
     NEWLABEL
     mov ebx, eax
@@ -12431,7 +12419,7 @@ FUNC emit_entry
 
 ; static void check_foreign(void): programs with foreign code need the C backend
 ;   rbx = i, r12 = the module / function, r13d = k
-FUNC check_foreign
+check_foreign:
     GENTER 0
     xor ebx, ebx
 .module:
@@ -12500,7 +12488,7 @@ section .text
 ;   rbx = out, r12d = i, r13 = scratch, r14d = the entry label, r15d = the location table's
 ;   label; [names_] = cstr labels of the source paths
 %define names_ rsp+LOC
-FUNC x64_build
+x64_build:
     GENTER 16
     mov rbx, rdi
     call check_foreign
@@ -12690,10 +12678,5 @@ FUNC x64_build
     call fclose
 .done:
     GLEAVE
-
-; ======================================================================== (development build only)
-%ifdef DEV
-%include "dev.inc"
-%endif
 
 section .note.GNU-stack noexec

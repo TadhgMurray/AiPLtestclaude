@@ -1,0 +1,102 @@
+// Extra test for the native code generator: sized whole numbers, division by
+// constants, shifts, conversions, floats, f32, formats.
+
+i8 half8(i8 x) { return x / 2; }
+i16 div16(i16 x) { return x / 7; }
+i32 mod32(i32 x) { return x % 10; }
+u8 div8u(u8 x) { return x / 3; }
+u16 mod16u(u16 x) { return x % 1000; }
+u32 div32u(u32 x) { return x / 100; }
+u64 div64u(u64 x) { return x / 10; }
+u64 mod64u(u64 x) { return x % 16; }
+int divs(int x) { return x / 3 + x / 5 + x / 7 + x / 9 + x / 1000 + x / 641 + x / 4096 + x / -1; }
+int mods(int x) { return x % 3 + x % 5 + x % 7 + x % 9 + x % 1000 + x % 641 + x % 4096 + x % 2; }
+int big_div(int x) { return x / 6700417 + x % 3000000000 + x / 4294967296 + x % 8589934592; }
+int vdiv(int a, int b) { return a / b + a % b; }
+u32 vdivu(u32 a, u32 b) { return a / b + a % b; }
+
+int shifts(int x, int n) { return (x << n) + (x >> n) + (x << 3) + (x >> 60); }
+u64 shiftsu(u64 x, int n) { return (x >> n) + (x << 2) + (x >> 63); }
+i16 shifts16(i16 x, int n) { return (x << n) + (x >> 2); }
+
+int bits(int a, int b) { return (a & b) | (a ^ b) + (~a & 0xff); }
+
+f32 f32ops(f32 a, f32 b) { return a * b + a / b - b + a % b; }
+float fops(float a, float b) { return a * b + a / b - b + a % b - (-a); }
+
+void conversions(int x, float f) {
+    print(i8(x % 100));
+    print(u8(x % 200));
+    print(i16(x));
+    print(u16(x % 60000));
+    print(i32(x));
+    print(u32(x));
+    print(u64(x));
+    print(float(x));
+    print(f32(x));
+    print(int(f));
+    print(i32(f));
+    print(u8(f / 1000.0));
+    print(u64(f * 1000000000000.0));
+    print(u64(f * 1.0e16));
+    fixed u64 big = 18000000000000000000;
+    print(float(big));
+    print(f32(big));
+    print(int(f32(f)));
+    print(char(x % 1000 + 32));
+    print(int(char(65)));
+}
+
+int main() {
+    print(half8(-7));
+    print(div16(-100));
+    print(mod32(-123456));
+    print(div8u(250));
+    print(mod16u(54321));
+    print(div32u(4000000000));
+    print(div64u(18000000000000000000));
+    print(mod64u(18000000000000000001));
+    for x in [0, 1, -1, 7, -7, 100, -100, 123456789, -987654321, 9223372036854775807] {
+        print(divs(x));
+        print(mods(x));
+        print(big_div(x));
+    }
+    print(vdiv(17, 5));
+    print(vdiv(-17, 5));
+    print(vdivu(4000000000, 7));
+    print(shifts(12345, 3));
+    print(shiftsu(18000000000000000000, 5));
+    print(shifts16(300, 4));
+    print(bits(0x5a5a, 0x0ff0));
+    print(f32ops(7.5, 2.0));
+    print(fops(7.5, 2.0));
+    conversions(12345, 3.75);
+    conversions(7, 123.5);
+    fixed float x = 0.1;
+    fixed f32 y = 0.25;
+    print("{x:.3} {y:.2} {x * 3.0:10.4} {12345:x} {-3:8} {y:6.1}");
+    fixed u64 h = 18000000000000000000;
+    print("{h:.2} {h:x} {h:25}");
+    fixed i8 small = -5;
+    print("{small:.1} {small:x} {abs(small)}");
+    print(abs(-3.5));
+    print(abs(i16(-300)));
+    print(abs(-9));
+    fixed f32 nf = -2.5;
+    print(abs(nf));
+    print(x < 0.2 && y >= 0.25 && (x != 0.1) == false);
+    print(x == 0.1);
+    print(float(y) > x);
+    int z = 5;
+    z <<= 2;
+    z %= 7;
+    z ^= 0xf;
+    print(z);
+    int[] xs = [1, 2, 3];
+    xs[1] += 10;
+    xs[2] *= xs[1];
+    xs[0] -= xs[2] % 4;
+    print(xs);
+    conversions(-2, 1.0);   // stops: -2 does not fit in byte
+    return 0;
+}
