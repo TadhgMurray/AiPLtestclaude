@@ -82,6 +82,7 @@ int main(int argc, char **argv) {
     const char *env_rt = getenv("CSAFE_RUNTIME");
     const char *rt_dir = env_rt ? env_rt : xfmt("%s/runtime", root);
 
+    if (native && opt_leak_check) fatal("`--leak-check` needs `--backend c`: the native code generator does not count objects");
     check_program(file);
     prove_program();
     if (explain) { prove_report(); fflush(stdout); }

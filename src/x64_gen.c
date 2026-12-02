@@ -13,6 +13,8 @@
 extern Func *init_func;
 
 static bool chk(CExpr *e) { return e->checked && !(e->proved && !opt_checked); }
+// In a parallel task: the index must stay in the pass's own stripe, unless that was proved.
+static bool par_chk(CExpr *e) { return e->par_check && !(e->par_proved && !opt_checked); }
 static int al(int n, int a) { return (n + a - 1) / a * a; }
 
 // ---------------------------------------------------------------- locations of values
@@ -297,6 +299,9 @@ static void release_rax(Type *t) {
     case TY_SET: x_lea_label(RSI, td_label(t->elem)); x_mov_ri(RDX, 0); xcall(rt("csn_map_free")); break;
     case TY_FUNC: xcall(rt("csn_clo_free")); break;
     case TY_STREAM: xcall(rt("csn_gen_free")); break;
+    case TY_MUTEX: xcall(rt("csn_mutex_free")); break;
+    case TY_ATOMIC: xcall(rt("csn_atomic_free")); break;
+    case TY_WEAK: xcall(rt("csn_weak_free")); break;
     default: xcall(rt("csn_obj_free")); break;     // classes, interface objects
     }
     bind_label(done);
@@ -486,7 +491,7 @@ static bool is_quiet_path(CExpr *e) {
     case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UPCAST: case CE_DOWNCAST:
         return is_quiet_path(e->a);
     case CE_INDEX:
-        return !chk(e) && is_quiet_path(e->a) && (is_lit(e->b) || is_quiet_path(e->b));
+        return !chk(e) && !par_chk(e) && is_quiet_path(e->a) && (is_lit(e->b) || is_quiet_path(e->b));
     default: return false;
     }
 }
@@ -675,6 +680,27 @@ static VL lit_loc(CExpr *e) {
 
 // the address of element rcx of the list (or byte of the string) whose pointer is in rax,
 // after the bounds test; the element's address ends up in rax
+static bool has_par_chk(CExpr *e) {
+    if (!e) return false;
+    if (e->kind == CE_INDEX && par_chk(e)) return true;
+    if (has_par_chk(e->a) || has_par_chk(e->b) || has_par_chk(e->c)) return true;
+    for (int i = 0; i < e->nargs; i++) if (has_par_chk(e->args[i])) return true;
+    return false;
+}
+static bool no_stripe_once;     // a write: the stripe was tested before the bounds, as emit_c does
+// cs_stripe(index at idx, the pass's variable, the width) for e
+static void stripe_test(CExpr *e, VL idx) {
+    VL w = tmp8();
+    ev(e->c);
+    x_store(mb(RBP, w.off), RAX, 8);
+    Args a = { 0 };
+    arg_word(&a, idx);
+    arg_val(&a, t_int, var_loc(e->var));
+    arg_word(&a, w);
+    arg_imm(&a, locid(e->loc));
+    call_rt("csn_stripe", &a, NULL);
+}
+
 static Mem index_mem(CExpr *e, Type *elem, bool is_str) {
     int loc = locid(e->loc);
     if (e->index2) {
@@ -686,6 +712,15 @@ static Mem index_mem(CExpr *e, Type *elem, bool is_str) {
         x_alu_rm(ALU_CMP, RCX, mb(RAX, 8));
         x_jcc(CC_AE, stub(ST_INDEX, loc, is_str, 0));
     }
+    if (par_chk(e) && !no_stripe_once) {
+        VL sa = tmp8(), sc = tmp8();
+        x_store(mb(RBP, sa.off), RAX, 8);
+        x_store(mb(RBP, sc.off), RCX, 8);
+        stripe_test(e, sc);
+        x_load(RAX, mb(RBP, sa.off), 8, false);
+        x_load(RCX, mb(RBP, sc.off), 8, false);
+    }
+    no_stripe_once = false;
     if (is_str) return mbi(RAX, RCX, 1, 24);
     int sz = L(elem)->size;
     x_load(RAX, mb(RAX, 24), 8, false);
@@ -829,14 +864,16 @@ static VL lv(CExpr *p, Post *q) {
         return lplus(lv(p->a, q), L(p->a->type)->voff);
     case CE_INDEX: {
         VL l = lv(p->a, q);
-        bool uniq = p->a->kind == CE_VAR && p->a->var->unique;
+        bool uniq = (p->a->kind == CE_VAR && p->a->var->unique) || p->no_cow;
+        bool pc = par_chk(p);
         VL i;
-        if (!simple_loc(p->b, &i)) {
+        if (!simple_loc(p->b, &i) || pc) {
             ev(p->b);
-            if (uniq) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
+            if (uniq && !pc) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
             else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
         }
         if (!uniq) list_unique(l, p->a->type);
+        if (pc) { stripe_test(p, i); no_stripe_once = true; }
         if (!(i.k == L_REG && i.reg == RCX)) load_int(RCX, i, t_int);
         load_int(RAX, l, p->a->type);
         index_addr(p, p->type, false);
@@ -1067,6 +1104,22 @@ static const struct { Intr op; const char *fn; int flags; } simple_intrs[] = {
     { I_READ_FILE, "csn_read_file", 0 },
     { I_WRITE_FILE, "csn_write_file", 0 },
     { I_MAP_LIVE, "csn_map_live", XF_MAP0 },
+    { I_PAR_FOR, "csn_parallel_for", 0 },
+    { I_PAR_RUN, "csn_parallel_run", 0 },
+    { I_PAR_CHUNKS, "csn_par_chunks", 0 },
+    { I_ATOMIC_NEW, "csn_atomic_new", 0 },
+    { I_ATOMIC_ADD, "csn_atomic_add", 0 },
+    { I_ATOMIC_GET, "csn_atomic_get", 0 },
+    { I_ATOMIC_SET, "csn_atomic_set", 0 },
+    { I_SLEEP, "csn_sleep", 0 },
+    { I_NOW, "csn_now", 0 },
+    { I_SEED, "csn_seed", 0 },
+    { I_LIST_DIR, "csn_list_dir", XF_TD_STRING },
+    { I_APPEND_FILE, "csn_append_file", 0 },
+    { I_FILE_EXISTS, "csn_file_exists", 0 },
+    { I_REMOVE_FILE, "csn_remove_file", 0 },
+    { I_WEAK_NEW, "csn_weak_of", 0 },
+    { I_WEAK_GET, "csn_weak_get", 0 },
 };
 
 static void simple_intr(CExpr *e, const char *name, int flags, VL *dst) {
@@ -1197,6 +1250,30 @@ static void intr_x(CExpr *e, VL *dst) {
         call_rt("csn_list_remove_at", &A, NULL);
         if (vc(et) != VC_AGG) load_v(r, et);
         run_post(&q, et);
+        return;
+    }
+    case I_LIST_UNIQUE: {
+        VL l = lv(a[0], &q);
+        list_unique(l, a[0]->type);
+        run_post(&q, NULL);
+        return;
+    }
+    case I_LIST_EXTEND: {
+        VL other = ev_tmp(a[1]);
+        post_add(&q, other, a[1]->type);
+        VL l = lv(a[0], &q);
+        arg_ptr(&A, l);
+        arg_word(&A, other);
+        arg_lab(&A, td_label(a[0]->type->elem));
+        call_rt("csn_list_extend", &A, NULL);
+        run_post(&q, NULL);
+        return;
+    }
+    case I_MUTEX_NEW: {
+        VL v = ev_tmp(a[0]);
+        arg_lab(&A, td_label(a[0]->type));
+        arg_ptr(&A, v);
+        call_rt("csn_mutex_new", &A, NULL);
         return;
     }
     case I_LIST_CLEAR: {
@@ -1716,7 +1793,7 @@ static bool is_scalar(Type *t);
 static bool no_calls(CExpr *e) {
     if (!e) return true;
     if (managed(e->type) || vc(e->type) == VC_AGG) return false;
-    if (is_path(e)) return true;
+    if (is_path(e)) return !has_par_chk(e);
     switch (e->kind) {
     case CE_BINOP: return !(type_is_float(e->type) && e->op == OP_MOD) && no_calls(e->a) && no_calls(e->b);
     case CE_UNOP: case CE_NOT: return no_calls(e->a);
@@ -1754,7 +1831,7 @@ static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
         else { x_mov_rr(RCX, RAX); load_int(RAX, a, ea->type); *b = lreg(RCX); }
         return;
     }
-    if (fl && is_path(eb) && !managed(eb->type)) {
+    if (fl && is_path(eb) && !managed(eb->type) && !has_par_chk(eb)) {
         Mem m;
         ev(ea);
         if (path_mem(eb, &m)) { x_movf_rm(1, m, eb->type == t_f32); *b = lxreg(1); return; }
@@ -2271,9 +2348,10 @@ static CloInfo *clo_info(Func *f) {
     int pos = CSN_CLO_HDR;
     for (int i = 0; i < f->ncaptures; i++) {
         TL *c = tl(f->captures[i]->type);
-        pos = al(pos, c->align);
+        int sz = f->captures[i]->is_ref ? 8 : c->size, a = f->captures[i]->is_ref ? 8 : c->align;
+        pos = al(pos, a);
         ci->off[i] = pos;
-        pos += c->size;
+        pos += sz;
     }
     ci->size = al(pos, 8);
     pmap_put(&clo_infos, f, ci);
@@ -2304,7 +2382,7 @@ static void closure_x(CExpr *e) {
     }
     if (ci->drop < 0) {
         Type **ft = xalloc(sizeof(Type *) * (size_t)f->ncaptures);
-        for (int i = 0; i < f->ncaptures; i++) ft[i] = f->captures[i]->type;
+        for (int i = 0; i < f->ncaptures; i++) ft[i] = f->captures[i]->is_ref ? t_int : f->captures[i]->type;
         ci->rec = record_td(f->ncaptures, ci->off, ft);
         ci->drop = new_label();
         Pending pd = { 2, NULL, ci->drop, ci->rec };
@@ -2316,7 +2394,14 @@ static void closure_x(CExpr *e) {
     x_lea_label(RCX, ci->drop);
     x_store(mb(RAX, 16), RCX, 8);
     x_mov_mi(mb(RAX, 24), ci->size, 8);
-    for (int i = 0; i < f->ncaptures; i++) { int m = fdepth; ev_to(e->args[i], lind(r.off, ci->off[i])); fdepth = m; }
+    for (int i = 0; i < f->ncaptures; i++) {
+        int m = fdepth;
+        if (e->refs && e->refs[i]) {
+            lea_loc(RAX, var_loc(e->args[i]->var));
+            x_store(lmem(lind(r.off, ci->off[i]), R10), RAX, 8);
+        } else ev_to(e->args[i], lind(r.off, ci->off[i]));
+        fdepth = m;
+    }
     x_load(RAX, mb(RBP, r.off), 8, false);
 }
 
@@ -2341,7 +2426,7 @@ static void to_iface_x(CExpr *e, VL *dst) {
         TL *s = L(st);
         Args a = { 0 };
         arg_imm(&a, al(CSN_OBJ_HDR + s->size, 8));
-        call_rt("csn_alloc", &a, NULL);
+        call_rt("csn_alloc0", &a, NULL);
         x_mov_mi(mb(RAX, 0), 1, 8);
         x_lea_label(RCX, cls_label(st));
         x_store(mb(RAX, 8), RCX, 8);
@@ -2825,14 +2910,16 @@ static void st_assign(CStmt *s) {
         if (!simple_loc(s->e, &v)) { ev(s->e); v = save_v(t); vt = t; }
         if (target->kind == CE_INDEX && target->a->type->kind == TY_LIST) {
             VL l = lv(target->a, &q);
-            bool uniq = target->a->kind == CE_VAR && target->a->var->unique;
+            bool uniq = (target->a->kind == CE_VAR && target->a->var->unique) || target->no_cow;
+            bool pc = par_chk(target);
             VL i;
-            if (!simple_loc(target->b, &i)) {
+            if (!simple_loc(target->b, &i) || pc) {
                 ev(target->b);
-                if (uniq) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
+                if (uniq && !pc) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
                 else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
             }
             if (!uniq) list_unique(l, target->a->type);
+            if (pc) { stripe_test(target, i); no_stripe_once = true; }
             if (!(i.k == L_REG && i.reg == RCX)) load_int(RCX, i, t_int);
             load_int(RAX, l, target->a->type);
             Mem m = index_mem(target, t, false);
@@ -3104,6 +3191,25 @@ static void st(CStmt *s) {
         x_mov_ri(RDI, locid(s->loc));
         x_call(rt("csn_unreachable"));
         break;
+    case CS_LOCK: {
+        // the value inside the mutex is reached through `var` for the body; on every way
+        // out the mutex is given back (one thread: unlocking is nothing) and released
+        VL m = ev_tmp(s->e);
+        Args la = { 0 };
+        arg_word(&la, m);
+        arg_imm(&la, locid(s->loc));
+        call_rt("csn_mutex_lock", &la, NULL);
+        VL p = tmp8();
+        load_int(RAX, m, t_int);
+        x_lea(RAX, mb(RAX, CSN_MUTEX_VAL));
+        x_store(mb(RBP, p.off), RAX, 8);
+        set_var(s->var, lind(p.off, 0));
+        push_sc(0);
+        sc_add(m, s->e->type);
+        st_list(s->body, s->nbody);
+        pop_sc(true);
+        break;
+    }
     }
     fdepth = mark;
 }
@@ -3136,7 +3242,7 @@ static void ra_stmts(CStmt **ss, int n, double w);
 static void ra_expr(CExpr *e, double w) {
     if (!e) return;
     if (e->kind == CE_VAR) { Cand *c = ra_get(e->var); if (c) c->w += w; return; }
-    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE) && e->refs)
+    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE || e->kind == CE_CLOSURE) && e->refs)
         for (int i = 0; i < e->nargs; i++)
             if (e->refs[i] && e->args[i]->kind == CE_VAR) { Cand *c = ra_get(e->args[i]->var); if (c) c->bad = true; }
     ra_expr(e->a, w);
@@ -3433,7 +3539,16 @@ static void emit_func(Func *f) {
     push_sc(2);
     if (f->is_lambda) {
         CloInfo *ci = clo_info(f);
-        for (int i = 0; i < f->ncaptures; i++) set_var(f->captures[i], lind(self_slot, ci->off[i]));
+        for (int i = 0; i < f->ncaptures; i++) {
+            if (f->captures[i]->is_ref) {
+                // the closure holds the variable's address
+                VL p = tmp8();
+                x_load(RAX, mb(RBP, self_slot), 8, false);
+                x_load(RAX, mb(RAX, ci->off[i]), 8, false);
+                x_store(mb(RBP, p.off), RAX, 8);
+                set_var(f->captures[i], lind(p.off, 0));
+            } else set_var(f->captures[i], lind(self_slot, ci->off[i]));
+        }
         bool seen = false;
         for (int i = 0; i < lambdas_seen.len; i++) if (lambdas_seen.data[i] == f) seen = true;
         if (!seen) vec_push(lambdas_seen, f);
