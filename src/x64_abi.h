@@ -10,6 +10,7 @@ enum {
     CSN_F64, CSN_F32, CSN_CHAR, CSN_STR, CSN_LIST, CSN_MAP, CSN_SET, CSN_FUNC, CSN_STREAM,
     CSN_RANGE, CSN_TUPLE, CSN_STRUCT, CSN_OPTP, CSN_OPTV, CSN_CLASS, CSN_IFACE, CSN_ENUM, CSN_BENUM,
     CSN_RECORD,          // a plain list of fields (closure captures, boxes)
+    CSN_MUTEX, CSN_ATOMIC, CSN_WEAK,
 };
 
 // csn_type: a cs_tdesc (7 words) followed by these words
@@ -40,7 +41,8 @@ enum {
 #define CSN_P_WORDS     2
 
 // object layouts the generated code relies on
-#define CSN_OBJ_HDR     16    // cs_obj: rc, cls
+#define CSN_OBJ_HDR     24    // cs_obj: rc, cls, wk (the image is built with CS_WEAK)
+#define CSN_MUTEX_VAL   16    // csn_mutex: rc, td, then the value
 #define CSN_CLO_HDR     32    // cs_closure: rc, fn, drop, size
 #define CSN_GEN_HDR     40    // cs_gen: rc, resume, drop, size, state (int32 at 32)
 #define CSN_GEN_STATE   32

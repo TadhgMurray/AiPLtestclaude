@@ -116,7 +116,9 @@ The native generator is there for independence and for comparison, not for speed
 - Per-type behaviour (equality, hashing, text form, ordering, releasing what a value holds) is described by `csn_type` tables that generic run-time functions read; the `cs_tdesc` function pointers are tiny generated stubs. Reference counting of strings, lists, maps, objects and closures, arithmetic, comparisons, list indexing and calls are generated inline.
 - The generator is simple: values live in stack slots, except that the most used whole-number and float variables of each function are kept in registers, and operands that can be read in place are not copied. Overflow, index and division tests jump to stop code at the end of each function; proved obligations have no test unless `--checked`.
 - `src/x64_enc.c` encodes instructions, `src/x64_types.c` lays out values and writes the type tables, `src/x64_gen.c` generates code (following `src/emit_c.c`, which is the reference), `src/x64_elf.c` reads the image and writes the executable. `CSAFE_NATIVE_MAP=PATH` writes where each function went. `make build/csafe_rt_debug.bin` builds an image that, with `CSN_ALLOC_REPORT=1`, reports how many blocks are alive at exit.
-- Foreign code (C, Python, C++) needs `--backend c`.
+- Parallel code runs on one thread natively: `parallel for` and parallel blocks take their chunks in order on the calling thread (the runtime image is built without `CS_PARALLEL`). A loop is cut into the same chunks whatever the number of threads, so the results are the same as with the C back end. `Mutex` and `Atomic` work, with nothing to lock. Stripe tests in parallel tasks are made as usual.
+- The image is built with `CS_WEAK`, so every object has the weak-cell field; `weak` fields work as with the C back end.
+- Foreign code (C, Python, C++) and `--leak-check` need `--backend c`.
 
 ### Known gaps
 

@@ -297,6 +297,9 @@ static int kind_of(Type *t) {
     case TY_SET: return CSN_SET;
     case TY_FUNC: return CSN_FUNC;
     case TY_STREAM: return CSN_STREAM;
+    case TY_MUTEX: return CSN_MUTEX;
+    case TY_ATOMIC: return CSN_ATOMIC;
+    case TY_WEAK: return CSN_WEAK;
     case TY_RANGE: return CSN_RANGE;
     case TY_TUPLE: return CSN_TUPLE;
     case TY_STRUCT: return CSN_STRUCT;
