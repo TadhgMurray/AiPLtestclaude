@@ -159,7 +159,7 @@ bits 64
 extern xalloc, xgrow, xfmt, fatal, error_at, warn_at
 extern malloc, calloc, realloc, free, memcpy, printf, qsort, exit, strcmp
 extern type_is_int, type_is_signed, type_bits, type_str, type_info, type_has_param
-extern class_is_subclass
+extern class_is_subclass, expr_effects
 extern effects_known, error_count, all_funcs, all_types, modules, main_func
 extern foreign_imports, init_func, t_int, t_string
 
@@ -5710,6 +5710,19 @@ cmp_terms:
     xor eax, eax
     PLEAVE
 
+; bool rereadable(CExpr *c)
+;   Conditions are read a second time when they are assumed or proved, after having
+;   been worked out once (with their effects). That second reading is only right if
+;   the condition changed nothing it reads: no variable, list or object.   rdi = c
+rereadable:
+    sub rsp, 8
+    call expr_effects
+    add rsp, 8
+    test eax, EFF_LOCAL | EFF_HEAP
+    sete al
+    movzx eax, al
+    ret
+
 ; void assume(State *st, CExpr *c, bool truth)
 ;   Records what c being truth tells (only what is certain).
 ;   rdi = st, rsi = c, edx = truth;  rbx = st, r12 = c, r13d = truth
@@ -5720,6 +5733,10 @@ assume:
     mov r12, rsi
     movzx r13d, dl
     test r12, r12
+    je .done
+    mov rdi, r12                      ; a condition that changes what it reads is not read again
+    call rereadable
+    test al, al
     je .done
     cmp byte [rbx+St.dead], 0
     jne .done
@@ -5988,6 +6005,10 @@ prove:
     cmp byte [rbx+St.dead], 0
     jne .yes
     test r12, r12
+    je .no
+    mov rdi, r12
+    call rereadable
+    test al, al
     je .no
     mov eax, [r12+CExpr.kind]
     cmp eax, CE_BOOL
@@ -7516,6 +7537,31 @@ ex_stmt:
     mov rsi, [r12+CStmt.e]
     call prove
     movzx r15d, al                    ; ok
+    ; a test whose condition does something (prints, changes a variable) still has
+    ; to run, proved or not
+    test r15d, r15d
+    je .check_msg
+    cmp byte [rbx+St.dead], 0
+    jne .check_msg
+    mov rdi, [r12+CStmt.e]
+    call expr_effects
+    test eax, eax
+    je .check_msg
+    xor r15d, r15d
+.check_msg:
+    ; the message is only worked out when the test fails, but what it calls and
+    ; indexes is looked at all the same
+    cmp qword [r12+CStmt.msg], 0
+    je .check_record
+    lea rdi, [rsp+XS_SA]
+    mov rsi, rbx
+    call st_copy
+    lea rdi, [rsp+XS_L]
+    lea rsi, [rsp+XS_SA]
+    mov rdx, [r12+CStmt.msg]
+    mov ecx, 1
+    call ev
+.check_record:
     cmp dword [recording_off], 0
     jne .assume_it
     mov [r12+CStmt.proved], r15b
