@@ -33,23 +33,23 @@ Rules for the assembly sources:
 | `util` | Messages, memory, text buffers, reading files | 180 | 771 |
 | `lexer` | Source text to tokens | 318 | 1,371 |
 | `parser` | Tokens to the syntax tree | 1,862 | 5,486 |
-| `types` | The type table | 250 | 1,174 |
+| `types` | The type table | 254 | 1,174 |
 | `check_decl` | Checker: declarations, modules, generics | 953 | 4,268 |
 | `check_stmt` | Checker: statements, narrowing, generators | 1,310 | 5,546 |
-| `check_expr` | Checker: expressions, closures | 1,476 | 6,446 |
-| `check_call` | Checker: calls, built-in functions, literals, comprehensions | 1,342 | 6,726 |
+| `check_expr` | Checker: expressions, closures | 1,478 | 6,446 |
+| `check_call` | Checker: calls, built-in functions, literals, comprehensions | 1,349 | 6,726 |
 | `check_pat` | Checker: `case` and patterns | 1,006 | 4,505 |
 | `check_par` | Checker: parallel code, effects, collisions | 1,241 | 4,983 |
 | `check_foreign` | Checker: C, C++ and Python imports | 318 | 1,422 |
 | `prove` | The prover | 1,946 | 8,530 |
-| `emit_c` | Code generator: C | 2,613 | 8,827 |
+| `emit_c` | Code generator: C | 2,876 | 9,197 |
 | `x64_enc` | Native generator: instruction encoding | 226 | 1,536 |
 | `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
-| `x64_gen` | Native generator: functions and expressions | 3,746 | 12,682 |
+| `x64_gen` | Native generator: functions and expressions | 3,857 | 13,027 |
 | `x64_elf` | Native generator: writing the executable | 124 | 513 |
 | `main` | The command line | 232 | 985 |
 
-All 19,690 lines of C have a counterpart: 78,148 lines of assembly, plus 3,022 lines of shared
+All 20,077 lines of C have a counterpart: 78,863 lines of assembly, plus 3,022 lines of shared
 definitions and macros. `build/csafe-asm` is linked from the assembly parts and the C library only.
 
 ## Checking

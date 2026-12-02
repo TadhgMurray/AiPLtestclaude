@@ -144,6 +144,48 @@ Result<int, string> nested_literal(Tag shared, int i) {
     return Ok(o.inner.n + o.n);
 }
 
+class Drawer {
+    Tag[] xs;
+    map<int, Tag> m;
+    Tag[][] grid;
+    Drawer(int i) { xs = tags(i); m = table(i); grid = [tags(i), tags(i + 10)]; }
+}
+
+Result<int, string> insert_through_temporary(int i) {
+    Drawer(i).xs.insert(try p(i), Tag("ins{i}"));
+    Drawer(i).xs.insert(0, try pt(i));
+    return Ok(4);
+}
+
+Result<int, string> remove_through_temporary(int i) {
+    Drawer(i).xs.remove_at(try p(i));
+    Drawer(i).m.remove(try p(i));
+    return Ok(5);
+}
+
+Result<int, string> key_assign_through_temporary(int i) {
+    Drawer(i).m[try p(i)] = Tag("k{i}");
+    return Ok(6);
+}
+
+Result<int, string> key_assign_in_object(int i) {
+    fixed d = Drawer(i);
+    d.m[try p(i)] = Tag("k{i}");
+    return Ok(len(d.m));
+}
+
+Result<int, string> nested_index_assign(int i) {
+    fixed d = Drawer(i);
+    d.grid[(try p(i)) - 2][0] = Tag("g{i}");
+    return Ok(len(d.grid[0][0].name));
+}
+
+Result<int, string> ref_element(int i) {
+    fixed d = Drawer(i);
+    add(ref d.xs[0], try p(i));
+    return Ok(len(d.xs[0].name));
+}
+
 (int => int) adder(Tag t) { return (int n) => len(t.name) + n; }
 
 Result<int, string> temporary_function(int i) {
@@ -171,6 +213,12 @@ void main() {
         print(add_through_temporary(i));
         print(text_argument(i));
         print(very_long_text(i));
+        print(insert_through_temporary(i));
+        print(remove_through_temporary(i));
+        print(key_assign_through_temporary(i));
+        print(key_assign_in_object(i));
+        print(nested_index_assign(i));
+        print(ref_element(i));
         fixed shared = Tag("shared{i}");
         print(nested_literal(shared, i));
         print(shared.name);
