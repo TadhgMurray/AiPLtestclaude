@@ -1204,3 +1204,1023 @@ release_to_loop:
     xor eax, eax
     pop rbx
     ret
+
+; ======================================================================== per-type helper functions
+
+; static Func *compare_method(Type *t)
+;   A struct's or class's `compare(other: Self) -> int` method, or NULL.
+;   rbx = t, r12 = TypeInfo, r13d = i, r14 = &methods[i], r15 = impl
+compare_method:
+    FRAME 8
+    mov rbx, rdi
+    mov eax, [rbx + Type.kind]
+    cmp eax, TY_STRUCT
+    je .look
+    cmp eax, TY_CLASS
+    jne .none
+.look:
+    call type_info
+    mov r12, rax
+    xor r13d, r13d
+.loop:
+    cmp r13d, [r12 + TypeInfo.nmethods]
+    jge .none
+    imul r14, r13, Method_size
+    add r14, [r12 + TypeInfo.methods]
+    mov rdi, [r14 + Method.name]
+    lea rsi, [s_compare]
+    call strcmp
+    test eax, eax
+    jnz .next
+    mov r15, [r14 + Method.impl]
+    test r15, r15
+    jz .next
+    cmp dword [r15 + Func.nparams], 1
+    jne .next
+    mov rax, [t_int]
+    cmp [r15 + Func.ret], rax
+    jne .next
+    mov rax, [r15 + Func.params]
+    mov rax, [rax]
+    cmp [rax + CVar.type], rbx
+    jne .next
+    mov rax, r15
+    UNFRAME
+.next:
+    inc r13d
+    jmp .loop
+.none:
+    xor eax, eax
+    UNFRAME
+
+section .rodata
+s_compare:      db "compare", 0
+section .text
+
+; static bool has_cmp(Type *t), here named has_compare (the native generator has a has_cmp)
+;   Can values of t be ordered?   rbx = t, r12d = i
+has_compare:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov eax, [rbx + Type.kind]
+    cmp eax, TY_CHAR
+    je .yes
+    cmp eax, TY_STRING
+    je .yes
+    cmp eax, TY_TUPLE
+    je .tuple
+    cmp eax, TY_LIST
+    je .list
+    cmp eax, TY_STRUCT
+    je .method
+    cmp eax, TY_CLASS
+    je .method
+    call type_is_number
+    jmp .done
+.tuple:
+    xor r12d, r12d
+.parts:
+    cmp r12d, [rbx + Type.nargs]
+    jge .yes
+    mov rax, [rbx + Type.args]
+    mov rdi, [rax + r12 * 8]
+    call has_compare
+    test al, al
+    jz .done
+    inc r12d
+    jmp .parts
+.list:
+    mov rdi, [rbx + Type.elem]
+    call has_compare
+    jmp .done
+.method:
+    call compare_method
+    test rax, rax
+    setnz al
+    jmp .done
+.yes:
+    mov eax, 1
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; static void gen_helpers(Type *t)
+;   Writes the helper functions of t: ret_N / rel_N (take and drop a reference, for
+;   counted types), eq_N, hash_N, show_N, cmp_N (when ordered), the type-erased
+;   wrappers and the cs_tdesc td_N; for classes and boxed structs also the class
+;   description. Prototypes go to s_protos, bodies to s_helpers.
+;   rbx = t, r12 = N (t->id), r13 = CT (ctype(t)), r14 = TypeInfo (or NULL),
+;   r15 = loop index; the bodies are collected in the SBs .ret .. .cm first.
+gen_helpers:
+    FRAME 256
+.ret    equ -64
+.rel    equ -88
+.eq     equ -112
+.hash   equ -136
+.show   equ -160
+.cm     equ -184
+.m      equ -192          ; bool: t is counted
+.cmp    equ -200          ; bool: t is ordered
+.n      equ -208          ; number of fields / parts
+.k      equ -216
+.it     equ -224          ; an interface of t
+.ii     equ -232          ; its TypeInfo
+.impl   equ -240
+.q      equ -248
+.tailf  equ -256
+.a      equ -264
+.cas    equ -272          ; Case *
+.tmp    equ -280
+.tmp2   equ -288
+.tmp3   equ -296
+    mov rbx, rdi
+    mov r12d, [rbx + Type.id]
+    call ctype
+    mov r13, rax
+    mov rdi, rbx
+    call counted
+    movzx eax, al
+    mov [rbp + .m], rax
+    mov rdi, rbx
+    call define_type
+    cmp byte [rbp + .m], 0
+    je .no_ret_proto
+    SBPF s_protos, `static %s ret_%d(%s v);\nstatic void rel_%d(%s v);\n`, r13, r12, r13, r12, r13
+.no_ret_proto:
+    SBPF s_protos, `static bool eq_%d(%s a, %s b);\nstatic uint64_t hash_%d(%s v);\nstatic void show_%d(cs_buf *b, %s v, bool q);\n`, r12, r13, r13, r12, r13, r12, r13
+    mov rdi, rbx
+    call has_compare
+    movzx eax, al
+    mov [rbp + .cmp], rax
+    test eax, eax
+    jz .no_cmp_proto
+    SBPF s_protos, `static int cmp_%d(%s a, %s b);\n`, r12, r13, r13
+.no_cmp_proto:
+    SBPF s_protos, `static const cs_tdesc td_%d;\n`, r12
+    SB_ZERO .ret
+    SB_ZERO .rel
+    SB_ZERO .eq
+    SB_ZERO .hash
+    SB_ZERO .show
+    SB_ZERO .cm
+
+    mov eax, [rbx + Type.kind]
+    cmp eax, TY_WEAK
+    ja .default
+    lea rcx, [gh_cases]
+    jmp [rcx + rax * 8]
+
+.bool:
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)v);`
+    LSBPUTS .show, `cs_show_bool(b, v);`
+    jmp .finish
+.int:
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)v);`
+    lea rax, [s_show_int]
+    lea rcx, [s_show_u64]
+    cmp dword [rbx + Type.kind], TY_U64
+    cmove rax, rcx
+    LSBPUTS .show, rax
+    LSBPUTS .cm, `return (a > b) - (a < b);`
+    jmp .finish
+.float:
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `double d = (double)v; if (d == 0) d = 0; uint64_t u; memcpy(&u, &d, 8); return cs_hash_u64(u);`
+    LSBPUTS .show, `cs_show_float(b, (double)v);`
+    LSBPUTS .cm, `return (a > b) - (a < b);`
+    jmp .finish
+.char:
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)v);`
+    LSBPUTS .show, `cs_show_char(b, v, q);`
+    LSBPUTS .cm, `return (a > b) - (a < b);`
+    jmp .finish
+.string:
+    LSBPUTS .ret, `return cs_str_retain(v);`
+    LSBPUTS .rel, `cs_str_release(v);`
+    LSBPUTS .eq, `return cs_str_eq(a, b);`
+    LSBPUTS .hash, `return cs_str_hash(v);`
+    LSBPUTS .show, `cs_show_str(b, v, q);`
+    LSBPUTS .cm, `return cs_str_cmp(a, b);`
+    jmp .finish
+.list:
+    mov rdi, [rbx + Type.elem]
+    call td
+    mov r15, rax                      ; e
+    LSBPUTS .ret, `return cs_list_retain(v);`
+    LSBPF .rel, `cs_list_release(v, %s);`, r15
+    LSBPF .eq, `return cs_list_eq(a, b, %s);`, r15
+    LSBPF .hash, `return cs_list_hash(v, %s);`, r15
+    LSBPF .show, `cs_list_show(b, v, %s);`, r15
+    cmp byte [rbp + .cmp], 0
+    je .finish
+    LSBPF .cm, `return cs_list_cmp(a, b, %s);`, r15
+    jmp .finish
+.map:
+    mov rdi, rbx
+    call map_tds
+    mov r15, rax                      ; d
+    LSBPUTS .ret, `return cs_map_retain(v);`
+    LSBPF .rel, `cs_map_release(v, %s);`, r15
+    LSBPF .eq, `return cs_map_eq(a, b, %s);`, r15
+    LSBPF .hash, `return cs_map_hash(v, %s);`, r15
+    LSBPF .show, `cs_map_show(b, v, %s);`, r15
+    jmp .finish
+.func:
+    LSBPUTS .ret, `return cs_clo_retain(v);`
+    LSBPUTS .rel, `cs_clo_release(v);`
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    LSBPUTS .show, `cs_buf_puts(b, \"<function>\");`
+    jmp .finish
+.weak:
+    LSBPUTS .ret, `return cs_weak_retain(v);`
+    LSBPUTS .rel, `cs_weak_release(v);`
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    LSBPUTS .show, `cs_buf_puts(b, v && v->obj ? \"<weak>\" : \"none\");`
+    jmp .finish
+.py:
+    LSBPUTS .ret, `return cs_py_retain(v);`
+    LSBPUTS .rel, `cs_py_release(v);`
+    LSBPUTS .eq, `return cs_py_eq(a, b);`
+    LSBPUTS .hash, `return cs_py_hash(v);`
+    LSBPUTS .show, `cs_py_show(b, v, q);`
+    jmp .finish
+.foreign:
+    cmp byte [rbp + .m], 0
+    je .foreign_raw
+    LSBPUTS .ret, `return cs_foreign_retain(v);`
+    LSBPUTS .rel, `cs_foreign_release(v);`
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    jmp .foreign_show
+.foreign_raw:
+    LSBPUTS .eq, `return memcmp(&a, &b, sizeof a) == 0;`
+    LSBPUTS .hash, `return cs_hash_bytes((const uint8_t *)&v, (int64_t)sizeof v);`
+.foreign_show:
+    mov rax, [rbx + Type.decl]
+    LSBPF .show, `cs_buf_puts(b, \"<%s>\");`, [rax + TypeDecl.name]
+    jmp .finish
+.mutex:
+    lea r15, [s_mutex]
+    jmp .mutex_atomic
+.atomic:
+    lea r15, [s_atomic]
+.mutex_atomic:                        ; r15 = k
+    LSBPF .ret, `return cs_%s_retain(v);`, r15
+    LSBPF .rel, `cs_%s_release(v);`, r15
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    LSBPF .show, `cs_buf_puts(b, \"<%s>\");`, r15
+    jmp .finish
+.stream:
+    LSBPUTS .ret, `return cs_gen_retain(v);`
+    LSBPUTS .rel, `cs_gen_release(v);`
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    LSBPUTS .show, `cs_buf_puts(b, \"<stream>\");`
+    jmp .finish
+.range:
+    LSBPUTS .eq, `return a.lo == b.lo && a.hi == b.hi;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)v.lo * 31u + (uint64_t)v.hi);`
+    LSBPUTS .show, `cs_show_int(b, v.lo); cs_buf_puts(b, \"..\"); cs_show_int(b, v.hi);`
+    jmp .finish
+.iface:
+    LSBPUTS .ret, `cs_obj_retain(v.obj); return v;`
+    LSBPUTS .rel, `cs_obj_release(v.obj);`
+    LSBPUTS .eq, `return a.obj == b.obj;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v.obj);`
+    LSBPUTS .show, `v.obj->cls->show(b, v.obj);`
+    jmp .finish
+.default:
+    LSBPUTS .eq, `return true;`
+    LSBPUTS .hash, `return 0;`
+    LSBPUTS .show, `cs_buf_puts(b, \"?\");`
+    jmp .finish
+
+; ---- tuples and structs: field by field
+.tuple:
+    xor r14d, r14d                    ; ti = NULL, n = nargs
+    mov eax, [rbx + Type.nargs]
+    mov [rbp + .n], rax
+    jmp .agg
+.struct:
+    mov rdi, rbx
+    call type_info
+    mov r14, rax
+    mov eax, [r14 + TypeInfo.nfields]
+    mov [rbp + .n], rax
+.agg:
+    LSBPUTS .eq, `return true`
+    LSBPUTS .hash, `uint64_t h = 0x9e3779b97f4a7c15ull;`
+    test r14, r14
+    jz .agg_paren
+    mov rax, [rbx + Type.decl]
+    LSBPF .show, `cs_buf_puts(b, \"%s{\");`, [rax + TypeDecl.name]
+    jmp .agg_fields
+.agg_paren:
+    LSBPUTS .show, `cs_buf_putc(b, '(');`
+.agg_fields:
+    xor r15d, r15d
+.agg_field:
+    cmp r15d, [rbp + .n]
+    jge .agg_fields_done
+    test r14, r14                     ; ft = ti ? ti->fields[i].type : t->args[i]
+    jz .agg_ft_tuple
+    imul rax, r15, Field_size
+    add rax, [r14 + TypeInfo.fields]
+    mov rax, [rax + Field.type]
+    jmp .agg_ft
+.agg_ft_tuple:
+    mov rax, [rbx + Type.args]
+    mov rax, [rax + r15 * 8]
+.agg_ft:
+    mov [rbp + .tmp], rax             ; .tmp = ft
+    mov rdi, rax
+    call counted
+    test al, al
+    jz .agg_not_counted
+    HNAME [rbp + .tmp], s_ret
+    LSBPF .ret, `%s(v.f%d); `, rax, r15
+    HNAME [rbp + .tmp], s_rel
+    LSBPF .rel, `%s(v.f%d); `, rax, r15
+.agg_not_counted:
+    HNAME [rbp + .tmp], s_eq
+    LSBPF .eq, ` && %s(a.f%d, b.f%d)`, rax, r15, r15
+    HNAME [rbp + .tmp], s_hash
+    LSBPF .hash, ` h = cs_hash_u64(h ^ %s(v.f%d));`, rax, r15
+    test r15d, r15d
+    jz .agg_first
+    LSBPUTS .show, ` cs_buf_puts(b, \", \");`
+.agg_first:
+    test r14, r14
+    jz .agg_noname
+    imul rax, r15, Field_size
+    add rax, [r14 + TypeInfo.fields]
+    LSBPF .show, ` cs_buf_puts(b, \"%s: \");`, [rax + Field.name]
+.agg_noname:
+    HNAME [rbp + .tmp], s_show
+    LSBPF .show, ` %s(b, v.f%d, true);`, rax, r15
+    cmp byte [rbp + .cmp], 0
+    je .agg_next
+    test r14, r14
+    jnz .agg_next
+    HNAME [rbp + .tmp], s_cmp
+    LSBPF .cm, `{ int c = %s(a.f%d, b.f%d); if (c) return c; } `, rax, r15, r15
+.agg_next:
+    inc r15d
+    jmp .agg_field
+.agg_fields_done:
+    test r14, r14
+    jz .agg_close
+    cmp dword [r14 + TypeInfo.nifaces], 0
+    je .agg_close
+    call .boxed_struct
+.agg_close:
+    LSBPUTS .ret, `return v;`
+    LSBPUTS .eq, `;`
+    LSBPUTS .hash, ` return h;`
+    lea rax, [s_close_paren]
+    lea rcx, [s_close_brace]
+    test r14, r14
+    cmovnz rax, rcx
+    LSBPUTS .show, rax
+    cmp byte [rbp + .cmp], 0
+    je .finish
+    test r14, r14
+    jnz .agg_cmp_method
+    LSBPUTS .cm, `return 0;`
+    jmp .finish
+.agg_cmp_method:
+    mov rdi, rbx
+    call compare_method
+    mov [rbp + .tmp], rax             ; cf
+    mov rdi, rbx
+    lea rsi, [s_b]
+    call retain_x
+    mov rcx, [rbp + .tmp]
+    LSBPF .cm, `%s x = a; int64_t r = %s(&x, %s); return (r > 0) - (r < 0);`, r13, [rcx + Func.cname], rax
+    jmp .finish
+
+; A struct held in an interface variable lives in a counted box: its class
+; description, drop and show functions, and a thunk per interface method.
+; (A local subroutine of gen_helpers, on its frame: called with one extra return
+; address on the stack, so rsp is 8 off and is realigned around the calls.)
+.boxed_struct:
+    sub rsp, 8
+    SBPF s_protos, `struct B%d { cs_obj hdr; %s v; };\nstatic const cs_class cls_%d;\n`, r12, r13, r12
+    cmp byte [opt_leak_check], 0
+    je .bx_no_leak
+    SBPF s_protos, `static int64_t cs_live_%d;\n`, r12
+    mov rdi, rbx
+    call type_str
+    SBPF s_leaks, `    { \"%s (as an interface value)\", &cs_live_%d },\n`, rax, r12
+.bx_no_leak:
+    mov rdi, rbx
+    lea rsi, [s_x_v]
+    call release_s
+    SBPF s_helpers, `static void dropbox_%d(void *o_) { struct B%d *x = o_; (void)x; %s }\n`, r12, r12, rax
+    SBPF s_helpers, `static void showbox_%d(cs_buf *b, void *o_) { struct B%d *x = o_; show_%d(b, x->v, true); }\n`, r12, r12, r12
+    xor r15d, r15d                    ; i over the interfaces
+.bx_iface:
+    cmp r15d, [r14 + TypeInfo.nifaces]
+    jge .bx_ifaces_done
+    mov rax, [r14 + TypeInfo.ifaces]
+    mov rdi, [rax + r15 * 8]
+    mov [rbp + .it], rdi
+    call type_info
+    mov [rbp + .ii], rax
+    mov qword [rbp + .k], 0
+.bx_method:
+    mov eax, [rbp + .k]
+    mov rcx, [rbp + .ii]
+    cmp eax, [rcx + TypeInfo.nmethods]
+    jge .bx_methods_done
+    ; impl = the last of t's methods with the interface method's name
+    imul rax, rax, Method_size
+    add rax, [rcx + TypeInfo.methods]
+    mov rdx, [rax + Method.name]
+    xor r8d, r8d                      ; impl
+    xor ecx, ecx                      ; q
+.bx_find:
+    cmp ecx, [r14 + TypeInfo.nmethods]
+    jge .bx_found
+    imul rax, rcx, Method_size
+    add rax, [r14 + TypeInfo.methods]
+    cmp [rax + Method.name], rdx
+    jne .bx_find_next
+    mov r8, [rax + Method.impl]
+.bx_find_next:
+    inc ecx
+    jmp .bx_find
+.bx_found:
+    test r8, r8
+    jz .bx_method_next
+    mov [rbp + .impl], r8
+    mov rdi, [r8 + Func.ret]
+    call ctype
+    mov rcx, [rbp + .it]
+    SBPF s_helpers, `static %s bthunk_%d_%d_%d(void *o_`, rax, r12, [rcx + Type.id], [rbp + .k]
+    mov qword [rbp + .a], 0
+.bx_param:
+    mov rax, [rbp + .impl]
+    mov ecx, [rbp + .a]
+    cmp ecx, [rax + Func.nparams]
+    jge .bx_params_done
+    mov rax, [rax + Func.params]
+    mov rax, [rax + rcx * 8]
+    mov [rbp + .tmp], rax             ; the parameter
+    lea rcx, [s_empty]                ; arguments right to left: is_ref ? "*" : "", then ctype
+    lea rdx, [s_star]
+    cmp byte [rax + CVar.is_ref], 0
+    cmovne rcx, rdx
+    mov [rbp + .tmp2], rcx
+    mov rdi, [rax + CVar.type]
+    call ctype
+    SBPF s_helpers, `, %s %sa%d`, rax, [rbp + .tmp2], [rbp + .a]
+    inc qword [rbp + .a]
+    jmp .bx_param
+.bx_params_done:
+    SBPF s_helpers, `) { struct B%d *x = o_; `, r12
+    mov rax, [rbp + .impl]
+    mov rdi, [rax + Func.ret]
+    cmp rdi, [t_void]
+    je .bx_void
+    call ctype
+    SBPF s_helpers, `%s r = `, rax
+.bx_void:
+    mov rax, [rbp + .impl]
+    SBPF s_helpers, `%s(&x->v`, [rax + Func.cname]
+    mov qword [rbp + .a], 0
+.bx_arg:
+    mov rax, [rbp + .impl]
+    mov ecx, [rbp + .a]
+    cmp ecx, [rax + Func.nparams]
+    jge .bx_args_done
+    SBPF s_helpers, `, a%d`, rcx
+    inc qword [rbp + .a]
+    jmp .bx_arg
+.bx_args_done:
+    mov rax, [rbp + .impl]
+    lea rcx, [s_return_r]
+    lea rdx, [s_empty]
+    mov rax, [rax + Func.ret]
+    cmp rax, [t_void]
+    cmove rcx, rdx
+    SBPF s_helpers, `); cs_obj_release(o_); %s }\n`, rcx
+.bx_method_next:
+    inc qword [rbp + .k]
+    jmp .bx_method
+.bx_methods_done:
+    mov rcx, [rbp + .it]
+    SBPF s_helpers, `static const void *const itab_%d_%d[] = {`, r12, [rcx + Type.id]
+    mov qword [rbp + .k], 0
+.bx_entry:
+    mov rcx, [rbp + .ii]
+    mov eax, [rbp + .k]
+    cmp eax, [rcx + TypeInfo.nmethods]
+    jge .bx_entries_done
+    mov rcx, [rbp + .it]
+    SBPF s_helpers, ` (const void *)bthunk_%d_%d_%d,`, r12, [rcx + Type.id], [rbp + .k]
+    inc qword [rbp + .k]
+    jmp .bx_entry
+.bx_entries_done:
+    SBPUTS s_helpers, ` 0 };\n`
+    inc r15d
+    jmp .bx_iface
+.bx_ifaces_done:
+    SBPF s_helpers, `static const cs_itab_entry itabs_%d[] = {`, r12
+    xor r15d, r15d
+.bx_itab:
+    cmp r15d, [r14 + TypeInfo.nifaces]
+    jge .bx_itabs_done
+    mov rax, [r14 + TypeInfo.ifaces]
+    mov rax, [rax + r15 * 8]
+    mov eax, [rax + Type.id]
+    SBPF s_helpers, ` { %d, itab_%d_%d },`, rax, r12, rax
+    inc r15d
+    jmp .bx_itab
+.bx_itabs_done:
+    SBPUTS s_helpers, ` { 0, 0 } };\n`
+    lea rax, [s_empty]
+    cmp byte [opt_leak_check], 0
+    je .bx_no_live
+    XFMT `, &cs_live_%d`, r12
+.bx_no_live:
+    mov rcx, [rbx + Type.decl]
+    SBPF s_helpers, `static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d)%s };\n`, r12, [rcx + TypeDecl.name], r12, r12, r12, [r14 + TypeInfo.nifaces], r12, rax
+    add rsp, 8
+    ret
+
+; ---- optionals
+.opt:
+    mov rdi, rbx
+    call type_opt_is_pointer
+    mov r15, [rbx + Type.elem]        ; e
+    test al, al
+    jz .opt_struct
+    cmp byte [rbp + .m], 0
+    je .optp_nocount
+    HNAME r15, s_ret
+    LSBPF .ret, `return %s(v);`, rax
+    HNAME r15, s_rel
+    LSBPF .rel, `%s(v);`, rax
+.optp_nocount:
+    HNAME r15, s_eq
+    LSBPF .eq, `if (!a || !b) return a == b; return %s(a, b);`, rax
+    HNAME r15, s_hash
+    LSBPF .hash, `return v ? %s(v) : 7;`, rax
+    HNAME r15, s_show
+    LSBPF .show, `if (!v) cs_buf_puts(b, \"none\"); else %s(b, v, q);`, rax
+    jmp .finish
+.opt_struct:
+    cmp byte [rbp + .m], 0
+    je .opts_nocount
+    HNAME r15, s_ret
+    LSBPF .ret, `if (v.has) %s(v.v); return v;`, rax
+    HNAME r15, s_rel
+    LSBPF .rel, `if (v.has) %s(v.v);`, rax
+.opts_nocount:
+    HNAME r15, s_eq
+    LSBPF .eq, `if (!a.has || !b.has) return a.has == b.has; return %s(a.v, b.v);`, rax
+    HNAME r15, s_hash
+    LSBPF .hash, `return v.has ? %s(v.v) : 7;`, rax
+    HNAME r15, s_show
+    LSBPF .show, `if (!v.has) cs_buf_puts(b, \"none\"); else %s(b, v.v, q);`, rax
+    jmp .finish
+
+; ---- classes
+.class:
+    mov rdi, rbx
+    call type_info
+    mov r14, rax
+    LSBPF .ret, `return (%s)cs_obj_retain((cs_obj *)v);`, r13
+    LSBPUTS .rel, `cs_obj_release((cs_obj *)v);`
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)(uintptr_t)v);`
+    LSBPUTS .show, `((cs_obj *)v)->cls->show(b, v);`
+    cmp byte [rbp + .cmp], 0
+    je .cls_nocmp
+    mov rdi, rbx
+    call compare_method
+    mov [rbp + .tmp], rax             ; cf
+    mov rdi, rbx                      ; arguments right to left
+    lea rsi, [s_b]
+    call retain_x
+    mov [rbp + .tmp2], rax
+    mov rdi, rbx
+    lea rsi, [s_a]
+    call retain_x
+    mov rcx, [rbp + .tmp]
+    LSBPF .cm, `int64_t r = %s(%s, %s); return (r > 0) - (r < 0);`, [rcx + Func.cname], rax, [rbp + .tmp2]
+.cls_nocmp:
+    SBPF s_protos, `static const cs_class cls_%d;\n`, r12
+    cmp byte [opt_leak_check], 0
+    je .cls_noleak
+    SBPF s_protos, `static int64_t cs_live_%d;\n`, r12
+    mov rdi, rbx
+    call type_str
+    SBPF s_leaks, `    { \"%s\", &cs_live_%d },\n`, rax, r12
+.cls_noleak:
+    SBPF s_helpers, `static void drop_%d(void *o_) { %so = o_; (void)o;`, r12, r13
+    ; the last field holding an object (or an optional one) is released by the caller's loop
+    mov qword [rbp + .tailf], -1
+    xor r15d, r15d
+.cls_tail:
+    cmp r15d, [r14 + TypeInfo.nfields]
+    jge .cls_tail_done
+    imul rax, r15, Field_size
+    add rax, [r14 + TypeInfo.fields]
+    mov rax, [rax + Field.type]
+    cmp dword [rax + Type.kind], TY_CLASS
+    je .cls_is_tail
+    cmp dword [rax + Type.kind], TY_OPT
+    jne .cls_tail_next
+    mov rax, [rax + Type.elem]
+    cmp dword [rax + Type.kind], TY_CLASS
+    jne .cls_tail_next
+.cls_is_tail:
+    mov [rbp + .tailf], r15
+.cls_tail_next:
+    inc r15d
+    jmp .cls_tail
+.cls_tail_done:
+    xor r15d, r15d
+.cls_rel:
+    cmp r15d, [r14 + TypeInfo.nfields]
+    jge .cls_rel_done
+    cmp r15d, [rbp + .tailf]
+    je .cls_rel_next
+    imul rax, r15, Field_size
+    add rax, [r14 + TypeInfo.fields]
+    mov rax, [rax + Field.type]
+    mov [rbp + .tmp], rax
+    mov rdi, rax
+    call counted
+    test al, al
+    jz .cls_rel_next
+    HNAME [rbp + .tmp], s_rel
+    SBPF s_helpers, ` %s(o->f%d);`, rax, r15
+.cls_rel_next:
+    inc r15d
+    jmp .cls_rel
+.cls_rel_done:
+    mov eax, [rbp + .tailf]
+    test eax, eax
+    js .cls_notail
+    SBPF s_helpers, ` cs_obj_tail = (cs_obj *)o->f%d;`, rax
+.cls_notail:
+    SBPUTS s_helpers, ` }\n`
+    mov rax, [rbx + Type.decl]
+    SBPF s_helpers, `static void showobj_%d(cs_buf *b, void *o_) { %so = o_; (void)o; cs_buf_puts(b, \"%s{\");`, r12, r13, [rax + TypeDecl.name]
+    xor r15d, r15d
+.cls_show:
+    cmp r15d, [r14 + TypeInfo.nfields]
+    jge .cls_show_done
+    test r15d, r15d
+    jz .cls_show_first
+    SBPUTS s_helpers, ` cs_buf_puts(b, \", \");`
+.cls_show_first:
+    imul rax, r15, Field_size
+    add rax, [r14 + TypeInfo.fields]
+    mov [rbp + .tmp], rax
+    HNAME [rax + Field.type], s_show
+    mov rcx, [rbp + .tmp]
+    SBPF s_helpers, ` cs_buf_puts(b, \"%s: \"); %s(b, o->f%d, true);`, [rcx + Field.name], rax, r15
+    inc r15d
+    jmp .cls_show
+.cls_show_done:
+    SBPUTS s_helpers, ` cs_buf_putc(b, '}'); }\n`
+    SBPF s_helpers, `static const void *const vtable_%d[] = {`, r12
+    xor r15d, r15d
+.cls_vt:
+    cmp r15d, [r14 + TypeInfo.nvtable]
+    jge .cls_vt_done
+    mov rax, [r14 + TypeInfo.vtable]
+    mov rax, [rax + r15 * 8]
+    lea rcx, [s_zero]
+    test rax, rax
+    jz .cls_vt_put
+    mov rcx, [rax + Func.cname]
+.cls_vt_put:
+    SBPF s_helpers, ` (const void *)%s,`, rcx
+    inc r15d
+    jmp .cls_vt
+.cls_vt_done:
+    SBPUTS s_helpers, ` 0 };\n`
+    xor r15d, r15d
+.cls_iface:
+    cmp r15d, [r14 + TypeInfo.nifaces]
+    jge .cls_ifaces_done
+    mov rax, [r14 + TypeInfo.ifaces]
+    mov rdi, [rax + r15 * 8]
+    mov [rbp + .it], rdi
+    call type_info
+    mov [rbp + .ii], rax
+    mov rcx, [rbp + .it]
+    SBPF s_helpers, `static const void *const itab_%d_%d[] = {`, r12, [rcx + Type.id]
+    mov qword [rbp + .k], 0
+.cls_im:
+    mov rcx, [rbp + .ii]
+    mov eax, [rbp + .k]
+    cmp eax, [rcx + TypeInfo.nmethods]
+    jge .cls_im_done
+    imul rax, rax, Method_size
+    add rax, [rcx + TypeInfo.methods]
+    mov rdx, [rax + Method.name]
+    xor r8d, r8d                      ; impl
+    xor ecx, ecx                      ; q
+.cls_find:
+    cmp ecx, [r14 + TypeInfo.nmethods]
+    jge .cls_found
+    imul rax, rcx, Method_size
+    add rax, [r14 + TypeInfo.methods]
+    cmp [rax + Method.name], rdx
+    jne .cls_find_next
+    movsxd r9, dword [rax + Method.slot]   ; slot >= 0 ? vtable[slot] : impl
+    mov r8, [rax + Method.impl]
+    test r9d, r9d
+    js .cls_find_next
+    mov r8, [r14 + TypeInfo.vtable]
+    mov r8, [r8 + r9 * 8]
+.cls_find_next:
+    inc ecx
+    jmp .cls_find
+.cls_found:
+    lea rcx, [s_zero]
+    test r8, r8
+    jz .cls_im_put
+    mov rcx, [r8 + Func.cname]
+.cls_im_put:
+    SBPF s_helpers, ` (const void *)%s,`, rcx
+    inc qword [rbp + .k]
+    jmp .cls_im
+.cls_im_done:
+    SBPUTS s_helpers, ` 0 };\n`
+    inc r15d
+    jmp .cls_iface
+.cls_ifaces_done:
+    SBPF s_helpers, `static const cs_itab_entry itabs_%d[] = {`, r12
+    xor r15d, r15d
+.cls_itab:
+    cmp r15d, [r14 + TypeInfo.nifaces]
+    jge .cls_itabs_done
+    mov rax, [r14 + TypeInfo.ifaces]
+    mov rax, [rax + r15 * 8]
+    mov eax, [rax + Type.id]
+    SBPF s_helpers, ` { %d, itab_%d_%d },`, rax, r12, rax
+    inc r15d
+    jmp .cls_itab
+.cls_itabs_done:
+    SBPUTS s_helpers, ` { 0, 0 } };\n`
+    mov rdi, [r14 + TypeInfo.parent]
+    test rdi, rdi
+    jz .cls_noparent
+    call need
+.cls_noparent:
+    ; arguments right to left: the leak counter, then the parent's class
+    lea rax, [s_empty]
+    cmp byte [opt_leak_check], 0
+    je .cls_nolive
+    XFMT `, &cs_live_%d`, r12
+.cls_nolive:
+    mov [rbp + .tmp2], rax
+    lea rax, [s_null]
+    mov rcx, [r14 + TypeInfo.parent]
+    test rcx, rcx
+    jz .cls_parent_done
+    XFMT `&cls_%d`, [rcx + Type.id]
+.cls_parent_done:
+    mov rcx, [rbx + Type.decl]
+    SBPF s_helpers, `static const cs_class cls_%d = { %s, \"%s\", drop_%d, showobj_%d, vtable_%d, itabs_%d, %d, sizeof(T%d)%s };\n`, r12, rax, [rcx + TypeDecl.name], r12, r12, r12, r12, [r14 + TypeInfo.nifaces], r12, [rbp + .tmp2]
+    jmp .finish
+
+; ---- enums
+.enum:
+    mov rdi, rbx
+    call type_info
+    mov r14, rax
+    mov rdi, rbx
+    call type_is_boxed_enum
+    test al, al
+    jnz .boxed_enum
+    LSBPUTS .eq, `return a == b;`
+    LSBPUTS .hash, `return cs_hash_u64((uint64_t)v);`
+    LSBPUTS .show, `switch (v) {`
+    xor r15d, r15d
+.plain_case:
+    cmp r15d, [r14 + TypeInfo.ncases]
+    jge .plain_done
+    imul rax, r15, Case_size
+    add rax, [r14 + TypeInfo.cases]
+    LSBPF .show, ` case %d: cs_buf_puts(b, \"%s\"); break;`, r15, [rax + Case.name]
+    inc r15d
+    jmp .plain_case
+.plain_done:
+    LSBPUTS .show, ` }`
+    jmp .finish
+.boxed_enum:
+    LSBPUTS .ret, `if (v && CS_RC(v) >= 0) CS_RC_INC(v); return v;`
+    LSBPF .rel, `while (v && CS_RC(v) > 0 && CS_RC_DEC0(v)) { %s next_ = NULL; switch (v->tag) {`, r13
+    LSBPUTS .eq, `if (a == b) return true; if (a->tag != b->tag) return false; switch (a->tag) {`
+    LSBPUTS .hash, `uint64_t h = cs_hash_u64((uint64_t)v->tag + 1); switch (v->tag) {`
+    LSBPUTS .show, `switch (v->tag) {`
+    xor r15d, r15d                    ; i over the cases
+.ecase:
+    cmp r15d, [r14 + TypeInfo.ncases]
+    jge .ecases_done
+    imul rax, r15, Case_size
+    add rax, [r14 + TypeInfo.cases]
+    mov [rbp + .cas], rax
+    LSBPF .rel, ` case %d:`, r15
+    LSBPF .eq, ` case %d: return true`, r15
+    LSBPF .hash, ` case %d:`, r15
+    mov rax, [rbp + .cas]
+    LSBPF .show, ` case %d: cs_buf_puts(b, \"%s\");`, r15, [rax + Case.name]
+    mov rax, [rbp + .cas]
+    cmp dword [rax + Case.nfields], 0
+    je .ec_noparen
+    LSBPUTS .show, ` cs_buf_putc(b, '(');`
+.ec_noparen:
+    ; a long chain (a list built from cases, a deep tree's spine) must not be released by a call per link
+    mov qword [rbp + .tailf], -1
+    mov rax, [rbp + .cas]
+    xor ecx, ecx
+.ec_tail:
+    cmp ecx, [rax + Case.nfields]
+    jge .ec_tail_done
+    imul rdx, rcx, Field_size
+    add rdx, [rax + Case.fields]
+    cmp [rdx + Field.type], rbx
+    jne .ec_tail_next
+    mov [rbp + .tailf], rcx
+.ec_tail_next:
+    inc ecx
+    jmp .ec_tail
+.ec_tail_done:
+    mov qword [rbp + .k], 0
+.ec_field:
+    mov rax, [rbp + .cas]
+    mov ecx, [rbp + .k]
+    cmp ecx, [rax + Case.nfields]
+    jge .ec_fields_done
+    imul rdx, rcx, Field_size
+    add rdx, [rax + Case.fields]
+    mov rdx, [rdx + Field.type]
+    mov [rbp + .tmp], rdx             ; ft
+    cmp ecx, [rbp + .tailf]
+    jne .ec_not_tail
+    LSBPF .rel, ` next_ = v->u.c%d.f%d;`, r15, [rbp + .k]
+    jmp .ec_rel_done
+.ec_not_tail:
+    mov rdi, rdx
+    call counted
+    test al, al
+    jz .ec_rel_done
+    HNAME [rbp + .tmp], s_rel
+    LSBPF .rel, ` %s(v->u.c%d.f%d);`, rax, r15, [rbp + .k]
+.ec_rel_done:
+    HNAME [rbp + .tmp], s_eq
+    LSBPF .eq, ` && %s(a->u.c%d.f%d, b->u.c%d.f%d)`, rax, r15, [rbp + .k], r15, [rbp + .k]
+    HNAME [rbp + .tmp], s_hash
+    LSBPF .hash, ` h = cs_hash_u64(h ^ %s(v->u.c%d.f%d));`, rax, r15, [rbp + .k]
+    cmp dword [rbp + .k], 0
+    je .ec_first
+    LSBPUTS .show, ` cs_buf_puts(b, \", \");`
+.ec_first:
+    HNAME [rbp + .tmp], s_show
+    LSBPF .show, ` %s(b, v->u.c%d.f%d, true);`, rax, r15, [rbp + .k]
+    inc qword [rbp + .k]
+    jmp .ec_field
+.ec_fields_done:
+    mov rax, [rbp + .cas]
+    cmp dword [rax + Case.nfields], 0
+    je .ec_noclose
+    LSBPUTS .show, ` cs_buf_putc(b, ')');`
+.ec_noclose:
+    LSBPUTS .rel, ` break;`
+    LSBPUTS .eq, `;`
+    LSBPUTS .hash, ` break;`
+    LSBPUTS .show, ` break;`
+    mov rax, [rbp + .cas]
+    cmp dword [rax + Case.nfields], 0
+    jne .ec_next
+    SBPF s_protos, `static T%d T%d_c%d;\n`, r12, r12, r15
+    SBPF s_helpers, `static T%d T%d_c%d = { -1, %d };\n`, r12, r12, r15, r15
+.ec_next:
+    inc r15d
+    jmp .ecase
+.ecases_done:
+    LSBPF .rel, ` } cs_small_free(v, sizeof(T%d)); v = next_; }`, r12
+    LSBPUTS .eq, ` } return false;`
+    LSBPUTS .hash, ` } return h;`
+    LSBPUTS .show, ` }`
+    ; fall through to .finish
+
+; ---- the functions themselves
+.finish:
+    cmp byte [rbp + .m], 0
+    je .fin_nocount
+    LSBSTR .ret
+    SBPF s_helpers, `static %s ret_%d(%s v) { %s }\n`, r13, r12, r13, rax
+    LSBSTR .rel
+    SBPF s_helpers, `static void rel_%d(%s v) { %s }\n`, r12, r13, rax
+    SBPF s_helpers, `static void tr_%d(void *p) { ret_%d(*(%s *)p); }\nstatic void tl_%d(void *p) { rel_%d(*(%s *)p); }\n`, r12, r12, r13, r12, r12, r13
+.fin_nocount:
+    LSBSTR .eq
+    SBPF s_helpers, `static bool eq_%d(%s a, %s b) { %s }\n`, r12, r13, r13, rax
+    LSBSTR .hash
+    SBPF s_helpers, `static uint64_t hash_%d(%s v) { %s }\n`, r12, r13, rax
+    LSBSTR .show
+    SBPF s_helpers, `static void show_%d(cs_buf *b, %s v, bool q) { (void)q; %s }\n`, r12, r13, rax
+    cmp byte [rbp + .cmp], 0
+    je .fin_nocmp
+    LSBSTR .cm
+    SBPF s_helpers, `static int cmp_%d(%s a, %s b) { %s }\nstatic int tc_%d(const void *a, const void *b) { return cmp_%d(*(%s const *)a, *(%s const *)b); }\n`, r12, r13, r13, rax, r12, r12, r13, r13
+.fin_nocmp:
+    SBPF s_helpers, `static bool te_%d(const void *a, const void *b) { return eq_%d(*(%s const *)a, *(%s const *)b); }\n`, r12, r12, r13, r13
+    SBPF s_helpers, `static uint64_t th_%d(const void *a) { return hash_%d(*(%s const *)a); }\n`, r12, r12, r13
+    SBPF s_helpers, `static void ts_%d(cs_buf *b, const void *a, bool q) { show_%d(b, *(%s const *)a, q); }\n`, r12, r12, r13
+    ; td_N's arguments right to left: tc, tl, tr
+    lea rax, [s_zero]
+    cmp byte [rbp + .cmp], 0
+    je .fin_tc
+    XFMT `tc_%d`, r12
+.fin_tc:
+    mov [rbp + .tmp3], rax
+    lea rax, [s_zero]
+    cmp byte [rbp + .m], 0
+    je .fin_tl
+    XFMT `tl_%d`, r12
+.fin_tl:
+    mov [rbp + .tmp2], rax
+    lea rax, [s_zero]
+    cmp byte [rbp + .m], 0
+    je .fin_tr
+    XFMT `tr_%d`, r12
+.fin_tr:
+    SBPF s_helpers, `static const cs_tdesc td_%d = { sizeof(%s), %s, %s, te_%d, th_%d, ts_%d, %s };\n`, r12, r13, rax, [rbp + .tmp2], r12, r12, r12, [rbp + .tmp3]
+    UNFRAME
+
+section .rodata
+s_show_int:     db "cs_show_int(b, (int64_t)v);", 0
+s_show_u64:     db "cs_show_u64(b, v);", 0
+s_mutex:        db "mutex", 0
+s_atomic:       db "atomic", 0
+s_close_paren:  db " cs_buf_putc(b, ')');", 0
+s_close_brace:  db " cs_buf_putc(b, '}');", 0
+s_a:            db "a", 0
+s_b:            db "b", 0
+s_x_v:          db "x->v", 0
+s_star:         db "*", 0
+s_return_r:     db "return r;", 0
+align 8
+; gen_helpers' case for each kind
+gh_cases:
+    dq gen_helpers.default      ; TY_ERROR
+    dq gen_helpers.default      ; TY_VOID
+    dq gen_helpers.bool         ; TY_BOOL
+    dq gen_helpers.int          ; TY_INT
+    dq gen_helpers.int          ; TY_I8
+    dq gen_helpers.int          ; TY_I16
+    dq gen_helpers.int          ; TY_I32
+    dq gen_helpers.int          ; TY_U8
+    dq gen_helpers.int          ; TY_U16
+    dq gen_helpers.int          ; TY_U32
+    dq gen_helpers.int          ; TY_U64
+    dq gen_helpers.float        ; TY_FLOAT
+    dq gen_helpers.float        ; TY_F32
+    dq gen_helpers.char         ; TY_CHAR
+    dq gen_helpers.string       ; TY_STRING
+    dq gen_helpers.list         ; TY_LIST
+    dq gen_helpers.map          ; TY_MAP
+    dq gen_helpers.map          ; TY_SET
+    dq gen_helpers.tuple        ; TY_TUPLE
+    dq gen_helpers.opt          ; TY_OPT
+    dq gen_helpers.func         ; TY_FUNC
+    dq gen_helpers.stream       ; TY_STREAM
+    dq gen_helpers.range        ; TY_RANGE
+    dq gen_helpers.struct       ; TY_STRUCT
+    dq gen_helpers.class        ; TY_CLASS
+    dq gen_helpers.enum         ; TY_ENUM
+    dq gen_helpers.iface        ; TY_INTERFACE
+    dq gen_helpers.default      ; TY_PARAM
+    dq gen_helpers.default      ; TY_NONE
+    dq gen_helpers.default      ; TY_EMPTY_LIST
+    dq gen_helpers.default      ; TY_EMPTY_BRACES
+    dq gen_helpers.mutex        ; TY_MUTEX
+    dq gen_helpers.atomic       ; TY_ATOMIC
+    dq gen_helpers.foreign      ; TY_FOREIGN
+    dq gen_helpers.py           ; TY_PY
+    dq gen_helpers.weak         ; TY_WEAK
+%if ($ - gh_cases) != (TY_WEAK + 1) * 8
+    %error "gh_cases does not cover every TyKind"
+%endif
+section .text
