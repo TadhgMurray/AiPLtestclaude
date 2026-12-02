@@ -209,7 +209,11 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
     case TY_MUTEX: return type_mutex(type_subst(t->elem, from, to, n));
     case TY_WEAK: return type_weak(type_subst(t->elem, from, to, n));
     case TY_ATOMIC: return type_atomic(type_subst(t->elem, from, to, n));
-    case TY_MAP: return type_map(type_subst(t->elem, from, to, n), type_subst(t->val, from, to, n));
+    case TY_MAP: {
+        Type *v = type_subst(t->val, from, to, n);
+        Type *k = type_subst(t->elem, from, to, n);
+        return type_map(k, v);
+    }
     case TY_TUPLE: return type_tuple(args, na);
     case TY_FUNC: return type_func(args, na, type_subst(t->ret, from, to, n));
     case TY_STRUCT: case TY_CLASS: case TY_ENUM: case TY_INTERFACE: return type_nominal(t->decl, args, na);
