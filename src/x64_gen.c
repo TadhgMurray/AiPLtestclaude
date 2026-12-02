@@ -447,6 +447,11 @@ static void run_post(Post *p, Type *rt_) {
     else if (k == VC_F64 || k == VC_F32) x_movf_rm(0, mb(RBP, save.off), 0);
 }
 
+// the owned values of q from `from` on are released if what follows leaves early (`try`)
+static void sc_add_post(Post *q, int from) {
+    for (int i = from; i < q->len; i++) sc_add(q->data[i].loc, q->data[i].t);
+}
+
 // ---------------------------------------------------------------- analysis of expressions (as in emit_c.c)
 
 static bool is_lit(CExpr *e) {
@@ -483,6 +488,14 @@ static bool has_effects(CExpr *e) {
     }
     if (has_effects(e->a) || has_effects(e->b) || has_effects(e->c)) return true;
     for (int i = 0; i < e->nargs; i++) if (has_effects(e->args[i])) return true;
+    return false;
+}
+// can working out e leave early (it holds a block: `try`)?
+static bool has_block(CExpr *e) {
+    if (!e) return false;
+    if (e->kind == CE_BLOCK) return true;
+    if (has_block(e->a) || has_block(e->b) || has_block(e->c)) return true;
+    for (int i = 0; i < e->nargs; i++) if (has_block(e->args[i])) return true;
     return false;
 }
 static bool is_quiet_path(CExpr *e) {
@@ -863,12 +876,16 @@ static VL lv(CExpr *p, Post *q) {
         if (type_opt_is_pointer(p->a->type)) return lv(p->a, q);
         return lplus(lv(p->a, q), L(p->a->type)->voff);
     case CE_INDEX: {
+        int qm = q->len;
         VL l = lv(p->a, q);
         bool uniq = (p->a->kind == CE_VAR && p->a->var->unique) || p->no_cow;
         bool pc = par_chk(p);
         VL i;
         if (!simple_loc(p->b, &i) || pc) {
+            push_sc(0);
+            sc_add_post(q, qm);
             ev(p->b);
+            pop_sc(false);
             if (uniq && !pc) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
             else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
         }
@@ -882,9 +899,13 @@ static VL lv(CExpr *p, Post *q) {
         return lind(t.off, 0);
     }
     case CE_MAP_GET: {
+        int qm = q->len;
         VL m = lv(p->a, q);
         Type *mt = p->a->type;
+        push_sc(0);
+        sc_add_post(q, qm);
         VL k = ev_tmp(p->b);
+        pop_sc(false);
         Args a = { 0 };
         arg_ptr(&a, m);
         map_tds(&a, mt);
@@ -994,6 +1015,7 @@ static void call_x(CExpr *e, VL *dst) {
         x_store(mb(RBP, ob.off), RAX, 8);
     }
     push_sc(0);
+    if (is_new) sc_add(ob, f->owner);           // released if an argument leaves early
     for (int i = 0; i < n; i++) {
         CExpr *arg = e->args[i];
         bool is_ref = e->refs && e->refs[i];
@@ -1002,7 +1024,9 @@ static void call_x(CExpr *e, VL *dst) {
             if (f->is_ctor) { a[0] = in_mem(peek(arg), arg->type); continue; }    // super(...): the object under construction
             if (f->owner->kind == TY_STRUCT) {
                 if (is_place(arg) && !through_object(arg)) {
+                    int qm = q.len;
                     VL l = lv(arg, &q);
+                    sc_add_post(&q, qm);
                     a[0] = l;
                     aval[0] = false;
                 } else {
@@ -1019,7 +1043,9 @@ static void call_x(CExpr *e, VL *dst) {
         if (is_ref) {
             aval[i] = false;
             if (!through_object(arg)) {
+                int qm = q.len;
                 VL l = lv(arg, &q);
+                sc_add_post(&q, qm);
                 a[i] = l;
                 if (arg->kind == CE_VAR && arg->var->unique && arg->type->kind == TY_LIST) {
                     After af = { AF_UNIQUE, arg, l, arg->type };
@@ -1027,6 +1053,7 @@ static void call_x(CExpr *e, VL *dst) {
                 }
             } else {
                 VL t = ev_tmp(arg);
+                sc_add(t, arg->type);
                 a[i] = t;
                 After af = { AF_WRITEBACK, arg, t, arg->type };
                 vec_push(after, af);
@@ -1199,7 +1226,10 @@ static void intr_x(CExpr *e, VL *dst) {
     case I_LIST_PUSH: {
         Type *et = a[0]->type->elem;
         VL l = lv(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL v = ev_tmp(a[1]);
+        pop_sc(false);
         arg_ptr(&A, l);
         arg_lab(&A, td_label(et));
         call_rt("csn_list_push_slot", &A, NULL);
@@ -1225,8 +1255,11 @@ static void intr_x(CExpr *e, VL *dst) {
     case I_LIST_INSERT: {
         Type *et = a[0]->type->elem;
         VL l = lv(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL i = ev_tmp(a[1]);
         VL v = ev_tmp(a[2]);
+        pop_sc(false);
         arg_ptr(&A, l);
         arg_lab(&A, td_label(et));
         arg_word(&A, i);
@@ -1241,7 +1274,10 @@ static void intr_x(CExpr *e, VL *dst) {
     case I_LIST_REMOVE_AT: {
         Type *et = a[0]->type->elem;
         VL l = lv(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL i = ev_tmp(a[1]);
+        pop_sc(false);
         VL r = dst ? *dst : tmp_for(et);
         arg_ptr(&A, l);
         arg_lab(&A, td_label(et));
@@ -1262,7 +1298,10 @@ static void intr_x(CExpr *e, VL *dst) {
     case I_LIST_EXTEND: {
         VL other = ev_tmp(a[1]);
         post_add(&q, other, a[1]->type);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL l = lv(a[0], &q);
+        pop_sc(false);
         arg_ptr(&A, l);
         arg_word(&A, other);
         arg_lab(&A, td_label(a[0]->type->elem));
@@ -1287,7 +1326,10 @@ static void intr_x(CExpr *e, VL *dst) {
     }
     case I_LIST_CONTAINS: {
         VL l = borrow1(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL v = addr_of(a[1], &q);
+        pop_sc(false);
         arg_word(&A, l);
         arg_ptr(&A, v);
         arg_lab(&A, td_label(a[0]->type->elem));
@@ -1297,7 +1339,10 @@ static void intr_x(CExpr *e, VL *dst) {
     }
     case I_MAP_HAS: {
         VL m = borrow1(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL k = addr_of(a[1], &q);
+        pop_sc(false);
         arg_word(&A, m);
         arg_ptr(&A, k);
         map_tds(&A, a[0]->type);
@@ -1308,7 +1353,10 @@ static void intr_x(CExpr *e, VL *dst) {
     case I_MAP_GETOPT: {
         Type *mt = a[0]->type, *vt = mt->val;
         VL m = borrow1(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL k = addr_of(a[1], &q);
+        pop_sc(false);
         arg_word(&A, m);
         arg_ptr(&A, k);
         map_tds(&A, mt);
@@ -1342,8 +1390,12 @@ static void intr_x(CExpr *e, VL *dst) {
         Type *mt = a[0]->type;
         VL m = lv(a[0], &q);
         // the key is worked out before the value, as written
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL k = ev_tmp(a[1]);
+        sc_add(k, mt->elem);
         VL v = ev_tmp(a[2]);
+        pop_sc(false);
         VL ex_ = tmp8();
         arg_ptr(&A, m);
         arg_ptr(&A, k);
@@ -1365,7 +1417,10 @@ static void intr_x(CExpr *e, VL *dst) {
     }
     case I_MAP_REMOVE: {
         VL m = lv(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL k = addr_of(a[1], &q);
+        pop_sc(false);
         arg_ptr(&A, m);
         arg_ptr(&A, k);
         map_tds(&A, a[0]->type);
@@ -1405,7 +1460,10 @@ static void intr_x(CExpr *e, VL *dst) {
     }
     case I_SET_ADD: {
         VL m = lv(a[0], &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         map_put_x(m, a[0]->type, a[1], NULL);
+        pop_sc(false);
         run_post(&q, NULL);
         return;
     }
@@ -1628,6 +1686,17 @@ static void strbuild_x(CExpr *e) {
     x_store(bm, RAX, 8);
     bm.disp += 8; x_store(bm, RAX, 8);
     bm.disp += 8; x_store(bm, RAX, 8);
+    VL *pre = NULL;
+    if (has_block(e)) {
+        pre = xalloc(sizeof(VL) * (size_t)(e->nargs + 1));
+        push_sc(0);
+        for (int i = 0; i < e->nargs; i++) {
+            if (is_lit(e->args[i])) continue;
+            pre[i] = ev_tmp(e->args[i]);
+            sc_add(pre[i], e->args[i]->type);
+        }
+        pop_sc(false);
+    }
     for (int i = 0; i < e->nargs; i++) {
         CExpr *p = e->args[i];
         const char *fmt = e->fmts ? e->fmts[i] : NULL;
@@ -1643,7 +1712,9 @@ static void strbuild_x(CExpr *e) {
             continue;
         }
         Post q = { 0 };
-        VL v = borrow1(p, &q);
+        VL v;
+        if (pre && !is_lit(p)) { v = pre[i]; post_add(&q, v, p->type); }
+        else v = borrow1(p, &q);
         Type *t = p->type;
         Args a = { 0 };
         if (fmt) {
@@ -2206,6 +2277,14 @@ static void unop_x(CExpr *e) {
 
 // ---- making values
 
+// A part of a value being built: one kept in memory that can leave early is built in
+// a temporary of its own, then moved in, so that it is not released twice (by its own
+// scope and by the value being built).
+static void ev_field(CExpr *e, VL dst) {
+    if (vc(e->type) == VC_AGG && has_block(e)) { VL t = ev_tmp(e); copy_loc(dst, t, e->type); }
+    else ev_to(e, dst);
+}
+
 static void tuple_x(CExpr *e, VL *dst) {
     Type *t = e->type;
     VL d = *dst;
@@ -2214,7 +2293,7 @@ static void tuple_x(CExpr *e, VL *dst) {
     sc_add(d, t);
     for (int i = 0; i < e->nargs; i++) {
         int m = fdepth;
-        ev_to(e->args[i], lplus(d, L(t)->foff[i]));
+        ev_field(e->args[i], lplus(d, L(t)->foff[i]));
         fdepth = m;
     }
     pop_sc(false);
@@ -2318,7 +2397,7 @@ static void enum_x(CExpr *e) {
     x_mov_mi(mb(RAX, CSN_BENUM_TAG), e->index, 4);
     push_sc(0);
     sc_add(r, t);
-    for (int i = 0; i < e->nargs; i++) { int m = fdepth; ev_to(e->args[i], lind(r.off, tt->coff[e->index][i])); fdepth = m; }
+    for (int i = 0; i < e->nargs; i++) { int m = fdepth; ev_field(e->args[i], lind(r.off, tt->coff[e->index][i])); fdepth = m; }
     pop_sc(false);
     x_load(RAX, mb(RBP, r.off), 8, false);
 }
@@ -2331,7 +2410,7 @@ static void new_x(CExpr *e) {
     x_store(mb(RAX, 8), RCX, 8);
     push_sc(0);
     sc_add(r, t);
-    for (int i = 0; i < e->nargs; i++) { int m = fdepth; ev_to(e->args[i], lind(r.off, tt->foff[i])); fdepth = m; }
+    for (int i = 0; i < e->nargs; i++) { int m = fdepth; ev_field(e->args[i], lind(r.off, tt->foff[i])); fdepth = m; }
     pop_sc(false);
     x_load(RAX, mb(RBP, r.off), 8, false);
 }
@@ -2428,6 +2507,9 @@ static void to_iface_x(CExpr *e, VL *dst) {
     if (e->a->type->kind == TY_STRUCT) {
         Type *st = e->a->type;
         TL *s = L(st);
+        bool pre = has_block(e->a);     // can leave early: worked out before the box exists
+        VL sv = { 0 };
+        if (pre) sv = ev_tmp(e->a);
         Args a = { 0 };
         arg_imm(&a, al(CSN_OBJ_HDR + s->size, 8));
         call_rt("csn_alloc0", &a, NULL);
@@ -2436,7 +2518,8 @@ static void to_iface_x(CExpr *e, VL *dst) {
         x_store(mb(RAX, 8), RCX, 8);
         VL v = tmp8();
         x_store(mb(RBP, v.off), RAX, 8);
-        ev_to(e->a, lind(v.off, CSN_OBJ_HDR));
+        if (pre) copy_loc(lind(v.off, CSN_OBJ_HDR), sv, st);
+        else ev_to(e->a, lind(v.off, CSN_OBJ_HDR));
         a.len = 0;
         arg_lab(&a, cls_label(st));
         arg_imm(&a, t->id);
@@ -2516,10 +2599,13 @@ static void slice_x(CExpr *e) {
     VL base = tmp8(), lo = tmp8(), hi = tmp8();
     load_int(RAX, b, e->a->type);
     x_store(mb(RBP, base.off), RAX, 8);
+    push_sc(0);
+    sc_add_post(&q, 0);         // released if a bound leaves early
     if (e->b) ev(e->b); else x_mov_ri(RAX, 0);
     x_store(mb(RBP, lo.off), RAX, 8);
     if (e->c) ev(e->c);
     else { x_load(RAX, mb(RBP, base.off), 8, false); x_load(RAX, mb(RAX, 8), 8, false); }
+    pop_sc(false);
     x_store(mb(RBP, hi.off), RAX, 8);
     Args a = { 0 };
     arg_word(&a, base);
@@ -2578,7 +2664,10 @@ static void gen(CExpr *e, VL *dst) {
     case CE_MAP_GET: {
         Type *mt = e->a->type;
         VL m = borrow1(e->a, &q);
+        push_sc(0);
+        sc_add_post(&q, 0);
         VL k = addr_of(e->b, &q);
+        pop_sc(false);
         Args a = { 0 };
         arg_word(&a, m);
         arg_ptr(&a, k);
@@ -2880,8 +2969,12 @@ static void st_assign(CStmt *s) {
         Type *mt = target->a->type;
         Post q = { 0 };
         VL v = ev_tmp(s->e);
+        push_sc(0);
+        sc_add(v, mt->val);             // the value is released if the key leaves early
         VL m = lv(target->a, &q);
+        sc_add_post(&q, 0);
         VL k = ev_tmp(target->b);
+        pop_sc(false);
         VL ex_ = tmp8();
         Args a = { 0 };
         arg_ptr(&a, m);
@@ -2926,7 +3019,10 @@ static void st_assign(CStmt *s) {
             bool pc = par_chk(target);
             VL i;
             if (!simple_loc(target->b, &i) || pc) {
+                push_sc(0);
+                sc_add_post(&q, 0);
                 ev(target->b);
+                pop_sc(false);
                 if (uniq && !pc) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
                 else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
             }
@@ -2945,7 +3041,10 @@ static void st_assign(CStmt *s) {
         return;
     }
     VL n = ev_tmp(s->e);
+    push_sc(0);
+    sc_add(n, t);                       // released if the place's index leaves early
     VL l = lv(target, &q);
+    pop_sc(false);
     release_at(l, t);
     copy_loc(l, n, t);
     run_post(&q, NULL);

@@ -1675,6 +1675,30 @@ run_post:
 .done:
     GLEAVE
 
+; static void sc_add_post(Post *q, int from): the owned values of q from `from` on
+; are released if what follows leaves early (`try`)
+;   rbx = q, r12d = i
+sc_add_post:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12d, esi
+.loop:
+    cmp r12d, [rbx + Vec.len]
+    jge .done
+    imul rdi, r12, RV_size
+    add rdi, [rbx + Vec.data]
+    mov rsi, [rdi + RV.t]
+    call sc_add
+    inc r12d
+    jmp .loop
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
 ; ======================================================================== analysis of expressions (as in emit_c.c)
 
 ; static bool is_lit(CExpr *e): an int, float, bool, none or string literal
@@ -1813,6 +1837,51 @@ pure_intrs:
     dd I_MAP_HAS, I_MAP_GETOPT, I_MAP_CAP, I_MAP_LIVE, I_MAP_KEY_AT, I_MAP_VAL_AT
     dd I_RANGE_HAS, I_PARSE_INT, I_PARSE_FLOAT, I_ABS, I_CMATH, -1
 section .text
+
+; static bool has_block(CExpr *e): can working out e leave early (it holds a block:
+; `try`)?   rbx = e, r12d = i
+has_block:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    test rbx, rbx
+    je .no
+    cmp dword [rbx + CExpr.kind], CE_BLOCK
+    je .yes
+    mov rdi, [rbx + CExpr.a]
+    call has_block
+    test eax, eax
+    jne .yes
+    mov rdi, [rbx + CExpr.b]
+    call has_block
+    test eax, eax
+    jne .yes
+    mov rdi, [rbx + CExpr.c]
+    call has_block
+    test eax, eax
+    jne .yes
+    xor r12d, r12d
+.arg:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .no
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r12*8]
+    call has_block
+    test eax, eax
+    jne .yes
+    inc r12d
+    jmp .arg
+.yes:
+    mov eax, 1
+    jmp .out
+.no:
+    xor eax, eax
+.out:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
 
 ; static bool is_quiet_path(CExpr *e): a path whose reading cannot stop the program
 ;   rbx = e
@@ -3324,6 +3393,7 @@ map_tds:
 %define t_ rsp+LOC+64
 %define a_ rsp+LOC+96
 %define pc_ rsp+LOC+112
+%define qm_ rsp+LOC+116         ; q->len before the container's place
 lv:
     GENTER 128
     mov rbx, rdi
@@ -3407,6 +3477,8 @@ lv:
     mov edx, [rax + TL.voff]
     jmp .plus
 .index:
+    mov eax, [r13 + Vec.len]
+    mov [qm_], eax
     lea rdi, [l_]
     mov rsi, r14
     mov rdx, r13
@@ -3431,8 +3503,16 @@ lv:
     cmp dword [pc_], 0
     je .index_ready
 .index_value:
+    ; what the place holds is released if the index leaves early
+    xor edi, edi
+    call push_sc
+    mov rdi, r13
+    mov esi, [qm_]
+    call sc_add_post
     mov rdi, [r12 + CExpr.b]
     call ev
+    xor edi, edi
+    call pop_sc
     test r15d, r15d
     je .index_slot
     cmp dword [pc_], 0
@@ -3484,13 +3564,22 @@ lv:
     LIND rbx, eax, 0
     jmp .done
 .map_get:
+    mov eax, [r13 + Vec.len]
+    mov [qm_], eax
     lea rdi, [l_]
     mov rsi, r14
     mov rdx, r13
     call lv
+    xor edi, edi
+    call push_sc
+    mov rdi, r13
+    mov esi, [qm_]
+    call sc_add_post
     lea rdi, [i_]                     ; the key
     mov rsi, [r12 + CExpr.b]
     call ev_tmp
+    xor edi, edi
+    call pop_sc
     mov qword [a_], 0
     mov qword [a_ + 8], 0
     lea rdi, [a_]
@@ -3737,8 +3826,9 @@ inline_wrapper:
 %define k_ rsp+LOC+208             ; int
 %define arg_ rsp+LOC+216           ; CExpr *
 %define rt_ rsp+LOC+224            ; Type *
+%define qm_ rsp+LOC+232            ; int: q.len before a place
 call_x:
-    GENTER 232
+    GENTER 240
     mov rbx, rdi
     mov [dst_], rsi
     mov r12, [rbx + CExpr.fn]
@@ -3865,6 +3955,12 @@ call_x:
 .args:
     xor edi, edi
     call push_sc
+    cmp dword [is_new_], 0
+    je .args_scoped
+    lea rdi, [ob_]                    ; released if an argument leaves early
+    mov rsi, [r12 + Func.owner]
+    call sc_add
+.args_scoped:
     mov dword [i_], 0
 .arg:
     mov eax, [i_]
@@ -3903,10 +3999,15 @@ call_x:
     call through_object
     test eax, eax
     jne .recv_copy
+    mov eax, [q_ + Vec.len]
+    mov [qm_], eax
     mov rdi, r14
     mov rsi, [arg_]
     lea rdx, [q_]
     call lv
+    lea rdi, [q_]
+    mov esi, [qm_]
+    call sc_add_post
     jmp .arg_next
 .recv_copy:
     mov rdi, r14
@@ -3943,10 +4044,15 @@ call_x:
     call through_object
     test eax, eax
     jne .ref_copy
+    mov eax, [q_ + Vec.len]
+    mov [qm_], eax
     call .cur_a
     mov rsi, [arg_]
     lea rdx, [q_]
     call lv
+    lea rdi, [q_]
+    mov esi, [qm_]
+    call sc_add_post
     mov rax, [arg_]
     cmp dword [rax + CExpr.kind], CE_VAR
     jne .arg_next
@@ -3965,6 +4071,10 @@ call_x:
     call .cur_a
     mov rsi, [arg_]
     call ev_tmp
+    call .cur_a                       ; released if a later argument leaves early
+    mov rax, [arg_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
     call .cur_a
     mov rsi, rdi
     mov edi, AF_WRITEBACK
@@ -4648,9 +4758,11 @@ intr_x:
     mov rax, [r15 + Type.elem]
     mov [et_], rax
     call .lv0
+    call .scope_q
     lea rdi, [v_]
     mov rsi, [r13 + 8]
     call ev_tmp
+    call .unscope
     call .arg_l_td
     CALL_RT "csn_list_push_slot", A_, 0
 .slot_value:                          ; the slot's address in rax: the owned value at v goes there
@@ -4693,12 +4805,14 @@ intr_x:
     mov rax, [r15 + Type.elem]
     mov [et_], rax
     call .lv0
+    call .scope_q
     lea rdi, [i_]
     mov rsi, [r13 + 8]
     call ev_tmp
     lea rdi, [v_]
     mov rsi, [r13 + 16]
     call ev_tmp
+    call .unscope
     call .arg_l_td
     lea rdi, [A_]
     lea rsi, [i_]
@@ -4711,9 +4825,11 @@ intr_x:
     mov rax, [r15 + Type.elem]
     mov [et_], rax
     call .lv0
+    call .scope_q
     lea rdi, [i_]
     mov rsi, [r13 + 8]
     call ev_tmp
+    call .unscope
     call .r_dst
     call .arg_l_td
     lea rdi, [A_]
@@ -4743,7 +4859,9 @@ intr_x:
     lea rsi, [v_]
     mov rdx, [rax + CExpr.type]
     call post_add
+    call .scope_q
     call .lv0
+    call .unscope
     lea rdi, [A_]
     lea rsi, [l_]
     call arg_ptr
@@ -4857,12 +4975,17 @@ intr_x:
 
 .map_set:
     call .lv0
+    call .scope_q
     lea rdi, [i_]                     ; the key is worked out before the value, as written
     mov rsi, [r13 + 8]
     call ev_tmp
+    lea rdi, [i_]
+    mov rsi, [r15 + Type.elem]
+    call sc_add
     lea rdi, [v_]
     mov rsi, [r13 + 16]
     call ev_tmp
+    call .unscope
     lea rdi, [l_]
     mov rsi, r15
     lea rdx, [i_]
@@ -4873,10 +4996,12 @@ intr_x:
 
 .map_remove:
     call .lv0
+    call .scope_q
     lea rdi, [v_]
     mov rsi, [r13 + 8]
     lea rdx, [q_]
     call addr_of
+    call .unscope
     lea rdi, [A_]
     lea rsi, [l_]
     call arg_ptr
@@ -4977,11 +5102,13 @@ intr_x:
 
 .set_add:
     call .lv0
+    call .scope_q
     lea rdi, [l_]
     mov rsi, r15
     mov rdx, [r13 + 8]
     xor ecx, ecx
     call map_put_x
+    call .unscope
     xor esi, esi
     jmp .post
 
@@ -5305,12 +5432,34 @@ intr_x:
     mov rsi, [r13]
     lea rdx, [rsp + 16 + LOC]
     call borrow1
+    xor edi, edi                      ; the container is released if the key leaves early
+    call push_sc
+    lea rdi, [rsp + 16 + LOC]
+    xor esi, esi
+    call sc_add_post
     lea rdi, [rsp + 16 + LOC + 192]
     mov rsi, [r13 + 8]
     lea rdx, [rsp + 16 + LOC]
     call addr_of
+    xor edi, edi
+    call pop_sc
     add rsp, 8
     ret
+; .scope_q: push_sc(0); sc_add_post(&q, 0): what q holds is released if what follows
+; leaves early
+.scope_q:
+    sub rsp, 8
+    xor edi, edi
+    call push_sc
+    lea rdi, [rsp + 16 + LOC]
+    xor esi, esi
+    call sc_add_post
+    add rsp, 8
+    ret
+; .unscope: pop_sc(false)
+.unscope:
+    xor edi, edi
+    jmp pop_sc
 ; .arg_m_k_tds: arg_word(&A, l); arg_ptr(&A, v); map_tds(&A, args[0]->type)
 .arg_m_k_tds:
     sub rsp, 8
@@ -5639,8 +5788,9 @@ conv_x:
 %define width_ rsp+LOC+180      ; int
 %define prec_ rsp+LOC+184       ; int
 %define hex_ rsp+LOC+188        ; int
+%define pre_ rsp+LOC+192        ; VL *: the parts worked out first, or NULL
 strbuild_x:
-    GENTER 192
+    GENTER 200
     mov rbx, rdi
     mov edi, CSN_BUF_SIZE
     mov esi, 8
@@ -5655,6 +5805,46 @@ strbuild_x:
     mov eax, [b_ + VL.off]
     add eax, 16
     XSTORE_B G_RBP, eax, G_RAX, 8
+    ; when a part can leave early, every part is worked out before anything goes into
+    ; the buffer
+    mov qword [pre_], 0
+    mov rdi, rbx
+    call has_block
+    test eax, eax
+    je .parts
+    mov edi, [rbx + CExpr.nargs]
+    inc edi
+    shl edi, 5
+    call xalloc
+    mov [pre_], rax
+    xor edi, edi
+    call push_sc
+    xor r12d, r12d
+.pre:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .pre_done
+    mov rax, [rbx + CExpr.args]
+    mov r13, [rax + r12*8]
+    mov rdi, r13
+    call is_lit
+    test eax, eax
+    jne .pre_next
+    mov r15, r12
+    shl r15, 5
+    add r15, [pre_]                   ; &pre[i]
+    mov rdi, r15
+    mov rsi, r13
+    call ev_tmp
+    mov rdi, r15
+    mov rsi, [r13 + CExpr.type]
+    call sc_add
+.pre_next:
+    inc r12d
+    jmp .pre
+.pre_done:
+    xor edi, edi
+    call pop_sc
+.parts:
     xor r12d, r12d
 .part:
     cmp r12d, [rbx + CExpr.nargs]
@@ -5695,10 +5885,27 @@ strbuild_x:
 .value:
     mov qword [q_], 0
     mov qword [q_ + 8], 0
+    cmp qword [pre_], 0
+    je .borrow
+    mov rdi, r13
+    call is_lit
+    test eax, eax
+    jne .borrow
+    mov rax, r12                      ; the part worked out first: released after use
+    shl rax, 5
+    add rax, [pre_]
+    VLCOPY rsp + LOC + 32, rax
+    lea rdi, [q_]
+    lea rsi, [v_]
+    mov rdx, [r13 + CExpr.type]
+    call post_add
+    jmp .borrowed
+.borrow:
     lea rdi, [v_]
     mov rsi, r13
     lea rdx, [q_]
     call borrow1
+.borrowed:
     mov r15, [r13 + CExpr.type]
     mov qword [a_], 0
     mov qword [a_ + 8], 0
@@ -7571,6 +7778,38 @@ unop_x:
 
 ; ======================================================================== making values
 
+; static void ev_field(CExpr *e, VL dst): a part of a value being built. One kept in
+; memory that can leave early is built in a temporary of its own, then moved in, so
+; that it is not released twice (by its own scope and by the value being built).
+;   rbx = e, r12 = dst, [t_] = the temporary
+%define t_ rsp+LOC
+ev_field:
+    GENTER 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, [rbx + CExpr.type]
+    call vc_of
+    cmp eax, VC_AGG
+    jne .direct
+    mov rdi, rbx
+    call has_block
+    test eax, eax
+    je .direct
+    lea rdi, [t_]
+    mov rsi, rbx
+    call ev_tmp
+    mov rdi, r12
+    lea rsi, [t_]
+    mov rdx, [rbx + CExpr.type]
+    call copy_loc
+    jmp .done
+.direct:
+    mov rdi, rbx
+    mov rsi, r12
+    call ev_to
+.done:
+    GLEAVE
+
 ; static void tuple_x(CExpr *e, VL *dst): a tuple or struct value, field by field
 ;   rbx = e, r12 = dst, r13 = tl(type), r14d = i, r15d = the frame depth mark, [p_]
 %define p_ rsp+LOC
@@ -7602,7 +7841,7 @@ tuple_x:
     mov rax, [rbx + CExpr.args]
     mov rdi, [rax + r14*8]
     lea rsi, [p_]
-    call ev_to
+    call ev_field
     mov [rel fdepth], r15d
     inc r14d
     jmp .field
@@ -7846,7 +8085,7 @@ enum_x:
     mov rax, [rbx + CExpr.args]
     mov rdi, [rax + r14*8]
     lea rsi, [p_]
-    call ev_to
+    call ev_field
     mov [rel fdepth], r15d
     inc r14d
     jmp .field
@@ -7890,7 +8129,7 @@ new_x:
     mov rax, [rbx + CExpr.args]
     mov rdi, [rax + r14*8]
     lea rsi, [p_]
-    call ev_to
+    call ev_field
     mov [rel fdepth], r15d
     inc r14d
     jmp .field
@@ -8166,14 +8405,26 @@ funcref_x:
 %define p_ rsp+LOC+32
 %define m_ rsp+LOC+64
 %define a_ rsp+LOC+96
+%define sv_ rsp+LOC+112
 to_iface_x:
-    GENTER 112
+    GENTER 144
     mov rbx, rdi
     mov r12, rsi
     mov rax, [rbx + CExpr.a]
     mov r13, [rax + CExpr.type]
     cmp dword [r13 + Type.kind], TY_STRUCT
     jne .object
+    ; a struct that can leave early is worked out before its box exists
+    mov rdi, [rbx + CExpr.a]
+    call has_block
+    mov r14d, eax                     ; pre
+    VLZERO rsp + LOC + 112
+    test r14d, r14d
+    je .box
+    lea rdi, [sv_]
+    mov rsi, [rbx + CExpr.a]
+    call ev_tmp
+.box:
     mov qword [a_], 0
     mov qword [a_ + 8], 0
     mov rdi, r13
@@ -8196,9 +8447,18 @@ to_iface_x:
     XSTORE_B G_RBP, [v_ + VL.off], G_RAX, 8
     mov eax, [v_ + VL.off]
     LIND rsp + LOC + 32, eax, CSN_OBJ_HDR
+    test r14d, r14d
+    je .in_box
+    lea rdi, [p_]
+    lea rsi, [sv_]
+    mov rdx, r13
+    call copy_loc
+    jmp .boxed
+.in_box:
     mov rdi, [rbx + CExpr.a]
     lea rsi, [p_]
     call ev_to
+.boxed:
     mov dword [a_ + Vec.len], 0
     mov rdi, r13
     call cls_label
@@ -8492,6 +8752,11 @@ slice_x:
     mov rdx, [rax + CExpr.type]
     call load_int
     XSTORE_B G_RBP, [base_ + VL.off], G_RAX, 8
+    xor edi, edi                      ; released if a bound leaves early
+    call push_sc
+    lea rdi, [q_]
+    xor esi, esi
+    call sc_add_post
     mov rdi, [rbx + CExpr.b]
     test rdi, rdi
     je .lo_zero
@@ -8510,6 +8775,8 @@ slice_x:
     XLOAD_B G_RAX, G_RBP, [base_ + VL.off], 8, 0
     XLOAD_B G_RAX, G_RAX, 8, 8, 0
 .hi:
+    xor edi, edi
+    call pop_sc
     XSTORE_B G_RBP, [hi_ + VL.off], G_RAX, 8
     lea rdi, [a_]
     lea rsi, [base_]
@@ -8748,10 +9015,17 @@ gen:
     mov rsi, rax
     lea rdx, [q_]
     call borrow1
+    xor edi, edi                      ; the map is released if the key leaves early
+    call push_sc
+    lea rdi, [q_]
+    xor esi, esi
+    call sc_add_post
     lea rdi, [c_ + VL_size]
     mov rsi, [rbx + CExpr.b]
     lea rdx, [q_]
     call addr_of
+    xor edi, edi
+    call pop_sc
     lea rdi, [a_]
     lea rsi, [c_]
     call arg_word
@@ -9716,13 +9990,25 @@ st_assign:
     lea rdi, [v_]
     mov rsi, [rbx + CStmt.e]
     call ev_tmp
+    xor edi, edi                      ; the value is released if the key leaves early
+    call push_sc
+    mov rax, [r12 + CExpr.a]
+    mov rax, [rax + CExpr.type]
+    lea rdi, [v_]
+    mov rsi, [rax + Type.val]
+    call sc_add
     lea rdi, [l_]
     mov rsi, [r12 + CExpr.a]
     lea rdx, [q_]
     call lv
+    lea rdi, [q_]
+    xor esi, esi
+    call sc_add_post
     lea rdi, [i_]
     mov rsi, [r12 + CExpr.b]
     call ev_tmp
+    xor edi, edi
+    call pop_sc
     mov rax, [r12 + CExpr.a]
     lea rdi, [l_]
     mov rsi, [rax + CExpr.type]
@@ -9847,8 +10133,15 @@ st_assign:
     cmp dword [pc_], 0
     je .index_ready
 .index_value:
+    xor edi, edi                      ; what the place holds is released if the index leaves early
+    call push_sc
+    lea rdi, [q_]
+    xor esi, esi
+    call sc_add_post
     mov rdi, [r12 + CExpr.b]
     call ev
+    xor edi, edi
+    call pop_sc
     test r15d, r15d
     je .index_slot
     cmp dword [pc_], 0
@@ -9928,10 +10221,17 @@ st_assign:
     lea rdi, [n_]
     mov rsi, [rbx + CStmt.e]
     call ev_tmp
+    xor edi, edi                      ; released if the place's index leaves early
+    call push_sc
+    lea rdi, [n_]
+    mov rsi, r13
+    call sc_add
     lea rdi, [l_]
     mov rsi, r12
     lea rdx, [q_]
     call lv
+    xor edi, edi
+    call pop_sc
 .replace:                             ; release what was at l_, then copy n_ there
     lea rdi, [l_]
     mov rsi, r13
