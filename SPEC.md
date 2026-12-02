@@ -1776,3 +1776,14 @@ Writing this document required choices that had not been discussed. Each can be 
 - Building a CSafe library as a package that Python can import.
 - Sharing memory with Python without copying.
 - Platforms other than x86-64 Linux.
+
+Described in this document but not in the present compiler:
+
+- Pointers, `ptr<T>` ([12.4](#124-pointers-provisional-stage-6)).
+- Handing leftover obligations to the Z3 solver ([11.7](#117-reach-of-the-prover)).
+- Learning about single elements from a `forall` that is known to hold, and proving `exists`; both are tested at run time.
+- Working out what a function's result satisfies when it has no `ensures`.
+- Termination of functions that call each other in a circle.
+- Changing a class instance from a parallel task, even one that only that task can reach.
+- A guaranteed tail call to a function whose parameter types differ from the caller's; `tail return` reports an error there.
+- Parallel loops on more than one thread in natively built programs ([17.4](#174-two-code-generators)).
