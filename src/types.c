@@ -77,6 +77,7 @@ Type *type_opt(Type *elem) {
     return intern_type(TY_OPT, elem, NULL, NULL, 0, NULL, NULL, NULL);
 }
 Type *type_stream(Type *elem) { return intern_type(TY_STREAM, elem, NULL, NULL, 0, NULL, NULL, NULL); }
+Type *type_weak(Type *cls) { return intern_type(TY_WEAK, cls, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_foreign(TypeDecl *d) { return intern_type(TY_FOREIGN, NULL, NULL, NULL, 0, NULL, d, NULL); }
 Type *type_mutex(Type *elem) { return intern_type(TY_MUTEX, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_atomic(Type *elem) { return intern_type(TY_ATOMIC, elem, NULL, NULL, 0, NULL, NULL, NULL); }
@@ -174,6 +175,7 @@ const char *type_str(Type *t) {
     case TY_PARAM: s = t->name; break;
     case TY_FOREIGN: s = t->decl->name; break;
     case TY_PY: s = "Py"; break;
+    case TY_WEAK: s = xfmt("weak %s?", type_str(t->elem)); break;
     }
     t->text = s;
     return s;
@@ -205,6 +207,7 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
     case TY_OPT: return type_opt(type_subst(t->elem, from, to, n));
     case TY_STREAM: return type_stream(type_subst(t->elem, from, to, n));
     case TY_MUTEX: return type_mutex(type_subst(t->elem, from, to, n));
+    case TY_WEAK: return type_weak(type_subst(t->elem, from, to, n));
     case TY_ATOMIC: return type_atomic(type_subst(t->elem, from, to, n));
     case TY_MAP: return type_map(type_subst(t->elem, from, to, n), type_subst(t->val, from, to, n));
     case TY_TUPLE: return type_tuple(args, na);
@@ -219,7 +222,7 @@ bool type_is_managed(Type *t) {
     bool m = false;
     switch (t->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
-    case TY_CLASS: case TY_INTERFACE: case TY_PY:
+    case TY_CLASS: case TY_INTERFACE: case TY_PY: case TY_WEAK:
         m = true;
         break;
     case TY_FOREIGN:

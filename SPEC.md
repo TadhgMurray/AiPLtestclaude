@@ -1251,7 +1251,9 @@ class Node {
 }
 ```
 
-The build option `--leak-check` reports objects still alive when the program exits.
+A `weak` field belongs to a class and has the type `SomeClass?`. Assigning to it and reading it look like any other field.
+
+The build option `--leak-check` reports, when `main` returns, how many class instances are still alive, by class.
 
 ### 12.4 Pointers *(provisional, stage 6)*
 

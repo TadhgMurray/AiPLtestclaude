@@ -564,9 +564,15 @@ static void resolve_fields(Type *t, TypeInfo *ti, Field *inherited, int ninherit
                 error_at(fd->loc, "`%s` already has a field named `%s`", d->name, fd->name);
         Field f = { fd->name, resolve_type(d->module, tb, fd->type), fd, t, fd->is_fixed, fd->is_private, fd->is_weak };
         if (f.type == t_void) { error_at(fd->loc, "a field cannot be `void`"); f.type = t_error; }
-        if (fd->is_weak) {
+        if (fd->is_weak && f.type->kind != TY_ERROR) {
             if (d->kind != D_CLASS) error_at(fd->loc, "only a class can have `weak` fields");
-            else error_at(fd->loc, "`weak` is not available yet in this version of the compiler");
+            else if (f.type->kind != TY_OPT || f.type->elem->kind != TY_CLASS)
+                error_at(fd->loc, "a `weak` field refers to a class instance that may be gone, so its type must be `SomeClass?`, not `%s`", type_str(f.type));
+            else {
+                // stored as a cell that is emptied when the object is released; reading it gives the declared C?
+                f.type = type_weak(f.type->elem);
+                program_uses_weak = true;
+            }
         }
         ti->fields[ti->nfields++] = f;
     }

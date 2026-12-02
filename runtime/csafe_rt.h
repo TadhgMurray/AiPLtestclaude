@@ -853,11 +853,87 @@ typedef struct cs_class {
     const cs_itab_entry *itabs;
     int nitabs;
     size_t size;
+#ifdef CS_LEAK_CHECK
+    int64_t *live;              // how many objects of exactly this class exist
+#endif
 } cs_class;
+// With --leak-check, objects are counted as they are made and released.
+#ifdef CS_LEAK_CHECK
+#define CS_LEAK_NEW(c) ((void)__atomic_fetch_add((c)->live, 1, __ATOMIC_RELAXED))
+#define CS_LEAK_FREE(c) ((void)__atomic_fetch_sub((c)->live, 1, __ATOMIC_RELAXED))
+typedef struct { const char *name; int64_t *live; } cs_leak_ent;
+static void cs_leak_report(const cs_leak_ent *tab, int n) {
+    int64_t total = 0;
+    for (int i = 0; i < n; i++) total += *tab[i].live;
+    fflush(stdout);
+    if (total == 0) { fprintf(stderr, "leak check: every object was released\n"); return; }
+    fprintf(stderr, "leak check: %" PRId64 " object%s still alive at the end of the program\n", total, total == 1 ? " is" : "s are");
+    for (int i = 0; i < n; i++)
+        if (*tab[i].live) fprintf(stderr, "  %" PRId64 " of class %s\n", *tab[i].live, tab[i].name);
+    fprintf(stderr, "objects that refer to each other in a loop are never released; mark one direction `weak`\n");
+}
+#else
+#define CS_LEAK_NEW(c) ((void)0)
+#define CS_LEAK_FREE(c) ((void)0)
+#endif
+// A weak cell stands between a `weak` field and the object it refers to. The object
+// knows its cell and empties it when the object is released.
+#ifdef CS_WEAK
+typedef struct cs_weak { int64_t rc; struct cs_obj *obj; } cs_weak;
+typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *cls; cs_weak *wk; } cs_obj;
+#ifdef CS_PARALLEL
+static pthread_mutex_t cs_weak_mu = PTHREAD_MUTEX_INITIALIZER;
+#define CS_WEAK_LOCK() do { if (cs_par_active) pthread_mutex_lock(&cs_weak_mu); } while (0)
+#define CS_WEAK_UNLOCK() do { if (cs_par_active) pthread_mutex_unlock(&cs_weak_mu); } while (0)
+#else
+#define CS_WEAK_LOCK() ((void)0)
+#define CS_WEAK_UNLOCK() ((void)0)
+#endif
+static inline cs_weak *cs_weak_retain(cs_weak *w) { if (w) CS_RC_INC(w); return w; }
+static inline void cs_weak_release(cs_weak *w) { if (w && CS_RC_DEC0(w)) cs_small_free(w, sizeof *w); }
+// The cell for an object (made the first time it is asked for), or NULL for no object.
+static cs_weak *cs_weak_of(cs_obj *o) {
+    if (!o) return NULL;
+    CS_WEAK_LOCK();
+    if (!o->wk) {
+        cs_weak *w = cs_small_alloc(sizeof *w);
+        w->rc = 1;                  // held by the object itself
+        w->obj = o;
+        o->wk = w;
+    }
+    cs_weak *w = cs_weak_retain(o->wk);
+    CS_WEAK_UNLOCK();
+    return w;
+}
+// The object, held for the caller, or NULL if it is gone.
+static cs_obj *cs_weak_get(cs_weak *w) {
+    if (!w) return NULL;
+    CS_WEAK_LOCK();
+    cs_obj *o = w->obj;
+    if (o) {
+        // an object another task is releasing right now must not be brought back
+        int64_t r = __atomic_load_n(&o->rc, __ATOMIC_RELAXED);
+        while (r > 0 && !__atomic_compare_exchange_n(&o->rc, &r, r + 1, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) { }
+        if (r <= 0) o = NULL;
+    }
+    CS_WEAK_UNLOCK();
+    return o;
+}
+static inline void cs_weak_gone(cs_obj *o) {
+    if (o->wk) {
+        CS_WEAK_LOCK();
+        o->wk->obj = NULL;
+        CS_WEAK_UNLOCK();
+        cs_weak_release(o->wk);
+    }
+}
+#else
 typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *cls; } cs_obj;
+#define cs_weak_gone(o) ((void)0)
+#endif
 static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && CS_RC(o) >= 0) CS_RC_INC(o); return o; }
 static inline void cs_obj_release(cs_obj *o) {
-    if (o && CS_RC(o) > 0 && CS_RC_DEC0(o)) { size_t n = o->cls->size; o->cls->drop(o); cs_small_free(o, n); }
+    if (o && CS_RC(o) > 0 && CS_RC_DEC0(o)) { size_t n = o->cls->size; cs_weak_gone(o); CS_LEAK_FREE(o->cls); o->cls->drop(o); cs_small_free(o, n); }
 }
 static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
     for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;

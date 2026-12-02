@@ -126,6 +126,7 @@ CExpr *ce_cmp(int op, CExpr *a, CExpr *b, Loc loc);
 CExpr *ce_not(CExpr *a);
 CExpr *ce_and(CExpr *a, CExpr *b);
 CExpr *ce_field(CExpr *a, int index, Type *t, Loc loc);
+CExpr *field_read(CExpr *a, int index, Type *t, Loc loc);
 CExpr *ce_index(CExpr *a, CExpr *i, Type *t, bool checked, Loc loc);
 CExpr *ce_block(StmtVec stmts, CExpr *value, Type *t, Loc loc);
 CExpr *ce_copy(CExpr *e);

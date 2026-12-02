@@ -352,7 +352,7 @@ static void gen_pat(TPat *p, CExpr *subj, CExpr **cond, Binds *binds) {
         TypeInfo *ti = type_info(p->cls);
         for (int i = 0; i < p->nsubs; i++) {
             if (p->subs[i]->kind == TP_WILD && !p->subs[i]->nnames) continue;
-            gen_pat(p->subs[i], ce_field(ce_copy(self), i, ti->fields[i].type, loc), cond, binds);
+            gen_pat(p->subs[i], field_read(ce_copy(self), i, ti->fields[i].type, loc), cond, binds);
         }
         break;
     }

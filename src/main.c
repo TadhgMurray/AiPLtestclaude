@@ -53,6 +53,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--explain") == 0) explain = true;
         else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
         else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
+        else if (strcmp(argv[i], "--leak-check") == 0) opt_leak_check = true;
         else if (strcmp(argv[i], "--no-prove") == 0) opt_no_prove = true;
         else if (!file) { file = argv[i]; if (is_run) { rest = i + 1; break; } }
         else usage();

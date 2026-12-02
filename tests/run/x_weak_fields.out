@@ -1,0 +1,5 @@
+root/a/b
+b
+true
+top/b
+Node{name: "top", children: [Node{name: "b", children: [], parent: <weak>}], parent: none}

@@ -1,0 +1,10 @@
+// Breaks 12.3: a weak field refers to a class instance that may be gone.
+class Holder {
+    weak int? count; // ERROR
+    Holder() { count = none; }
+}
+
+void main() {
+    fixed h = Holder();
+    print(h.count);
+}

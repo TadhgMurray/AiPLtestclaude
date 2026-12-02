@@ -58,6 +58,13 @@ CExpr *ce_and(CExpr *a, CExpr *b) {
     e->b = b;
     return e;
 }
+// Reading a field. A `weak` field holds a cell; what is read is the object, if it is still there.
+CExpr *field_read(CExpr *a, int index, Type *t, Loc loc) {
+    CExpr *f = ce_field(a, index, t, loc);
+    if (t->kind != TY_WEAK) return f;
+    return ce_intr(I_WEAK_GET, type_opt(t->elem), loc, 1, f);
+}
+
 CExpr *ce_field(CExpr *a, int index, Type *t, Loc loc) {
     CExpr *e = ce_new(CE_FIELD, t, loc);
     e->a = a;
@@ -254,6 +261,10 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     if (from == to || from->kind == TY_ERROR || to->kind == TY_ERROR) return e;
     if (to->kind == TY_PARAM) return e;
     if (from->kind == TY_PY || to->kind == TY_PY) return py_coerce(ctx, e, to);     // copied across, and tested coming back
+    if (to->kind == TY_WEAK) {
+        CExpr *v = try_coerce(ctx, e, type_opt(to->elem));
+        return v ? ce_intr(I_WEAK_NEW, to, e->loc, 1, v) : NULL;
+    }
     // literals take the type that is wanted
     if (e->kind == CE_INT && type_is_int(from)) {
         if (type_is_int(to)) {
@@ -518,7 +529,7 @@ static CExpr *field_of_this(FnCtx *ctx, const char *name, Loc loc, bool reading)
             }
         }
         CExpr *self = read_var(ctx, c->this_var, c, loc);
-        return ce_field(self, idx, f->type, loc);
+        return field_read(self, idx, f->type, loc);
     }
     return NULL;
 }
@@ -642,7 +653,7 @@ CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
                 error_at(loc, "the field `%s` is private to `%s`", name, type_str(f->owner));
                 return ce_error(loc);
             }
-            return ce_field(base, idx, f->type, loc);
+            return field_read(base, idx, f->type, loc);
         }
         if (find_method(bt, name)) {
             error_at(loc, "`%s` is a method of `%s`; call it with `(...)`", name, type_str(bt));
@@ -790,6 +801,7 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
 CExpr *check_place(FnCtx *ctx, Expr *e, bool for_write, const char *what) {
     CExpr *p = place_expr(ctx, e, for_write);
     if (p->type->kind == TY_ERROR) return p;
+    if (for_write && p->kind == CE_INTR && p->op == I_WEAK_GET) p = p->args[0];      // assigning to a `weak` field: the cell is what is stored
     if (for_write && !require_writable(ctx, p, e->loc, what, true)) return ce_error(e->loc);
     return p;
 }

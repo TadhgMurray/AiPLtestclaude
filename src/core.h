@@ -25,6 +25,7 @@ typedef enum {
     TY_ATOMIC,         // Atomic<int>: a counter safe to use from any task
     TY_FOREIGN,        // a type from a C or C++ import; `decl` says which
     TY_PY,             // a value that lives in Python
+    TY_WEAK,           // how a `weak C?` field is stored: a cell that forgets the object when it is gone
 } TyKind;
 
 struct Type {
@@ -139,6 +140,8 @@ typedef enum {
     I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
     I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
     I_SLEEP, I_NOW, I_SEED, I_LIST_DIR, I_APPEND_FILE, I_FILE_EXISTS, I_REMOVE_FILE,
+    I_WEAK_NEW,            // (C?): the weak cell for that object
+    I_WEAK_GET,            // (cell): the object as a C?, none once it is gone
     I_FOREIGN,             // inside a foreign function's wrapper: the call itself, with the wrapper's parameters
     I_CPP_NEW,             // a C++ object of the expression's type, built with no arguments
     I_PY_IMPORT,           // sval names the module
@@ -299,6 +302,9 @@ bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
 extern bool program_uses_threads;    // has parallel code, a Mutex or an Atomic
 extern bool program_uses_python;
+extern bool program_uses_weak;       // some class has a `weak` field
+extern bool opt_leak_check;
+Type *type_weak(Type *cls);
 extern Type *t_py;
 Type *type_foreign(TypeDecl *d);
 typedef VEC(ImportDecl *) ImportList;

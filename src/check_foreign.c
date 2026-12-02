@@ -5,6 +5,8 @@
 #include "check.h"
 
 bool program_uses_python;
+bool program_uses_weak;
+bool opt_leak_check;
 Type *t_py;
 ImportList foreign_imports;
 char *foreign_cpp_source;

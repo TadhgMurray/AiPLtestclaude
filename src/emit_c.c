@@ -11,7 +11,7 @@ extern Func *init_func;
 // An obligation is tested at run time unless it was proved (or --checked asks for every test anyway).
 static bool chk(CExpr *e) { return e->checked && !(e->proved && !opt_checked); }
 
-static SB s_fwd, s_defs, s_protos, s_lits, s_statics, s_helpers, s_fprotos, s_funcs;
+static SB s_fwd, s_defs, s_protos, s_lits, s_statics, s_helpers, s_fprotos, s_funcs, s_leaks;
 static SB *o;                       // where statements currently go
 static int tmp_counter, loop_counter;
 static Func *fn;
@@ -108,6 +108,7 @@ static const char *ctype(Type *t) {
     case TY_STREAM: return "cs_gen *";
     case TY_FOREIGN: return t->decl->foreign == FOREIGN_CPP ? "cs_foreign *" : t->decl->foreign_raw;
     case TY_PY: return "PyObject *";
+    case TY_WEAK: return "cs_weak *";
     case TY_MUTEX: return "cs_mutex *";
     case TY_ATOMIC: return "cs_atomic *";
     case TY_RANGE: return "cs_range";
@@ -312,6 +313,13 @@ static void gen_helpers(Type *t) {
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
         sb_puts(&show, "cs_buf_puts(b, \"<function>\");");
         break;
+    case TY_WEAK:
+        sb_puts(&ret, "return cs_weak_retain(v);");
+        sb_puts(&rel, "cs_weak_release(v);");
+        sb_puts(&eq, "return a == b;");
+        sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
+        sb_puts(&show, "cs_buf_puts(b, v && v->obj ? \"<weak>\" : \"none\");");
+        break;
     case TY_PY:
         sb_puts(&ret, "return cs_py_retain(v);");
         sb_puts(&rel, "cs_py_release(v);");
@@ -375,6 +383,10 @@ static void gen_helpers(Type *t) {
         if (ti && ti->nifaces) {
             // a struct held in an interface variable lives in a counted box
             sb_printf(p, "struct B%d { cs_obj hdr; %s v; };\nstatic const cs_class cls_%d;\n", N, CT, N);
+            if (opt_leak_check) {
+                sb_printf(p, "static int64_t cs_live_%d;\n", N);
+                sb_printf(&s_leaks, "    { \"%s (as an interface value)\", &cs_live_%d },\n", type_str(t), N);
+            }
             sb_printf(h, "static void dropbox_%d(void *o_) { struct B%d *x = o_; (void)x; %s }\n", N, N, release_s(t, "x->v"));
             sb_printf(h, "static void showbox_%d(cs_buf *b, void *o_) { struct B%d *x = o_; show_%d(b, x->v, true); }\n", N, N, N);
             for (int i = 0; i < ti->nifaces; i++) {
@@ -399,7 +411,7 @@ static void gen_helpers(Type *t) {
             sb_printf(h, "static const cs_itab_entry itabs_%d[] = {", N);
             for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
             sb_puts(h, " { 0, 0 } };\n");
-            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d) };\n", N, t->decl->name, N, N, N, ti->nifaces, N);
+            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d)%s };\n", N, t->decl->name, N, N, N, ti->nifaces, N, opt_leak_check ? xfmt(", &cs_live_%d", N) : "");
         }
         sb_puts(&ret, "return v;");
         sb_puts(&eq, ";");
@@ -446,6 +458,10 @@ static void gen_helpers(Type *t) {
         }
         // the class's own description: how to drop and show an instance, its method table, its interfaces
         sb_printf(p, "static const cs_class cls_%d;\n", N);
+        if (opt_leak_check) {
+            sb_printf(p, "static int64_t cs_live_%d;\n", N);
+            sb_printf(&s_leaks, "    { \"%s\", &cs_live_%d },\n", type_str(t), N);
+        }
         sb_printf(h, "static void drop_%d(void *o_) { %so = o_; (void)o;", N, CT);
         for (int i = 0; i < ti->nfields; i++)
             if (managed(ti->fields[i].type)) sb_printf(h, " %s(o->f%d);", hname(ti->fields[i].type, "rel"), i);
@@ -476,8 +492,8 @@ static void gen_helpers(Type *t) {
         for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
         sb_puts(h, " { 0, 0 } };\n");
         if (ti->parent) need(ti->parent);
-        sb_printf(h, "static const cs_class cls_%d = { %s, \"%s\", drop_%d, showobj_%d, vtable_%d, itabs_%d, %d, sizeof(T%d) };\n", N,
-                  ti->parent ? xfmt("&cls_%d", ti->parent->id) : "NULL", t->decl->name, N, N, N, N, ti->nifaces, N);
+        sb_printf(h, "static const cs_class cls_%d = { %s, \"%s\", drop_%d, showobj_%d, vtable_%d, itabs_%d, %d, sizeof(T%d)%s };\n", N,
+                  ti->parent ? xfmt("&cls_%d", ti->parent->id) : "NULL", t->decl->name, N, N, N, N, ti->nifaces, N, opt_leak_check ? xfmt(", &cs_live_%d", N) : "");
         break;
     }
     case TY_INTERFACE:
@@ -944,8 +960,8 @@ static char *call_x(CExpr *e) {
     if (is_new) {
         Type *ct = f->owner;
         char *ob = tmpn();
-        return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; %s %s(%s%s%s); %s; })",
-                    ctype(ct), ob, ct->id, ob, ob, ct->id, sb_str(&q.pre), f->cname, ob, n ? ", " : "", sb_str(&args), ob);
+        return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s %s(%s%s%s); %s; })",
+                    ctype(ct), ob, ct->id, ob, ob, ct->id, ct->id, sb_str(&q.pre), f->cname, ob, n ? ", " : "", sb_str(&args), ob);
     }
     char *callee = (char *)f->cname;
     if (e->kind == CE_CALL_VIRT && f->has_overrides) {
@@ -1455,6 +1471,12 @@ static char *intr_x(CExpr *e) {
     case I_PY_NEXT:
         borrow_all(a, 1, c, &q);
         return wrap(e->type, &q, xfmt("cs_py_next(%s, %d)", c[0], loc));
+    case I_WEAK_NEW:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_weak_of((cs_obj *)%s)", c[0]));
+    case I_WEAK_GET:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("((%s)cs_weak_get(%s))", ctype(e->type), c[0]));
     case I_PY_ATTEMPT:
         borrow_all(a, 1, c, &q);
         return wrap(e->type, &q, xfmt("cs_py_attempt(%s)", c[0]));
@@ -1813,7 +1835,7 @@ static char *ex(CExpr *e) {
     case CE_NEW: {
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; ", ctype(t), r, t->id, r, r, t->id);
+        sb_printf(&s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); ", ctype(t), r, t->id, r, r, t->id, t->id);
         push_escope(0, 0);
         scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s->f%d = %s; ", r, i, ex(e->args[i]));
@@ -1862,8 +1884,8 @@ static char *ex(CExpr *e) {
         if (e->a->type->kind == TY_STRUCT) {
             int sid = e->a->type->id;
             need(e->a->type);
-            return xfmt("({ struct B%d *%s = cs_small_alloc(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
-                        sid, v, sid, v, v, sid, v, ex(e->a), v, sid, t->id);
+            return xfmt("({ struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
+                        sid, v, sid, v, v, sid, sid, v, ex(e->a), v, sid, t->id);
         }
         sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), v, ex(e->a));
         return wrap(t, &q, xfmt("((cs_iface){ (cs_obj *)%s, cs_find_itab(((cs_obj *)%s)->cls, %d) })", v, v, t->id));
@@ -2488,6 +2510,7 @@ char *emit_c_program(void) {
     if (main_func) {
         const char *arg = main_func->nparams ? xfmt("cs_args(%s)", td(t_string)) : "";
         const char *fin = program_uses_python ? "    cs_py_finish();\n" : "";
+        if (opt_leak_check) fin = xfmt("    cs_release_globals();\n    cs_leak_report(cs_leak_tab, (int)(sizeof cs_leak_tab / sizeof cs_leak_tab[0]) - 1);\n%s", fin);
         if (main_func->ret == t_void) sb_printf(&mainb, "    %s(%s);\n    fflush(stdout);\n%s    return 0;\n", main_func->cname, arg, fin);
         else sb_printf(&mainb, "    int64_t r = %s(%s);\n    fflush(stdout);\n%s    return (int)r;\n", main_func->cname, arg, fin);
     }
@@ -2507,6 +2530,8 @@ char *emit_c_program(void) {
     sb_puts(&out, "// Generated by the CSafe compiler. Do not edit.\n");
     if (program_uses_threads) sb_puts(&out, "#define CS_PARALLEL 1\n");
     if (program_uses_python) sb_puts(&out, "#define CS_PYTHON 1\n");
+    if (program_uses_weak) sb_puts(&out, "#define CS_WEAK 1\n");
+    if (opt_leak_check) sb_puts(&out, "#define CS_LEAK_CHECK 1\n");
     if (foreign_imports.len) sb_puts(&out, "#define CS_FOREIGN 1\n");
     sb_puts(&out, "#include \"csafe_rt.h\"\n");
     SB cpp = {0};
@@ -2543,6 +2568,15 @@ char *emit_c_program(void) {
     sb_puts(&out, sb_str(&s_helpers));
     sb_puts(&out, "\n");
     sb_puts(&out, sb_str(&s_funcs));
+    if (opt_leak_check) {
+        // at the end of the program: let go of the globals, then say what is still alive
+        sb_puts(&out, "static void cs_release_globals(void) {\n");
+        for (int i = all_globals.len - 1; i >= 0; i--) {
+            CVar *g = all_globals.data[i];
+            if (g->type->kind != TY_ERROR && managed(g->type)) sb_printf(&out, "    %s\n", release_s(g->type, g->cname));
+        }
+        sb_printf(&out, "}\nstatic const cs_leak_ent cs_leak_tab[] = {\n%s    { NULL, NULL }\n};\n\n", sb_str(&s_leaks));
+    }
     sb_puts(&out, "static const cs_loc cs_locs_data[] = {\n");
     for (int i = 0; i < locs.len; i++)
         sb_printf(&out, "    { \"%s\", %d, %d },\n", c_escape(src_path(locs.data[i].file), (int)strlen(src_path(locs.data[i].file))), locs.data[i].line, locs.data[i].col);

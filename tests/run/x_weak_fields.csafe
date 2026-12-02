@@ -1,0 +1,55 @@
+// 12.3: a weak field does not keep its target alive, and reads as none once the target is gone.
+class Node {
+    string name;
+    Node[] children;
+    weak Node? parent;
+
+    Node(string n) {
+        name = n;
+        children = [];
+        parent = none;
+    }
+
+    void add(Node child) {
+        children.push(child);
+        child.parent = this;
+    }
+
+    string path() {
+        fixed p = parent;
+        if (p != none) { return p.path() + "/" + name; }
+        return name;
+    }
+}
+
+class Pair {
+    string label;
+    Pair? other;
+    Pair(string l) { label = l; other = none; }
+}
+
+Node build() {
+    fixed root = Node("root");
+    fixed a = Node("a");
+    fixed b = Node("b");
+    root.add(a);
+    a.add(b);
+    print(b.path());
+    return b;
+}
+
+void main() {
+    fixed leaf = build();
+    // the tree above `leaf` is gone: nothing strong was holding the root or `a`
+    print(leaf.path());
+    print(leaf.parent == none);
+    fixed top = Node("top");
+    top.add(leaf);
+    print(leaf.path());
+    print(top);
+    // a loop of strong references is never released
+    fixed x = Pair("x");
+    fixed y = Pair("y");
+    x.other = y;
+    y.other = x;
+}
