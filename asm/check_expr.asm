@@ -36,11 +36,15 @@ extern check_parallel_comp, check_try, check_conv, tok_name
 global ce_new, ce_var, ce_int, ce_bool, ce_str, ce_intr, ce_bin, ce_cmp, ce_not, ce_and
 global field_read, ce_field, ce_index, ce_block, ce_copy, is_pure, to_tmp, stabilize_place
 global place_root, place_through_object, expr_mentions, unify_types, try_coerce, coerce
-global check_expr_to, check_cond, capture_by_ref, read_var, resolve_this, require_writable
-global field_access, place_expr, check_place, show_expr, binary_values, check_expr
+global check_expr_to, check_cond
 
 %ifdef SCRATCH
-extern int_fits
+extern capture_by_ref, read_var, resolve_this, require_writable, field_access, place_expr
+extern check_place, show_expr, binary_values, check_expr
+extern task_capture, inside_type, field_of_this, check_ident, neg_literal, is_module_name, fold_int
+extern adapt_literal, op_text, equality, ordering, membership, check_binary, check_unary, check_chain
+extern fmt_ok, check_string, check_list_lit, check_braces, check_quant
+global ce_error, int_fits, int_widens, coerce_parts
 %endif
 
 section .text
@@ -638,11 +642,848 @@ expr_mentions:
     ret
 
 ; ===========================================================================
+; Conversions between types
+; ===========================================================================
+
+section .rodata
+s_empty:        db 0
+s_fmt_nofit:    db "%lld does not fit in `%s`", 0
+s_hint_conv:    db "; convert it with `%s(...)`", 0
+s_hint_opt:     db "; it may be `none`, so test it first or give a fallback with `??`", 0
+s_hint_none:    db "; only a `%s?` can be `none`", 0
+s_hint_string:  db "; convert it with `string(...)`", 0
+s_fmt_needs:    db "%s needs `%s`, but this is `%s`%s", 0
+s_fmt_expected: db "expected `%s`, but this is `%s`%s", 0
+s_cond_num:     db "%s must be a `bool`, but this is `%s`; a number is not a truth value, so compare it, as in `x != 0`", 0
+s_cond_opt:     db "%s must be a `bool`, but this is `%s`; compare it with `none`", 0
+s_cond_plain:   db "%s must be a `bool`, but this is `%s`", 0
+section .text
+
+; static bool int_fits(int64_t v, Type *t, bool is_u64_bits)
+;   rdi = v, rsi = t, dl = is_u64_bits.  Does the literal value v fit in whole-number type t?
+;   A literal written as a u64 whose top bit is set arrives as a negative v with
+;   is_u64_bits true.
+int_fits:
+    movzx edx, dl
+    mov eax, [rsi+Type.kind]
+    cmp eax, TY_U64
+    je .u64
+    test edx, edx                      ; every other type: not for a 64-bit pattern
+    jnz .no
+    JE_ANY eax, .yes, TY_INT
+    cmp eax, TY_I8
+    je .i8
+    cmp eax, TY_I16
+    je .i16
+    cmp eax, TY_I32
+    je .i32
+    cmp eax, TY_U8
+    je .u8
+    cmp eax, TY_U16
+    je .u16
+    cmp eax, TY_U32
+    je .u32
+.no:
+    xor eax, eax
+    ret
+.yes:
+    mov eax, 1
+    ret
+.u64:                                  ; is_u64_bits || v >= 0
+    test edx, edx
+    jnz .yes
+    test rdi, rdi
+    setns al
+    movzx eax, al
+    ret
+.i8:                                   ; -128 <= v <= 127, as (v + 128) <= 255 unsigned
+    lea rax, [rdi+128]
+    cmp rax, 255
+    jmp .below
+.i16:
+    lea rax, [rdi+32768]
+    cmp rax, 65535
+    jmp .below
+.i32:
+    mov rax, 0x80000000
+    add rax, rdi
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    jmp .below
+.u8:
+    cmp rdi, 255
+    jmp .below
+.u16:
+    cmp rdi, 65535
+    jmp .below
+.u32:
+    mov rcx, 0xFFFFFFFF
+    cmp rdi, rcx
+.below:                                ; flags from `cmp x, limit`: fits when x <= limit unsigned
+    setbe al
+    movzx eax, al
+    ret
+
+; static bool int_widens(Type *from, Type *to)    rdi = from, rsi = to
+;   Does every value of whole-number type `from` fit in `to`?
+;   rbx = from, r12 = to, r13d = bits(from), r14d = bits(to); then rbx, r12 = signedness
+int_widens:
+    cmp rdi, rsi
+    jne .differ
+    mov eax, 1
+    ret
+.differ:
+    PROLOGUE 4, 0
+    mov rbx, rdi
+    mov r12, rsi
+    call type_bits
+    mov r13d, eax
+    mov rdi, r12
+    call type_bits
+    mov r14d, eax
+    mov rdi, rbx
+    call type_is_signed
+    movzx ebx, al                      ; fs
+    mov rdi, r12
+    call type_is_signed
+    movzx r12d, al                     ; ts
+    cmp ebx, r12d
+    jne .mixed
+    cmp r14d, r13d                     ; same signedness: tb >= fb
+    setge al
+    jmp .done
+.mixed:
+    xor eax, eax
+    test ebx, ebx                      ; signed into unsigned never fits
+    jnz .done
+    cmp r14d, r13d                     ; unsigned into signed: tb > fb
+    setg al
+.done:
+    movzx eax, al
+    EPILOGUE
+
+; Type *unify_types(Type *a, Type *b)        rdi = a, rsi = b
+;   The one type two values can both be converted to, or NULL.
+;   rbx = a, r12 = b, r13 = u / i;  parts[64] at [rsp+0 ..)
+unify_types:
+    cmp rdi, rsi
+    jne .go
+    mov rax, rdi
+    ret
+.go:
+    PROLOGUE 3, 512
+    mov rbx, rdi
+    mov r12, rsi
+    cmp dword [rbx+Type.kind], TY_ERROR
+    je .ret_b
+    cmp dword [r12+Type.kind], TY_ERROR
+    je .ret_a
+    cmp dword [rbx+Type.kind], TY_NONE
+    jne .b_none
+    cmp dword [r12+Type.kind], TY_OPT      ; a is none: b?, unless b already is
+    je .ret_b
+    mov rdi, r12
+    jmp .opt_of
+.b_none:
+    cmp dword [r12+Type.kind], TY_NONE
+    jne .opt_elem
+    cmp dword [rbx+Type.kind], TY_OPT
+    je .ret_a
+    mov rdi, rbx
+.opt_of:
+    call type_opt
+    jmp .out
+.opt_elem:
+    cmp dword [rbx+Type.kind], TY_OPT      ; T? with T
+    jne .b_opt
+    cmp [rbx+Type.elem], r12
+    je .ret_a
+.b_opt:
+    cmp dword [r12+Type.kind], TY_OPT
+    jne .ints
+    cmp [r12+Type.elem], rbx
+    je .ret_b
+    cmp dword [rbx+Type.kind], TY_OPT      ; T? with U?
+    jne .ints
+    mov rdi, [rbx+Type.elem]
+    mov rsi, [r12+Type.elem]
+    call unify_types
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    jmp .opt_of
+.ints:
+    mov rdi, rbx
+    call type_is_int
+    test al, al
+    jz .numbers
+    mov rdi, r12
+    call type_is_int
+    test al, al
+    jz .numbers
+    mov rdi, rbx
+    mov rsi, r12
+    call int_widens
+    test eax, eax
+    jnz .ret_b
+    mov rdi, r12
+    mov rsi, rbx
+    call int_widens
+    test eax, eax
+    jnz .ret_a
+    jmp .null
+.numbers:
+    mov rdi, rbx
+    call type_is_number
+    test al, al
+    jz .empties
+    mov rdi, r12
+    call type_is_number
+    test al, al
+    jz .empties
+    mov rax, [t_float]                 ; (a == b == f32 was settled at the start)
+    jmp .out
+.empties:
+    mov eax, [rbx+Type.kind]
+    mov edx, [r12+Type.kind]
+    cmp eax, TY_EMPTY_LIST
+    jne .b_empty_list
+    cmp edx, TY_LIST
+    je .ret_b
+.b_empty_list:
+    cmp edx, TY_EMPTY_LIST
+    jne .braces
+    cmp eax, TY_LIST
+    je .ret_a
+.braces:
+    cmp eax, TY_EMPTY_BRACES
+    jne .b_braces
+    cmp edx, TY_MAP
+    je .ret_b
+    cmp edx, TY_SET
+    je .ret_b
+.b_braces:
+    cmp edx, TY_EMPTY_BRACES
+    jne .lists
+    cmp eax, TY_MAP
+    je .ret_a
+    cmp eax, TY_SET
+    je .ret_a
+.lists:
+    cmp eax, TY_LIST
+    jne .classes
+    cmp edx, TY_LIST
+    jne .classes
+    mov rdi, [rbx+Type.elem]
+    mov rsi, [r12+Type.elem]
+    call unify_types
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    call type_list
+    jmp .out
+.classes:
+    cmp eax, TY_CLASS
+    jne .tuples
+    cmp edx, TY_CLASS
+    jne .tuples
+    mov r13, rbx                       ; for (c = a; c; c = type_info(c)->parent)
+.chain:
+    test r13, r13
+    jz .null
+    mov rdi, r12                       ;   if (class_is_subclass(b, c)) return c
+    mov rsi, r13
+    call class_is_subclass
+    test al, al
+    jnz .ret_c
+    mov rdi, r13
+    call type_info
+    mov r13, [rax+TypeInfo.parent]
+    jmp .chain
+.ret_c:
+    mov rax, r13
+    jmp .out
+.tuples:
+    cmp eax, TY_TUPLE
+    jne .null
+    cmp edx, TY_TUPLE
+    jne .null
+    mov ecx, [rbx+Type.nargs]
+    cmp ecx, [r12+Type.nargs]
+    jne .null
+    xor r13d, r13d                     ; for (i = 0; i < a->nargs && i < 64; i++)
+.part:
+    cmp r13d, [rbx+Type.nargs]
+    jge .tuple
+    cmp r13d, 64
+    jge .tuple
+    mov rax, [rbx+Type.args]
+    mov rdi, [rax+r13*8]
+    mov rax, [r12+Type.args]
+    mov rsi, [rax+r13*8]
+    call unify_types
+    mov [rsp+r13*8], rax
+    test rax, rax
+    jz .out
+    inc r13d
+    jmp .part
+.tuple:
+    mov rdi, rsp
+    mov esi, [rbx+Type.nargs]
+    call type_tuple
+    jmp .out
+.null:
+    xor eax, eax
+    jmp .out
+.ret_a:
+    mov rax, rbx
+    jmp .out
+.ret_b:
+    mov rax, r12
+.out:
+    EPILOGUE
+
+; static CExpr *coerce_parts(FnCtx *ctx, CExpr *e, Type *to, CEKind kind)
+;   The part of try_coerce shared by the four literal collections (list, set, map, tuple):
+;   a new literal of type `to` whose parts are the parts of e converted to the type each
+;   one needs; NULL if one of them does not convert exactly.
+;   rdi = ctx, rsi = e, rdx = to, ecx = kind.
+;   rbx = ctx, r12 = e, r13 = to, r14d = kind, r15 = c;  [rsp] = i, [rsp+8] = wanted type
+coerce_parts:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14d, ecx
+    mov edi, r14d                      ; c = ce_new(kind, to, e->loc)
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    mov r15, rax
+    mov eax, [r12+CExpr.nargs]         ; c->nargs = e->nargs
+    mov [r15+CExpr.nargs], eax
+    movsxd rdi, eax                    ; c->args = xalloc(sizeof(CExpr *) * (nargs + 1))
+    inc rdi
+    shl rdi, 3
+    call xalloc
+    mov [r15+CExpr.args], rax
+    mov dword [rsp], 0
+.part:
+    mov eax, [rsp]
+    cmp eax, [r12+CExpr.nargs]
+    jge .ok
+    cmp r14d, CE_TUPLE                 ; the type part i must have
+    je .tuple
+    cmp r14d, CE_MAP
+    je .map
+    mov rdx, [r13+Type.elem]
+    jmp .have
+.map:                                  ; keys at even positions, values at odd ones
+    test al, 1
+    jnz .map_val
+    mov rdx, [r13+Type.elem]
+    jmp .have
+.map_val:
+    mov rdx, [r13+Type.val]
+    jmp .have
+.tuple:
+    mov rcx, [r13+Type.args]
+    mov rdx, [rcx+rax*8]
+.have:
+    mov [rsp+8], rdx
+    mov rcx, [r12+CExpr.args]
+    mov rsi, [rcx+rax*8]
+    mov rdi, rbx
+    call try_coerce
+    mov rcx, [r15+CExpr.args]
+    mov edx, [rsp]
+    mov [rcx+rdx*8], rax
+    test rax, rax
+    jz .fail
+    mov rdx, [rsp+8]
+    cmp [rax+CExpr.type], rdx
+    jne .fail
+    inc dword [rsp]
+    jmp .part
+.ok:
+    mov rax, r15
+    EPILOGUE
+.fail:
+    xor eax, eax
+    EPILOGUE
+
+; CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to)    rdi = ctx, rsi = e, rdx = to
+;   e converted to type `to` if that can be done without losing anything; NULL if not.
+;   rbx = ctx, r12 = e, r13 = to, r14 = from (e's type); r15d = a kind for .mk / .mk_a
+try_coerce:
+    PROLOGUE 5, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, [r12+CExpr.type]
+    cmp r14, r13
+    je .ret_e
+    cmp dword [r14+Type.kind], TY_ERROR
+    je .ret_e
+    cmp dword [r13+Type.kind], TY_ERROR
+    je .ret_e
+    cmp dword [r13+Type.kind], TY_PARAM
+    je .ret_e
+    cmp dword [r14+Type.kind], TY_PY       ; copied across, and tested coming back
+    je .py
+    cmp dword [r13+Type.kind], TY_PY
+    je .py
+    cmp dword [r13+Type.kind], TY_WEAK
+    je .weak
+    ; --- literals take the type that is wanted
+    cmp dword [r12+CExpr.kind], CE_INT
+    jne .float_lit
+    mov rdi, r14
+    call type_is_int
+    test al, al
+    jz .float_lit
+    mov rdi, r13
+    call type_is_int
+    test al, al
+    jnz .int_to_int
+    mov rdi, r13
+    call type_is_float
+    test al, al
+    jz .float_lit
+    mov edi, CE_FLOAT                  ; an integer literal as a floating-point one
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    mov rcx, [r12+CExpr.ival]
+    cmp r14, [t_u64]
+    jne .signed
+    test rcx, rcx
+    js .unsigned_big
+.signed:
+    cvtsi2sd xmm0, rcx
+    jmp .store_fval
+.unsigned_big:                         ; (double)(uint64_t): halve, keep the low bit, double again
+    mov rdx, rcx
+    shr rcx, 1
+    and edx, 1
+    or rcx, rdx
+    cvtsi2sd xmm0, rcx
+    addsd xmm0, xmm0
+.store_fval:
+    movsd [rax+CExpr.fval], xmm0
+    jmp .out
+.int_to_int:
+    xor edx, edx                       ; is_u64_bits = from == t_u64 && e->ival < 0
+    cmp r14, [t_u64]
+    jne .fits
+    cmp qword [r12+CExpr.ival], 0
+    jge .fits
+    mov edx, 1
+.fits:
+    mov rdi, [r12+CExpr.ival]
+    mov rsi, r13
+    call int_fits
+    test eax, eax
+    jz .null
+    mov rdi, [r12+CExpr.ival]
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_int
+    jmp .out
+.float_lit:
+    cmp dword [r12+CExpr.kind], CE_FLOAT
+    jne .widen
+    mov rdi, r13
+    call type_is_float
+    test al, al
+    jz .widen
+    mov edi, CE_FLOAT
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    mov rcx, [r12+CExpr.fval]
+    mov [rax+CExpr.fval], rcx
+    jmp .out
+    ; --- whole numbers and floats that widen
+.widen:
+    mov rdi, r14
+    call type_is_int
+    movzx r15d, al                     ; r15d = type_is_int(from)
+    test r15d, r15d
+    jz .to_float
+    mov rdi, r13
+    call type_is_int
+    test al, al
+    jz .to_float
+    mov rdi, r14
+    mov rsi, r13
+    call int_widens
+    test eax, eax
+    jz .to_float
+    mov r15d, CE_CONV
+    jmp .mk_a
+.to_float:                             ; a whole number or an f32 into float, a small one into f32
+    cmp r13, [t_float]
+    jne .to_f32
+    test r15d, r15d
+    jnz .conv
+    cmp r14, [t_f32]
+    je .conv
+    jmp .nominal
+.to_f32:
+    cmp r13, [t_f32]
+    jne .nominal
+    test r15d, r15d
+    jz .nominal
+    mov rdi, r14
+    call type_bits
+    cmp eax, 16
+    jg .nominal
+.conv:
+    mov r15d, CE_CONV
+    jmp .mk_a
+    ; --- none, empty collections, optionals, classes, interfaces
+.nominal:
+    mov eax, [r14+Type.kind]
+    mov edx, [r13+Type.kind]
+    cmp eax, TY_NONE
+    jne .empty_list
+    cmp edx, TY_OPT
+    jne .empty_list
+    mov r15d, CE_NONE
+    jmp .mk
+.empty_list:
+    cmp eax, TY_EMPTY_LIST
+    jne .empty_braces
+    cmp edx, TY_LIST
+    jne .empty_braces
+    mov r15d, CE_LIST
+    jmp .mk
+.empty_braces:
+    cmp eax, TY_EMPTY_BRACES
+    jne .to_opt
+    cmp edx, TY_MAP
+    jne .braces_set
+    mov r15d, CE_MAP
+    jmp .mk
+.braces_set:
+    cmp edx, TY_SET
+    jne .to_opt
+    mov r15d, CE_SET
+    jmp .mk
+.to_opt:
+    cmp edx, TY_OPT
+    jne .classes
+    mov rdi, rbx                       ; inner = try_coerce(ctx, e, to->elem)
+    mov rsi, r12
+    mov rdx, [r13+Type.elem]
+    call try_coerce
+    test rax, rax
+    jz .out
+    mov rdx, [r13+Type.elem]
+    cmp [rax+CExpr.type], rdx
+    jne .null
+    mov r15, rax
+    mov edi, CE_OPT_WRAP
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    mov [rax+CExpr.a], r15
+    jmp .out
+.classes:
+    mov eax, [r14+Type.kind]
+    mov edx, [r13+Type.kind]
+    cmp eax, TY_CLASS
+    jne .iface
+    cmp edx, TY_CLASS
+    jne .iface
+    mov rdi, r14
+    mov rsi, r13
+    call class_is_subclass
+    test al, al
+    jz .iface
+    mov r15d, CE_UPCAST
+    jmp .mk_a
+.iface:
+    cmp dword [r13+Type.kind], TY_INTERFACE
+    jne .literals
+    mov rdi, r14
+    mov rsi, r13
+    call type_implements
+    test al, al
+    jz .literals
+    mov r15d, CE_TO_IFACE
+    jmp .mk_a
+    ; --- a literal collection whose parts convert
+.literals:
+    mov eax, [r12+CExpr.kind]
+    mov edx, [r13+Type.kind]
+    cmp eax, CE_LIST
+    jne .lit_set
+    cmp edx, TY_LIST
+    jne .lit_set
+    mov ecx, CE_LIST
+    jmp .parts
+.lit_set:
+    cmp eax, CE_SET
+    jne .lit_map
+    cmp edx, TY_SET
+    jne .lit_map
+    mov ecx, CE_SET
+    jmp .parts
+.lit_map:
+    cmp eax, CE_MAP
+    jne .lit_tuple
+    cmp edx, TY_MAP
+    jne .lit_tuple
+    mov ecx, CE_MAP
+    jmp .parts
+.lit_tuple:
+    cmp eax, CE_TUPLE
+    jne .null
+    cmp edx, TY_TUPLE
+    jne .null
+    mov ecx, [r12+CExpr.nargs]
+    cmp ecx, [r13+Type.nargs]
+    jne .null
+    mov ecx, CE_TUPLE
+.parts:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call coerce_parts
+    jmp .out
+.py:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call py_coerce
+    jmp .out
+.weak:                                 ; a weak field holds the cell for a T? object
+    mov rdi, [r13+Type.elem]
+    call type_opt
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call try_coerce
+    test rax, rax
+    jz .out
+    mov r9, rax
+    mov edi, I_WEAK_NEW
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    mov r8d, 1
+    xor eax, eax
+    call ce_intr
+    jmp .out
+.mk_a:                                 ; a node of kind r15d of type `to` over e
+    mov edi, r15d
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    mov [rax+CExpr.a], r12
+    jmp .out
+.mk:                                   ; a bare node of kind r15d of type `to`
+    mov edi, r15d
+    mov rsi, r13
+    LOC_DX r12+CExpr.loc
+    call ce_new
+    jmp .out
+.null:
+    xor eax, eax
+    jmp .out
+.ret_e:
+    mov rax, r12
+.out:
+    EPILOGUE
+
+; CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what)
+;   rdi = ctx, rsi = e, rdx = to, rcx:r8d = loc, r9 = what.
+;   e converted to `to`, or an error message and an error expression.
+;   rbx = e, r12 = to, r13 = what, r14:r15d = loc; [rsp] = hint (a stack argument)
+coerce:
+    test rdx, rdx
+    jnz .go
+    mov rax, rsi
+    ret
+.go:
+    PROLOGUE 5, 16
+    mov rbx, rsi
+    mov r12, rdx
+    mov r13, r9
+    mov r14, rcx
+    mov r15d, r8d
+    call try_coerce                    ; (arguments still in place)
+    test rax, rax
+    jnz .out
+    lea rax, [s_empty]
+    mov [rsp], rax                     ; hint = ""
+    ; --- a literal that does not fit
+    cmp dword [rbx+CExpr.kind], CE_INT
+    jne .hints
+    mov rdi, [rbx+CExpr.type]
+    call type_is_int
+    test al, al
+    jz .hints
+    mov rdi, r12
+    call type_is_int
+    test al, al
+    jz .hints
+    mov rdi, r12
+    call type_str
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [s_fmt_nofit]
+    mov rcx, [rbx+CExpr.ival]
+    mov r8, rax
+    xor eax, eax
+    call error_at
+    jmp .fail
+.hints:
+    mov rdi, [rbx+CExpr.type]
+    call type_is_number
+    test al, al
+    jz .opt_hint
+    mov rdi, r12
+    call type_is_number
+    test al, al
+    jz .opt_hint
+    mov rdi, r12                       ; hint = xfmt("; convert it with `%s(...)`", type_str(to))
+    call type_str
+    lea rdi, [s_hint_conv]
+    mov rsi, rax
+    xor eax, eax
+    call xfmt
+    mov [rsp], rax
+    jmp .report
+.opt_hint:
+    mov rax, [rbx+CExpr.type]
+    cmp dword [rax+Type.kind], TY_OPT
+    jne .none_hint
+    cmp [rax+Type.elem], r12
+    jne .none_hint
+    lea rax, [s_hint_opt]
+    mov [rsp], rax
+    jmp .report
+.none_hint:
+    cmp dword [rax+Type.kind], TY_NONE
+    jne .string_hint
+    mov rdi, r12                       ; hint = xfmt("; only a `%s?` can be `none`", type_str(to))
+    call type_str
+    lea rdi, [s_hint_none]
+    mov rsi, rax
+    xor eax, eax
+    call xfmt
+    mov [rsp], rax
+    jmp .report
+.string_hint:
+    cmp r12, [t_string]
+    jne .report
+    lea rax, [s_hint_string]
+    mov [rsp], rax
+.report:
+    mov rdi, r12                       ; type_str(to), type_str(from) into r12.. kept in rcx/r8/r9
+    call type_str
+    mov [rsp+8], rax                   ; [rsp+8] = type_str(to)
+    mov rax, [rbx+CExpr.type]
+    mov rdi, rax
+    call type_str
+    mov r8, [rsp+8]                    ; to
+    mov r9, rax                        ; from
+    mov rdi, r14
+    mov esi, r15d
+    test r13, r13
+    jz .no_what
+    lea rdx, [s_fmt_needs]             ; "%s needs `%s`, but this is `%s`%s"
+    mov rcx, r13
+    xor eax, eax
+    call error_at
+    jmp .fail
+.no_what:
+    lea rdx, [s_fmt_expected]          ; "expected `%s`, but this is `%s`%s": to, from, hint
+    mov rcx, r8
+    mov r8, r9
+    mov r9, [rsp]
+    xor eax, eax
+    call error_at
+.fail:
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
+.out:
+    EPILOGUE
+
+; CExpr *check_expr_to(FnCtx *ctx, Expr *e, Type *to, const char *what)
+;   rdi = ctx, rsi = e, rdx = to, rcx = what.   rbx = ctx, r12 = e, r13 = to, r14 = what
+check_expr_to:
+    PROLOGUE 4, 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    call check_expr                    ; (arguments still in place: ctx, e, expected = to)
+    mov rsi, rax                       ; coerce(ctx, c, to, e->loc, what)
+    mov rdi, rbx
+    mov rdx, r13
+    LOC_CX r12+Expr.loc
+    mov r9, r14
+    call coerce
+    EPILOGUE
+
+; CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what)    rdi = ctx, rsi = e, rdx = what
+;   A condition: it must be a bool.   rbx = ctx, r12 = e, r13 = what, r14 = c;  [rsp] = format
+check_cond:
+    PROLOGUE 4, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rdx, [t_bool]
+    call check_expr
+    mov r14, rax
+    mov rcx, [r14+CExpr.type]
+    cmp rcx, [t_bool]
+    je .ret_c
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .ret_c
+    cmp dword [rcx+Type.kind], TY_PY       ; Python's own idea of true and false
+    jne .report
+    mov rdi, rbx
+    mov rsi, r14
+    mov rdx, [t_bool]
+    call py_coerce
+    EPILOGUE
+.report:
+    mov rdi, rcx
+    call type_is_number
+    test al, al
+    lea rax, [s_cond_num]
+    jnz .say
+    mov rcx, [r14+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_OPT
+    lea rax, [s_cond_opt]
+    je .say
+    lea rax, [s_cond_plain]
+.say:
+    mov [rsp], rax                     ; the format, kept across the call
+    mov rdi, [r14+CExpr.type]
+    call type_str
+    mov r8, rax
+    mov rdx, [rsp]
+    mov rcx, r13
+    LOC_DI r12+Expr.loc
+    xor eax, eax
+    call error_at
+    mov edi, 1                         ; return ce_bool(true, e->loc)
+    LOC_SI r12+Expr.loc
+    call ce_bool
+    EPILOGUE
+.ret_c:
+    mov rax, r14
+    EPILOGUE
+
+; ===========================================================================
 ; END (new code is added above this line)
 ; ===========================================================================
 
-%ifdef SCRATCH
-global ce_error
-%endif
 
 section .note.GNU-stack noexec
