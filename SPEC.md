@@ -1101,6 +1101,9 @@ int[] sorted_copy(int[] xs)
 - Conditions in contracts may only use expressions without side effects. The compiler works out which functions qualify; calling any other in a contract is an error.
 - `forall (i in a..b) c` is true when `c` holds for every `i` in the range. `exists (i in a..b) c` is true when it holds for at least one. They are allowed only in contracts, `assert` and `check`.
 - A contract that is not proved is tested while running ([11.2](#112-proved-checked-or-rejected)). For a `forall` this means running the loop it describes, which can be slow; the compiler warns when it does this.
+- `decreases` on a `while` or C-style `for` loop is compared at the end of every pass with its value at the start of the pass. On a function it is compared at each call the function makes to itself: the measure for the new arguments must be smaller than the measure on entry, which must not be negative. A measure that fails the test at run time is a stop, so a loop or recursion with `decreases` cannot run forever. Functions that call each other in a circle are not covered.
+- A class `invariant` may use the object's own fields. It is tested when the constructor finishes, and at the start and end of every method. Fields changed from outside between method calls are therefore caught at the next call.
+- `old(e)` is worked out when the function starts, before its body, and can be used only in `ensures`.
 - A method that overrides another must work for everything the parent's `requires` allows, and must deliver everything the parent's `ensures` promises.
 
 **Most code needs no contracts.** The compiler works out by itself:
@@ -1151,8 +1154,9 @@ Facts about the fields of a shared object, and about changeable global variables
 | Stage | The prover handles |
 |---|---|
 | 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
-| 6 | Facts about list contents (`forall`, `exists`). Multiplication of variables and bit operations, in limited form. Termination. Class invariants. Pointers. Completeness of `case` arms with conditions. |
-| 6, optional | If the Z3 solver is installed, obligations the built-in prover cannot settle are handed to it. |
+| 6 | `forall` over a range, when its condition can be shown for an arbitrary position. `decreases` on loops and on a function that calls itself. Class invariants, `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. Products that share a factor (stage 3 already). |
+
+Not in this version, and so always tested at run time or unavailable: using a known `forall` to learn about one element, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
 
 No prover can settle every question; that is a mathematical limit. Whatever is not proved is handled as in [11.2](#112-proved-checked-or-rejected).
 
@@ -1182,7 +1186,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 | `xs * n` | `cannot repeat a list -1 times` |
 | `check` | `check failed`, or the message given after `else` |
 | Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
-| `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed` |
+| `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end` |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
 | Stack, memory | `out of stack`, `out of memory` (these two are printed without a location) |
@@ -1250,6 +1254,8 @@ class Node {
 The build option `--leak-check` reports objects still alive when the program exits.
 
 ### 12.4 Pointers *(provisional, stage 6)*
+
+*Not in this version of the compiler. Foreign code is given memory through lists of numbers and its own types ([15.3](#153-c)).*
 
 A `ptr<T>` is the address of a `T`, or of a run of them. It exists for foreign code and for hand-built data structures.
 
@@ -1504,10 +1510,12 @@ The standard library is written in CSafe and shared by both compilers. This list
 | Module | Holds |
 |---|---|
 | `math` | `sqrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc` (all take and give `float`), and the constants `pi` and `e`. |
-| `fs` | Read and write files, list directories. Functions give a `Result`. |
-| `os` | Arguments, environment variables, exit. |
-| `time` | Clock and sleeping. |
-| `random` | Random numbers. |
+| `fs` | `read_file(path)`, `read_lines(path)`, `write_file(path, text)`, `append_file(path, text)`, `list_dir(path)`, `remove(path)`: each gives a `Result` whose failure is a message. `file_exists(path)` gives a `bool`. |
+| `os` | `args()`: the program's arguments. `env(name)`: an environment variable as a `string?`. `exit(status)`. |
+| `time` | `now()`: seconds since 1970. `clock()`: a clock that only moves forward, for measuring. `sleep(seconds)`. |
+| `random` | `random()`: a `float` from 0 up to 1. `rand_int(lo, hi)`. `choice(xs)`. `shuffled(xs)`. `seed(n)` makes the sequence repeat. |
+
+`Mutex` and `Atomic` ([13.4](#134-locks)) and `Py` ([15.2](#152-python)) are always available, without an import.
 
 ---
 

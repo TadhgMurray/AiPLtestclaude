@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -73,7 +74,8 @@ static __attribute__((noreturn, cold)) void cs_stop_slice(int64_t a, int64_t b, 
 }
 static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(loc, "internal error: reached code the compiler believed unreachable"); }
 
-static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error" };
+static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error",
+                                             "decreases failed: this loop or recursion is not getting closer to its end" };
 static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
 
 static inline __attribute__((malloc)) void *cs_alloc(size_t n) {
@@ -928,7 +930,19 @@ static double cs_clock(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
-static uint64_t cs_rng_state = 0;
+static __thread uint64_t cs_rng_state = 0;
+static void cs_seed(int64_t n) { cs_rng_state = (uint64_t)n * 6364136223846793005ull + 1442695040888963407ull; if (!cs_rng_state) cs_rng_state = 1; }
+static double cs_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+static void cs_sleep(double seconds) {
+    if (!(seconds > 0)) return;
+    fflush(stdout);
+    struct timespec ts = { (time_t)seconds, (long)((seconds - (double)(time_t)seconds) * 1e9) };
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) { }
+}
 static double cs_random(void) {
     if (!cs_rng_state) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); cs_rng_state = (uint64_t)ts.tv_nsec * 6364136223846793005ull + (uint64_t)ts.tv_sec + 1442695040888963407ull; }
     cs_rng_state ^= cs_rng_state << 13; cs_rng_state ^= cs_rng_state >> 7; cs_rng_state ^= cs_rng_state << 17;
@@ -957,6 +971,35 @@ static bool cs_write_file(cs_str *path, cs_str *text) {
     bool ok = fwrite(text->d, 1, (size_t)text->len, f) == (size_t)text->len;
     if (fclose(f) != 0) ok = false;
     return ok;
+}
+static bool cs_append_file(cs_str *path, cs_str *text) {
+    FILE *f = fopen((const char *)path->d, "ab");
+    if (!f) return false;
+    bool ok = fwrite(text->d, 1, (size_t)text->len, f) == (size_t)text->len;
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+static bool cs_file_exists(cs_str *path) { return access((const char *)path->d, F_OK) == 0; }
+static bool cs_remove_file(cs_str *path) { return remove((const char *)path->d) == 0; }
+static int cs_name_cmp(const void *a, const void *b) {
+    cs_str *x = *(cs_str *const *)a, *y = *(cs_str *const *)b;
+    int64_t n = x->len < y->len ? x->len : y->len;
+    int c = memcmp(x->d, y->d, (size_t)n);
+    return c ? c : (x->len > y->len) - (x->len < y->len);
+}
+// The names in a directory, in order; NULL if it cannot be read.
+static cs_list *cs_list_dir(cs_str *path, const cs_tdesc *td) {
+    DIR *d = opendir((const char *)path->d);
+    if (!d) return NULL;
+    cs_list *l = cs_list_new(td, 0);
+    struct dirent *en;
+    while ((en = readdir(d)) != NULL) {
+        if (strcmp(en->d_name, ".") == 0 || strcmp(en->d_name, "..") == 0) continue;
+        *(cs_str **)cs_list_push_slot(&l, td) = cs_str_new(en->d_name, (int64_t)strlen(en->d_name));
+    }
+    closedir(d);
+    if (l->len > 1) qsort(l->data, (size_t)l->len, sizeof(cs_str *), cs_name_cmp);
+    return l;
 }
 static double cs_f2i_check(double d, double lo, double hi, const char *ty, int loc) {
     if (!(d >= lo && d <= hi)) {

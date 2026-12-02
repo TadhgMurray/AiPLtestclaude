@@ -1,0 +1,14 @@
+contracts_more.csafe
+  Account.deposit            8 obligations   6 proved    2 checked  line 57: invariant, line 58: invariant
+  Account.withdraw           5 obligations   0 proved    5 checked  line 57: invariant, line 58: invariant, line 70: overflow, line 57: invariant, line 58: invariant
+  Account.(constructor)      2 obligations   2 proved
+  is_sorted                  3 obligations   3 proved
+  squares                    4 obligations   3 proved    1 checked  line 11: ensures
+  gcd                        3 obligations   3 proved
+  fact                       4 obligations   2 proved    2 checked  line 28: requires of fact, line 28: overflow
+  count_down                 3 obligations   2 proved    1 checked  line 36: overflow
+  push_twice                 2 obligations   2 proved
+  bump                       4 obligations   4 proved
+  main                      20 obligations  20 proved
+foreign code: none
+total: 58 obligations, 47 proved, 11 checked at run time

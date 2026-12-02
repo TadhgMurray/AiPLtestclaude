@@ -138,6 +138,7 @@ typedef enum {
     I_LIST_UNIQUE,         // (place): make the list's storage private before tasks write its elements
     I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
     I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
+    I_SLEEP, I_NOW, I_SEED, I_LIST_DIR, I_APPEND_FILE, I_FILE_EXISTS, I_REMOVE_FILE,
     I_FOREIGN,             // inside a foreign function's wrapper: the call itself, with the wrapper's parameters
     I_CPP_NEW,             // a C++ object of the expression's type, built with no arguments
     I_PY_IMPORT,           // sval names the module
@@ -154,8 +155,13 @@ typedef enum {
 } Intr;
 
 typedef enum {
-    STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE
+    STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE, STOP_DECREASES
 } StopKind;
+// A CE_BLOCK that works out `forall (var in args[0]..args[1]) args[2]` (QUANT_ALL) or `exists` (QUANT_ANY)
+// carries the parts in `index`, `var` and `args`, for the prover; the statements run the loop.
+enum { QUANT_ALL = 1, QUANT_ANY = 2 };
+// A CE_BLOCK with this in `index` wraps a recursive call: its statements test `decreases`, its value is the call.
+enum { DEC_WRAP = 3 };
 
 struct CExpr {
     CEKind kind;
@@ -299,6 +305,7 @@ typedef VEC(ImportDecl *) ImportList;
 extern ImportList foreign_imports;   // every C, C++ and Python import of the program
 extern char *foreign_cpp_source;     // code generator: the C++ wrapper file to build, or NULL
 enum { EFF_GLOBAL = 1, EFF_HEAP = 2 };
+extern bool effects_known;           // every function's `effects` has been worked out
 
 // ---- prove.c
 void prove_program(void);

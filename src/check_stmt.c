@@ -252,8 +252,9 @@ static CExpr *unchecked_add(CExpr *a, int64_t k, Loc loc) {
 }
 
 static void emit_contract_checks(FnCtx *ctx, Expr **conds, int n, int stop) {
-    bool save = ctx->in_contract;
+    bool save = ctx->in_contract, save_q = ctx->allow_quant;
     ctx->in_contract = true;
+    ctx->allow_quant = true;
     Func *f = ctx->fn;
     bool record_req = stop == STOP_REQUIRES && n && !f->req;
     bool record_ens = stop == STOP_ENSURES && n && !f->ens;
@@ -267,6 +268,7 @@ static void emit_contract_checks(FnCtx *ctx, Expr **conds, int n, int stop) {
         if (record_ens) f->ens[i] = c;
     }
     ctx->in_contract = save;
+    ctx->allow_quant = save_q;
 }
 
 // ---------------------------------------------------------------- for ... in
@@ -576,6 +578,88 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
 
 // ---------------------------------------------------------------- statements
 
+// A class's invariants hold whenever none of its methods is running: each method tests them coming in and going out.
+static void emit_class_invariants(FnCtx *ctx) {
+    if (ctx->nclass_inv) emit_contract_checks(ctx, ctx->class_inv, ctx->nclass_inv, STOP_INVARIANT);
+}
+
+// A call of a function by itself, when the function has `decreases`: the measure worked
+// out for the new arguments must be smaller than it was on entry, and that one not negative.
+CExpr *wrap_decreases(FnCtx *ctx, CExpr *c, Loc loc) {
+    Func *f = ctx->fn;
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    push_scope(ctx);
+    int off = c->nargs - f->nparams;         // 1 when there is an object the method is called on
+    for (int i = 0; i < f->nparams; i++) {
+        // the parameter names stand for the new arguments while the measure is worked out
+        CVar *p = f->params[i];
+        CVar *sh = xalloc(sizeof *sh);
+        sh->name = p->name;
+        sh->type = p->type;
+        sh->id = next_id();
+        sh->loc = loc;
+        sh->fn = f;
+        sh->is_fixed = sh->has_init = sh->used = sh->is_tmp = true;
+        sh->da = -1;
+        sh->cname = xfmt("d_%d", sh->id);
+        if (c->refs && c->refs[i + off]) sh->alias = c->args[i + off];
+        else {
+            emit(ctx, cs_let(sh, c->args[i + off], loc));
+            c->args[i + off] = ce_var(sh, loc);
+        }
+        vec_push(ctx->scope->vars, sh);
+    }
+    bool save_c = ctx->in_contract;
+    ctx->in_contract = true;
+    CExpr *m = check_expr_to(ctx, f->decl->decreases, t_int, "the `decreases` measure");
+    ctx->in_contract = save_c;
+    pop_scope(ctx);
+    CExpr *cond = ce_and(ce_cmp(OP_LT, m, ce_var(ctx->dec0, loc), loc), ce_cmp(OP_GE, ce_var(ctx->dec0, loc), ce_int(0, t_int, loc), loc));
+    emit(ctx, cs_check(cond, STOP_DECREASES, NULL, loc));
+    ctx->out = save;
+    CExpr *b = ce_block(sv, c, c->type, loc);
+    b->index = DEC_WRAP;
+    return b;
+}
+
+// `decreases e` on a loop: e is noted at the start of each pass and compared at its end.
+typedef struct { CVar *d0; Expr *measure; } LoopDec;
+static LoopDec loop_dec_begin(FnCtx *ctx, Stmt *s) {
+    LoopDec ld = { NULL, s->decreases };
+    if (!s->decreases) return ld;
+    ld.d0 = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(ld.d0, ce_int(0, t_int, s->loc), s->loc));
+    return ld;
+}
+static CExpr *loop_measure(FnCtx *ctx, LoopDec *ld) {
+    bool save = ctx->in_contract;
+    ctx->in_contract = true;
+    CExpr *m = check_expr_to(ctx, ld->measure, t_int, "the `decreases` measure");
+    ctx->in_contract = save;
+    return m;
+}
+static void loop_dec_body(FnCtx *ctx, LoopDec *ld, StmtVec *body) {      // goes first in the body
+    if (!ld->d0) return;
+    StmtVec nb = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &nb;
+    emit(ctx, cs_assign(ce_var(ld->d0, ld->measure->loc), loop_measure(ctx, ld), ld->measure->loc));
+    ctx->out = save;
+    for (int i = 0; i < body->len; i++) vec_push(nb, body->data[i]);
+    *body = nb;
+}
+static void loop_dec_step(FnCtx *ctx, LoopDec *ld, StmtVec *step) {      // goes last in what runs between passes
+    if (!ld->d0) return;
+    Loc loc = ld->measure->loc;
+    StmtVec *save = ctx->out;
+    ctx->out = step;
+    CExpr *cond = ce_and(ce_cmp(OP_LT, loop_measure(ctx, ld), ce_var(ld->d0, loc), loc), ce_cmp(OP_GE, ce_var(ld->d0, loc), ce_int(0, t_int, loc), loc));
+    emit(ctx, cs_check(cond, STOP_DECREASES, NULL, loc));
+    ctx->out = save;
+}
+
 static void check_return(FnCtx *ctx, Stmt *s) {
     Func *f = ctx->fn;
     Loc loc = s->loc;
@@ -588,12 +672,14 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     }
     if (f->is_ctor) {
         if (s->expr) error_at(loc, "a constructor does not return a value");
+        emit_class_invariants(ctx);
         emit(ctx, cs_new(CS_RETURN, loc));
         ctx->flow.dead = true;
         return;
     }
     FuncDecl *d = f->decl;
     int nens = d ? d->nensures : 0;
+    int ninv = ctx->nclass_inv;
     if (f->is_generator && s->expr) {
         error_at(loc, "a generator hands back values with `yield`; its `return` cannot have a value");
         check_expr(ctx, s->expr, NULL);
@@ -605,6 +691,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         if (ctx->ret_type != t_void && ctx->ret_type->kind != TY_ERROR)
             error_at(loc, "this function returns `%s`, so `return` needs a value", type_str(ctx->ret_type));
         if (nens) emit_contract_checks(ctx, d->ensures, nens, STOP_ENSURES);
+        emit_class_invariants(ctx);
         emit(ctx, cs_new(CS_RETURN, loc));
         ctx->flow.dead = true;
         return;
@@ -616,6 +703,11 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         return;
     }
     CExpr *e = check_expr(ctx, s->expr, ctx->ret_unknown ? NULL : ctx->ret_type);
+    if (e->kind == CE_BLOCK && e->index == DEC_WRAP) {
+        // the `decreases` test goes before the statement, so that the call itself can still be a tail call
+        for (int i = 0; i < e->nstmts; i++) emit(ctx, e->stmts[i]);
+        e = e->a;
+    }
     if (ctx->ret_unknown) {
         if (e->type->kind == TY_NONE || e->type->kind == TY_EMPTY_LIST || e->type->kind == TY_EMPTY_BRACES)
             error_at(loc, "cannot work out what this lambda returns; give its parameters and use types");
@@ -624,6 +716,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     }
     // a call in tail position
     bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE;
+    nens += ninv;           // either kind of test runs after the call comes back
     bool self = e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
     if (self && f->is_method) self = e->nargs > 0 && e->args[0]->kind == CE_VAR && e->args[0]->var == f->this_var;
     if (self) for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) {
@@ -642,7 +735,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     if (s->is_tail) {
         if (!is_call) error_at(loc, "`tail return` must return a call directly, such as `tail return f(x);`");
         else if (e->type != ctx->ret_type) error_at(loc, "this is not a tail call: the result of the call is converted from `%s` to `%s` afterwards", type_str(e->type), type_str(ctx->ret_type));
-        else if (nens) error_at(loc, "this is not a tail call: the function's `ensures` is checked after the call returns");
+        else if (nens) error_at(loc, "this is not a tail call: the function's `ensures`%s checked after the call returns", ninv ? " or its class's `invariant` is" : " is");
         else {
             bool same = e->kind == CE_CALL && !f->is_lambda && !e->fn->is_lambda && e->fn->nparams == f->nparams &&
                         e->fn->is_method == f->is_method && (!f->is_method || e->fn->owner->kind == f->owner->kind);
@@ -666,8 +759,9 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         emit(ctx, cs_let(r, e, loc));
         CVar *save = ctx->result_var;
         ctx->result_var = r;
-        emit_contract_checks(ctx, d->ensures, nens, STOP_ENSURES);
+        if (d && d->nensures) emit_contract_checks(ctx, d->ensures, d->nensures, STOP_ENSURES);
         ctx->result_var = save;
+        emit_class_invariants(ctx);
         e = ce_var(r, loc);
     }
     CStmt *r = cs_new(CS_RETURN, loc);
@@ -743,6 +837,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
     case S_WHILE: {
         forget_narrowings_in(ctx, s->body, NULL);
         emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        LoopDec ld = loop_dec_begin(ctx, s);
         CExpr *cond = check_cond(ctx, s->cond, "the condition of `while`");
         CStmt *l = cs_new(CS_LOOP, loc);
         l->e = cond;
@@ -754,6 +849,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         int mark = ctx->narrows.len;
         narrow_from_cond(ctx, s->cond, true);
         check_body_stmts(ctx, s->body, &body);
+        loop_dec_body(ctx, &ld, &body);
         pop_narrows(ctx, mark);
         if (s->ninvariants) {
             StmtVec *save = ctx->out;
@@ -761,6 +857,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
             ctx->out = save;
         }
+        loop_dec_step(ctx, &ld, &step);
         ctx->loop_depth--;
         Flow fb = ctx->flow;
         ctx->flow = f0;
@@ -782,6 +879,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         if (s->init_s) check_stmt(ctx, s->init_s);
         forget_narrowings_in(ctx, s->body, s->step_s);
         emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        LoopDec ld = loop_dec_begin(ctx, s);
         CStmt *l = cs_new(CS_LOOP, loc);
         l->e = s->cond ? check_cond(ctx, s->cond, "the condition of `for`") : NULL;
         Flow f0 = ctx->flow;
@@ -790,10 +888,12 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         ctx->loop_depth++;
         StmtVec body = {0}, step = {0};
         check_body_stmts(ctx, s->body, &body);
+        loop_dec_body(ctx, &ld, &body);
         ctx->flow.dead = false;
         ctx->out = &step;
         if (s->step_s) check_stmt(ctx, s->step_s);
         emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        loop_dec_step(ctx, &ld, &step);
         ctx->out = &outer;
         ctx->loop_depth--;
         Flow fb = ctx->flow;
@@ -863,7 +963,10 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         ctx->flow.dead = true;
         return;
     case S_ASSERT: case S_CHECK: {
+        bool save_q = ctx->allow_quant;
+        ctx->allow_quant = true;
         CExpr *cond = check_cond(ctx, s->cond, s->kind == S_ASSERT ? "`assert`" : "`check`");
+        ctx->allow_quant = save_q;
         CExpr *msg = s->msg ? check_expr_to(ctx, s->msg, t_string, "the message after `else`") : NULL;
         emit(ctx, cs_check(cond, s->kind == S_ASSERT ? STOP_ASSERT : STOP_CHECK, msg, loc));
         narrow_from_cond(ctx, s->cond, true);
@@ -994,6 +1097,21 @@ void ctor_after_super(FnCtx *ctx, Loc loc) {
     }
 }
 
+// The `old(e)` calls inside a condition.
+typedef VEC(Expr *) ExprVec;
+static void collect_old(Expr *e, ExprVec *out) {
+    if (!e) return;
+    if (e->kind == E_CALL && e->a && e->a->kind == E_IDENT && strcmp(e->a->name, "old") == 0) { vec_push(*out, e); return; }
+    collect_old(e->a, out);
+    collect_old(e->b, out);
+    collect_old(e->c, out);
+    for (int i = 0; i < e->nitems; i++) {
+        if (e->items) collect_old(e->items[i], out);
+        if (e->vals) collect_old(e->vals[i], out);
+    }
+    for (int i = 0; i < e->nparts; i++) if (e->parts[i].is_expr) collect_old(e->parts[i].e, out);
+}
+
 // What a foreign function promises about its result cannot be tested from here: it is taken on trust.
 static void trust_ensures(CStmt **ss, int n) {
     for (int i = 0; i < n; i++) {
@@ -1030,8 +1148,45 @@ void check_func(Func *f) {
         vec_push(ctx.scope->vars, f->params[i]);
     }
     if (d->foreign) check_foreign_signature(f);
-    if (d->decreases) { /* termination proofs arrive with the prover */ }
+    if (f->is_method && f->owner->kind == TY_CLASS) {
+        // the invariants of the class and of every class it extends
+        VEC(Expr *) inv = {0};
+        for (Type *c = f->owner; c; c = type_info(c)->parent)
+            for (int i = 0; i < c->decl->ninvariants; i++) vec_push(inv, c->decl->invariants[i]);
+        ctx.class_inv = inv.data;
+        ctx.nclass_inv = inv.len;
+    }
+    if (!f->is_ctor) emit_class_invariants(&ctx);
     emit_contract_checks(&ctx, d->requires, d->nrequires, STOP_REQUIRES);
+    if (d->decreases && !f->is_ctor && !f->is_generator) {
+        ctx.in_contract = true;
+        CExpr *m = check_expr_to(&ctx, d->decreases, t_int, "the `decreases` measure");
+        ctx.in_contract = false;
+        CVar *d0 = new_tmp(&ctx, t_int);
+        emit(&ctx, cs_let(d0, m, d->decreases->loc));
+        ctx.dec0 = d0;
+    }
+    if (d->nensures) {
+        // every old(e) in the `ensures` is worked out now, while e still has its value from the start
+        ExprVec olds = {0};
+        for (int i = 0; i < d->nensures; i++) collect_old(d->ensures[i], &olds);
+        ctx.old_exprs = olds.data;
+        ctx.nold = olds.len;
+        ctx.old_vars = xalloc(sizeof(CVar *) * (size_t)(olds.len + 1));
+        ctx.in_contract = true;
+        for (int i = 0; i < olds.len; i++) {
+            Expr *call = olds.data[i];
+            CExpr *v = call->nitems == 1 ? check_expr(&ctx, call->items[0], NULL) : NULL;
+            if (!v) { error_at(call->loc, "`old(...)` takes one expression"); v = ce_int(0, t_int, call->loc); }
+            if (v->type == t_void || v->type->kind == TY_NONE || v->type->kind == TY_EMPTY_LIST || v->type->kind == TY_EMPTY_BRACES) {
+                error_at(call->loc, "`old(...)` needs an expression with a value of a known type");
+                v = ce_int(0, t_int, call->loc);
+            }
+            ctx.old_vars[i] = new_tmp(&ctx, v->type);
+            emit(&ctx, cs_let(ctx.old_vars[i], v, call->loc));
+        }
+        ctx.in_contract = false;
+    }
     if (f->is_ctor) ctor_prologue(&ctx, f);
     if (d->arms) {
         if (f->nparams == 0) error_at(d->loc, "`%s` is written by cases but has no parameter to match", f->name);
@@ -1067,12 +1222,14 @@ void check_func(Func *f) {
                     error_at(d->end_loc, "the constructor of `%s` does not give the field `%s` a value on every path", type_str(f->owner), p->name);
             }
         }
+        if (!ctx.flow.dead) emit_class_invariants(&ctx);
     } else if (f->is_generator) {
         if (f->mutates_this) error_at(d->loc, "a generator cannot change the struct it is called on: it works on its own copy");
     } else if (f->ret != t_void && f->ret->kind != TY_ERROR && !ctx.flow.dead) {
         error_at(d->end_loc, "`%s` returns `%s`, but this point can be reached without returning a value", f->name, type_str(f->ret));
-    } else if (f->ret == t_void && !ctx.flow.dead && d->nensures) {
-        emit_contract_checks(&ctx, d->ensures, d->nensures, STOP_ENSURES);
+    } else if (f->ret == t_void && !ctx.flow.dead) {
+        if (d->nensures) emit_contract_checks(&ctx, d->ensures, d->nensures, STOP_ENSURES);
+        emit_class_invariants(&ctx);
     }
     pop_scope(&ctx);
     f->body = body.data;

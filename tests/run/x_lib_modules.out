@@ -1,0 +1,16 @@
+Ok(8)
+Ok(6)
+Ok(["one", "two", "three"])
+true
+14
+Ok(true)
+false
+Err("cannot read `/tmp/csafe_lib_test.txt`")
+true
+true
+true
+true
+true
+[1, 2, 3, 4, 5]
+x
+0

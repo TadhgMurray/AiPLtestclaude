@@ -1,0 +1,15 @@
+// 11.3: a loop whose `decreases` measure does not shrink is stopped instead of running forever.
+int halvings(int from) {
+    int n = from;
+    int steps = 0;
+    while (n != 1) decreases n { // STOP
+        if (n % 2 == 0) { n = n / 2; } else { n = 3 * n + 1; }
+        steps++;
+    }
+    return steps;
+}
+
+void main() {
+    print(halvings(8));
+    print(halvings(6));
+}

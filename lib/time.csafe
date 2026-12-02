@@ -1,0 +1,10 @@
+// Clocks and waiting. Times are in seconds.
+
+// Seconds since the start of 1970, as the system clock has them.
+float now() { return __now(); }
+
+// A clock that only moves forward, for measuring how long something takes.
+float clock() { return __clock(); }
+
+// Wait for this many seconds.
+void sleep(float seconds) { __sleep(seconds); }

@@ -266,6 +266,7 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
         c->args[0] = recv;
     }
     check_ref_exclusive(ctx, call, c->args + extra, c->refs + extra, np, shift, recv_ast, owner ? c->args[0] : NULL, recv_place);
+    if (f == ctx->fn && ctx->dec0 && !ctx->in_contract) return wrap_decreases(ctx, c, loc);     // a call of the function by itself
     return c;
 }
 
@@ -418,6 +419,13 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         { "__random", I_RANDOM, 0, NULL, NULL, t_float },
         { "__env", I_ENV, 1, t_string, NULL, type_opt(t_string) },
         { "__read_file", I_READ_FILE, 1, t_string, NULL, type_opt(t_string) },
+        { "__sleep", I_SLEEP, 1, t_float, NULL, t_void },
+        { "__now", I_NOW, 0, NULL, NULL, t_float },
+        { "__seed", I_SEED, 1, t_int, NULL, t_void },
+        { "__list_dir", I_LIST_DIR, 1, t_string, NULL, type_opt(type_list(t_string)) },
+        { "__append_file", I_APPEND_FILE, 2, t_string, t_string, t_bool },
+        { "__file_exists", I_FILE_EXISTS, 1, t_string, NULL, t_bool },
+        { "__remove_file", I_REMOVE_FILE, 1, t_string, NULL, t_bool },
         { "__write_file", I_WRITE_FILE, 2, t_string, t_string, t_bool },
     };
     for (size_t i = 0; i < sizeof tab / sizeof tab[0]; i++) {
@@ -920,7 +928,11 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         if (s && s->kind == SYM_FUNC) return call_function(ctx, s->func, NULL, NULL, NULL, false, e, expected, callee->targs, callee->ntargs);
         if (s && s->kind == SYM_GLOBAL) return call_closure(ctx, read_var(ctx, s->global, NULL, callee->loc), e);
         if (s && s->kind == SYM_MODULE) error_at(loc, "`%s` is a module, not a function; call something from it, as in `%s.name(...)`", name, name);
-        else if (strcmp(name, "old") == 0 && ctx->in_contract) error_at(loc, "`old(...)` is not available yet in this version of the compiler");
+        else if (strcmp(name, "old") == 0 && ctx->in_contract) {
+            // the value on entry was saved when the function started
+            for (int i = 0; i < ctx->nold; i++) if (ctx->old_exprs[i] == e) return ce_var(ctx->old_vars[i], loc);
+            error_at(loc, "`old(...)` can only be used in a function's `ensures`");
+        }
         else error_at(loc, "there is no function named `%s`", name);
         for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
         return ce_error(loc);

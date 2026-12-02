@@ -1,0 +1,16 @@
+// 11.3: a class invariant is tested when a method of the object finishes.
+class Account {
+    int balance;
+    invariant balance >= 0; // STOP
+
+    Account(int start) requires start >= 0 { balance = start; }
+    void withdraw(int n) { balance -= n; }
+}
+
+void main() {
+    fixed a = Account(10);
+    a.withdraw(4);
+    print(a.balance);
+    a.withdraw(40);
+    print(a.balance);
+}

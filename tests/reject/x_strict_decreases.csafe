@@ -1,0 +1,14 @@
+// Breaks 11.4: in a strict function the `decreases` measure must be proved to shrink.
+strict int halvings(int from) requires from >= 1 {
+    int n = from;
+    int steps = 0;
+    while (n != 1) decreases n { // ERROR
+        if (n % 2 == 0) { n = n / 2; } else { n = n +% 1; }
+        steps = steps +% 1;
+    }
+    return steps;
+}
+
+void main() {
+    print(halvings(8));
+}

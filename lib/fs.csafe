@@ -1,0 +1,39 @@
+// Files and directories. Functions that can fail give a Result with a message.
+
+Result<string, string> read_file(string path) {
+    fixed text = __read_file(path);
+    if (text != none) { return Ok(text); }
+    return Err("cannot read `" + path + "`");
+}
+
+Result<int, string> write_file(string path, string text) {
+    if (__write_file(path, text)) { return Ok(len(text)); }
+    return Err("cannot write `" + path + "`");
+}
+
+Result<int, string> append_file(string path, string text) {
+    if (__append_file(path, text)) { return Ok(len(text)); }
+    return Err("cannot write `" + path + "`");
+}
+
+Result<string[], string> read_lines(string path) {
+    fixed text = __read_file(path);
+    if (text == none) { return Err("cannot read `" + path + "`"); }
+    string[] lines = text.split("\n");
+    if (len(lines) > 0 && len(lines[len(lines) - 1]) == 0) { lines.pop(); }
+    return Ok(lines);
+}
+
+// The names in a directory, in order, without `.` and `..`.
+Result<string[], string> list_dir(string path) {
+    fixed names = __list_dir(path);
+    if (names != none) { return Ok(names); }
+    return Err("cannot list `" + path + "`");
+}
+
+bool file_exists(string path) { return __file_exists(path); }
+
+Result<bool, string> remove(string path) {
+    if (__remove_file(path)) { return Ok(true); }
+    return Err("cannot remove `" + path + "`");
+}

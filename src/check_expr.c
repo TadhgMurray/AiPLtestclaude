@@ -1247,6 +1247,70 @@ static CExpr *check_braces(FnCtx *ctx, Expr *e, Type *expected) {
     return m;
 }
 
+// forall (i in a..b) c   and   exists (i in a..b) c
+// Lowered to a loop that stops at the first i that settles it; the parts are kept on the
+// block so the prover can reason about it without running the loop.
+static CExpr *check_quant(FnCtx *ctx, Expr *e) {
+    Loc loc = e->loc;
+    bool all = e->op == K_FORALL;
+    const char *kw = all ? "forall" : "exists";
+    if (!ctx->allow_quant) { error_at(loc, "`%s` can only be used in a contract, an `assert` or a `check`", kw); return ce_error(loc); }
+    CExpr *rng = check_expr(ctx, e->a, NULL);
+    if (rng->type->kind == TY_ERROR) return rng;
+    if (rng->type->kind != TY_RANGE) { error_at(e->a->loc, "`%s` goes through a range, as in `%s (i in 0..n) ...`, but this is `%s`", kw, kw, type_str(rng->type)); return ce_error(loc); }
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    push_scope(ctx);
+    CExpr *lo, *hi;
+    if (rng->kind == CE_RANGE) { lo = rng->a; hi = rng->b; }
+    else {
+        CVar *r = new_tmp(ctx, rng->type);
+        emit(ctx, cs_let(r, rng, loc));
+        lo = ce_new(CE_TUPLE_GET, t_int, loc); lo->a = ce_var(r, loc); lo->index = 0;
+        hi = ce_new(CE_TUPLE_GET, t_int, loc); hi->a = ce_var(r, loc); hi->index = 1;
+    }
+    CVar *ok = new_tmp(ctx, t_bool), *hv = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(ok, ce_bool(all, loc), loc));
+    emit(ctx, cs_let(hv, hi, loc));
+    CVar *i = declare_local(ctx, e->name, t_int, loc, true, true);
+    i->used = true;
+    emit(ctx, cs_let(i, lo, loc));
+    CStmt *loop = cs_new(CS_LOOP, loc);
+    loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(hv, loc), loc);
+    StmtVec body = {0};
+    ctx->out = &body;
+    CExpr *c = check_cond(ctx, e->b, all ? "the condition of `forall`" : "the condition of `exists`");
+    CStmt *found = cs_new(CS_IF, loc);
+    found->e = all ? ce_not(c) : c;
+    found->body = xalloc(sizeof(CStmt *) * 2);
+    found->body[0] = cs_assign(ce_var(ok, loc), ce_bool(!all, loc), loc);
+    found->body[1] = cs_new(CS_BREAK, loc);
+    found->nbody = 2;
+    emit(ctx, found);
+    ctx->out = &sv;
+    loop->body = body.data;
+    loop->nbody = body.len;
+    CExpr *next = ce_bin(OP_ADD, ce_var(i, loc), ce_int(1, t_int, loc), t_int, loc);
+    next->checked = false;
+    loop->step = xalloc(sizeof(CStmt *));
+    loop->step[0] = cs_assign(ce_var(i, loc), next, loc);
+    loop->nstep = 1;
+    emit(ctx, loop);
+    pop_scope(ctx);
+    ctx->out = save;
+    if (c->type->kind == TY_ERROR) return ce_error(loc);
+    CExpr *blk = ce_block(sv, ce_var(ok, loc), t_bool, loc);
+    blk->index = all ? QUANT_ALL : QUANT_ANY;
+    blk->var = i;
+    blk->nargs = 3;
+    blk->args = xalloc(sizeof(CExpr *) * 3);
+    blk->args[0] = lo;
+    blk->args[1] = hi;
+    blk->args[2] = c;
+    return blk;
+}
+
 // ---------------------------------------------------------------- the main dispatch
 
 CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
@@ -1358,9 +1422,7 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
         if (e->is_parallel) return check_parallel_comp(ctx, e, expected);
         return check_comp(ctx, e, expected);
     case E_CORE: return e->core;
-    case E_QUANT:
-        error_at(loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)e->op));
-        return ce_error(loc);
+    case E_QUANT: return check_quant(ctx, e);
     case E_RANGE: {
         if (!e->b) { error_at(loc, "a range needs an end: `a..b`"); return ce_error(loc); }
         CExpr *r = ce_new(CE_RANGE, t_range, loc);

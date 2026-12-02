@@ -1,0 +1,10 @@
+// The program's surroundings: arguments, environment variables, ending the program.
+
+// The arguments the program was started with, without its own name.
+string[] args() { return __args(); }
+
+// An environment variable, or none if it is not set.
+string? env(string name) { return __env(name); }
+
+// End the program now with this exit status.
+void exit(int status) { __exit(status); }

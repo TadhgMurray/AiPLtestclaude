@@ -1,0 +1,99 @@
+// 11.3: `decreases`, `old(...)`, class invariants, `forall` and `exists`.
+bool is_sorted(int[] xs) {
+    for i in 1..len(xs) {
+        if (xs[i - 1] > xs[i]) { return false; }
+    }
+    return true;
+}
+
+int[] squares(int n) requires 0 <= n <= 1000
+    ensures len(result) == n
+    ensures forall (i in 0..len(result)) result[i] >= 0
+{
+    int[] out = [];
+    for i in 0..n { out.push(i * i); }
+    return out;
+}
+
+int gcd(int a, int b)
+    requires a >= 0 && b >= 0
+    decreases b
+{
+    if (b == 0) { return a; }
+    return gcd(b, a % b);
+}
+
+int fact(int n) requires 0 <= n <= 20 decreases n {
+    | 0 => return 1;
+    | _ => return n * fact(n - 1);
+}
+
+int count_down(int from) requires from >= 0 {
+    int n = from;
+    int steps = 0;
+    while (n > 0) decreases n {
+        n = n / 2;
+        steps++;
+    }
+    return steps;
+}
+
+void push_twice(ref int[] xs, int v)
+    ensures len(xs) == old(len(xs)) + 2
+{
+    xs.push(v);
+    xs.push(v);
+}
+
+int bump(ref int x) requires x < 1000 ensures x == old(x) + 1 ensures result == old(x) {
+    fixed before = x;
+    x += 1;
+    return before;
+}
+
+class Account {
+    int balance;
+    int limit;
+    invariant balance >= 0;
+    invariant balance <= limit;
+
+    Account(int start, int max) requires 0 <= start <= max {
+        balance = start;
+        limit = max;
+    }
+    bool deposit(int n) requires n >= 0 {
+        if (n > limit - balance) { return false; }
+        balance += n;
+        return true;
+    }
+    void withdraw(int n) {
+        balance -= n;
+    }
+}
+
+void main() {
+    print(gcd(84, 36));
+    print(fact(10));
+    print(count_down(100));
+    int[] xs = [1];
+    push_twice(ref xs, 7);
+    print(xs);
+    int k = 5;
+    print(bump(ref k));
+    print(k);
+    fixed acct = Account(10, 100);
+    print(acct.deposit(50));
+    print(acct.deposit(50));
+    acct.withdraw(20);
+    print(acct.balance);
+    fixed ys = [1, 3, 5, 7];
+    check (forall (i in 0..len(ys) - 1) ys[i] < ys[i + 1]) else "not sorted";
+    check (exists (i in 0..len(ys)) ys[i] == 5);
+    check (!(exists (i in 0..len(ys)) ys[i] == 4));
+    fixed n = len(ys);
+    assert (forall (i in 0..n) i < n);
+    assert (forall (i in 0..n) 2 * i + 1 < 2 * n);
+    assert (forall (i in 5..5) i == 999);
+    print(squares(5));
+    print(is_sorted(ys));
+}

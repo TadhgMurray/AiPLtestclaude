@@ -1,0 +1,38 @@
+// Random numbers. Each thread has its own sequence, started from the clock
+// unless `seed` is called.
+
+// A number from 0.0 up to, but not including, 1.0.
+float random() { return __random(); }
+
+// A whole number from lo up to, but not including, hi.
+int rand_int(int lo, int hi) requires lo < hi {
+    fixed span = float(hi) - float(lo);
+    fixed pick = int(__random() * span);
+    fixed r = lo +% pick;
+    if (r >= hi) { return hi - 1; }
+    if (r < lo) { return lo; }
+    return r;
+}
+
+// Start this thread's sequence from a known point, so that it repeats.
+void seed(int n) { __seed(n); }
+
+// One element of a list that is not empty.
+T choice<T>(T[] xs) requires len(xs) > 0 {
+    fixed i = rand_int(0, len(xs));
+    return xs[i];
+}
+
+// The list in a random order.
+T[] shuffled<T>(T[] xs) {
+    T[] out = xs;
+    int i = len(out) - 1;
+    while (i > 0) invariant i < len(out) {
+        fixed j = rand_int(0, i + 1);
+        fixed t = out[i];
+        out[i] = out[j];
+        out[j] = t;
+        i--;
+    }
+    return out;
+}

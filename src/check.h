@@ -56,6 +56,13 @@ typedef struct FnCtx {
     bool is_task;              // the body of a parallel loop or block: outer variables are reached in place
     int task_loop_depth;       // loop depth of the task's own body
     int lock_depth;            // how many `lock` bodies enclose this point
+    bool allow_quant;          // inside a contract, `assert` or `check`: `forall` and `exists` may be used
+    Expr **old_exprs;          // `old(e)` calls in the function's `ensures` ...
+    CVar **old_vars;           // ... and the variables holding what e was on entry
+    int nold;
+    CVar *dec0;                // the `decreases` measure as it was on entry
+    Expr **class_inv;          // method of a class: the class's invariants, tested on the way in and out
+    int nclass_inv;
 } FnCtx;
 
 extern Module *prelude;
@@ -83,6 +90,7 @@ bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, con
 int next_id(void);
 
 // ---- check_stmt.c
+CExpr *wrap_decreases(FnCtx *ctx, CExpr *call, Loc loc);
 void check_func(Func *f);
 void ctx_init(FnCtx *ctx, Func *f, Module *m, FnCtx *outer);
 void push_scope(FnCtx *ctx);

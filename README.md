@@ -53,11 +53,11 @@ The specification describes eight build stages. This table says where the implem
 | Stage | Content | State |
 |---|---|---|
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
-| 2 | Memory management as specified, standard library, generators | Mostly: reference counting, copy-on-change, a fast small-block allocator and generators are in; `weak` and the `fs`/`os`/`time` modules are not |
+| 2 | Memory management as specified, standard library, generators | Mostly: reference counting, copy-on-change, a fast small-block allocator, generators and the `fs`/`os`/`time`/`random` modules are in; `weak` fields and `--leak-check` are not |
 | 3 | The prover | First version done: see below |
 | 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
-| 6 | Extended prover reach | Not started |
+| 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Not started |
 | 8 | The compiler again in assembly | Not started |
 
@@ -67,7 +67,7 @@ The specification describes eight build stages. This table says where the implem
 
 What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
 
-What it does not do yet: facts about list contents, termination, class invariants, map keys, and working out a function's needs from its body when it has no `requires`.
+What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and working out a function's needs from its body when it has no `requires`.
 
 Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, and `--no-prove` turns the prover off.
 
@@ -89,5 +89,4 @@ Where everything is proved, CSafe matches C++. The slower three are slower for k
 ### Known gaps
 
 - A tail call is guaranteed to reuse the stack only when a function calls itself, or calls a function with the same parameter types. `tail return` reports an error where it cannot be guaranteed.
-- `decreases`, `old(...)` and class invariants are parsed but not yet used.
 - Releasing a very long chain of linked values (hundreds of thousands of links) uses stack in proportion to its length.

@@ -929,9 +929,11 @@ static void analyze_region(Region *r) {
     }
 }
 
+bool effects_known;
+
 void check_parallel_regions(void) {
-    if (regions.len == 0) return;
     compute_effects();
+    effects_known = true;
     for (int i = 0; i < regions.len; i++) {
         Region *r = &regions.data[i];
         bool bad = false;

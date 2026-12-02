@@ -1388,6 +1388,25 @@ static char *intr_x(CExpr *e) {
         return wrap(t_void, &q, xfmt("(fflush(stdout), exit((int)%s))", c[0]));
     case I_ARGS: return xfmt("cs_args(%s)", td(t_string));
     case I_CLOCK: return "cs_clock()";
+    case I_NOW: return "cs_now()";
+    case I_SLEEP:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_sleep(%s)", c[0]));
+    case I_SEED:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_seed(%s)", c[0]));
+    case I_LIST_DIR:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_list_dir(%s, %s)", c[0], td(t_string)));
+    case I_APPEND_FILE:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_bool, &q, xfmt("cs_append_file(%s, %s)", c[0], c[1]));
+    case I_FILE_EXISTS:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_bool, &q, xfmt("cs_file_exists(%s)", c[0]));
+    case I_REMOVE_FILE:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_bool, &q, xfmt("cs_remove_file(%s)", c[0]));
     case I_RANDOM: return "cs_random()";
     case I_PY_IMPORT:
         return xfmt("cs_py_import(\"%s\", %d)", c_escape(e->sval, e->slen), loc);

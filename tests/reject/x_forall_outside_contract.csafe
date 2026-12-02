@@ -1,0 +1,6 @@
+// Breaks 11.3: `forall` is for contracts, `assert` and `check`.
+void main() {
+    fixed n = 3;
+    bool b = forall (i in 0..n) i < n; // ERROR
+    print(b);
+}

@@ -1,0 +1,8 @@
+// 11.3: a `forall` that is not proved is tested by running through the range.
+void main() {
+    fixed xs = [2, 4, 5, 8];
+    check (exists (i in 0..len(xs)) xs[i] == 5);
+    print("has a five");
+    check (forall (i in 0..len(xs)) xs[i] % 2 == 0) else "not all even"; // STOP
+    print("all even");
+}

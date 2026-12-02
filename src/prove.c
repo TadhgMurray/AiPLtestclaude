@@ -250,6 +250,62 @@ static void clobber_heap(State *st) {
     st->nenv = m;
 }
 
+// Does this path go through field `idx` of an object that could be of class `cls`?
+static bool key_mentions_field(const Key *k, Type *cls, int idx) {
+    Type *t = k->root->type;
+    for (int i = 0; i < k->nf; i++) {
+        int f = k->f[i];
+        if (!t) return true;
+        if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
+        while (t->kind == TY_OPT) t = t->elem;
+        if (f >= 1000) {
+            if (t->kind != TY_TUPLE || f - 1000 >= t->nargs) return true;
+            t = t->args[f - 1000];
+            continue;
+        }
+        if (t->kind != TY_CLASS && t->kind != TY_STRUCT) return true;
+        if (t->kind == TY_CLASS && f == idx && (class_is_subclass(t, cls) || class_is_subclass(cls, t))) return true;
+        TypeInfo *ti = type_info(t);
+        if (f < 0 || f >= ti->nfields) return true;
+        t = ti->fields[f].type;
+    }
+    return false;
+}
+
+// A place reached through an object was changed. Other names for the same object now
+// read differently, but only in that field: fields of other names, and other classes,
+// are as they were.
+static void clobber_written(State *st, CExpr *place) {
+    for (CExpr *q = place; q; ) {
+        switch (q->kind) {
+        case CE_FIELD:
+            if (q->a->type->kind == TY_CLASS) {
+                int m = 0;
+                for (int i = 0; i < st->nenv; i++)
+                    if (!(st->env[i].heap && key_mentions_field(&st->env[i].key, q->a->type, q->index))) st->env[m++] = st->env[i];
+                st->nenv = m;
+                return;
+            }
+            q = q->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST:
+            q = q->a;
+            break;
+        default:
+            q = NULL;
+            break;
+        }
+    }
+    clobber_heap(st);
+}
+
+// Can running this function change a field of any object? (Worked out for the whole program beforehand.)
+static bool call_changes_objects(CExpr *e) {
+    Func *f = e->fn;
+    if (!effects_known || !f || e->kind != CE_CALL) return true;
+    return (f->effects & EFF_HEAP) != 0;
+}
+
 static bool int_like(Type *t) { return type_is_int(t) || t->kind == TY_CHAR; }
 static bool seq_like(Type *t) { return t->kind == TY_LIST || t->kind == TY_STRING; }
 
@@ -525,6 +581,7 @@ static Val ev(State *st, CExpr *e, bool run);
 static void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc);
 static void assume(State *st, CExpr *c, bool truth);
 static bool prove(State *st, CExpr *c);
+static void quant_enter(State *st, CExpr *q);
 
 static const Val NOVAL = { false, { 0 } };
 
@@ -593,7 +650,7 @@ static void set_place(State *st, CExpr *place, Val v) {
     bool has_key = key_of(place, &k, &heap);
     bool through = false;
     place_root_var(place, &through);
-    if (through) clobber_heap(st);
+    if (through) clobber_written(st, place);
     if (!has_key) return;
     forget_under(st, &k);
     Type *t = place->type;
@@ -677,7 +734,7 @@ static Val ev_call(State *st, CExpr *e) {
         }
     }
     // what the call may have changed
-    clobber_heap(st);
+    if (call_changes_objects(e)) clobber_heap(st);
     for (int i = 0; i < n; i++) {
         bool is_ref = e->refs && e->refs[i];
         bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT;
@@ -948,6 +1005,16 @@ static Val ev(State *st, CExpr *e, bool run) {
         return fresh_val(st, t);
     }
     case CE_BLOCK:
+        if (e->index && e->nargs == 3) {
+            // a quantifier: look at its condition once, for an i about which only the range is known
+            if (!run) return NOVAL;
+            ev(st, e->args[0], true);
+            ev(st, e->args[1], true);
+            State in = st_copy(st);
+            quant_enter(&in, e);
+            ev(&in, e->args[2], true);
+            return NOVAL;
+        }
         if (!run) return ev(st, e->a, false);
         ex_stmts(st, e->stmts, e->nstmts, NULL);
         return ev(st, e->a, true);
@@ -1112,7 +1179,10 @@ static void assume(State *st, CExpr *c, bool truth) {
     case CE_OR:
         if (!truth) { assume(st, c->a, false); assume(st, c->b, false); }
         return;
-    case CE_BLOCK: assume(st, c->a, truth); return;
+    case CE_BLOCK:
+        if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;       // what a quantifier says about each element is not kept (yet)
+        assume(st, c->a, truth);
+        return;
     case CE_CMP: {
         Lin d, m;
         if (!cmp_terms(st, c, &d) || !lin_scale(&m, &d, -1)) return;
@@ -1146,6 +1216,22 @@ static bool prove_cmp(State *st, CExpr *c, int op) {
     }
 }
 
+// Put the quantifier's variable in scope with nothing known about it but lo <= i < hi.
+// Returns false if the range is known to be empty.
+static void quant_enter(State *st, CExpr *q) {
+    bool save = recording_off;
+    recording_off = true;           // the bounds were looked at when the block was first met
+    Val lo = ev(st, q->args[0], true), hi = ev(st, q->args[1], true);
+    recording_off = save;
+    Key k = { q->var, 0, {0} };
+    forget_root(st, q->var);
+    Val i = fresh_val(st, t_int);
+    bind_set(st, &k, i.lin, false, false);
+    Lin d;
+    if (lo.has && lin_addmul(&d, &i.lin, &lo.lin, -1)) add_fact(st, d);                    // i - lo >= 0
+    if (hi.has && lin_addmul(&d, &hi.lin, &i.lin, -1)) { d.c -= 1; add_fact(st, d); }      // hi - i - 1 >= 0
+}
+
 static bool prove(State *st, CExpr *c) {
     if (st->dead) return true;
     if (!c) return false;
@@ -1154,7 +1240,15 @@ static bool prove(State *st, CExpr *c) {
     case CE_NOT: return prove_not(st, c->a);
     case CE_AND: return prove(st, c->a) && prove(st, c->b);
     case CE_OR: return prove(st, c->a) || prove(st, c->b);
-    case CE_BLOCK: return prove(st, c->a);
+    case CE_BLOCK:
+        if (c->index == QUANT_ALL && c->nargs == 3) {
+            // true if the condition holds for an arbitrary i in the range (and so also if the range is empty)
+            State in = st_copy(st);
+            quant_enter(&in, c);
+            return prove(&in, c->args[2]);
+        }
+        if (c->index == QUANT_ANY) return false;
+        return prove(st, c->a);
     case CE_CMP: return prove_cmp(st, c, c->op);
     default: return false;
     }
@@ -1192,7 +1286,7 @@ static void mods_expr(CExpr *e, ModSet *m) {
     if (!e) return;
     switch (e->kind) {
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
-        m->clobber = true;
+        if (call_changes_objects(e)) m->clobber = true;
         for (int i = 0; i < e->nargs; i++) {
             bool recv = i == 0 && e->fn && e->fn->is_method && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->nargs > e->fn->nparams;
             if ((e->refs && e->refs[i]) || recv) mod_place(m, e->args[i]);
@@ -1436,7 +1530,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             // contents are not tracked; only note that something behind an object changed
             bool through = false;
             place_root_var(t, &through);
-            if (through) clobber_heap(st);
+            if (through) clobber_written(st, t);
             return;
         }
         set_place(st, t, val);
@@ -1497,7 +1591,9 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                 if (ok) cur_proved++;
                 else error_at(s->loc, "cannot prove this `assert`. An `assert` must be shown true when compiling; use `check` to test it while running instead");
             } else {
-                const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : "check";
+                const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : s->stop == STOP_DECREASES ? "decreases" : "check";
+                if (!ok && s->stop != STOP_CHECK && s->e->kind == CE_BLOCK && (s->e->index == QUANT_ALL || s->e->index == QUANT_ANY))
+                    warn_at(s->loc, "this `%s` could not be proved, so the program tests it with a loop every time it gets here", s->e->index == QUANT_ALL ? "forall" : "exists");
                 if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }
                 else oblige_at(s->loc, ok, what, xfmt("cannot show that this `%s` holds", what));
             }

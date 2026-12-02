@@ -1,0 +1,39 @@
+// 16: the fs, os, time and random modules.
+import fs;
+import os;
+import time;
+import random;
+
+void main() {
+    fixed dir = os.env("CSAFE_TEST_TMP") ?? "/tmp";
+    fixed path = dir + "/csafe_lib_test.txt";
+    print(fs.write_file(path, "one\ntwo\n"));
+    print(fs.append_file(path, "three\n"));
+    print(fs.read_lines(path));
+    print(fs.file_exists(path));
+    case (fs.read_file(path)) {
+        | Ok(text) => print(len(text));
+        | Err(why) => print(why);
+    }
+    print(fs.remove(path));
+    print(fs.file_exists(path));
+    print(fs.read_file(path));
+    case (fs.list_dir("/proc/self/task")) {
+        | Ok(names) => print(len(names) >= 1);
+        | Err(why) => print(why);
+    }
+    fixed t0 = time.clock();
+    time.sleep(0.02);
+    print(time.clock() - t0 >= 0.02);
+    print(time.now() > 1700000000.0);
+    random.seed(42);
+    fixed a = random.rand_int(0, 1000);
+    random.seed(42);
+    print(a == random.rand_int(0, 1000));
+    fixed r = random.random();
+    print(0.0 <= r < 1.0);
+    fixed deck = random.shuffled([1, 2, 3, 4, 5]);
+    print(sorted(deck));
+    print(random.choice(["x"]));
+    print(len(os.args()));
+}

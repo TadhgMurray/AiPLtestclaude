@@ -1,0 +1,8 @@
+// Breaks 11.3: `old(...)` means the value on entry, which only an `ensures` can ask for.
+int twice(int x) requires old(x) > 0 { // ERROR
+    return x * 2;
+}
+
+void main() {
+    print(twice(4));
+}
