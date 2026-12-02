@@ -110,12 +110,27 @@ static void g_retain(const csn_type *t, void *p) {
     }
 }
 
+// A long chain of linked cases (a list built from Cons cells) is released in a loop:
+// the last field, when it is another boxed enum, is released after the block is freed.
 static void benum_release(const csn_type *t, char *v) {
-    if (!v || *(int64_t *)v <= 0 || --*(int64_t *)v != 0) return;
-    int32_t tag = *(int32_t *)(v + CSN_BENUM_TAG);
-    const csn_case *c = &t->cases[tag];
-    fields_release(c->fields, c->nfields, v);
-    cs_small_free(v, (size_t)t->objsize);
+    for (;;) {
+        if (!v || *(int64_t *)v <= 0 || --*(int64_t *)v != 0) return;
+        int32_t tag = *(int32_t *)(v + CSN_BENUM_TAG);
+        const csn_case *c = &t->cases[tag];
+        int64_t n = c->nfields;
+        const csn_type *nt = NULL;
+        char *next = NULL;
+        if (n > 0) {
+            const csn_type *lt = c->fields[n - 1].t;
+            if (lt->kind == CSN_OPTP) lt = lt->elem;
+            if (lt->kind == CSN_BENUM) { nt = lt; next = *(char **)(v + c->fields[n - 1].off); n--; }
+        }
+        fields_release(c->fields, n, v);
+        cs_small_free(v, (size_t)t->objsize);
+        if (!nt) return;
+        t = nt;
+        v = next;
+    }
 }
 
 static void g_release(const csn_type *t, void *p) {

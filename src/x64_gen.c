@@ -1000,8 +1000,8 @@ static void intr_x(CExpr *e, VL *dst) {
             VL r = c[0];
             load_int(RAX, lplus(r, 8), t_int);
             load_int(RCX, r, t_int);
-            x_alu_rr(ALU_SUB, RAX, RCX);
             x_mov_ri(RDX, 0);
+            x_alu_rr(ALU_SUB, RAX, RCX);
             x_cmov(CC_LE, RAX, RDX);
         } else {
             load_int(RAX, c[0], a[0]->type);

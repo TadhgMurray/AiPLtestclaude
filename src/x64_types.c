@@ -312,7 +312,8 @@ static int name_label(const char *s) { return cstr_label(s, (int)strlen(s)); }
 
 // fields array: { off, type, name } for each
 static int fields_table(int n, int *off, Type **ft, const char **names) {
-    for (int i = 0; i < n; i++) td_label(ft[i]);
+    int *nl = xalloc(sizeof(int) * (size_t)(n + 1));
+    for (int i = 0; i < n; i++) { td_label(ft[i]); nl[i] = names && names[i] ? name_label(names[i]) : -1; }
     Bytes *d = &segs[SEG_RO];
     bytes_align(d, 8);
     int l = new_label();
@@ -320,7 +321,7 @@ static int fields_table(int n, int *off, Type **ft, const char **names) {
     for (int i = 0; i < n; i++) {
         put64(d, (uint64_t)off[i]);
         put_addr(SEG_RO, td_label(ft[i]));
-        put_addr(SEG_RO, names && names[i] ? name_label(names[i]) : -1);
+        put_addr(SEG_RO, nl[i]);
     }
     if (!n) put64(d, 0);
     return l;
@@ -359,9 +360,11 @@ static void class_info(Type *t, int td) {
     for (int i = 0; i < ti->nifaces; i++) { put64(d, (uint64_t)ti->ifaces[i]->id); put_addr(SEG_RO, tabs[i]); }
     put64(d, 0); put64(d, 0);
     int parent = ti->parent ? cls_label(ti->parent) : -1;
+    int nm = name_label(t->decl->name);
+    bytes_align(d, 8);
     bind_label_at(l->cls, SEG_RO, d->len);
     put_addr(SEG_RO, parent);
-    put_addr(SEG_RO, name_label(t->decl->name));
+    put_addr(SEG_RO, nm);
     put_addr(SEG_RO, drop);
     put_addr(SEG_RO, show);
     put_addr(SEG_RO, vt);
@@ -403,9 +406,11 @@ static void box_info(Type *t, int td) {
     bind_label_at(itabs, SEG_RO, d->len);
     for (int i = 0; i < ti->nifaces; i++) { put64(d, (uint64_t)ti->ifaces[i]->id); put_addr(SEG_RO, tabs[i]); }
     put64(d, 0); put64(d, 0);
+    int nm = name_label(t->decl->name);
+    bytes_align(d, 8);
     bind_label_at(l->cls, SEG_RO, d->len);
     put64(d, 0);
-    put_addr(SEG_RO, name_label(t->decl->name));
+    put_addr(SEG_RO, nm);
     put_addr(SEG_RO, drop);
     put_addr(SEG_RO, show);
     put64(d, 0);
@@ -459,12 +464,14 @@ static void emit_td(Type *t) {
             for (int k = 0; k < c->nfields; k++) ft[k] = c->fields[k].type;
             cf[i] = fields_table(c->nfields, l->coff[i], ft, NULL);
         }
+        int *cn = xalloc(sizeof(int) * (size_t)(ti->ncases + 1));
+        for (int i = 0; i < ti->ncases; i++) cn[i] = name_label(ti->cases[i].name);
         Bytes *d = &segs[SEG_RO];
         bytes_align(d, 8);
         cases = new_label();
         bind_label_at(cases, SEG_RO, d->len);
         for (int i = 0; i < ti->ncases; i++) {
-            put_addr(SEG_RO, name_label(ti->cases[i].name));
+            put_addr(SEG_RO, cn[i]);
             put64(d, boxed ? (uint64_t)ti->cases[i].nfields : 0);
             put_addr(SEG_RO, cf[i]);
         }
