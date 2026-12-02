@@ -1,0 +1,18 @@
+// 11.10: a parallel block inside a loop changes outer variables; the loop's facts must not survive it.
+void main() {
+    int n = 0;
+    int m = 0;
+    int k = 0;
+    while (k < 3) {
+        parallel {
+            n = 5;
+            m = 1;
+        }
+        k++;
+    }
+    fixed xs = [1, 2];
+    if (n != 0) {
+        print(xs[n]); // STOP
+        print(xs[n * 100000]);
+    }
+}

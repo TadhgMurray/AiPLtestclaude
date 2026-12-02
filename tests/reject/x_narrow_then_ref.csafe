@@ -1,0 +1,10 @@
+// Breaks 4.7: a variable passed with `ref` may come back as `none`, so it is no longer known not to be.
+class Node { int n = 1; }
+void clr(ref Node? x) { x = none; }
+void main() {
+    Node? v = Node{};
+    if (v != none) {
+        clr(ref v);
+        print(v.n); // ERROR
+    }
+}

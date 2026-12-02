@@ -535,7 +535,9 @@ static void eff_write(CExpr *p) {
             return;
         case CE_FIELD:
             if (p->a->type->kind == TY_CLASS) {
-                bool building = cur->is_ctor && p->a->kind == CE_VAR && p->a->var == cur->this_var;
+                // a constructor filling in the object it is building changes nothing anyone else can see,
+                // unless it lets the object out before it is finished
+                bool building = cur->is_ctor && !cur->this_escapes && p->a->kind == CE_VAR && p->a->var == cur->this_var;
                 if (!building) {
                     TypeInfo *ti = type_info(p->a->type);
                     eff_note(cur, EFF_HEAP, top->loc, xfmt("changes the field `%s` of a `%s`, which other code may share", ti->fields[p->index].name, type_str(p->a->type)));
@@ -1062,6 +1064,91 @@ static void cond_stmts(CStmt **ss, int n) {
     }
 }
 
+// What working an expression out may change, as EFF_* bits. The prover asks this before
+// it reads a condition a second time or leaves a proved test out of the program.
+static int fx_bits;
+static void fx_stmts(CStmt **ss, int n);
+static void fx_expr(CExpr *e) {
+    if (!e) return;
+    switch (e->kind) {
+    case CE_INTR:
+        if (intr_writes(e->op) && e->nargs && !cond_own_place(e->args[0])) fx_bits |= EFF_LOCAL | EFF_HEAP;
+        if (intr_io(e->op)) fx_bits |= EFF_IO;
+        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) fx_bits |= EFF_HEAP;
+        break;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        for (int i = 0; i < e->nargs; i++)
+            if (call_writes_arg(e, i) && !cond_own_place(e->args[i])) fx_bits |= EFF_LOCAL | EFF_HEAP;
+        for (int k = 0; k < all_funcs.len; k++) {
+            Func *g = all_funcs.data[k];
+            if (g->state != 2 || !g->effects) continue;
+            bool hit = e->kind == CE_CALL ? g == e->fn
+                     : e->kind == CE_CALL_VIRT ? overrides(g, e->fn)
+                     : e->kind == CE_CALL_IFACE ? (g->is_method && g->decl && g->decl->name == type_info(e->type2)->methods[e->index].name)
+                     : (g->address_taken && g->ftype == e->a->type);
+            if (hit) fx_bits |= g->effects;
+        }
+        break;
+    case CE_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) fx_bits |= EFF_LOCAL;
+        if (e->fn->is_task) fx_bits |= e->fn->effects;
+        break;
+    case CE_BLOCK:
+        fx_stmts(e->stmts, e->nstmts);
+        break;
+    default:
+        break;
+    }
+    fx_expr(e->a);
+    fx_expr(e->b);
+    if (e->kind != CE_INDEX) fx_expr(e->c);
+    if (!(e->kind == CE_BLOCK && e->index)) for (int i = 0; i < e->nargs; i++) fx_expr(e->args[i]);
+}
+static void fx_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN && !cond_own_place(s->target)) fx_bits |= EFF_LOCAL | EFF_HEAP;
+        if (s->kind == CS_YIELD) fx_bits |= EFF_HEAP;
+        fx_expr(s->e);
+        fx_expr(s->target);
+        fx_expr(s->msg);
+        fx_stmts(s->body, s->nbody);
+        fx_stmts(s->els, s->nels);
+        fx_stmts(s->step, s->nstep);
+    }
+}
+int expr_effects(CExpr *e) {
+    static struct { CExpr *e; int bits; } memo[64];
+    if (!e) return 0;
+    unsigned slot = (unsigned)(((uintptr_t)e >> 4) & 63);
+    if (memo[slot].e == e) return memo[slot].bits;
+    cond_locals.len = 0;
+    cond_locals_expr(e);
+    fx_bits = 0;
+    fx_expr(e);
+    memo[slot].e = e;
+    memo[slot].bits = fx_bits;
+    return fx_bits;
+}
+
+// A constructor of a class that is extended must not call the object's methods or hand
+// the object on: the subclass's own fields have no values yet at that point, and a call
+// could land in the subclass. Recorded while checking, settled when every class is known.
+typedef struct { Type *cls; Loc loc; } ThisUse;
+static VEC(ThisUse) this_uses;
+void note_ctor_this_use(Type *cls, Loc loc) {
+    ThisUse u = { cls, loc };
+    vec_push(this_uses, u);
+}
+static void check_ctor_this_uses(void) {
+    for (int i = 0; i < this_uses.len; i++) {
+        TypeInfo *ti = type_info(this_uses.data[i].cls);
+        if (ti->nsubclasses > 0)
+            error_at(this_uses.data[i].loc, "the constructor of `%s` cannot call the object's methods or hand the object on here: `%s` is extended by `%s`, whose own fields have no values yet at this point",
+                     type_str(this_uses.data[i].cls), type_str(this_uses.data[i].cls), type_str(ti->subclasses[0]));
+    }
+}
+
 static void check_contract_conditions(void) {
     for (int i = 0; i < conds.len; i++) {
         cond_locals.len = 0;
@@ -1073,6 +1160,7 @@ static void check_contract_conditions(void) {
 }
 
 void check_parallel_regions(void) {
+    check_ctor_this_uses();
     compute_effects();
     effects_known = true;
     check_contract_conditions();

@@ -1,0 +1,20 @@
+// Breaks 13.2: `j` is changed by a nested parallel block, so the stripe index is not known to stay in the pass's own part.
+void main() {
+    int[] m = [0] * 4000;
+    parallel for i in 0..999 {
+        int j = 0;
+        int u = 0;
+        int k = 0;
+        while (k < 1) {
+            parallel {
+                j = (i % 2) * 4;
+                u = 1;
+            }
+            k++;
+        }
+        for r in 0..200 {
+            m[i * 4 + j] = m[i * 4 + j] + i; // ERROR
+        }
+    }
+    print(m[9]);
+}

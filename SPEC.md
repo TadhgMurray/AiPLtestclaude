@@ -335,6 +335,8 @@ print(found + 1);              // found is an int from here on
 
 This narrowing happens after `if`, `while`, `case`, `check`, `assert` and `requires`.
 
+What is known about a variable from a test ends when the variable may have been given a new value: by an assignment, by passing it with `ref` (also later in the same condition), or by a loop, `lock` or `parallel` body that does either.
+
 ### 4.8 Ranges
 
 `a..b` is the whole numbers from `a` up to **but not including** `b`. This is the same everywhere: in `for`, in slices, in patterns and in `in` tests.
@@ -476,6 +478,8 @@ a.deposit(50);
 - **`weak`** fields are described in [12.3](#123-cycles).
 - **Class invariants** are described in [11.3](#113-contracts).
 - A parameter or local variable cannot have the same name as a field of its class ([6.5](#65-no-reuse-of-names)).
+
+A constructor must give every field a value before it calls a method of the object, hands `this` to anything, or makes a function that uses the object; until then only single fields can be read and set. The constructor of a class that other classes extend cannot do those things at all, because the extending class's own fields have no values yet while it runs.
 
 ### 5.4 Interfaces
 
@@ -865,6 +869,8 @@ check (age >= 0) else "age was {age}";      // with a message
 - `assert (c);` asks the compiler to prove `c`. If it cannot, that is an error. Nothing happens at run time.
 - `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program.
 
+The condition of an `assert` must have no effects, like every contract ([11.3](#113-contracts)). The condition of a `check` may do things, and is then always run, whether or not the compiler can tell how it will come out.
+
 ### 8.8 Blocks
 
 `{ ... }` groups statements and opens a scope ([6.4](#64-scope)).
@@ -1218,7 +1224,7 @@ shop.csafe:14:15: error: index may be out of range
 
 ### 11.10 Checking the prover
 
-The build option `--checked` puts a run-time test back on every obligation the compiler claims to have proved. If one of those tests ever fails, the compiler has a bug, and the message says so. The test suite runs every program this way.
+The build option `--checked` puts a run-time test back on every obligation the compiler claims to have proved. A program that stops under `--checked` where the ordinary build does not has found a bug in the compiler; the stop message is the usual one for that obligation. The test suite runs every program this way.
 
 The two compilers ([17](#17-the-compilers)) must also agree exactly, which cross-checks each against the other.
 
@@ -1787,3 +1793,5 @@ Described in this document but not in the present compiler:
 - Changing a class instance from a parallel task, even one that only that task can reach.
 - A guaranteed tail call to a function whose parameter types differ from the caller's; `tail return` reports an error there.
 - Parallel loops on more than one thread in natively built programs ([17.4](#174-two-code-generators)).
+- `char(n)` accepts the surrogate numbers 55296 to 57343, which are not characters.
+- Text read from outside the program is not required to be valid UTF-8; bytes that are not a character read as the character U+FFFD when the text is gone through.
