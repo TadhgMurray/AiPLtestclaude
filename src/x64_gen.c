@@ -1007,6 +1007,7 @@ static void call_x(CExpr *e, VL *dst) {
                     aval[0] = false;
                 } else {
                     VL t = ev_tmp(arg);
+                    sc_add(t, arg->type);        // released if a later argument leaves early
                     a[0] = t;
                     aval[0] = false;
                     After af = { (e->by_copy && is_place(arg)) ? AF_WRITEBACK : AF_RELEASE, arg, t, arg->type };
@@ -2269,7 +2270,10 @@ static void map_x(CExpr *e) {
         for (int i = 0; i + 1 < e->nargs; i += 2) {
             int mk = fdepth;
             VL k = ev_tmp(e->args[i]);
+            push_sc(0);
+            sc_add(k, t->elem);          // the key is released if the value leaves early
             VL v = ev_tmp(e->args[i + 1]);
+            pop_sc(false);
             VL ex_ = tmp8();
             Args b = { 0 };
             arg_ptr(&b, m);
@@ -2462,10 +2466,14 @@ static void call_iface_x(CExpr *e, VL *dst) {
     bool mem_ret = vc(t) == VC_AGG;
     if (mem_ret) { res = *dst; arg_ptr(&a, res); }
     arg_word(&a, r);
+    // what is already worked out is released if a later argument leaves early (`try`)
+    push_sc(0);
+    sc_add(r, e->args[0]->type);
     for (int i = 1; i < e->nargs; i++) {
         if (e->refs && e->refs[i]) { VL l = lv(e->args[i], &q); arg_ptr(&a, l); }
-        else { VL tn = ev_tmp(e->args[i]); arg_val(&a, e->args[i]->type, tn); }
+        else { VL tn = ev_tmp(e->args[i]); sc_add(tn, e->args[i]->type); arg_val(&a, e->args[i]->type, tn); }
     }
+    pop_sc(false);
     VL fp = tmp8();
     x_load(RAX, lmem(lplus(r, 8), R11), 8, false);
     x_load(RAX, mb(RAX, 8 * e->index), 8, false);
@@ -2489,7 +2497,11 @@ static void call_closure_x(CExpr *e, VL *dst) {
     bool mem_ret = vc(t) == VC_AGG;
     if (mem_ret) arg_ptr(&a, *dst);
     arg_word(&a, in_mem(f, e->a->type));
-    for (int i = 0; i < e->nargs; i++) { VL tn = ev_tmp(e->args[i]); arg_val(&a, e->args[i]->type, tn); }
+    // what is already worked out is released if a later argument leaves early (`try`)
+    push_sc(0);
+    if (!is_path(e->a)) sc_add(f, e->a->type);     // a function value worked out here
+    for (int i = 0; i < e->nargs; i++) { VL tn = ev_tmp(e->args[i]); sc_add(tn, e->args[i]->type); arg_val(&a, e->args[i]->type, tn); }
+    pop_sc(false);
     VL fp = tmp8();
     load_int(RAX, a.data[mem_ret ? 1 : 0].src, t_int);
     x_load(RAX, mb(RAX, 8), 8, false);
