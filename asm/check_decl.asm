@@ -2271,8 +2271,6 @@ method_instance:
 ; ---------------------------------------------------------------------------
 ; FnCtx (check.h) is not in layouts.inc: it holds VEC members. Its first fields:
 %define FnCtx_outer     0           ; struct FnCtx *outer
-%define FnCtx_fn        8           ; Func *fn
-%define FnCtx_mod       16          ; Module *mod
 
 section .rodata
 str_lambda:         db "lambda", 0
@@ -2289,13 +2287,13 @@ new_lambda_func:
     mov [r12+Func.lambda], r13
     lea rax, [str_lambda]
     mov [r12+Func.name], rax
-    mov rax, [rbx+FnCtx_mod]
+    mov rax, [rbx+FnCtx.mod]
     mov [r12+Func.module], rax
     call next_id
     mov [r12+Func.id], eax
     mov dword [r12+Func.slot], -1
     mov byte [r12+Func.is_lambda], 1
-    mov rax, [rbx+FnCtx_fn]
+    mov rax, [rbx+FnCtx.fn]
     mov [r12+Func.outer], rax
     mov qword [r12+Func.owner], 0
     lea rdi, [str_lam_fmt]
