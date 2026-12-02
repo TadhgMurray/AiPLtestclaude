@@ -1,0 +1,947 @@
+// Parallel code: `parallel for`, `parallel { }`, `parallel [ ... ]`, `lock`.
+//
+// The body of a parallel form becomes a *task*: a function that the run-time library
+// calls from several threads. A task reaches the variables around it in place (the
+// code that started the tasks waits for all of them), so what has to be decided when
+// compiling is that no two tasks can touch the same place while one of them changes
+// it. That is done in two parts once the whole program has been checked:
+//
+//   1. what each function may change outside its own variables (globals, fields of
+//      class instances), followed through every call, so a task cannot reach shared
+//      state by calling something;
+//   2. how each task uses each outer variable. A pass of a loop may change only the
+//      element at its own position (`out[i]`, or its own stripe `m[i * w + j]`), and
+//      nothing may look at what another pass may be changing. The statements of a
+//      `parallel` block must use different variables.
+#include "check.h"
+
+bool program_uses_threads;
+static CExpr *ce_error(Loc loc) { return ce_new(CE_INT, t_error, loc); }
+
+typedef struct {
+    Func **tasks; int ntasks;       // one for a loop, one per statement for a block
+    CExpr **closures;               // how each task is created: the arguments are the outer variables
+    CVar *dvars[4]; int ndvars;     // loop: variables whose value differs between passes
+    CStmt *prep;                    // an empty block before the tasks start
+    Loc loc;
+    bool is_loop;
+} Region;
+static VEC(Region) regions;
+
+// ---------------------------------------------------------------- building a task
+
+typedef struct { Func *f; FnCtx tc; StmtVec body; CVar *lo, *hi, *chunk; } TaskB;
+
+static CVar *task_param(Func *f, const char *what) {
+    CVar *v = xalloc(sizeof *v);
+    v->name = "";
+    v->type = t_int;
+    v->id = next_id();
+    v->fn = f;
+    v->is_param = v->is_fixed = v->has_init = v->used = v->is_tmp = true;
+    v->da = -1;
+    v->cname = xfmt("%s_%d", what, v->id);
+    return v;
+}
+
+static void task_begin(FnCtx *ctx, TaskB *t) {
+    Func *f = new_lambda_func(ctx, NULL);
+    f->name = "parallel task";
+    f->is_task = true;
+    t->f = f;
+    ctx_init(&t->tc, f, ctx->mod, ctx);
+    t->tc.is_task = true;
+    t->tc.ret_type = t_void;
+    t->tc.task_loop_depth = -1;
+    memset(&t->body, 0, sizeof t->body);
+    t->tc.out = &t->body;
+    push_scope(&t->tc);
+    t->lo = task_param(f, "lo");
+    t->hi = task_param(f, "hi");
+    t->chunk = task_param(f, "chunk");
+    f->nparams = 3;
+    f->params = xalloc(sizeof(CVar *) * 3);
+    f->params[0] = t->lo; f->params[1] = t->hi; f->params[2] = t->chunk;
+}
+
+static CExpr *task_end(FnCtx *ctx, TaskB *t, Loc loc) {
+    pop_scope(&t->tc);
+    Func *f = t->f;
+    Type *pt[3] = { t_int, t_int, t_int };
+    f->ret = t_void;
+    f->ftype = type_func(pt, 3, t_void);
+    f->body = t->body.data;
+    f->nbody = t->body.len;
+    f->captures = t->tc.cap_inner.data;
+    f->ncaptures = t->tc.cap_inner.len;
+    vec_push(all_funcs, f);
+    CExpr *c = ce_new(CE_CLOSURE, f->ftype, loc);
+    c->fn = f;
+    c->nargs = t->tc.cap_init.len;
+    c->args = t->tc.cap_init.data;
+    c->refs = xalloc(sizeof(bool) * (size_t)(c->nargs + 1));
+    for (int i = 0; i < c->nargs; i++) {
+        CVar *inner = f->captures[i];
+        c->refs[i] = inner->is_ref;
+        if (inner->is_ref && inner->mutated && c->args[i]->kind == CE_VAR) {
+            // what a task changes is changed out here too
+            CVar *src = c->args[i]->var;
+            src->mutated = true;
+            if (src->is_this) ctx->fn->mutates_this = true;
+        }
+    }
+    return c;
+}
+
+static bool par_allowed(FnCtx *ctx, Loc loc) {
+    if (ctx->in_global_init) { error_at(loc, "parallel code cannot be used in the starting value of a global"); return false; }
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->in_ctor) { error_at(loc, "parallel code cannot be used in a constructor: the object is not complete yet"); return false; }
+    return true;
+}
+
+// ---------------------------------------------------------------- reduce
+
+static CExpr *ce_float(double v, Type *t, Loc loc) {
+    CExpr *e = ce_new(CE_FLOAT, t, loc);
+    e->fval = v;
+    return e;
+}
+
+static const char *rd_name(int op) {
+    return op == T_PLUS ? "+" : op == T_STAR ? "*" : op == T_ANDAND ? "&&" : op == T_OROR ? "||" : op == RD_MIN ? "min" : "max";
+}
+
+static bool rd_type_ok(int op, Type *t) {
+    if (op == T_ANDAND || op == T_OROR) return t == t_bool;
+    if (op == T_PLUS && t->kind == TY_LIST) return true;
+    return type_is_number(t);
+}
+
+// The value that leaves the other operand unchanged.
+static CExpr *rd_neutral(int op, Type *t, Loc loc) {
+    if (t == t_bool) return ce_bool(op == T_ANDAND, loc);
+    if (t->kind == TY_LIST) return ce_new(CE_LIST, t, loc);
+    if (type_is_float(t)) {
+        double v = op == T_PLUS ? 0.0 : op == T_STAR ? 1.0 : op == RD_MIN ? __builtin_inf() : -__builtin_inf();
+        return ce_float(v, t, loc);
+    }
+    if (op == T_PLUS) return ce_int(0, t, loc);
+    if (op == T_STAR) return ce_int(1, t, loc);
+    int bits = type_bits(t);
+    bool sg = type_is_signed(t);
+    uint64_t maxv = sg ? (bits == 64 ? (uint64_t)INT64_MAX : (1ull << (bits - 1)) - 1) : (bits == 64 ? UINT64_MAX : (1ull << bits) - 1);
+    int64_t minv = sg ? (bits == 64 ? INT64_MIN : -(int64_t)(1ull << (bits - 1))) : 0;
+    return ce_int(op == RD_MIN ? (int64_t)maxv : minv, t, loc);
+}
+
+static CExpr *rd_apply(int op, CExpr *a, CExpr *b, Type *t, Loc loc) {
+    switch (op) {
+    case T_PLUS: return ce_bin(OP_ADD, a, b, t, loc);
+    case T_STAR: return ce_bin(OP_MUL, a, b, t, loc);
+    case T_ANDAND: return ce_and(a, b);
+    case T_OROR: { CExpr *e = ce_new(CE_OR, t_bool, loc); e->a = a; e->b = b; return e; }
+    default: {
+        CExpr *e = ce_new(CE_COND, t, loc);
+        e->a = ce_cmp(op == RD_MIN ? OP_LT : OP_GT, ce_copy(b), ce_copy(a), loc);
+        e->b = b;
+        e->c = a;
+        return e;
+    }
+    }
+}
+
+static CExpr *add1(CVar *v, Loc loc) {
+    CExpr *sum = ce_bin(OP_ADD, ce_var(v, loc), ce_int(1, t_int, loc), t_int, loc);
+    sum->checked = false;
+    return sum;
+}
+
+// for c in 0..nch { body(c) }
+static void emit_chunk_loop(FnCtx *ctx, CVar *nch, CStmt *(*body)(CVar *c, void *arg), void *arg, Loc loc) {
+    CVar *c = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(c, ce_int(0, t_int, loc), loc));
+    CStmt *loop = cs_new(CS_LOOP, loc);
+    loop->e = ce_cmp(OP_LT, ce_var(c, loc), ce_var(nch, loc), loc);
+    loop->body = xalloc(sizeof(CStmt *));
+    loop->body[0] = body(c, arg);
+    loop->nbody = 1;
+    loop->step = xalloc(sizeof(CStmt *));
+    loop->step[0] = cs_assign(ce_var(c, loc), add1(c, loc), loc);
+    loop->nstep = 1;
+    emit(ctx, loop);
+}
+
+typedef struct { int op; CExpr *place; Type *t; CVar *accs; CVar *mine; Loc loc; } Red;
+
+static CStmt *combine_stmt(CVar *c, void *arg) {
+    Red *r = arg;
+    Loc loc = r->loc;
+    CExpr *part = ce_index(ce_var(r->accs, loc), ce_var(c, loc), r->t, false, loc);
+    if (r->t->kind == TY_LIST) return cs_expr(ce_intr(I_LIST_EXTEND, t_void, loc, 2, ce_copy(r->place), part));
+    return cs_assign(ce_copy(r->place), rd_apply(r->op, ce_copy(r->place), part, r->t, loc), loc);
+}
+
+// ---------------------------------------------------------------- parallel for, parallel [...]
+
+// Lowers a loop whose passes run as tasks. With `comp`, the passes build the list a
+// comprehension describes, and the variable holding that list is returned.
+static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVar *rv, int nrv, Stmt *stmt, Expr *comp, Type *want_elem) {
+    program_uses_threads = true;
+    CExpr *iter = check_expr(ctx, iter_ast, NULL);
+    Type *it = iter->type;
+    if (it->kind == TY_ERROR || !par_allowed(ctx, loc)) return NULL;
+    if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
+    if (it->kind != TY_LIST && it->kind != TY_RANGE) {
+        error_at(iter_ast->loc, "a parallel loop goes through a list or a range, but this is `%s`", type_str(it));
+        return NULL;
+    }
+    if (fv->v2 && it->kind == TY_RANGE) { error_at(fv->loc, "a range has no positions or keys; use one name: `for x in ...`"); return NULL; }
+    if (stmt && stmt->ninvariants) { error_at(stmt->invariants[0]->loc, "a `parallel for` cannot have an `invariant`: its passes do not run one after another"); return NULL; }
+
+    // what is gone through, and how many passes there are
+    CVar *src = NULL, *lo0 = NULL, *n = new_tmp(ctx, t_int);
+    if (it->kind == TY_LIST) {
+        src = new_tmp(ctx, it);
+        src->is_snapshot = true;
+        emit(ctx, cs_let(src, iter, loc));
+        emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc)), loc));
+    } else {
+        CVar *hi0 = new_tmp(ctx, t_int);
+        lo0 = new_tmp(ctx, t_int);
+        CExpr *lo, *hi;
+        if (iter->kind == CE_RANGE) { lo = iter->a; hi = iter->b; }
+        else {
+            CVar *r = new_tmp(ctx, it);
+            emit(ctx, cs_let(r, iter, loc));
+            lo = ce_new(CE_TUPLE_GET, t_int, loc); lo->a = ce_var(r, loc); lo->index = 0;
+            hi = ce_new(CE_TUPLE_GET, t_int, loc); hi->a = ce_var(r, loc); hi->index = 1;
+        }
+        emit(ctx, cs_let(lo0, lo, loc));
+        emit(ctx, cs_let(hi0, hi, loc));
+        CExpr *count = ce_new(CE_COND, t_int, loc);
+        count->a = ce_cmp(OP_GT, ce_var(hi0, loc), ce_var(lo0, loc), loc);
+        count->b = ce_bin(OP_SUB, ce_var(hi0, loc), ce_var(lo0, loc), t_int, loc);
+        count->c = ce_int(0, t_int, loc);
+        emit(ctx, cs_let(n, count, loc));
+    }
+
+    // variables the passes combine into
+    Red *reds = xalloc(sizeof(Red) * (size_t)(nrv + 1));
+    int nred = 0;
+    CVar *nch = NULL;
+    if (nrv || comp) {
+        nch = new_tmp(ctx, t_int);
+        emit(ctx, cs_let(nch, ce_intr(I_PAR_CHUNKS, t_int, loc, 1, ce_var(n, loc)), loc));
+    }
+    for (int k = 0; k < nrv; k++) {
+        ReduceVar *r = &rv[k];
+        FnCtx *owner = NULL;
+        CVar *v = lookup_local(ctx, r->name, &owner);
+        if (!v) { error_at(r->loc, "there is no variable named `%s` to combine into; declare it before the loop", r->name); return NULL; }
+        for (int q = 0; q < nred; q++)
+            if (reds[q].place->var->name == v->name) { error_at(r->loc, "`%s` is listed twice in `reduce`", r->name); return NULL; }
+        CExpr *place = read_var(ctx, v, owner, r->loc);
+        if (place->type->kind == TY_ERROR) return NULL;
+        if (place->kind != CE_VAR) { error_at(r->loc, "`%s` cannot be a `reduce` variable here", r->name); return NULL; }
+        if (!require_writable(ctx, place, r->loc, "combine results into", false)) return NULL;
+        Type *t = place->type;
+        if (!rd_type_ok(r->op, t)) {
+            error_at(r->loc, "`reduce (%s: %s)` does not work on `%s`: `%s` combines %s", r->name, rd_name(r->op), type_str(t), rd_name(r->op),
+                     r->op == T_ANDAND || r->op == T_OROR ? "`bool` values" : r->op == T_PLUS ? "numbers or lists" : "numbers");
+            return NULL;
+        }
+        Red *d = &reds[nred++];
+        d->op = r->op;
+        d->place = place;
+        d->t = t;
+        d->loc = r->loc;
+        d->accs = new_tmp(ctx, type_list(t));
+        CExpr *one = ce_new(CE_LIST, type_list(t), loc);
+        one->nargs = 1;
+        one->args = xalloc(sizeof(CExpr *));
+        one->args[0] = rd_neutral(r->op, t, loc);
+        emit(ctx, cs_let(d->accs, ce_intr(I_LIST_REPEAT, type_list(t), loc, 2, one, ce_var(nch, loc)), loc));
+    }
+    CVar *caccs = NULL;
+    CExpr *crep = NULL;
+    if (comp) {
+        caccs = new_tmp(ctx, t_error);
+        CExpr *one = ce_new(CE_LIST, t_error, loc);
+        one->nargs = 1;
+        one->args = xalloc(sizeof(CExpr *));
+        one->args[0] = ce_new(CE_LIST, t_error, loc);
+        crep = ce_intr(I_LIST_REPEAT, t_error, loc, 2, one, ce_var(nch, loc));
+        emit(ctx, cs_let(caccs, crep, loc));
+    }
+
+    CStmt *prep = cs_new(CS_BLOCK, loc);
+    emit(ctx, prep);
+
+    // the task: for j in lo..hi { one pass }
+    TaskB t;
+    task_begin(ctx, &t);
+    FnCtx *tc = &t.tc;
+    Region rg = {0};
+    rg.is_loop = true;
+    rg.loc = loc;
+    rg.prep = prep;
+    rg.dvars[rg.ndvars++] = t.chunk;
+    for (int k = 0; k < nred; k++) {
+        // inside the task the name stands for the task's own running value
+        Red *d = &reds[k];
+        CVar *mine = xalloc(sizeof *mine);
+        mine->name = d->place->var->name;
+        mine->type = d->t;
+        mine->id = next_id();
+        mine->loc = d->loc;
+        mine->fn = t.f;
+        mine->has_init = mine->used = mine->mutated = true;
+        mine->da = -1;
+        mine->cname = xfmt("r_%s_%d", mine->name, mine->id);
+        vec_push(tc->scope->vars, mine);
+        emit(tc, cs_let(mine, rd_neutral(d->op, d->t, loc), loc));
+        d->mine = mine;
+    }
+    CompState cst = {0};
+    if (comp) {
+        cst.e = comp;
+        cst.want_elem = want_elem;
+        cst.out = new_tmp(tc, t_error);
+        cst.init = ce_new(CE_LIST, t_error, loc);
+        emit(tc, cs_let(cst.out, cst.init, loc));
+    }
+    CVar *j = new_tmp(tc, t_int);
+    emit(tc, cs_let(j, ce_var(t.lo, loc), loc));
+    CStmt *loop = cs_new(CS_LOOP, loc);
+    loop->e = ce_cmp(OP_LT, ce_var(j, loc), ce_var(t.hi, loc), loc);
+    StmtVec lbody = {0};
+    tc->out = &lbody;
+    tc->loop_depth = 1;
+    tc->task_loop_depth = 1;
+    push_scope(tc);
+    CExpr *elem;
+    if (src) elem = ce_index(read_var(tc, src, ctx, loc), ce_var(j, loc), it->elem, false, loc);
+    else {
+        elem = ce_bin(OP_ADD, read_var(tc, lo0, ctx, loc), ce_var(j, loc), t_int, loc);
+        elem->checked = false;
+    }
+    if (fv->pat) {
+        CVar *tmp = new_tmp(tc, elem->type);
+        emit(tc, cs_let(tmp, elem, loc));
+        bind_pattern(tc, fv->pat, ce_var(tmp, loc), true);
+    } else if (fv->v2) {
+        CVar *pos = declare_local(tc, fv->v1, t_int, fv->loc, true, true);
+        pos->used = true;
+        emit(tc, cs_let(pos, ce_var(j, loc), loc));
+        rg.dvars[rg.ndvars++] = pos;
+        CVar *x = declare_local(tc, fv->v2, elem->type, fv->loc, true, true);
+        x->used = true;
+        emit(tc, cs_let(x, elem, loc));
+    } else {
+        CVar *x = declare_local(tc, fv->v1, elem->type, fv->loc, true, true);
+        x->used = true;
+        emit(tc, cs_let(x, elem, loc));
+        if (!src) rg.dvars[rg.ndvars++] = x;        // every pass of a range has a different number
+    }
+    if (comp) comp_body(tc, &cst);
+    else for (int k = 0; k < stmt->body->nstmts; k++) check_stmt(tc, stmt->body->stmts[k]);
+    pop_scope(tc);
+    tc->out = &t.body;
+    tc->loop_depth = 0;
+    loop->body = lbody.data;
+    loop->nbody = lbody.len;
+    loop->step = xalloc(sizeof(CStmt *));
+    loop->step[0] = cs_assign(ce_var(j, loc), add1(j, loc), loc);
+    loop->nstep = 1;
+    emit(tc, loop);
+    bool failed = false;
+    if (comp) {
+        if (cst.failed || cst.out->type->kind == TY_ERROR) failed = true;
+        else {
+            Type *lt = cst.out->type;
+            caccs->type = type_list(lt);
+            crep->type = caccs->type;
+            crep->args[0]->type = caccs->type;
+            crep->args[0]->args[0]->type = lt;
+        }
+    }
+    // hand the task's results over, in the slot of its chunk
+    for (int k = 0; k < nred && !failed; k++) {
+        Red *d = &reds[k];
+        CVar *slot = capture_by_ref(tc, d->accs, ctx, loc);
+        slot->mutated = true;
+        emit(tc, cs_assign(ce_index(ce_var(slot, loc), ce_var(t.chunk, loc), d->t, false, loc), ce_var(d->mine, loc), loc));
+    }
+    if (comp && !failed) {
+        CVar *slot = capture_by_ref(tc, caccs, ctx, loc);
+        slot->mutated = true;
+        emit(tc, cs_assign(ce_index(ce_var(slot, loc), ce_var(t.chunk, loc), cst.out->type, false, loc), ce_var(cst.out, loc), loc));
+    }
+    CExpr *clo = task_end(ctx, &t, loc);
+    if (failed) return NULL;
+    rg.tasks = xalloc(sizeof(Func *));
+    rg.tasks[0] = t.f;
+    rg.ntasks = 1;
+    rg.closures = xalloc(sizeof(CExpr *));
+    rg.closures[0] = clo;
+    vec_push(regions, rg);
+    emit(ctx, cs_expr(ce_intr(I_PAR_FOR, t_void, loc, 2, ce_var(n, loc), clo)));
+
+    // combine, always in the order of the chunks
+    for (int k = 0; k < nred; k++) emit_chunk_loop(ctx, nch, combine_stmt, &reds[k], loc);
+    if (comp) {
+        CVar *res = new_tmp(ctx, cst.out->type);
+        emit(ctx, cs_let(res, ce_new(CE_LIST, cst.out->type, loc), loc));
+        Red d = { T_PLUS, ce_var(res, loc), cst.out->type, caccs, NULL, loc };
+        Red *dp = xalloc(sizeof d);
+        *dp = d;
+        emit_chunk_loop(ctx, nch, combine_stmt, dp, loc);
+        return res;
+    }
+    return NULL;
+}
+
+void check_parallel_for(FnCtx *ctx, Stmt *s) {
+    if (s->is_ref) { error_at(s->loc, "`parallel for` cannot be `for ref`; change the list by position instead: `for i, x in xs { xs[i] = ...; }`"); return; }
+    push_scope(ctx);
+    par_loop(ctx, &s->fv, s->iter, s->loc, s->reduces, s->nreduces, s, NULL, NULL);
+    pop_scope(ctx);
+}
+
+CExpr *check_parallel_comp(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    if (expected && expected->kind == TY_OPT) expected = expected->elem;
+    Type *want = expected && expected->kind == TY_LIST ? expected->elem : NULL;
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    int nerr = error_count;
+    ctx->out = &sv;
+    push_scope(ctx);
+    CVar *res = par_loop(ctx, &e->comps[0].vars, e->comps[0].iter, loc, NULL, 0, NULL, e, want);
+    pop_scope(ctx);
+    ctx->out = save;
+    if (!res) {
+        if (error_count == nerr) error_at(loc, "cannot work out what this comprehension holds");
+        return ce_error(loc);
+    }
+    return ce_block(sv, ce_var(res, loc), res->type, loc);
+}
+
+// ---------------------------------------------------------------- parallel { ... }
+
+void check_parallel_block(FnCtx *ctx, Stmt *s) {
+    Loc loc = s->loc;
+    program_uses_threads = true;
+    if (!par_allowed(ctx, loc)) return;
+    Stmt *b = s->body;
+    int n = b->nstmts;
+    if (n == 0) return;
+    Region rg = {0};
+    rg.loc = loc;
+    rg.tasks = xalloc(sizeof(Func *) * (size_t)n);
+    rg.closures = xalloc(sizeof(CExpr *) * (size_t)n);
+    rg.ntasks = n;
+    Type *pt[3] = { t_int, t_int, t_int };
+    CExpr *list = ce_new(CE_LIST, type_list(type_func(pt, 3, t_void)), loc);
+    list->nargs = n;
+    list->args = xalloc(sizeof(CExpr *) * (size_t)n);
+    VarVec assigned = {0};
+    for (int k = 0; k < n; k++) {
+        TaskB t;
+        task_begin(ctx, &t);
+        check_stmt(&t.tc, b->stmts[k]);
+        // a variable that a task always gives a value has one after the block
+        for (int i = 0; i < t.tc.cap_inner.len; i++) {
+            CVar *inner = t.tc.cap_inner.data[i];
+            if (inner->is_ref && inner->da >= 0 && !t.tc.flow.dead && (t.tc.flow.assigned[inner->da / 64] & (1ull << (inner->da % 64))))
+                vec_push(assigned, t.tc.cap_outer.data[i]);
+        }
+        CExpr *clo = task_end(ctx, &t, loc);
+        rg.tasks[k] = t.f;
+        rg.closures[k] = clo;
+        list->args[k] = clo;
+    }
+    vec_push(regions, rg);
+    emit(ctx, cs_expr(ce_intr(I_PAR_RUN, t_void, loc, 1, list)));
+    for (int i = 0; i < assigned.len; i++) da_assign(ctx, assigned.data[i], loc);
+}
+
+// ---------------------------------------------------------------- lock
+
+void check_lock(FnCtx *ctx, Stmt *s) {
+    Loc loc = s->loc;
+    CExpr *m = check_expr(ctx, s->expr, NULL);
+    if (m->type->kind == TY_ERROR) return;
+    if (m->type->kind != TY_MUTEX) { error_at(s->expr->loc, "`lock` needs a `Mutex`, but this is `%s`", type_str(m->type)); return; }
+    push_scope(ctx);
+    CVar *v = declare_local(ctx, s->name, m->type->elem, loc, false, true);
+    v->is_ref = true;
+    v->used = v->mutated = true;
+    StmtVec body = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &body;
+    ctx->lock_depth++;
+    for (int i = 0; i < s->body->nstmts; i++) check_stmt(ctx, s->body->stmts[i]);
+    ctx->lock_depth--;
+    ctx->out = save;
+    pop_scope(ctx);
+    CStmt *l = cs_new(CS_LOCK, loc);
+    l->e = m;
+    l->var = v;
+    l->body = body.data;
+    l->nbody = body.len;
+    emit(ctx, l);
+}
+
+// ---------------------------------------------------------------- what functions change
+
+typedef struct { Func *from, *to; int kind; const char *name; Type *ftype; Loc loc; } Edge;   // kind: 0 direct, 1 virtual, 2 by method name, 3 by function type
+static VEC(Edge) edges;
+static Func *cur;
+
+static void eff_note(Func *f, int bit, Loc loc, const char *what) {
+    if (f->effects & bit) return;
+    if (!f->effects) { f->eff_loc = loc; f->eff_what = what; }
+    f->effects |= bit;
+}
+
+// Changing this place: does it change a global, or an object that others may hold?
+static void eff_write(CExpr *p) {
+    CExpr *top = p;
+    for (;;) {
+        switch (p->kind) {
+        case CE_VAR:
+            if (p->var->is_global) eff_note(cur, EFF_GLOBAL, top->loc, xfmt("changes the global variable `%s`", p->var->name));
+            return;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) {
+                bool building = cur->is_ctor && p->a->kind == CE_VAR && p->a->var == cur->this_var;
+                if (!building) {
+                    TypeInfo *ti = type_info(p->a->type);
+                    eff_note(cur, EFF_HEAP, top->loc, xfmt("changes the field `%s` of a `%s`, which other code may share", ti->fields[p->index].name, type_str(p->a->type)));
+                }
+                return;
+            }
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET:
+            p = p->a;
+            break;
+        default:
+            return;
+        }
+    }
+}
+
+static bool intr_writes(int op) {
+    switch (op) {
+    case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR: case I_LIST_EXTEND:
+    case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool call_writes_arg(CExpr *e, int i) {
+    if (e->refs && e->refs[i]) return true;
+    if (i == 0 && (e->kind == CE_CALL || e->kind == CE_CALL_VIRT) && e->fn && e->fn->is_method && !e->fn->is_ctor &&
+        e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->fn->mutates_this) return true;
+    return false;
+}
+
+static void eff_stmts(CStmt **ss, int n);
+static void eff_expr(CExpr *e) {
+    if (!e) return;
+    switch (e->kind) {
+    case CE_INTR:
+        if (intr_writes(e->op) && e->nargs) eff_write(e->args[0]);
+        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream))
+            eff_note(cur, EFF_HEAP, e->loc, "takes a value from a stream that other code may share");
+        break;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
+        for (int i = 0; i < e->nargs; i++) if (call_writes_arg(e, i)) eff_write(e->args[i]);
+        Edge ed = { cur, e->fn, 0, NULL, NULL, e->loc };
+        if (e->kind == CE_CALL_VIRT) ed.kind = 1;
+        if (e->kind == CE_CALL_IFACE) {
+            ed.kind = 2;
+            ed.to = NULL;
+            ed.name = type_info(e->type2)->methods[e->index].name;
+        }
+        if (e->kind == CE_CALL_CLOSURE) { ed.kind = 3; ed.to = NULL; ed.ftype = e->a->type; }
+        vec_push(edges, ed);
+        break;
+    }
+    case CE_CLOSURE:
+        if (!e->fn->is_task) e->fn->address_taken = true;
+        else { Edge ed = { cur, e->fn, 0, NULL, NULL, e->loc }; vec_push(edges, ed); }      // a task started here runs here
+        break;
+    case CE_FUNCREF:
+        e->fn->address_taken = true;
+        break;
+    case CE_BLOCK:
+        eff_stmts(e->stmts, e->nstmts);
+        break;
+    default:
+        break;
+    }
+    eff_expr(e->a);
+    eff_expr(e->b);
+    if (e->kind != CE_INDEX) eff_expr(e->c);
+    for (int i = 0; i < e->nargs; i++) eff_expr(e->args[i]);
+}
+
+static void eff_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN) eff_write(s->target);
+        eff_expr(s->e);
+        eff_expr(s->target);
+        eff_expr(s->msg);
+        eff_stmts(s->body, s->nbody);
+        eff_stmts(s->els, s->nels);
+        eff_stmts(s->step, s->nstep);
+    }
+}
+
+static bool overrides(Func *g, Func *base) {
+    for (Func *o = g; o; o = o->overridden) if (o == base) return true;
+    return false;
+}
+
+static bool eff_flow(Func *from, Func *to, Loc loc) {
+    int add = to->effects & ~from->effects;
+    if (!add || to == from) return false;
+    if (!from->effects) {
+        from->eff_loc = loc;
+        const char *nm = to->is_task ? "a parallel task" : to->is_lambda ? "a lambda" : xfmt("`%s`", to->name);
+        from->eff_what = strncmp(to->eff_what, "calls ", 6) == 0 ? xfmt("calls %s, which %s", nm, to->eff_what)
+                                                                  : xfmt("calls %s, which %s", nm, to->eff_what);
+    }
+    from->effects |= add;
+    return true;
+}
+
+static void compute_effects(void) {
+    extern Func *init_func;
+    for (int i = 0; i <= all_funcs.len; i++) {
+        Func *f = i < all_funcs.len ? all_funcs.data[i] : init_func;
+        if (!f || f->state != 2) continue;
+        cur = f;
+        eff_stmts(f->body, f->nbody);
+    }
+    for (bool changed = true; changed; ) {
+        changed = false;
+        for (int i = 0; i < edges.len; i++) {
+            Edge *e = &edges.data[i];
+            if (e->kind == 0) { changed |= eff_flow(e->from, e->to, e->loc); continue; }
+            for (int k = 0; k < all_funcs.len; k++) {
+                Func *g = all_funcs.data[k];
+                if (g->state != 2 || !g->effects) continue;
+                bool hit = e->kind == 1 ? overrides(g, e->to)
+                         : e->kind == 2 ? (g->is_method && g->decl && g->decl->name == e->name)
+                         : (g->address_taken && g->ftype == e->ftype);
+                if (hit) changed |= eff_flow(e->from, g, e->loc);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- how tasks use outer variables
+
+typedef struct {
+    CVar *outer, *inner;
+    int task;
+    int kind;                    // 0 read, 1 write, 2 length
+    CExpr *steps[24]; int nsteps;   // from the variable outward
+    int nstatic;                 // leading field / tuple steps: fixed parts of the variable
+    CVar *own;                   // the index right after them is this pass's own: this variable ...
+    CExpr *width;                // ... times this width, or NULL for the variable alone
+    Loc loc;
+} Access;
+static VEC(Access) accs;
+static Region *reg;
+static int cur_task;
+
+static bool is_dvar(CVar *v) {
+    for (int i = 0; i < reg->ndvars; i++) if (reg->dvars[i] == v) return true;
+    return false;
+}
+
+static bool core_same(CExpr *a, CExpr *b) {
+    if (!a || !b) return a == b;
+    if (a->kind != b->kind) return false;
+    switch (a->kind) {
+    case CE_INT: return a->ival == b->ival;
+    case CE_VAR: return a->var == b->var;
+    case CE_BINOP: return a->op == b->op && core_same(a->a, b->a) && core_same(a->b, b->b);
+    default: return false;
+    }
+}
+
+// Is `e` the same in every pass and free of effects? Only then can it be the width of a stripe.
+static bool is_invariant(CExpr *e) {
+    switch (e->kind) {
+    case CE_INT: return true;
+    case CE_VAR: {
+        CVar *v = e->var;
+        Func *t = reg->tasks[cur_task];
+        for (int i = 0; i < t->ncaptures; i++) if (t->captures[i] == v) return true;     // checked again once writes are known
+        return false;
+    }
+    case CE_BINOP: return (e->op == OP_ADD || e->op == OP_SUB || e->op == OP_MUL) && is_invariant(e->a) && is_invariant(e->b);
+    default: return false;
+    }
+}
+
+static bool mul_of_dvar(CExpr *m, CVar **d, CExpr **w) {
+    if (m->kind != CE_BINOP || m->op != OP_MUL) return false;
+    if (m->a->kind == CE_VAR && is_dvar(m->a->var) && is_invariant(m->b)) { *d = m->a->var; *w = m->b; return true; }
+    if (m->b->kind == CE_VAR && is_dvar(m->b->var) && is_invariant(m->a)) { *d = m->b->var; *w = m->a; return true; }
+    return false;
+}
+
+static void own_index(CExpr *ix, Access *a) {
+    if (ix->index2) return;                       // counted from the end
+    CExpr *b = ix->b;
+    if (b->kind == CE_VAR && is_dvar(b->var)) { a->own = b->var; return; }
+    if (b->kind == CE_BINOP && b->op == OP_ADD) {
+        if (mul_of_dvar(b->a, &a->own, &a->width)) return;
+        if (mul_of_dvar(b->b, &a->own, &a->width)) return;
+    }
+}
+
+static bool is_static_step(CExpr *s) {
+    return (s->kind == CE_FIELD && s->a->type->kind != TY_CLASS) || s->kind == CE_TUPLE_GET || s->kind == CE_OPT_GET || s->kind == CE_ENUM_GET;
+}
+
+static void an_stmts(CStmt **ss, int n);
+static void an_expr(CExpr *e);
+
+static void an_path(CExpr *p, int kind) {
+    CExpr *chain[24];
+    int n = 0;
+    CExpr *q = p;
+    while (n < 24 && (q->kind == CE_FIELD || q->kind == CE_TUPLE_GET || q->kind == CE_INDEX || q->kind == CE_OPT_GET ||
+                      q->kind == CE_MAP_GET || q->kind == CE_ENUM_GET)) {
+        chain[n++] = q;
+        q = q->a;
+    }
+    for (int i = 0; i < n; i++) if (chain[i]->kind == CE_INDEX || chain[i]->kind == CE_MAP_GET) an_expr(chain[i]->b);
+    if (q->kind != CE_VAR) { an_expr(q); return; }
+    Func *t = reg->tasks[cur_task];
+    CExpr *clo = reg->closures[cur_task];
+    int ci = -1;
+    for (int i = 0; i < t->ncaptures; i++) if (t->captures[i] == q->var && q->var->is_ref) ci = i;
+    if (ci < 0 || clo->args[ci]->kind != CE_VAR) return;
+    Access a = {0};
+    a.inner = q->var;
+    a.outer = clo->args[ci]->var;
+    a.task = cur_task;
+    a.kind = kind;
+    a.loc = p->loc;
+    for (int i = n - 1; i >= 0; i--) {
+        CExpr *s = chain[i];
+        if (s->kind == CE_FIELD && s->a->type->kind == TY_CLASS) { a.kind = 0; break; }     // from here on it is another object
+        a.steps[a.nsteps++] = s;
+    }
+    while (a.nstatic < a.nsteps && is_static_step(a.steps[a.nstatic])) a.nstatic++;
+    if (reg->is_loop && a.nstatic < a.nsteps && a.steps[a.nstatic]->kind == CE_INDEX && a.steps[a.nstatic]->a->type->kind == TY_LIST)
+        own_index(a.steps[a.nstatic], &a);
+    if (a.kind == 1) a.inner->par_written = true;
+    vec_push(accs, a);
+}
+
+static bool is_path_kind(CExpr *e) {
+    return e->kind == CE_VAR || e->kind == CE_FIELD || e->kind == CE_TUPLE_GET || e->kind == CE_INDEX || e->kind == CE_OPT_GET ||
+           e->kind == CE_MAP_GET || e->kind == CE_ENUM_GET;
+}
+
+static void an_expr(CExpr *e) {
+    if (!e) return;
+    if (is_path_kind(e)) { an_path(e, 0); return; }
+    switch (e->kind) {
+    case CE_INTR:
+        for (int i = 0; i < e->nargs; i++) {
+            if (i == 0 && intr_writes(e->op)) an_path(e->args[0], 1);
+            else if (i == 0 && e->op == I_LEN && is_path_kind(e->args[0])) an_path(e->args[0], 2);
+            else an_expr(e->args[i]);
+        }
+        return;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        an_expr(e->a);
+        for (int i = 0; i < e->nargs; i++) {
+            if (call_writes_arg(e, i) && is_path_kind(e->args[i])) an_path(e->args[i], 1);
+            else an_expr(e->args[i]);
+        }
+        return;
+    case CE_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) {
+            // a task started inside this one: what it changes, this one changes
+            if (e->refs && e->refs[i] && e->args[i]->kind == CE_VAR) an_path(e->args[i], e->fn->captures[i]->par_written ? 1 : 0);
+            else an_expr(e->args[i]);
+        }
+        return;
+    case CE_BLOCK:
+        an_stmts(e->stmts, e->nstmts);
+        an_expr(e->a);
+        return;
+    default:
+        an_expr(e->a);
+        an_expr(e->b);
+        an_expr(e->c);
+        for (int i = 0; i < e->nargs; i++) an_expr(e->args[i]);
+        return;
+    }
+}
+
+static void an_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN) {
+            if (is_path_kind(s->target)) an_path(s->target, 1); else an_expr(s->target);
+        }
+        an_expr(s->e);
+        an_expr(s->msg);
+        an_stmts(s->body, s->nbody);
+        an_stmts(s->els, s->nels);
+        an_stmts(s->step, s->nstep);
+    }
+}
+
+// Two uses that go into different fields of the variable cannot meet.
+static bool diverge(Access *a, Access *b) {
+    int n = a->nstatic < b->nstatic ? a->nstatic : b->nstatic;
+    for (int i = 0; i < n; i++) {
+        CExpr *x = a->steps[i], *y = b->steps[i];
+        if (x->kind != y->kind) return false;
+        if ((x->kind == CE_FIELD || x->kind == CE_TUPLE_GET || x->kind == CE_ENUM_GET) && x->index != y->index) return true;
+    }
+    return false;
+}
+
+static bool same_own(Access *a, Access *b) {
+    return a->own && a->own == b->own && a->nstatic == b->nstatic && core_same(a->width, b->width);
+}
+
+static bool written_in_region(CVar *inner) { return inner->par_written; }
+
+static bool width_ok(CExpr *w) {
+    if (!w) return true;
+    switch (w->kind) {
+    case CE_INT: return true;
+    case CE_VAR: return !(w->var->is_ref && written_in_region(w->var));
+    case CE_BINOP: return width_ok(w->a) && width_ok(w->b);
+    default: return false;
+    }
+}
+
+static CExpr *outer_place(Access *a, CExpr *root) {
+    CExpr *p = ce_copy(root);
+    for (int i = 0; i < a->nstatic; i++) {
+        CExpr *s = ce_copy(a->steps[i]);
+        s->a = p;
+        p = s;
+    }
+    return p;
+}
+
+static void analyze_region(Region *r) {
+    reg = r;
+    accs.len = 0;
+    for (int k = 0; k < r->ntasks; k++) {
+        cur_task = k;
+        an_stmts(r->tasks[k]->body, r->tasks[k]->nbody);
+    }
+    int nerr = error_count;
+    if (r->is_loop) {
+        for (int i = 0; i < accs.len; i++) {
+            Access *w = &accs.data[i];
+            if (w->kind != 1) continue;
+            if (!w->own || !width_ok(w->width)) {
+                if (w->nsteps == 0)
+                    error_at(w->loc, "every pass of this parallel loop would change `%s`; give each pass its own variable inside the loop, or combine results with `reduce (%s: ...)`", w->outer->name, w->outer->name);
+                else if (w->nstatic < w->nsteps && w->steps[w->nstatic]->kind == CE_MAP_GET)
+                    error_at(w->loc, "two passes of this parallel loop could change the map `%s` at the same time; build a list by position instead, or keep the map in a `Mutex`", w->outer->name);
+                else
+                    error_at(w->loc, "two passes of this parallel loop could change the same part of `%s`; a pass may change only the element at its own position, as in `%s[i]` with `for i, x in ...`", w->outer->name, w->outer->name);
+                return;
+            }
+        }
+        for (int i = 0; i < accs.len; i++) {
+            Access *w = &accs.data[i];
+            if (w->kind != 1) continue;
+            for (int k = 0; k < accs.len; k++) {
+                Access *a = &accs.data[k];
+                if (a->outer != w->outer || diverge(a, w)) continue;
+                if (a->kind == 2 && a->nsteps == a->nstatic && a->nsteps <= w->nstatic) continue;     // the length does not change
+                if (same_own(a, w)) continue;
+                if (a->kind == 1)
+                    error_at(a->loc, "two passes of this parallel loop could change the same part of `%s`: it is reached here by a different index than on line %d", a->outer->name, w->loc.line);
+                else
+                    error_at(a->loc, "this uses `%s` while other passes of the parallel loop are changing it (line %d); a pass may only use the element at its own position", a->outer->name, w->loc.line);
+                return;
+            }
+        }
+    } else {
+        for (int i = 0; i < accs.len; i++) {
+            Access *w = &accs.data[i];
+            if (w->kind != 1) continue;
+            for (int k = 0; k < accs.len; k++) {
+                Access *a = &accs.data[k];
+                if (a->outer != w->outer || a->task == w->task || diverge(a, w)) continue;
+                if (a->kind == 1 && k < i) continue;      // reported from the other side
+                error_at(a->loc, "`%s` is changed by one statement of this `parallel` block (line %d) and %s by another; the statements run at the same time, so they must use different variables",
+                         a->outer->name, w->loc.line, a->kind == 1 ? "changed" : "used");
+                return;
+            }
+        }
+    }
+    if (error_count != nerr || !r->is_loop) return;
+    // the lists whose elements the passes change get private storage before the passes start,
+    // and the passes then change them in place without asking whether they are shared
+    VEC(Access *) done = {0};
+    for (int i = 0; i < accs.len; i++) {
+        Access *a = &accs.data[i];
+        if (!a->own) continue;
+        bool written = false;
+        for (int k = 0; k < accs.len; k++) if (accs.data[k].kind == 1 && accs.data[k].outer == a->outer && same_own(a, &accs.data[k])) written = true;
+        if (!written) continue;
+        CExpr *ix = a->steps[a->nstatic];
+        if (a->width) { ix->par_check = true; ix->c = a->width; ix->var = a->own; }
+        if (a->kind != 1) continue;
+        ix->no_cow = true;
+        bool seen = false;
+        for (int k = 0; k < done.len; k++)
+            if (done.data[k]->outer == a->outer && done.data[k]->nstatic == a->nstatic && !diverge(done.data[k], a)) seen = true;
+        if (seen) continue;
+        vec_push(done, a);
+        CExpr *clo = r->closures[a->task];
+        CExpr *root = NULL;
+        for (int k = 0; k < clo->nargs; k++) if (clo->fn->captures[k] == a->inner) root = clo->args[k];
+        if (!root) continue;
+        CStmt *u = cs_expr(ce_intr(I_LIST_UNIQUE, t_void, r->loc, 1, outer_place(a, root)));
+        CStmt **nb = xalloc(sizeof(CStmt *) * (size_t)(r->prep->nbody + 1));
+        memcpy(nb, r->prep->body, sizeof(CStmt *) * (size_t)r->prep->nbody);
+        nb[r->prep->nbody++] = u;
+        r->prep->body = nb;
+    }
+}
+
+void check_parallel_regions(void) {
+    if (regions.len == 0) return;
+    compute_effects();
+    for (int i = 0; i < regions.len; i++) {
+        Region *r = &regions.data[i];
+        bool bad = false;
+        for (int k = 0; k < r->ntasks && !bad; k++) {
+            Func *t = r->tasks[k];
+            if (t->effects) {
+                error_at(t->eff_loc, "in parallel code, this %s; two tasks could do that at the same moment", t->eff_what);
+                bad = true;
+            }
+        }
+        if (!bad) analyze_region(r);
+    }
+}

@@ -330,6 +330,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         if (it->kind == TY_STREAM) {
             // ask the stream for values until it has none left; the first name of two counts them
             CVar *sv = new_tmp(ctx, it), *cnt = new_tmp(ctx, t_int), *nx = new_tmp(ctx, type_opt(it->elem));
+            sv->fresh_stream = iter->kind == CE_CALL && iter->fn && iter->fn->is_generator;
             emit(ctx, cs_let(sv, iter, loc));
             emit(ctx, cs_let(cnt, ce_int(0, t_int, loc), loc));
             vec_push(step, cs_assign(ce_var(cnt, loc), unchecked_add(ce_var(cnt, loc), 1, loc), loc));
@@ -474,6 +475,7 @@ static void forin_stmt_body(FnCtx *ctx, void *arg) {
 }
 
 static void check_forin(FnCtx *ctx, Stmt *s) {
+    if (s->is_parallel) { check_parallel_for(ctx, s); return; }
     forget_narrowings_in(ctx, s->body, NULL);
     lower_forin(ctx, &s->fv, s->iter, s->is_ref, s->loc, forin_stmt_body, s);
 }
@@ -570,6 +572,12 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     Func *f = ctx->fn;
     Loc loc = s->loc;
     if (ctx->in_global_init) { error_at(loc, "`return` outside a function"); return; }
+    if (ctx->is_task) {
+        error_at(loc, "`return` cannot leave a parallel body: the other tasks are already running");
+        if (s->expr) check_expr(ctx, s->expr, NULL);
+        ctx->flow.dead = true;
+        return;
+    }
     if (f->is_ctor) {
         if (s->expr) error_at(loc, "a constructor does not return a value");
         emit(ctx, cs_new(CS_RETURN, loc));
@@ -838,6 +846,10 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         return;
     case S_BREAK: case S_CONTINUE:
         if (ctx->loop_depth == 0) { error_at(loc, "`%s` outside a loop", s->kind == S_BREAK ? "break" : "continue"); return; }
+        if (ctx->is_task && s->kind == S_BREAK && ctx->loop_depth == ctx->task_loop_depth) {
+            error_at(loc, "`break` cannot leave a `parallel for`: the other passes are already running");
+            return;
+        }
         if (s->kind == S_BREAK) ctx->break_seen = true;
         emit(ctx, cs_new(s->kind == S_BREAK ? CS_BREAK : CS_CONTINUE, loc));
         ctx->flow.dead = true;
@@ -856,14 +868,18 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             error_at(loc, "`yield` can only be used in a function whose return type is `stream<T>`");
             return;
         }
+        if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`: the lock would stay held while the generator is paused"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
         y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
         f->nyields++;
         emit(ctx, y);
         return;
     }
-    case S_PARALLEL: case S_LOCK:
-        error_at(loc, "`%s` is not available yet in this version of the compiler", s->kind == S_LOCK ? "lock" : "parallel");
+    case S_PARALLEL:
+        check_parallel_block(ctx, s);
+        return;
+    case S_LOCK:
+        check_lock(ctx, s);
         return;
     case S_BLOCK: {
         StmtVec body = {0};

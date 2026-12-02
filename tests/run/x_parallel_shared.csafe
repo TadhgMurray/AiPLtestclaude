@@ -1,0 +1,68 @@
+// 13.2, 13.4: passes change their own element, row or stripe; Mutex and Atomic are shared safely.
+int counter = 0;
+
+class Account { int balance; Account(int b) { balance = b; } void add(int n) { balance += n; } }
+
+struct Grid { int w; int h; int[] cells; }
+
+void bump(ref int x) { x += 1; }
+
+void main() {
+    fixed n = 300;
+    // flat matrix: every pass owns the stripe i * n .. i * n + n
+    fixed a = [1.0] * (n * n);
+    float[] c = [0.0] * (n * n);
+    parallel for i in 0..n {
+        for j in 0..n {
+            float s = 0.0;
+            for k in 0..n { s += a[i * n + k] * a[k * n + j]; }
+            c[i * n + j] = s;
+        }
+    }
+    print(c[0]);
+    print(c[n * n - 1]);
+
+    // rows of a nested list
+    int[][] rows = [[0] * 4] * 5;
+    parallel for i in 0..5 {
+        for j in 0..4 { rows[i][j] = i * j; }
+        rows[i].push(100 + i);
+    }
+    print(rows);
+
+    // a field of a struct
+    Grid g = Grid { w: 3, h: 2, cells: [0] * 6 };
+    parallel for i in 0..len(g.cells) {
+        g.cells[i] = g.w * 10 + i;
+        bump(ref g.cells[i]);
+    }
+    print(g.cells);
+
+    // Mutex and Atomic
+    fixed Mutex<int[]> results = Mutex([]);
+    fixed hits = Atomic(0);
+    parallel for x in 0..100 {
+        if (x % 10 == 0) {
+            lock (results) as list { list.push(x); }
+        }
+        hits.add(1);
+    }
+    lock (results) as list {
+        list.sort();
+        print(list);
+    }
+    print(hits.get());
+
+    // strings and maps built per pass
+    fixed words = ["apple", "pear", "fig", "banana"];
+    fixed lens = parallel [(w, len(w)) for w in words];
+    print(lens);
+    string[] shout = [""] * len(words);
+    parallel for i, w in words { shout[i] = w.upper() + "!"; }
+    print(shout);
+    string[] all = [];
+    parallel for w in words reduce (all: +) {
+        all.push(w + w);
+    }
+    print(all);
+}

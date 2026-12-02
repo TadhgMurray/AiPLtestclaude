@@ -1,0 +1,11 @@
+// Breaks 13.2: the inner loop runs one past the row, into the next pass's part of the list.
+void main() {
+    fixed n = 4;
+    int[] m = [0] * (n * n + 1);
+    parallel for i in 0..n {
+        for j in 0..n + 1 {
+            m[i * n + j] = 1; // ERROR
+        }
+    }
+    print(m);
+}

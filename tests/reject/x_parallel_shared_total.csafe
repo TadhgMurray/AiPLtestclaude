@@ -1,0 +1,8 @@
+// Breaks 13.2: every pass would change the same variable.
+void main() {
+    int total = 0;
+    parallel for x in 0..10 {
+        total += x; // ERROR
+    }
+    print(total);
+}

@@ -1,0 +1,16 @@
+// Breaks 13.2: the rules follow calls; a task cannot change a global through a function.
+int counter = 0;
+
+void bump() { counter += 1; }
+
+void twice() {
+    bump();
+    bump();
+}
+
+void main() {
+    parallel for i in 0..10 {
+        twice(); // ERROR
+    }
+    print(counter);
+}

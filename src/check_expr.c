@@ -383,11 +383,61 @@ CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what) {
 
 // ---------------------------------------------------------------- names
 
+// A parallel task reaches the variables around it in place, through a pointer: the code
+// that started the tasks waits for them, so the variables outlive every task.
+CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
+    for (int i = 0; i < ctx->cap_outer.len; i++)
+        if (ctx->cap_outer.data[i] == v) return ctx->cap_inner.data[i];
+    CVar *src = v;
+    bool unassigned = false;
+    if (ctx->outer != owner) src = capture_by_ref(ctx->outer, v, owner, loc);
+    else if (v->da >= 0 && !(ctx->outer->flow.assigned[v->da / 64] & (1ull << (v->da % 64)))) unassigned = true;
+    CVar *inner = xalloc(sizeof *inner);
+    inner->name = v->name;
+    inner->type = v->type;
+    inner->id = next_id();
+    inner->loc = v->loc;
+    inner->fn = ctx->fn;
+    inner->is_ref = true;
+    inner->is_fixed = src->is_fixed || (src->is_param && !src->is_ref) || (src->is_this && !src->is_ref);
+    inner->is_this = v->is_this;
+    inner->locked = src->locked;
+    inner->has_init = true;
+    inner->used = true;
+    inner->da = -1;
+    if (unassigned) {
+        // the task may give it its first value
+        inner->has_init = false;
+        if (ctx->nda < 256) {
+            inner->da = ctx->nda++;
+            ctx->flow.assigned[inner->da / 64] &= ~(1ull << (inner->da % 64));
+            ctx->flow.maybe[inner->da / 64] &= ~(1ull << (inner->da % 64));
+        }
+    }
+    inner->cname = xfmt("c_%s_%d", v->is_this ? "this" : v->name, inner->id);
+    vec_push(ctx->cap_outer, v);
+    vec_push(ctx->cap_inner, inner);
+    vec_push(ctx->cap_init, ce_var(src, loc));
+    return inner;
+}
+
+// In a parallel task, the task's handle on an outer variable; NULL where it gets a copy instead.
+static CVar *task_capture(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
+    if (!ctx->is_task || v->narrowed || v->alias || v->is_tmp || v->is_field_proxy || (v->is_this && !v->is_ref)) return NULL;
+    for (FnCtx *c = ctx->outer; c && c != owner; c = c->outer) if (!c->is_task) return NULL;   // a lambda in between has its own copy
+    return capture_by_ref(ctx, v, owner, loc);
+}
+
 CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
     v->used = true;
     if (owner && owner != ctx && !v->is_global) {
         for (int i = 0; i < ctx->cap_outer.len; i++)
-            if (ctx->cap_outer.data[i] == v) return ce_var(ctx->cap_inner.data[i], loc);
+            if (ctx->cap_outer.data[i] == v) {
+                if (ctx->cap_inner.data[i]->is_ref) { v = ctx->cap_inner.data[i]; goto own; }
+                return ce_var(ctx->cap_inner.data[i], loc);
+            }
+        CVar *in_place = task_capture(ctx, v, owner, loc);
+        if (in_place) { v = in_place; goto own; }
         CExpr *outer_read = read_var(ctx->outer, v, owner, loc);
         CVar *inner = xalloc(sizeof *inner);
         inner->name = v->name;
@@ -406,6 +456,7 @@ CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
         vec_push(ctx->cap_init, outer_read);
         return ce_var(inner, loc);
     }
+own:
     if (v->is_global && ctx->in_global_init && !v->ginit) {
         error_at(loc, "the global `%s` is used here before its own starting value is set; a global's starting value may use only earlier globals", v->name);
         return ce_error(loc);
@@ -526,13 +577,16 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         if (v->is_this) {
             if (!v->is_ref) { error_at(loc, "cannot %s `this`", what); return false; }
             if (v->fn != ctx->fn) { error_at(loc, "a lambda cannot change the struct it was created in; it has its own copy"); return false; }
+            if (v->is_fixed) { error_at(loc, "cannot %s `this` here", what); return false; }
             ctx->fn->mutates_this = true;
+            v->mutated = true;
             return true;
         }
         if (v->fn != ctx->fn && !v->is_global) { error_at(loc, "cannot %s `%s` from here", what, v->name); return false; }
         for (int i = 0; i < ctx->cap_inner.len; i++)
-            if (ctx->cap_inner.data[i] == v) {
-                error_at(loc, "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
+            if (ctx->cap_inner.data[i] == v && !v->is_ref) {
+                if (ctx->is_task) error_at(loc, "cannot %s `%s` in a parallel task: it was narrowed or copied in from outside", what, v->name);
+                else error_at(loc, "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
                 return false;
             }
         if (v->locked) { error_at(loc, "cannot %s `%s` while a `for` loop is going through it", what, v->name); return false; }
@@ -631,6 +685,14 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
                 v->used = true;
                 if (v->alias) return ce_copy(v->alias);
                 return ce_var(v, loc);
+            }
+            if (v && owner != ctx) {
+                bool known = false;
+                for (int i = 0; i < ctx->cap_outer.len; i++) if (ctx->cap_outer.data[i] == v) known = true;
+                CVar *in_place = known ? NULL : task_capture(ctx, v, owner, loc);
+                if (in_place) { v->used = true; return ce_var(in_place, loc); }      // a task giving an outer variable its value
+                for (int i = 0; i < ctx->cap_outer.len; i++)
+                    if (ctx->cap_outer.data[i] == v && ctx->cap_inner.data[i]->is_ref) return ce_var(ctx->cap_inner.data[i], loc);
             }
         }
         return check_ident(ctx, e, !final);
@@ -1281,7 +1343,7 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     case E_STRUCT_LIT: return check_struct_lit(ctx, e, expected);
     case E_LAMBDA: return check_lambda(ctx, e, expected);
     case E_COMP:
-        if (e->is_parallel) { error_at(loc, "`parallel` is not available yet in this version of the compiler"); return ce_error(loc); }
+        if (e->is_parallel) return check_parallel_comp(ctx, e, expected);
         return check_comp(ctx, e, expected);
     case E_QUANT:
         error_at(loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)e->op));

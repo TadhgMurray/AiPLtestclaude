@@ -121,6 +121,7 @@ int main(int argc, char **argv) {
     vec_push(cargs, "-o");
     vec_push(cargs, (char *)out);
     vec_push(cargs, "-lm");
+    if (program_uses_threads) vec_push(cargs, "-pthread");
     vec_push(cargs, NULL);
     int rc = run_wait(cargs.data);
     if (!emit_path) unlink(tmp_c);

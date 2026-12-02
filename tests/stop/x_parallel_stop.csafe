@@ -1,0 +1,10 @@
+// 11.8: a stop inside a parallel task stops the whole program.
+void main() {
+    fixed xs = [1, 2, 3, 4, 5, 6, 7, 8];
+    int[] out = [0] * 8;
+    print("start");
+    parallel for i, x in xs {
+        out[i] = 100 / (x - 5); // STOP
+    }
+    print(out);
+}

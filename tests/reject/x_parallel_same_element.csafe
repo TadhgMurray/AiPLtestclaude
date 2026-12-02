@@ -1,0 +1,8 @@
+// Breaks 13.2: a pass may change only the element at its own position.
+void main() {
+    int[] out = [0] * 10;
+    parallel for i in 0..10 {
+        out[0] = i; // ERROR
+    }
+    print(out);
+}

@@ -1,0 +1,14 @@
+// Breaks 13.2: a class instance is shared, so tasks cannot change its fields.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+    void add(int n) { balance += n; }
+}
+
+void main() {
+    fixed a = Account(0);
+    parallel for i in 0..10 {
+        a.add(i); // ERROR
+    }
+    print(a.balance);
+}

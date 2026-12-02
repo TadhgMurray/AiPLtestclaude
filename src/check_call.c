@@ -34,7 +34,7 @@ static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n) {
     if (t->kind == TY_OPT && a->kind != TY_OPT) return unify(t->elem, a, tps, bound, n);
     if (t->kind != a->kind) return true;
     switch (t->kind) {
-    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM:
+    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
         return unify(t->elem, a->elem, tps, bound, n);
     case TY_MAP:
         return unify(t->elem, a->elem, tps, bound, n) && unify(t->val, a->val, tps, bound, n);
@@ -422,6 +422,25 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
 #define IS(s) (strcmp(name, s) == 0)
 #define WRITABLE() do { if (!require_writable(ctx, recv, recv_ast->loc, xfmt("call `%s` on", name), false)) return ce_error(loc); } while (0)
     switch (t->kind) {
+    case TY_ATOMIC:
+        kind = "Atomic";
+        if (IS("get")) {
+            if (!arity(call, 0, name)) return ce_error(loc);
+            return ce_intr(I_ATOMIC_GET, t_int, loc, 1, recv);
+        }
+        if (IS("add")) {
+            if (!arity(call, 1, name)) return ce_error(loc);
+            return ce_intr(I_ATOMIC_ADD, t_int, loc, 2, recv, check_expr_to(ctx, call->items[0], t_int, "the amount to add"));
+        }
+        if (IS("set")) {
+            if (!arity(call, 1, name)) return ce_error(loc);
+            return ce_intr(I_ATOMIC_SET, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t_int, "the new value"));
+        }
+        break;
+    case TY_MUTEX:
+        error_at(loc, "a `Mutex` is used through `lock (m) as name { ... }`");
+        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        return ce_error(loc);
     case TY_STREAM:
         kind = "stream";
         if (IS("next")) {
@@ -876,6 +895,26 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         Sym *s = mod_lookup(ctx->mod, callee->name);
         TypeDecl *ed;
         int idx;
+        if (!s && (strcmp(callee->name, "Mutex") == 0 || strcmp(callee->name, "Atomic") == 0)) {
+            bool is_mutex = callee->name[0] == 'M';
+            if (e->nitems != 1) { error_at(loc, "`%s(...)` takes the value to hold", callee->name); return ce_error(loc); }
+            Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
+            Type *want = NULL;
+            if (callee->ntargs == 1) want = resolve_type(ctx->mod, ctx->tbinds, callee->targs[0]);
+            else if (exp && exp->kind == (is_mutex ? TY_MUTEX : TY_ATOMIC)) want = exp->elem;
+            else if (!is_mutex) want = t_int;
+            CExpr *v = check_expr(ctx, e->items[0], want);
+            if (want) v = coerce(ctx, v, want, e->items[0]->loc, "the value to hold");
+            Type *vt = v->type;
+            if (vt->kind == TY_ERROR) return ce_error(loc);
+            if (vt->kind == TY_NONE || vt->kind == TY_EMPTY_LIST || vt->kind == TY_EMPTY_BRACES || vt == t_void) {
+                error_at(loc, "cannot work out what this `%s` holds; write the variable's type, as in `Mutex<int[]> m = Mutex([]);`", callee->name);
+                return ce_error(loc);
+            }
+            if (!is_mutex && vt != t_int) { error_at(loc, "an `Atomic` holds an `int`"); return ce_error(loc); }
+            program_uses_threads = true;
+            return ce_intr(is_mutex ? I_MUTEX_NEW : I_ATOMIC_NEW, is_mutex ? type_mutex(vt) : type_atomic(vt), loc, 1, v);
+        }
         bool is_case = find_case(ctx->mod, callee->name, NULL, expected, &ed, &idx, loc, true);
         if (s && s->kind == SYM_TYPE && !is_case) {
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
@@ -1049,16 +1088,7 @@ CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected) {
 
 // ---------------------------------------------------------------- comprehensions
 
-typedef struct {
-    Expr *e;
-    int k;
-    CVar *out;
-    CExpr *init;
-    Type *want_elem, *want_val;
-    bool failed;
-} CompState;
-
-static void comp_body(FnCtx *ctx, void *arg) {
+void comp_body(FnCtx *ctx, void *arg) {
     CompState *st = arg;
     Expr *e = st->e;
     CompClause *cl = &e->comps[st->k];

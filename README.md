@@ -55,7 +55,7 @@ The specification describes eight build stages. This table says where the implem
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
 | 2 | Memory management as specified, standard library, generators | Mostly: reference counting, copy-on-change, a fast small-block allocator and generators are in; `weak` and the `fs`/`os`/`time` modules are not |
 | 3 | The prover | First version done: see below |
-| 4 | Parallel code | Not started |
+| 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Not started |
 | 6 | Extended prover reach | Not started |
 | 7 | Native x86-64 code generator | Not started |

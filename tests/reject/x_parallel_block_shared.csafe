@@ -1,0 +1,10 @@
+// Breaks 13.2: the statements of a parallel block must use different variables.
+void main() {
+    int[] xs = [];
+    int n = 0;
+    parallel {
+        xs = [1, 2, 3];
+        n = len(xs); // ERROR
+    }
+    print(n);
+}

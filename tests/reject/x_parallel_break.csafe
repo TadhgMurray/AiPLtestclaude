@@ -1,0 +1,8 @@
+// Breaks 13.1: every pass of a parallel loop runs; none can stop the others.
+void main() {
+    parallel for i in 0..10 {
+        if (i == 3) {
+            break; // ERROR
+        }
+    }
+}

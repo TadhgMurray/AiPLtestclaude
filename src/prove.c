@@ -687,6 +687,22 @@ static Val ev_call(State *st, CExpr *e) {
     return res;
 }
 
+// A pass of a parallel loop must stay inside its own stripe of a list it changes:
+// d * w <= i < d * w + w, where d is different in every pass and w is the stripe's width.
+static void par_oblige(State *st, CExpr *e, Val i) {
+    if (!e->par_check || recording_off) return;
+    CExpr dv = {0}, mul = {0};
+    dv.kind = CE_VAR; dv.type = t_int; dv.var = e->var; dv.loc = e->loc;
+    mul.kind = CE_BINOP; mul.op = OP_MUL; mul.type = t_int; mul.a = &dv; mul.b = e->c; mul.loc = e->loc;
+    Val p = ev(st, &mul, true), w = ev(st, e->c, true);
+    Lin top;
+    bool ok = i.has && p.has && w.has && ent_ge(st, &i.lin, &p.lin, 0) && lin_addmul(&top, &p.lin, &w.lin, 1) && ent_ge(st, &top, &i.lin, 1);
+    e->par_proved = ok;
+    cur_total++;
+    if (ok) cur_proved++;
+    else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the list: this index must be at least `%s` times the stripe's width, and less than one width more", e->var->name);
+}
+
 static Val ev_intr(State *st, CExpr *e) {
     CExpr **a = e->args;
     Val v[4] = { NOVAL, NOVAL, NOVAL, NOVAL };
@@ -698,6 +714,20 @@ static Val ev_intr(State *st, CExpr *e) {
         // runs a piece of some generator's body
         clobber_heap(st);
         return fresh_val(st, e->type);
+    case I_PAR_FOR: case I_PAR_RUN:
+        clobber_heap(st);
+        return NOVAL;
+    case I_LIST_EXTEND:
+        if (v[0].has && v[1].has && lin_addmul(&r.lin, &v[0].lin, &v[1].lin, 1)) r.has = true;
+        set_place(st, a[0], r);
+        return NOVAL;
+    case I_LIST_UNIQUE:
+        return NOVAL;
+    case I_PAR_CHUNKS:
+        r.has = true;
+        r.lin = lin_sym(fresh_sym());
+        add_fact(st, r.lin);
+        return r;
     case I_LEN:
         if (v[0].has && seq_like(a[0]->type)) return v[0];
         r.has = true;
@@ -937,6 +967,7 @@ static Val ev(State *st, CExpr *e, bool run) {
             }
             oblige(e, ok, "index", e->a->type == t_string ? "cannot show that the index is inside the string" : "cannot show that the index is inside the list");
         }
+        par_oblige(st, e, i);
         return fresh_val(st, t);
     }
     case CE_MAP_GET:
@@ -1005,7 +1036,16 @@ static Val ev(State *st, CExpr *e, bool run) {
         Val v = { true, lin_const(e->nargs) };
         return v;
     }
-    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_STRUCT: case CE_ENUM: case CE_NEW: case CE_CLOSURE: case CE_STRBUILD:
+    case CE_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) {
+            if (e->refs && e->refs[i]) {
+                // a parallel task reaches this variable in place and may change it
+                if (e->args[i]->kind == CE_VAR) forget_root(st, e->args[i]->var);
+                set_place(st, e->args[i], NOVAL);
+            } else ev(st, e->args[i], true);
+        }
+        return fresh_val(st, t);
+    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_STRUCT: case CE_ENUM: case CE_NEW: case CE_STRBUILD:
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
         return fresh_val(st, t);
     case CE_FUNCREF:
@@ -1387,6 +1427,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                 if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ent_ge_c(st, &i.lin, 0) && ent_ge(st, &l.lin, &i.lin, 1));
                 oblige(t, ok, "index", "cannot show that the index is inside the list");
             }
+            par_oblige(st, t, i);
         } else if (t->kind == CE_MAP_GET) { ev(st, t->a, true); ev(st, t->b, true); }
         else if (t->kind != CE_VAR) ev(st, t->a, true);
         if (t->kind == CE_INDEX || t->kind == CE_MAP_GET) {
@@ -1427,6 +1468,13 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
     case CS_TAILCALL:
         ev(st, s->e, true);
         st->dead = true;
+        return;
+    case CS_LOCK:
+        // the value inside a Mutex is whatever the last holder left there
+        ev(st, s->e, true);
+        forget_root(st, s->var);
+        ex_stmts(st, s->body, s->nbody, lc);
+        forget_root(st, s->var);
         return;
     case CS_YIELD:
         // other code runs before the generator continues: only its own variables are still known
@@ -1542,7 +1590,7 @@ void prove_report(void) {
             Func *f = r->fn;
             if (f->module != mod || f == init_func || r->total == 0) continue;
             if (!header) { printf("%s\n", mod->path); header = true; }
-            const char *name = f->is_lambda ? xfmt("lambda in %s", owner_name(f)) : f->owner ? xfmt("%s.%s", f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
+            const char *name = f->is_task ? xfmt("parallel task in %s", owner_name(f)) : f->is_lambda ? xfmt("lambda in %s", owner_name(f)) : f->owner ? xfmt("%s.%s", f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
             printf("  %-24s %3d obligation%s %3d proved", name, r->total, r->total == 1 ? " " : "s", r->proved);
             if (r->nleft) {
                 printf("  %3d checked  ", r->nleft);

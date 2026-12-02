@@ -1,0 +1,47 @@
+// 13: parallel loops, reduce, parallel comprehensions and parallel blocks give the same results as running in order.
+int slow(int x) {
+    int s = 0;
+    for i in 0..1000 { s = (s + x * i) % 1000003; }
+    return s;
+}
+
+void main() {
+    fixed xs = [i for i in 0..2000];
+    int[] out = [0] * len(xs);
+    parallel for i, x in xs {
+        out[i] = slow(x);
+    }
+    int sum = 0;
+    for v in out { sum = (sum + v) % 1000003; }
+    print(sum);
+
+    int total = 0;
+    parallel for x in xs reduce (total: +) {
+        total += slow(x) % 7;
+    }
+    print(total);
+
+    fixed squares = parallel [x * x for x in xs if x % 500 == 0];
+    print(squares);
+
+    int[] left = [];
+    int[] right = [];
+    parallel {
+        left = [slow(v) for v in 0..5];
+        right = [slow(v) for v in 5..10];
+    }
+    print(left);
+    print(right);
+
+    float best = 0.0;
+    int smallest = 1000000;
+    bool all_even = true;
+    parallel for i in 0..1000 reduce (best: max, smallest: min, all_even: &&) {
+        best = max(best, float(slow(i)));
+        smallest = min(smallest, slow(i) + 3);
+        all_even = all_even && slow(i) % 2 == 0;
+    }
+    print(best);
+    print(smallest);
+    print(all_even);
+}

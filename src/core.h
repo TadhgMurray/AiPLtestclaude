@@ -21,6 +21,8 @@ typedef enum {
     TY_NONE,           // `none` before it meets a T?
     TY_EMPTY_LIST,     // `[]` before its element type is known
     TY_EMPTY_BRACES,   // `{}` before it is known to be a map or a set
+    TY_MUTEX,          // Mutex<T>: a value only one task at a time can reach
+    TY_ATOMIC,         // Atomic<int>: a counter safe to use from any task
 } TyKind;
 
 struct Type {
@@ -90,6 +92,8 @@ struct CVar {
     bool is_field_proxy;      // constructor: stands for a field of `this`
     bool is_snapshot;         // a `for` loop's private view of what it goes through
     bool unique;              // code generator: its storage is never shared, so changing it needs no copy test
+    bool par_written;         // parallel task: its copy of an outer variable that the task changes
+    bool fresh_stream;        // holds a stream made right here, which nothing else can reach
     int da;                   // assigned-before-use slot, or -1
     int loop_depth;           // how many loops enclose its declaration
     Type *narrowed;           // T when a T? is known not to be none
@@ -126,6 +130,12 @@ typedef enum {
     I_CMATH,               // sval names a C function taking and giving doubles
     I_EXIT, I_ARGS, I_CLOCK, I_ENV, I_READ_FILE, I_WRITE_FILE, I_RANDOM,
     I_STREAM_NEXT,         // the next value of a stream as a T?, none when it is finished
+    I_PAR_FOR,             // (n, task): run task(lo, hi, chunk) over 0..n on the worker threads
+    I_PAR_RUN,             // (list of tasks): run each once, at the same time
+    I_PAR_CHUNKS,          // (n): how many chunks I_PAR_FOR splits n passes into
+    I_LIST_UNIQUE,         // (place): make the list's storage private before tasks write its elements
+    I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
+    I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
     I_COUNT
 } Intr;
 
@@ -155,12 +165,16 @@ struct CExpr {
     bool wrapping;            // +% -% *%
     bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
     bool place_read;          // the read of the target inside `target op= value`
+    bool no_cow;              // CE_INDEX in a parallel task: the list was made private before the tasks started
+    bool par_check;           // CE_INDEX in a parallel task: must lie in the task's own stripe, var * c <= index < var * c + c
+    bool par_proved;
 };
 
 typedef enum {
     CS_EXPR, CS_LET, CS_ASSIGN, CS_IF, CS_LOOP, CS_BREAK, CS_CONTINUE, CS_RETURN, CS_TAILCALL,
     CS_BLOCK, CS_CHECK, CS_UNREACHABLE,
-    CS_YIELD               // generator: hand back `e` and pause here
+    CS_YIELD,              // generator: hand back `e` and pause here
+    CS_LOCK                // lock (e) as var { body }
 } CSKind;
 
 struct CStmt {
@@ -211,6 +225,11 @@ struct Func {
     bool unknown_callers;     // may be called from places the prover cannot see
     bool caller_unproved;     // some call could not show the `requires`
     bool is_strict;
+    bool is_task;             // the body of a parallel loop or block: runs on several threads at once
+    int effects;              // EFF_* bits: what running it may change
+    Loc eff_loc;              // where the first such change is
+    const char *eff_what;
+    bool address_taken;       // used as a function value
     bool is_generator;        // returns stream<T>: the body runs piece by piece, pausing at each `yield`
     Type *yield_type;
     int nyields;
@@ -225,6 +244,8 @@ Type *type_set(Type *elem);
 Type *type_map(Type *key, Type *val);
 Type *type_opt(Type *elem);
 Type *type_stream(Type *elem);
+Type *type_mutex(Type *elem);
+Type *type_atomic(Type *elem);
 Type *type_tuple(Type **parts, int n);
 Type *type_func(Type **params, int n, Type *ret);
 Type *type_nominal(TypeDecl *decl, Type **args, int n);
@@ -256,6 +277,8 @@ TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum o
 bool type_is_boxed_enum(Type *t);
 bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
+extern bool program_uses_threads;    // has parallel code, a Mutex or an Atomic
+enum { EFF_GLOBAL = 1, EFF_HEAP = 2 };
 
 // ---- prove.c
 void prove_program(void);

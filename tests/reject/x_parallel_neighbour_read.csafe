@@ -1,0 +1,8 @@
+// Breaks 13.2: a pass reads an element that another pass is changing.
+void main() {
+    int[] out = [0] * 10;
+    parallel for i in 1..10 {
+        out[i] = out[i - 1] + 1; // ERROR
+    }
+    print(out);
+}

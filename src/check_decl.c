@@ -312,6 +312,16 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     } else {
         s = mod_lookup(m, te->name);
     }
+    if (!s && !te->qual && (strcmp(te->name, "Mutex") == 0 || strcmp(te->name, "Atomic") == 0)) {
+        bool is_mutex = te->name[0] == 'M';
+        if (te->nargs != 1) { error_at(te->loc, "`%s` needs one type argument, as in `%s`", te->name, is_mutex ? "Mutex<int[]>" : "Atomic<int>"); return t_error; }
+        Type *e = resolve_type(m, tb, te->args[0]);
+        if (e->kind == TY_ERROR) return e;
+        if (e == t_void) { error_at(te->args[0]->loc, "`void` cannot be a type argument"); return t_error; }
+        if (!is_mutex && e != t_int) { error_at(te->args[0]->loc, "an `Atomic` holds an `int`"); return t_error; }
+        program_uses_threads = true;
+        return is_mutex ? type_mutex(e) : type_atomic(e);
+    }
     if (!s || s->kind != SYM_TYPE) {
         error_at(te->loc, "there is no type named `%s`", te->name);
         return t_error;
@@ -782,6 +792,7 @@ bool type_opt_is_pointer(Type *t) {
     Type *e = t->elem;
     switch (e->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_CLASS:
+    case TY_MUTEX: case TY_ATOMIC:
         return true;
     case TY_ENUM:
         return type_is_boxed_enum(e);
@@ -913,5 +924,7 @@ void check_program(const char *main_path) {
     }
 
     for (int i = 0; i < worklist.len; i++) ensure_checked(worklist.data[i]);
+    if (error_count) exit(1);
+    check_parallel_regions();
     if (error_count) exit(1);
 }

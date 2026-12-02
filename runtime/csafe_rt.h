@@ -17,6 +17,22 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef CS_PARALLEL
+#include <pthread.h>
+#endif
+
+// Counts of users. While parallel tasks are running the counts are changed atomically;
+// the rest of the time, and in programs without parallel code, they are plain.
+#ifdef CS_PARALLEL
+static int cs_par_active;
+#define CS_RC(p) (__builtin_expect(cs_par_active, 0) ? __atomic_load_n(&(p)->rc, __ATOMIC_RELAXED) : (p)->rc)
+#define CS_RC_INC(p) (__builtin_expect(cs_par_active, 0) ? (void)__atomic_fetch_add(&(p)->rc, 1, __ATOMIC_RELAXED) : (void)(p)->rc++)
+#define CS_RC_DEC0(p) (__builtin_expect(cs_par_active, 0) ? __atomic_sub_fetch(&(p)->rc, 1, __ATOMIC_ACQ_REL) == 0 : --(p)->rc == 0)
+#else
+#define CS_RC(p) ((p)->rc)
+#define CS_RC_INC(p) ((void)(p)->rc++)
+#define CS_RC_DEC0(p) (--(p)->rc == 0)
+#endif
 
 // ---------------------------------------------------------------- stops
 
@@ -24,6 +40,10 @@ typedef struct { const char *file; int line, col; } cs_loc;
 static const cs_loc *cs_locp;
 
 static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int loc, const char *fmt, ...) {
+#ifdef CS_PARALLEL
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;       // the first task to stop reports; the rest wait for the exit
+    pthread_mutex_lock(&one);
+#endif
     fflush(stdout);
     if (loc >= 0 && cs_locp) fprintf(stderr, "%s:%d:%d: stop: ", cs_locp[loc].file, cs_locp[loc].line, cs_locp[loc].col);
     else fprintf(stderr, "stop: ");
@@ -179,8 +199,8 @@ typedef struct cs_str { int64_t rc; int64_t len; uint64_t hash; uint8_t d[]; } c
 CS_STRLIT(cs_empty_str_, 0, "");
 #define cs_empty_str ((cs_str *)&cs_empty_str_)
 
-static inline cs_str *cs_str_retain(cs_str *s) { if (s && s->rc >= 0) s->rc++; return s; }
-static inline void cs_str_release(cs_str *s) { if (s && s->rc > 0 && --s->rc == 0) cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
+static inline cs_str *cs_str_retain(cs_str *s) { if (s && CS_RC(s) >= 0) CS_RC_INC(s); return s; }
+static inline void cs_str_release(cs_str *s) { if (s && CS_RC(s) > 0 && CS_RC_DEC0(s)) cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
 
 static cs_str *cs_str_new(const void *p, int64_t n) {
     if (n == 0) return cs_empty_str;
@@ -400,7 +420,7 @@ typedef struct cs_tdesc {
 
 typedef struct cs_list { int64_t rc; int64_t len; int64_t cap; void *data; } cs_list;
 
-static inline cs_list *cs_list_retain(cs_list *l) { if (l && l->rc >= 0) l->rc++; return l; }
+static inline cs_list *cs_list_retain(cs_list *l) { if (l && CS_RC(l) >= 0) CS_RC_INC(l); return l; }
 static cs_list *cs_list_new(const cs_tdesc *td, int64_t cap) {
     cs_list *l = cs_small_alloc(sizeof *l);
     l->rc = 1;
@@ -414,7 +434,7 @@ static void cs_list_free(cs_list *l, const cs_tdesc *td) {
     free(l->data);
     cs_small_free(l, sizeof *l);
 }
-static inline void cs_list_release(cs_list *l, const cs_tdesc *td) { if (l && l->rc > 0 && --l->rc == 0) cs_list_free(l, td); }
+static inline void cs_list_release(cs_list *l, const cs_tdesc *td) { if (l && CS_RC(l) > 0 && CS_RC_DEC0(l)) cs_list_free(l, td); }
 static cs_list *cs_list_copy(cs_list *l, const cs_tdesc *td, int64_t extra) {
     cs_list *n = cs_list_new(td, l->len + extra);
     if (l->len) memcpy(n->data, l->data, (size_t)(l->len * td->size));
@@ -425,7 +445,7 @@ static cs_list *cs_list_copy(cs_list *l, const cs_tdesc *td, int64_t extra) {
 // Make *pl safe to change in place: if anything else shares the storage, take a private copy.
 static inline void cs_list_unique(cs_list **pl, const cs_tdesc *td) {
     cs_list *l = *pl;
-    if (__builtin_expect(l->rc != 1, 0)) {
+    if (__builtin_expect(CS_RC(l) != 1, 0)) {
         cs_list *n = cs_list_copy(l, td, 0);
         cs_list_release(l, td);
         *pl = n;
@@ -445,6 +465,18 @@ static inline void *cs_list_push_slot(cs_list **pl, const cs_tdesc *td) {
     cs_list *l = *pl;
     if (__builtin_expect(l->len == l->cap, 0)) cs_list_grow(l, td, l->len + 1);
     return (char *)l->data + (l->len++) * td->size;
+}
+// Add all of b's elements at the end of *pl.
+static void cs_list_extend(cs_list **pl, cs_list *b, const cs_tdesc *td) {
+    int64_t n = b->len;
+    if (n == 0) return;
+    cs_list_unique(pl, td);
+    cs_list *l = *pl;
+    if (l->len + n > l->cap) cs_list_grow(l, td, l->len + n);
+    char *dst = (char *)l->data + l->len * td->size;
+    memcpy(dst, b->data, (size_t)(n * td->size));
+    if (td->retain) for (int64_t i = 0; i < n; i++) td->retain(dst + i * td->size);
+    l->len += n;
 }
 static void cs_list_pop(cs_list **pl, const cs_tdesc *td, void *out, int loc) {
     cs_list_unique(pl, td);
@@ -474,7 +506,7 @@ static void cs_list_remove_at(cs_list **pl, const cs_tdesc *td, int64_t i, void 
 }
 static void cs_list_clear(cs_list **pl, const cs_tdesc *td) {
     cs_list *l = *pl;
-    if (l->rc != 1) { cs_list_release(l, td); *pl = cs_list_new(td, 0); return; }
+    if (CS_RC(l) != 1) { cs_list_release(l, td); *pl = cs_list_new(td, 0); return; }
     if (td->release) for (int64_t i = 0; i < l->len; i++) td->release((char *)l->data + i * td->size);
     l->len = 0;
 }
@@ -572,7 +604,7 @@ static inline uint8_t *cs_map_entry(cs_map *m, int64_t i, const cs_tdesc *kd, co
 #define CS_E_KEY(e) ((void *)((e) + 16))
 #define CS_E_VAL(e, kd) ((void *)((e) + 16 + cs_al8((kd)->size)))
 
-static inline cs_map *cs_map_retain(cs_map *m) { if (m && m->rc >= 0) m->rc++; return m; }
+static inline cs_map *cs_map_retain(cs_map *m) { if (m && CS_RC(m) >= 0) CS_RC_INC(m); return m; }
 static cs_map *cs_map_new(void) { cs_map *m = cs_small_alloc0(sizeof *m); m->rc = 1; return m; }
 static void cs_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
     for (int64_t i = 0; i < m->used; i++) {
@@ -585,7 +617,7 @@ static void cs_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
     free(m->entries);
     cs_small_free(m, sizeof *m);
 }
-static inline void cs_map_release(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { if (m && m->rc > 0 && --m->rc == 0) cs_map_free(m, kd, vd); }
+static inline void cs_map_release(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { if (m && CS_RC(m) > 0 && CS_RC_DEC0(m)) cs_map_free(m, kd, vd); }
 static inline int64_t cs_map_cap(cs_map *m) { return m->used; }
 static inline bool cs_map_live(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return CS_E_LIVE(cs_map_entry(m, i, kd, vd)); }
 static inline void *cs_map_key_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return CS_E_KEY(cs_map_entry(m, i, kd, vd)); }
@@ -652,7 +684,7 @@ static cs_map *cs_map_copy(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
 }
 static inline void cs_map_unique(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) {
     cs_map *m = *pm;
-    if (__builtin_expect(m->rc != 1, 0)) {
+    if (__builtin_expect(CS_RC(m) != 1, 0)) {
         cs_map *n = cs_map_copy(m, kd, vd);
         cs_map_release(m, kd, vd);
         *pm = n;
@@ -768,9 +800,9 @@ static void cs_map_show(cs_buf *b, cs_map *a, const cs_tdesc *kd, const cs_tdesc
 // ---------------------------------------------------------------- function values, objects, interfaces
 
 typedef struct __attribute__((may_alias)) cs_closure { int64_t rc; void *fn; void (*drop)(struct cs_closure *); size_t size; } cs_closure;
-static inline cs_closure *cs_clo_retain(cs_closure *c) { if (c && c->rc >= 0) c->rc++; return c; }
+static inline cs_closure *cs_clo_retain(cs_closure *c) { if (c && CS_RC(c) >= 0) CS_RC_INC(c); return c; }
 static inline void cs_clo_release(cs_closure *c) {
-    if (c && c->rc > 0 && --c->rc == 0) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
+    if (c && CS_RC(c) > 0 && CS_RC_DEC0(c)) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
 }
 
 // A stream: the saved state of a generator. `state` is 0 before the first value, the
@@ -791,9 +823,9 @@ static inline cs_gen *cs_gen_new(size_t size, bool (*resume)(cs_gen *, void *), 
     g->size = size;
     return g;
 }
-static inline cs_gen *cs_gen_retain(cs_gen *g) { if (g) g->rc++; return g; }
+static inline cs_gen *cs_gen_retain(cs_gen *g) { if (g) CS_RC_INC(g); return g; }
 static inline void cs_gen_release(cs_gen *g) {
-    if (g && --g->rc == 0) { g->drop(g); cs_small_free(g, g->size); }
+    if (g && CS_RC_DEC0(g)) { g->drop(g); cs_small_free(g, g->size); }
 }
 static inline bool cs_gen_next(cs_gen *g, void *out, int loc) {
     if (__builtin_expect(g->state < 0, 0)) {
@@ -815,9 +847,9 @@ typedef struct cs_class {
     size_t size;
 } cs_class;
 typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *cls; } cs_obj;
-static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && o->rc >= 0) o->rc++; return o; }
+static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && CS_RC(o) >= 0) CS_RC_INC(o); return o; }
 static inline void cs_obj_release(cs_obj *o) {
-    if (o && o->rc > 0 && --o->rc == 0) { size_t n = o->cls->size; o->cls->drop(o); cs_small_free(o, n); }
+    if (o && CS_RC(o) > 0 && CS_RC_DEC0(o)) { size_t n = o->cls->size; o->cls->drop(o); cs_small_free(o, n); }
 }
 static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
     for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;
@@ -931,9 +963,163 @@ static double cs_f2i_check(double d, double lo, double hi, const char *ty, int l
     return d;
 }
 
+// ---------------------------------------------------------------- parallel code
+
+static __thread char *cs_stack_lo, *cs_stack_hi;      // this thread's stack, for telling a stack overflow from other faults
+
+// A parallel loop of n passes is cut into chunks, and each chunk is one call of the
+// task: task(lo, hi, chunk). The cut depends only on n, never on the number of
+// threads, so results that are combined chunk by chunk are the same on every run.
+typedef void (*cs_task_fn)(cs_closure *, int64_t lo, int64_t hi, int64_t chunk);
+static inline int64_t cs_par_chunks(int64_t n) { return n <= 0 ? 0 : n < 256 ? n : 256; }
+static __attribute__((noreturn, cold)) void cs_stop_stripe(int64_t i, int loc) {
+    cs_stopf(loc, "a pass of a parallel loop reached index %" PRId64 ", outside its own part of the list", i);
+}
+static inline int64_t cs_stripe(int64_t i, int64_t d, int64_t w, int loc) {
+    int64_t lo;
+    if (__builtin_expect(__builtin_mul_overflow(d, w, &lo) || i < lo || i - lo >= w, 0)) cs_stop_stripe(i, loc);
+    return i;
+}
+
+typedef struct {
+    cs_closure *task; cs_closure **tasks;
+    int64_t n, nchunks;
+    int64_t next;                 // the next chunk nobody has taken yet
+    int workers;                  // threads still inside this job
+} cs_par_job;
+
+static void cs_par_work(cs_par_job *j) {
+    int64_t base = j->nchunks ? j->n / j->nchunks : 0, rem = j->nchunks ? j->n % j->nchunks : 0;
+    for (;;) {
+        int64_t c = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED);
+        if (c >= j->nchunks) break;
+        if (j->tasks) ((cs_task_fn)j->tasks[c]->fn)(j->tasks[c], 0, 1, c);
+        else {
+            int64_t lo = c * base + (c < rem ? c : rem);
+            ((cs_task_fn)j->task->fn)(j->task, lo, lo + base + (c < rem ? 1 : 0), c);
+        }
+    }
+}
+
+#ifdef CS_PARALLEL
+static pthread_mutex_t cs_par_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cs_par_wake = PTHREAD_COND_INITIALIZER, cs_par_done = PTHREAD_COND_INITIALIZER;
+static cs_par_job *cs_par_cur;
+static int64_t cs_par_gen;
+static int cs_par_threads;        // 0 until the first parallel form runs
+static __thread int cs_in_task;
+
+static void *cs_par_worker(void *arg) {
+    (void)arg;
+    // a worker stops cleanly when it runs out of stack, like the main thread
+    pthread_attr_t at;
+    void *sp; size_t sz;
+    if (pthread_getattr_np(pthread_self(), &at) == 0) {
+        if (pthread_attr_getstack(&at, &sp, &sz) == 0) { cs_stack_lo = sp; cs_stack_hi = (char *)sp + sz; }
+        pthread_attr_destroy(&at);
+    }
+    stack_t ss = { malloc(1 << 16), 0, 1 << 16 };
+    if (ss.ss_sp) sigaltstack(&ss, NULL);
+    cs_in_task = 1;
+    int64_t seen = 0;
+    pthread_mutex_lock(&cs_par_mu);
+    for (;;) {
+        while (cs_par_gen == seen) pthread_cond_wait(&cs_par_wake, &cs_par_mu);
+        seen = cs_par_gen;
+        cs_par_job *j = cs_par_cur;
+        if (!j) continue;
+        j->workers++;
+        pthread_mutex_unlock(&cs_par_mu);
+        cs_par_work(j);
+        pthread_mutex_lock(&cs_par_mu);
+        if (--j->workers == 0) pthread_cond_broadcast(&cs_par_done);
+    }
+    return NULL;
+}
+
+static void cs_par_go(cs_par_job *j) {
+    if (j->nchunks <= 0) return;
+    if (cs_in_task || j->nchunks == 1) { cs_par_work(j); return; }      // already in a task: its passes run here, in order
+    if (cs_par_threads == 0) {
+        const char *e = getenv("CSAFE_THREADS");
+        long nt = e ? strtol(e, NULL, 10) : sysconf(_SC_NPROCESSORS_ONLN);
+        if (nt < 1) nt = 1;
+        if (nt > 256) nt = 256;
+        cs_par_threads = (int)nt;
+        for (long i = 1; i < nt; i++) {
+            pthread_t th;
+            pthread_attr_t at;
+            pthread_attr_init(&at);
+            pthread_attr_setstacksize(&at, (size_t)8 << 20);
+            pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+            if (pthread_create(&th, &at, cs_par_worker, NULL) != 0) { cs_par_threads = (int)i; pthread_attr_destroy(&at); break; }
+            pthread_attr_destroy(&at);
+        }
+    }
+    if (cs_par_threads == 1) { cs_par_work(j); return; }
+    pthread_mutex_lock(&cs_par_mu);
+    j->workers = 1;
+    cs_par_cur = j;
+    cs_par_gen++;
+    cs_par_active = 1;
+    pthread_cond_broadcast(&cs_par_wake);
+    pthread_mutex_unlock(&cs_par_mu);
+    cs_in_task = 1;
+    cs_par_work(j);
+    cs_in_task = 0;
+    pthread_mutex_lock(&cs_par_mu);
+    cs_par_cur = NULL;
+    j->workers--;
+    while (j->workers > 0) pthread_cond_wait(&cs_par_done, &cs_par_mu);
+    cs_par_active = 0;
+    pthread_mutex_unlock(&cs_par_mu);
+}
+#else
+static void cs_par_go(cs_par_job *j) { cs_par_work(j); }
+#endif
+
+static void cs_parallel_for(int64_t n, cs_closure *task) {
+    cs_par_job j = { task, NULL, n, cs_par_chunks(n), 0, 0 };
+    cs_par_go(&j);
+}
+static void cs_parallel_run(cs_list *tasks) {
+    cs_par_job j = { NULL, (cs_closure **)tasks->data, tasks->len, tasks->len, 0, 0 };
+    cs_par_go(&j);
+}
+
+#ifdef CS_PARALLEL
+// Mutex<T>: the value lives inside, and is reached only between lock and unlock.
+typedef struct cs_mutex { int64_t rc; pthread_mutex_t mu; const cs_tdesc *td; _Alignas(16) char val[]; } cs_mutex;
+static cs_mutex *cs_mutex_new(const cs_tdesc *td, const void *value) {
+    cs_mutex *m = cs_alloc(sizeof(cs_mutex) + (size_t)td->size);
+    m->rc = 1;
+    pthread_mutex_init(&m->mu, NULL);
+    m->td = td;
+    memcpy(m->val, value, (size_t)td->size);
+    return m;
+}
+static inline cs_mutex *cs_mutex_retain(cs_mutex *m) { if (m) CS_RC_INC(m); return m; }
+static inline void cs_mutex_release(cs_mutex *m) {
+    if (m && CS_RC_DEC0(m)) { if (m->td->release) m->td->release(m->val); pthread_mutex_destroy(&m->mu); free(m); }
+}
+static inline void cs_mutex_lock(cs_mutex *m, int loc) {
+    int r = pthread_mutex_lock(&m->mu);
+    if (__builtin_expect(r != 0, 0)) cs_stopf(loc, "this `Mutex` could not be locked");
+}
+static inline void cs_mutex_unlock(cs_mutex *m) { pthread_mutex_unlock(&m->mu); }
+
+// Atomic<int>
+typedef struct cs_atomic { int64_t rc; int64_t v; } cs_atomic;
+static cs_atomic *cs_atomic_new(int64_t v) { cs_atomic *a = cs_alloc(sizeof *a); a->rc = 1; a->v = v; return a; }
+static inline cs_atomic *cs_atomic_retain(cs_atomic *a) { if (a) CS_RC_INC(a); return a; }
+static inline void cs_atomic_release(cs_atomic *a) { if (a && CS_RC_DEC0(a)) free(a); }
+static inline int64_t cs_atomic_add(cs_atomic *a, int64_t n) { return (int64_t)((uint64_t)__atomic_fetch_add(&a->v, n, __ATOMIC_SEQ_CST) + (uint64_t)n); }
+static inline int64_t cs_atomic_get(cs_atomic *a) { return __atomic_load_n(&a->v, __ATOMIC_SEQ_CST); }
+static inline void cs_atomic_set(cs_atomic *a, int64_t v) { __atomic_store_n(&a->v, v, __ATOMIC_SEQ_CST); }
+#endif
+
 // ---------------------------------------------------------------- start-up
 
-static char *cs_stack_lo, *cs_stack_hi;
 static void cs_on_segv(int sig, siginfo_t *si, void *ctx) {
     (void)sig; (void)ctx;
     char *a = (char *)si->si_addr;

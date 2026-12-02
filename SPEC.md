@@ -1182,6 +1182,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 | `xs * n` | `cannot repeat a list -1 times` |
 | `check` | `check failed`, or the message given after `else` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed` |
+| Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
 | Stack, memory | `out of stack`, `out of memory` (these two are printed without a location) |
 
@@ -1282,25 +1283,40 @@ parallel {                             // each statement is a task
 
 Every form finishes all of its tasks before the program continues past it.
 
+- A parallel loop or comprehension goes through a list or a range. In a comprehension the first `for` runs in parallel and the rest of it runs inside each pass; the result keeps the order of the input.
+- `break` and `return` cannot leave a parallel body. `continue` ends the current pass.
+- A parallel form met while a task is already running does its work inside that task, in order.
+
 ### 13.2 Rules
 
 Inside a parallel body, a task may:
 
-1. read anything that no task writes,
-2. write variables declared inside the body,
-3. write a variable declared outside, or an element or field of one, **if the compiler proves no other task touches the same place**, as with `out[i]` where `i` is the loop position, or `left` and `right` above,
+1. read anything that no task changes,
+2. change variables declared inside the body,
+3. change a variable declared outside, or an element or field of one, **if the compiler proves no other task touches the same place**,
 4. update a `reduce` variable,
 5. use a `Mutex` or `Atomic` value.
 
 Anything else is an error. This is decided entirely when compiling ([11.2](#112-proved-checked-or-rejected)); there is no run-time race detection.
 
-The compiler works out what each called function reads and writes, and applies these rules to the calls too.
+What counts as proved for rule 3:
+
+- **A pass's own element.** In `parallel for i, x in xs` the position `i` is different in every pass, and so is the value in `parallel for i in a..b`. A pass may read and change `out[i]`, and anything inside it (`rows[i][j]`, `rows[i].push(v)`, `bump(ref out[i])`), and the same through fields of an outer struct (`grid.cells[i]`).
+- **A pass's own stripe.** For a table kept in one list, `m[i * w + j]` belongs to pass `i` when `w` is the same in every pass and the prover shows `0 <= j < w`. If it cannot show that, the program is rejected.
+- **Different variables.** The statements of a `parallel { }` block may each change variables, or fields of an outer struct, that no other statement of the block uses. A variable that a statement always assigns counts as assigned after the block.
+- Reading the length of a list whose elements the passes change is allowed. Reading the list as a whole, or an element at some other position, is not.
+
+The compiler works out what each called function changes, through every call, and applies the rules to the calls too. In particular a task cannot, directly or through a call:
+
+- change a global variable,
+- change a field of a class instance. Class instances are shared, and in version 1 the compiler does not try to show that an instance is reachable from only one task. Constructors may fill in the object they are creating.
+- take a value from a stream that was made outside the task.
 
 ### 13.3 `reduce`
 
-`reduce (name: op)` gives each task a private copy of the variable, starting from the operator's neutral value, and combines the copies at the end. Operators: `+`, `*`, `min`, `max`, `&&`, `||`, and `+` on lists, which keeps the order of the loop.
+`reduce (name: op)` gives each task a private copy of the variable, starting from the operator's neutral value, and combines the copies into the variable at the end. Operators: `+`, `*`, `min`, `max`, `&&`, `||`, and `+` on lists, which keeps the order of the loop. Several variables can be listed: `reduce (total: +, worst: max)`.
 
-The combining order depends only on the input, never on how many processor cores ran the loop, so the result is the same on every run.
+A loop of *n* passes is cut into chunks, and a task is one chunk. The cut and the combining order depend only on *n*, never on how many processor cores ran the loop, so the result is the same on every run. For floating-point numbers it can differ in the last digits from adding in loop order.
 
 ### 13.4 Locks
 
@@ -1315,13 +1331,13 @@ parallel for x in xs {
 }
 ```
 
-A `Mutex<T>` holds a value that only one task at a time can reach, through `lock`. An `Atomic<int>` is a counter with `add`, `get` and `set` that are safe to call from any task.
+A `Mutex<T>` holds a value that only one task at a time can reach, through `lock`. Inside the body the name stands for the value itself and can be changed. An `Atomic<int>` is a counter: `Atomic(0)`, then `add(n)` (which gives the new value), `get()` and `set(v)`, all safe to call from any task. Both are shared like class instances: copying one gives another name for the same thing.
 
-Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever.
+Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever. `yield` is not allowed inside `lock`.
 
 ### 13.5 Workers
 
-Tasks run on a pool of worker threads, one per processor core by default. The environment variable `CSAFE_THREADS` overrides the number.
+Tasks run on a pool of worker threads, one per processor core by default. The environment variable `CSAFE_THREADS` overrides the number. While tasks are running, the counts that manage memory are updated atomically; programs without parallel code do not pay for this.
 
 ---
 
@@ -1457,7 +1473,6 @@ The standard library is written in CSafe and shared by both compilers. This list
 | `os` | Arguments, environment variables, exit. |
 | `time` | Clock and sleeping. |
 | `random` | Random numbers. |
-| `sync` | `Mutex`, `Atomic`. |
 
 ---
 

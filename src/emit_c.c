@@ -106,6 +106,8 @@ static const char *ctype(Type *t) {
     case TY_MAP: case TY_SET: need(t); return "cs_map *";
     case TY_FUNC: return "cs_closure *";
     case TY_STREAM: return "cs_gen *";
+    case TY_MUTEX: return "cs_mutex *";
+    case TY_ATOMIC: return "cs_atomic *";
     case TY_RANGE: return "cs_range";
     case TY_TUPLE: case TY_STRUCT: need(t); return xfmt("T%d", t->id);
     case TY_OPT: need(t); return type_opt_is_pointer(t) ? ctype(t->elem) : xfmt("T%d", t->id);
@@ -308,6 +310,15 @@ static void gen_helpers(Type *t) {
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
         sb_puts(&show, "cs_buf_puts(b, \"<function>\");");
         break;
+    case TY_MUTEX: case TY_ATOMIC: {
+        const char *k = t->kind == TY_MUTEX ? "mutex" : "atomic";
+        sb_printf(&ret, "return cs_%s_retain(v);", k);
+        sb_printf(&rel, "cs_%s_release(v);", k);
+        sb_puts(&eq, "return a == b;");
+        sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
+        sb_printf(&show, "cs_buf_puts(b, \"<%s>\");", k);
+        break;
+    }
     case TY_STREAM:
         sb_puts(&ret, "return cs_gen_retain(v);");
         sb_puts(&rel, "cs_gen_release(v);");
@@ -465,8 +476,8 @@ static void gen_helpers(Type *t) {
             sb_puts(&show, " }");
             break;
         }
-        sb_puts(&ret, "if (v && v->rc >= 0) v->rc++; return v;");
-        sb_puts(&rel, "if (!v || v->rc <= 0 || --v->rc != 0) return; switch (v->tag) {");
+        sb_puts(&ret, "if (v && CS_RC(v) >= 0) CS_RC_INC(v); return v;");
+        sb_puts(&rel, "if (!v || CS_RC(v) <= 0 || !CS_RC_DEC0(v)) return; switch (v->tag) {");
         sb_puts(&eq, "if (a == b) return true; if (a->tag != b->tag) return false; switch (a->tag) {");
         sb_puts(&hash, "uint64_t h = cs_hash_u64((uint64_t)v->tag + 1); switch (v->tag) {");
         sb_puts(&show, "switch (v->tag) {");
@@ -547,8 +558,14 @@ static void scope_add(const char *cname, Type *t) {
     EVar v = { cname, t };
     vec_push(scope->vars, v);
 }
+// Something that must happen on every way out of the scope, such as giving a lock back.
+static void scope_add_action(const char *code) {
+    EVar v = { code, NULL };
+    vec_push(scope->vars, v);
+}
+static const char *evar_release(EVar *v) { return v->type ? release_s(v->type, v->cname) : v->cname; }
 static void release_scope(EScope *s) {
-    for (int i = s->vars.len - 1; i >= 0; i--) line("%s", release_s(s->vars.data[i].type, s->vars.data[i].cname));
+    for (int i = s->vars.len - 1; i >= 0; i--) line("%s", evar_release(&s->vars.data[i]));
 }
 static void pop_escope(bool emit_release) {
     if (emit_release) release_scope(scope);
@@ -602,6 +619,9 @@ static char *none_x(Type *t) {
     return xfmt("((%s){0})", ctype(t));
 }
 
+// In a parallel task: the index must stay in the pass's own stripe, unless that was proved.
+static bool par_chk(CExpr *e) { return e->par_check && !(e->par_proved && !opt_checked); }
+
 static char *lit_x(CExpr *e) {
     Type *t = e->type;
     switch (e->kind) {
@@ -646,6 +666,7 @@ static char *peek(CExpr *e) {
         int loc = locid(e->loc);
         if (e->index2) idx = chk(e) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("(%s->len - %s)", l, i);
         else idx = chk(e) ? xfmt("cs_idx(%s, %s->len, %d, %s)", i, l, loc, is_str ? "true" : "false") : i;
+        if (par_chk(e)) idx = xfmt("cs_stripe(%s, %s, %s, %d)", idx, cv(e->var), ex(e->c), loc);
         if (is_str) return xfmt("%s->d[%s]", l, idx);
         return xfmt("((%s *)%s->data)[%s]", ctype(e->type), l, idx);
     }
@@ -695,7 +716,7 @@ static bool is_quiet_path(CExpr *e) {
     case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UPCAST: case CE_DOWNCAST:
         return is_quiet_path(e->a);
     case CE_INDEX:
-        return !chk(e) && is_quiet_path(e->a) && (is_lit(e->b) || is_quiet_path(e->b));
+        return !chk(e) && !par_chk(e) && is_quiet_path(e->a) && (is_lit(e->b) || is_quiet_path(e->b));
     default: return false;
     }
 }
@@ -787,7 +808,8 @@ static char *lv(CExpr *p, Seq *q) {
         char *i = tmpn();
         int loc = locid(p->loc);
         sb_printf(&q->pre, "int64_t %s = %s; ", i, ex(p->b));
-        if (!(p->a->kind == CE_VAR && p->a->var->unique)) sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
+        if (!(p->a->kind == CE_VAR && p->a->var->unique) && !p->no_cow) sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
+        if (par_chk(p)) sb_printf(&q->pre, "cs_stripe(%s, %s, %s, %d); ", i, cv(p->var), ex(p->c), loc);
         if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, chk(p) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
         else if (chk(p)) sb_printf(&q->pre, "cs_idx(%s, %s->len, %d, false); ", i, l, loc);
         return xfmt("((%s *)%s->data)[%s]", ctype(p->type), l, i);
@@ -1098,6 +1120,43 @@ static char *intr_x(CExpr *e) {
     case I_ARGS: return xfmt("cs_args(%s)", td(t_string));
     case I_CLOCK: return "cs_clock()";
     case I_RANDOM: return "cs_random()";
+    case I_PAR_FOR:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_void, &q, xfmt("cs_parallel_for(%s, %s)", c[0], c[1]));
+    case I_PAR_RUN:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_parallel_run(%s)", c[0]));
+    case I_PAR_CHUNKS:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_int, &q, xfmt("cs_par_chunks(%s)", c[0]));
+    case I_LIST_UNIQUE: {
+        char *l = lv(a[0], &q);
+        return wrap(t_void, &q, xfmt("cs_list_unique(&%s, %s)", l, td(a[0]->type->elem)));
+    }
+    case I_LIST_EXTEND: {
+        char *other = tmpn();
+        sb_printf(&q.pre, "cs_list *%s = %s; ", other, ex(a[1]));
+        sb_printf(&q.post, "%s ", release_s(a[1]->type, other));
+        char *l = lv(a[0], &q);
+        return wrap(t_void, &q, xfmt("cs_list_extend(&%s, %s, %s)", l, other, td(a[0]->type->elem)));
+    }
+    case I_MUTEX_NEW: {
+        char *v = tmpn();
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(a[0]->type), v, ex(a[0]));
+        return wrap(e->type, &q, xfmt("cs_mutex_new(%s, &%s)", td(a[0]->type), v));
+    }
+    case I_ATOMIC_NEW:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_atomic_new(%s)", c[0]));
+    case I_ATOMIC_GET:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_int, &q, xfmt("cs_atomic_get(%s)", c[0]));
+    case I_ATOMIC_ADD:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_int, &q, xfmt("cs_atomic_add(%s, %s)", c[0], c[1]));
+    case I_ATOMIC_SET:
+        borrow_all(a, 2, c, &q);
+        return wrap(t_void, &q, xfmt("cs_atomic_set(%s, %s)", c[0], c[1]));
     case I_STREAM_NEXT: {
         // the stream is held for the length of the call: the generator's body is free to drop other holders
         Type *ot = e->type;
@@ -1425,7 +1484,10 @@ static char *ex(CExpr *e) {
         SB s = {0};
         sb_printf(&s, "({ struct Clo_%d *%s = cs_small_alloc0(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; %s->hdr.size = sizeof(struct Clo_%d); ",
                   f->id, r, f->id, r, r, f->cname, r, f->id, r, f->id);
-        for (int i = 0; i < f->ncaptures; i++) sb_printf(&s, "%s->c%d = %s; ", r, f->captures[i]->id, ex(e->args[i]));
+        for (int i = 0; i < f->ncaptures; i++) {
+            if (e->refs && e->refs[i]) sb_printf(&s, "%s->c%d = &%s; ", r, f->captures[i]->id, cv(e->args[i]->var));
+            else sb_printf(&s, "%s->c%d = %s; ", r, f->captures[i]->id, ex(e->args[i]));
+        }
         sb_printf(&s, "(cs_closure *)%s; })", r);
         return xstrndup(s.data, s.len);
     }
@@ -1669,7 +1731,7 @@ static void st(CStmt *s) {
         line("{ %s %s = %s; *(%s *)out_ = %s; g_->hdr.state = %d; return true; cs_y%d: ; }", ctype(fn->yield_type), n, ex(s->e), ctype(fn->yield_type), n, k, k);
         sb_printf(&gen_drop, "    case %d:", k);
         for (EScope *sc = scope; sc; sc = sc->parent)
-            for (int i = sc->vars.len - 1; i >= 0; i--) sb_printf(&gen_drop, " %s", release_s(sc->vars.data[i].type, sc->vars.data[i].cname));
+            for (int i = sc->vars.len - 1; i >= 0; i--) sb_printf(&gen_drop, " %s", evar_release(&sc->vars.data[i]));
         sb_puts(&gen_drop, " break;\n");
         return;
     }
@@ -1742,6 +1804,18 @@ static void st(CStmt *s) {
     case CS_UNREACHABLE:
         line("cs_unreachable(%d);", locid(s->loc));
         return;
+    case CS_LOCK: {
+        char *m = tmpn();
+        Type *vt = s->var->type;
+        line("{ cs_mutex *%s = %s; cs_mutex_lock(%s, %d);", m, ex(s->e), m, locid(s->loc));
+        line("%s *%s = (%s *)%s->val;", ctype(vt), s->var->cname, ctype(vt), m);
+        push_escope(0, 0);
+        scope_add_action(xfmt("cs_mutex_unlock(%s); cs_mutex_release(%s);", m, m));
+        st_list(s->body, s->nbody);
+        pop_escope(true);
+        line("}");
+        return;
+    }
     }
 }
 
@@ -1805,7 +1879,7 @@ static void uq_expr(CExpr *e, bool borrowed) {
         case I_MAP_KEY_AT: case I_MAP_VAL_AT: case I_RANGE_HAS: case I_PRINT: case I_WRITE: case I_LIST_REMOVE_AT:
             for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], true);
             return;
-        case I_LIST_PUSH: case I_LIST_INSERT: case I_MAP_SET: case I_SET_ADD:
+        case I_LIST_PUSH: case I_LIST_INSERT: case I_MAP_SET: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:
             uq_expr(e->args[0], true);
             for (int i = 1; i < e->nargs; i++) uq_expr(e->args[i], false);
             return;
@@ -2043,9 +2117,10 @@ static void emit_func(Func *f) {
         } else {
             SB st_ = {0};
             sb_printf(&st_, "struct Clo_%d { cs_closure hdr;", f->id);
-            for (int i = 0; i < f->ncaptures; i++) sb_printf(&st_, " %s c%d;", ctype(f->captures[i]->type), f->captures[i]->id);
+            for (int i = 0; i < f->ncaptures; i++) sb_printf(&st_, " %s %sc%d;", ctype(f->captures[i]->type), f->captures[i]->is_ref ? "*" : "", f->captures[i]->id);
             sb_printf(&st_, " };\nstatic void dropclo_%d(cs_closure *c_) { struct Clo_%d *c = (struct Clo_%d *)c_; (void)c;", f->id, f->id, f->id);
-            for (int i = 0; i < f->ncaptures; i++) sb_printf(&st_, " %s", release_s(f->captures[i]->type, xfmt("c->c%d", f->captures[i]->id)));
+            for (int i = 0; i < f->ncaptures; i++)
+                if (!f->captures[i]->is_ref) sb_printf(&st_, " %s", release_s(f->captures[i]->type, xfmt("c->c%d", f->captures[i]->id)));
             sb_puts(&st_, " }\n");
             sb_puts(&s_statics, sb_str(&st_));
         }
@@ -2081,7 +2156,9 @@ char *emit_c_program(void) {
     for (int i = 0; i < needed.len; i++) gen_helpers(needed.data[i]);
 
     SB out = {0};
-    sb_puts(&out, "// Generated by the CSafe compiler. Do not edit.\n#include \"csafe_rt.h\"\n\n");
+    sb_puts(&out, "// Generated by the CSafe compiler. Do not edit.\n");
+    if (program_uses_threads) sb_puts(&out, "#define CS_PARALLEL 1\n");
+    sb_puts(&out, "#include \"csafe_rt.h\"\n\n");
     sb_puts(&out, sb_str(&s_fwd));
     sb_puts(&out, sb_str(&s_defs));
     sb_puts(&out, "\n");

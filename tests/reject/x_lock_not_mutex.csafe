@@ -1,0 +1,8 @@
+// Breaks 13.4: `lock` works on a Mutex.
+void main() {
+    int x = 1;
+    lock (x) as y { // ERROR
+        y = 2;
+    }
+    print(x);
+}

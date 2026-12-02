@@ -53,6 +53,9 @@ typedef struct FnCtx {
     VEC(CExpr *) cap_init;     // how each copy is filled in when the lambda is created
     CVar **field_proxy;        // constructor: tracks which fields have a value
     int nfield_proxy;
+    bool is_task;              // the body of a parallel loop or block: outer variables are reached in place
+    int task_loop_depth;       // loop depth of the task's own body
+    int lock_depth;            // how many `lock` bodies enclose this point
 } FnCtx;
 
 extern Module *prelude;
@@ -150,6 +153,16 @@ CExpr *check_try(FnCtx *ctx, Expr *e);
 CExpr *check_conv(FnCtx *ctx, Expr *e);
 void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter, bool is_ref, Loc loc, void (*body)(FnCtx *, void *), void *arg);
 void ctor_after_super(FnCtx *ctx, Loc loc);
+
+// ---- check_par.c
+void check_parallel_for(FnCtx *ctx, Stmt *s);
+void check_parallel_block(FnCtx *ctx, Stmt *s);
+CExpr *check_parallel_comp(FnCtx *ctx, Expr *e, Type *expected);
+void check_lock(FnCtx *ctx, Stmt *s);
+void check_parallel_regions(void);       // after the whole program is checked: do tasks collide?
+CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc);
+typedef struct { Expr *e; int k; CVar *out; CExpr *init; Type *want_elem, *want_val; bool failed; } CompState;
+void comp_body(FnCtx *ctx, void *arg);
 
 // ---- check_pat.c
 // Match `subject` (already evaluated; a variable) against the arms.
