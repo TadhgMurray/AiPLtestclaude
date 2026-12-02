@@ -1,0 +1,36 @@
+//# Generators
+//| A function that returns `stream<T>` hands back values one at a time with `yield`. Its
+//| body runs only as far as each value is asked for, so a stream can be endless.
+stream<int> naturals() {
+    int n = 0;
+    while (true) {
+        yield n;
+        n++;
+    }
+}
+
+stream<int> primes() {
+    for n in naturals() {
+        if (n < 2) { continue; }
+        bool prime = true;
+        int d = 2;
+        while (d * d <= n) {
+            if (n % d == 0) { prime = false; break; }
+            d++;
+        }
+        if (prime) { yield n; }
+    }
+}
+
+stream<T> take<T>(stream<T> s, int count) {
+    if (count <= 0) { return; }
+    for i, x in s {
+        yield x;
+        if (i + 1 >= count) { return; }
+    }
+}
+
+void main() {
+    print([p for p in take(primes(), 10)]);
+    for (n, word) in zip([1, 2, 3], ["one", "two", "three"]) { print("{n} = {word}"); }
+}

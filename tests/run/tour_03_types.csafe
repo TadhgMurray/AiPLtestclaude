@@ -1,0 +1,48 @@
+//# Your own types
+//| Structs are plain values. Enums can carry data, and `case` takes them apart; the
+//| compiler checks that every possibility is covered. Classes are shared objects with
+//| constructors, methods and inheritance, and interfaces say what a type can do.
+struct Point { float x; float y; }
+
+enum Shape {
+    Circle(Point centre, float radius),
+    Rect(Point corner, float w, float h),
+    Empty
+}
+
+float area(Shape s) {
+    | Circle(_, r) => return 3.14159 * r * r;
+    | Rect(_, w, h) => return w * h;
+    | Empty => return 0.0;
+}
+
+interface Named { string name(); }
+
+class Animal : Named {
+    string kind;
+    Animal(string k) { kind = k; }
+    string name() { return kind; }
+    string sound() { return "..."; }
+}
+
+class Dog : Animal {
+    Dog() { super("dog"); }
+    override string sound() { return "woof"; }
+}
+
+T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs { if (x > best) { best = x; } }
+    return best;
+}
+
+void main() {
+    fixed shapes = [Circle(Point { x: 0.0, y: 0.0 }, 1.0), Rect(Point { x: 1.0, y: 1.0 }, 2.0, 3.0), Empty];
+    for s in shapes { print(area(s)); }
+
+    Animal[] zoo = [Animal("fish"), Dog()];
+    for a in zoo { print("{a.name()} says {a.sound()}"); }
+
+    print(largest([3, 9, 4]));
+    print(largest(["pear", "apple"]));
+}

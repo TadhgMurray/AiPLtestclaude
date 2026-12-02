@@ -1,0 +1,39 @@
+//# Foreign code
+//| C functions are declared with CSafe types and called directly. C++ is reached
+//| through a wrapper the compiler writes, which makes the standard library usable.
+//| Python modules, including anything installed with pip, are imported whole; their
+//| values have the type `Py` and are converted, with a test, wherever a CSafe type is
+//| wanted. Foreign code cannot be proved: what is declared about it is trusted, and the
+//| proof report lists it.
+import c "<string.h>", "<stdlib.h>" {
+    int strlen(string s);
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+}
+import cpp "<vector>", "<algorithm>", "<numeric>" {
+    type IntVec = std::vector<int64_t>;
+    void IntVec.push_back(int value);
+    int IntVec.size();
+    void sort_desc(IntVec v) = "std::sort($1.begin(), $1.end(), std::greater<int64_t>())";
+    int[] to_list(IntVec v) = "$1";
+    int total(int[] xs) = "std::accumulate($1.begin(), $1.end(), (int64_t)0)";
+}
+import python json;
+import python statistics as stats;
+
+void main() {
+    print(strlen("hello"));
+    print(abs(i32(-12)));
+
+    fixed v = IntVec();
+    for x in [3, 9, 4, 1] { v.push_back(x); }
+    sort_desc(v);
+    print(to_list(v));
+    print(total([1, 2, 3, 4]));
+
+    Py doc = json.loads("\{\"scores\": [7, 9, 8], \"name\": \"ada\"}");
+    int[] scores = doc["scores"];
+    string name = doc["name"];
+    float mean = stats.mean(scores);
+    print("{name}: {scores}, mean {mean}");
+    print(Py.attempt(() => int(json.loads("oops"))));
+}

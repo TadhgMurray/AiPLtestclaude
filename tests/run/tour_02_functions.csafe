@@ -1,0 +1,33 @@
+//# Functions and cases
+//| A function body can be written as cases, in the style of SML: each `|` arm matches the
+//| arguments. `tail return` insists that a call reuses the current stack frame, so the
+//| loop below runs in constant space. Lambdas are written with `=>`.
+int fact(int n) requires 0 <= n <= 20 {
+    | 0 => return 1;
+    | _ => return n * fact(n - 1);
+}
+
+int sum_to(int n, int total) {
+    if (n == 0) { return total; }
+    tail return sum_to(n - 1, total + n);
+}
+
+string describe(int n) {
+    | 0 => return "zero";
+    | 1 | 2 | 3 => return "small";
+    | _ if (n < 0) => return "negative";
+    | _ => return "large";
+}
+
+int apply_twice((int => int) f, int x) {
+    return f(f(x));
+}
+
+void main() {
+    print(fact(10));
+    print(sum_to(1000000, 0));
+    for n in [0, 2, -5, 99] { print(describe(n)); }
+    fixed add3 = (int x) => x + 3;
+    print(apply_twice(add3, 10));
+    print([1, 2, 3, 4].map((int x) => x * x).filter((int x) => x > 4));
+}

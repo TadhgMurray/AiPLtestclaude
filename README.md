@@ -1,6 +1,6 @@
 # CSafe
 
-CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++. The language is defined in [SPEC.md](SPEC.md).
+CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++. The language is defined in [SPEC.md](SPEC.md), and [docs/TOUR.md](docs/TOUR.md) walks through it with programs that the test suite runs.
 
 ```
 enum Shape {
@@ -23,7 +23,7 @@ int main() {
 
 ## Building and using it
 
-You need `make`, and `clang` for both building the compiler and building CSafe programs.
+You need `make`, and `clang` for both building the compiler and building CSafe programs. Programs that import C++ also need `clang++`, and programs that import Python need Python's development files (`python3-config`).
 
 ```
 make                                   # builds build/csafe
@@ -33,14 +33,29 @@ build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
 ```
 
-Options go before the file name: `--quiet` hides warnings, `--explain` prints the proof report, `--opt N` sets the C optimization level, `--emit-c PATH` keeps the generated C.
+Options go before the file name:
+
+| Option | Effect |
+|---|---|
+| `--explain` | Print the proof report: what was proved, what is checked at run time, what is trusted |
+| `--strict` | Every unproved obligation is an error, as if all code were `strict` |
+| `--checked` | Keep a run-time test on everything the prover claims, to test the prover itself |
+| `--no-prove` | Turn the prover off: every obligation is checked at run time |
+| `--leak-check` | Report class instances still alive when `main` returns |
+| `--quiet` | Hide warnings |
+| `--opt N` | The C optimization level (default 2) |
+| `--emit-c PATH` | Keep the generated C |
+
+Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code; `CSAFE_CC`, `CSAFE_CXX`, `CSAFE_CFLAGS` and `CSAFE_PYTHON_CONFIG` choose the tools used to build programs.
 
 ## Layout
 
 | Path | Holds |
 |---|---|
 | `SPEC.md` | The language specification |
-| `src/` | The compiler, in C: lexer, parser, checker, C code generator |
+| `docs/TOUR.md` | A tour of the language in tested examples |
+| `src/` | The compiler, in C: lexer, parser, checker, prover, C code generator |
+| `asm/` | The second implementation of the compiler, in assembly (in progress) |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
 | `tests/` | Conformance tests: programs that must run, be refused, or stop, and expected proof reports |

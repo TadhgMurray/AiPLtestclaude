@@ -1,0 +1,45 @@
+//# Proved or checked
+//| Every operation that could go wrong (an index, a division, an overflow) is an
+//| *obligation*. The compiler tries to prove each one; a proved obligation costs nothing
+//| at run time, and an unproved one becomes a run-time check. Contracts let a function
+//| say what it needs and what it gives back, and `strict` code must be fully proved.
+//| Build with `--explain` to see what was proved.
+
+// every index here is proved: no check is left in the loop
+int sum(int[] xs) {
+    int total = 0;
+    for i in 0..len(xs) { total = total +% xs[i]; }
+    return total;
+}
+
+// callers must prove the requirement, and may then rely on the promise
+int middle(int[] xs)
+    requires len(xs) > 0
+    ensures 0 <= result < len(xs)
+{
+    return len(xs) / 2;
+}
+
+// `strict`: the compiler refuses to build this unless every obligation is proved
+strict int last(int[] xs) requires len(xs) > 0 {
+    return xs[len(xs) - 1];
+}
+
+// a loop with `decreases` cannot run forever
+int halvings(int from) requires from >= 0 {
+    int n = from;
+    int steps = 0;
+    while (n > 0) decreases n {
+        n = n / 2;
+        steps = steps +% 1;
+    }
+    return steps;
+}
+
+void main() {
+    fixed data = [4, 8, 15, 16, 23, 42];
+    print(sum(data));
+    print(data[middle(data)]);
+    print(last(data));
+    print(halvings(1000));
+}

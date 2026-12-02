@@ -1,0 +1,438 @@
+# A tour of CSafe
+
+Every example here is a complete program from `tests/run/`, built and run by the test suite; the output shown is what it prints.
+This file is written by `tools/make_tour.py`. The full rules are in [SPEC.md](../SPEC.md).
+
+## Values and variables
+
+A program starts at `main`. Types come before names, statements end with a semicolon, and blocks always have braces. A variable that never changes is declared `fixed`; `var` lets the compiler work out a local's type. Text can hold values in `{...}`.
+
+```
+void main() {
+    fixed name = "CSafe";
+    int count = 3;
+    var ratio = 0.75;
+    count += 1;
+    print("{name} has {count} items, ratio {ratio:.1}");
+
+    // lists, maps and tuples are values: copying one gives an independent copy
+    int[] primes = [2, 3, 5];
+    int[] more = primes;
+    more.push(7);
+    print(primes);
+    print(more);
+
+    map<string, int> ages = {"ada": 36, "alan": 41};
+    ages["grace"] = 85;
+    print(ages);
+
+    fixed pair = (1, "one");
+    print(pair.1);
+
+    // a value that may be missing has a `?` type and must be tested before use
+    int? found = primes.index_of(5);
+    if (found != none) {
+        print("5 is at position {found}");
+    }
+    print(primes.index_of(4) ?? -1);
+}
+```
+
+Output:
+
+```
+CSafe has 4 items, ratio 0.8
+[2, 3, 5]
+[2, 3, 5, 7]
+{"ada": 36, "alan": 41, "grace": 85}
+one
+5 is at position 2
+-1
+```
+
+## Functions and cases
+
+A function body can be written as cases, in the style of SML: each `|` arm matches the arguments. `tail return` insists that a call reuses the current stack frame, so the loop below runs in constant space. Lambdas are written with `=>`.
+
+```
+int fact(int n) requires 0 <= n <= 20 {
+    | 0 => return 1;
+    | _ => return n * fact(n - 1);
+}
+
+int sum_to(int n, int total) {
+    if (n == 0) { return total; }
+    tail return sum_to(n - 1, total + n);
+}
+
+string describe(int n) {
+    | 0 => return "zero";
+    | 1 | 2 | 3 => return "small";
+    | _ if (n < 0) => return "negative";
+    | _ => return "large";
+}
+
+int apply_twice((int => int) f, int x) {
+    return f(f(x));
+}
+
+void main() {
+    print(fact(10));
+    print(sum_to(1000000, 0));
+    for n in [0, 2, -5, 99] { print(describe(n)); }
+    fixed add3 = (int x) => x + 3;
+    print(apply_twice(add3, 10));
+    print([1, 2, 3, 4].map((int x) => x * x).filter((int x) => x > 4));
+}
+```
+
+Output:
+
+```
+3628800
+500000500000
+zero
+small
+negative
+large
+16
+[9, 16]
+```
+
+## Your own types
+
+Structs are plain values. Enums can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance, and interfaces say what a type can do.
+
+```
+struct Point { float x; float y; }
+
+enum Shape {
+    Circle(Point centre, float radius),
+    Rect(Point corner, float w, float h),
+    Empty
+}
+
+float area(Shape s) {
+    | Circle(_, r) => return 3.14159 * r * r;
+    | Rect(_, w, h) => return w * h;
+    | Empty => return 0.0;
+}
+
+interface Named { string name(); }
+
+class Animal : Named {
+    string kind;
+    Animal(string k) { kind = k; }
+    string name() { return kind; }
+    string sound() { return "..."; }
+}
+
+class Dog : Animal {
+    Dog() { super("dog"); }
+    override string sound() { return "woof"; }
+}
+
+T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs { if (x > best) { best = x; } }
+    return best;
+}
+
+void main() {
+    fixed shapes = [Circle(Point { x: 0.0, y: 0.0 }, 1.0), Rect(Point { x: 1.0, y: 1.0 }, 2.0, 3.0), Empty];
+    for s in shapes { print(area(s)); }
+
+    Animal[] zoo = [Animal("fish"), Dog()];
+    for a in zoo { print("{a.name()} says {a.sound()}"); }
+
+    print(largest([3, 9, 4]));
+    print(largest(["pear", "apple"]));
+}
+```
+
+Output:
+
+```
+3.14159
+6.0
+0.0
+fish says ...
+dog says woof
+9
+pear
+```
+
+## Errors as values
+
+There are no exceptions. A function that can fail returns a `Result`, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state.
+
+```
+import fs;
+
+Result<int, string> parse_positive(string text) {
+    fixed n = parse_int(text.trim());
+    if (n == none) { return Err("`{text}` is not a number"); }
+    if (n <= 0) { return Err("{n} is not positive"); }
+    return Ok(n);
+}
+
+Result<int, string> total(string[] items) {
+    int sum = 0;
+    for item in items {
+        sum += try parse_positive(item);
+    }
+    return Ok(sum);
+}
+
+void main() {
+    print(total(["4", " 10 ", "7"]));
+    print(total(["4", "x", "7"]));
+    case (fs.read_file("/no/such/file")) {
+        | Ok(text) => print(len(text));
+        | Err(why) => print(why);
+    }
+}
+```
+
+Output:
+
+```
+Ok(21)
+Err("`x` is not a number")
+cannot read `/no/such/file`
+```
+
+## Proved or checked
+
+Every operation that could go wrong (an index, a division, an overflow) is an *obligation*. The compiler tries to prove each one; a proved obligation costs nothing at run time, and an unproved one becomes a run-time check. Contracts let a function say what it needs and what it gives back, and `strict` code must be fully proved. Build with `--explain` to see what was proved.
+
+```
+// every index here is proved: no check is left in the loop
+int sum(int[] xs) {
+    int total = 0;
+    for i in 0..len(xs) { total = total +% xs[i]; }
+    return total;
+}
+
+// callers must prove the requirement, and may then rely on the promise
+int middle(int[] xs)
+    requires len(xs) > 0
+    ensures 0 <= result < len(xs)
+{
+    return len(xs) / 2;
+}
+
+// `strict`: the compiler refuses to build this unless every obligation is proved
+strict int last(int[] xs) requires len(xs) > 0 {
+    return xs[len(xs) - 1];
+}
+
+// a loop with `decreases` cannot run forever
+int halvings(int from) requires from >= 0 {
+    int n = from;
+    int steps = 0;
+    while (n > 0) decreases n {
+        n = n / 2;
+        steps = steps +% 1;
+    }
+    return steps;
+}
+
+void main() {
+    fixed data = [4, 8, 15, 16, 23, 42];
+    print(sum(data));
+    print(data[middle(data)]);
+    print(last(data));
+    print(halvings(1000));
+}
+```
+
+Output:
+
+```
+108
+16
+42
+10
+```
+
+The proof report for this program (`csafe check --explain`):
+
+```
+tour_05_safety.csafe
+  sum                        1 obligation    1 proved
+  middle                     2 obligations   2 proved
+  last                       2 obligations   2 proved
+  halvings                   2 obligations   2 proved
+  main                       4 obligations   4 proved
+foreign code: none
+total: 11 obligations, 11 proved, 0 checked at run time
+```
+
+## Generators
+
+A function that returns `stream<T>` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless.
+
+```
+stream<int> naturals() {
+    int n = 0;
+    while (true) {
+        yield n;
+        n++;
+    }
+}
+
+stream<int> primes() {
+    for n in naturals() {
+        if (n < 2) { continue; }
+        bool prime = true;
+        int d = 2;
+        while (d * d <= n) {
+            if (n % d == 0) { prime = false; break; }
+            d++;
+        }
+        if (prime) { yield n; }
+    }
+}
+
+stream<T> take<T>(stream<T> s, int count) {
+    if (count <= 0) { return; }
+    for i, x in s {
+        yield x;
+        if (i + 1 >= count) { return; }
+    }
+}
+
+void main() {
+    print([p for p in take(primes(), 10)]);
+    for (n, word) in zip([1, 2, 3], ["one", "two", "three"]) { print("{n} = {word}"); }
+}
+```
+
+Output:
+
+```
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+1 = one
+2 = two
+3 = three
+```
+
+## Parallel code
+
+The passes of a `parallel for` run on all processor cores. The compiler decides, when compiling, that no two passes can touch the same place: each pass may change only its own element of an outer list, results are combined with `reduce`, and anything else shared needs a `Mutex` or an `Atomic`. A program that could have a data race does not compile.
+
+```
+int collatz_steps(int start) {
+    int n = start;
+    int steps = 0;
+    while (n != 1 && steps < 1000) {
+        if (n % 2 == 0) { n = n / 2; } else { n = 3 * n + 1; }
+        steps++;
+    }
+    return steps;
+}
+
+void main() {
+    fixed starts = [n for n in 1..2000];
+
+    // each pass writes its own element
+    int[] steps = [0] * len(starts);
+    parallel for i, n in starts {
+        steps[i] = collatz_steps(n);
+    }
+
+    // results combined in a fixed order: the same answer on every run
+    int longest = 0;
+    int total = 0;
+    parallel for s in steps reduce (longest: max, total: +) {
+        longest = max(longest, s);
+        total += s;
+    }
+    print("longest {longest}, total {total}");
+
+    // a comprehension whose first loop runs in parallel keeps the order of its input
+    fixed long_ones = parallel [n for n in starts if collatz_steps(n) > 170];
+    print(long_ones);
+
+    fixed hits = Atomic(0);
+    parallel for n in starts {
+        if (collatz_steps(n) % 10 == 0) { hits.add(1); }
+    }
+    print(hits.get());
+}
+```
+
+Output:
+
+```
+longest 181, total 133988
+[871, 937, 1161, 1249, 1263, 1307, 1406, 1407, 1471, 1665, 1695, 1742, 1743, 1874, 1875, 1895, 1915, 1951, ...
+211
+```
+
+## Foreign code
+
+C functions are declared with CSafe types and called directly. C++ is reached through a wrapper the compiler writes, which makes the standard library usable. Python modules, including anything installed with pip, are imported whole; their values have the type `Py` and are converted, with a test, wherever a CSafe type is wanted. Foreign code cannot be proved: what is declared about it is trusted, and the proof report lists it.
+
+```
+import c "<string.h>", "<stdlib.h>" {
+    int strlen(string s);
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+}
+import cpp "<vector>", "<algorithm>", "<numeric>" {
+    type IntVec = std::vector<int64_t>;
+    void IntVec.push_back(int value);
+    int IntVec.size();
+    void sort_desc(IntVec v) = "std::sort($1.begin(), $1.end(), std::greater<int64_t>())";
+    int[] to_list(IntVec v) = "$1";
+    int total(int[] xs) = "std::accumulate($1.begin(), $1.end(), (int64_t)0)";
+}
+import python json;
+import python statistics as stats;
+
+void main() {
+    print(strlen("hello"));
+    print(abs(i32(-12)));
+
+    fixed v = IntVec();
+    for x in [3, 9, 4, 1] { v.push_back(x); }
+    sort_desc(v);
+    print(to_list(v));
+    print(total([1, 2, 3, 4]));
+
+    Py doc = json.loads("\{\"scores\": [7, 9, 8], \"name\": \"ada\"}");
+    int[] scores = doc["scores"];
+    string name = doc["name"];
+    float mean = stats.mean(scores);
+    print("{name}: {scores}, mean {mean}");
+    print(Py.attempt(() => int(json.loads("oops"))));
+}
+```
+
+Output:
+
+```
+5
+12
+[9, 4, 3, 1]
+10
+ada: [7, 9, 8], mean 8.0
+Err("JSONDecodeError: Expecting value: line 1 column 1 (char 0)")
+```
+
+## What the compiler refuses
+
+Safety checks that cannot be proved are done at run time, so ordinary code is never rejected for want of a proof.
+Three things are rejected: an unproved obligation in `strict` code, an `assert` that is not proved, and parallel code whose tasks could collide. For example:
+
+```
+int total = 0;
+parallel for x in 0..10 {
+    total += x;
+}
+```
+
+```
+error: every pass of this parallel loop would change `total`; give each pass its own variable inside the loop, or combine results with `reduce (total: ...)`
+```

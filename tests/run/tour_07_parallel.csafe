@@ -1,0 +1,44 @@
+//# Parallel code
+//| The passes of a `parallel for` run on all processor cores. The compiler decides, when
+//| compiling, that no two passes can touch the same place: each pass may change only its
+//| own element of an outer list, results are combined with `reduce`, and anything else
+//| shared needs a `Mutex` or an `Atomic`. A program that could have a data race does not
+//| compile.
+int collatz_steps(int start) {
+    int n = start;
+    int steps = 0;
+    while (n != 1 && steps < 1000) {
+        if (n % 2 == 0) { n = n / 2; } else { n = 3 * n + 1; }
+        steps++;
+    }
+    return steps;
+}
+
+void main() {
+    fixed starts = [n for n in 1..2000];
+
+    // each pass writes its own element
+    int[] steps = [0] * len(starts);
+    parallel for i, n in starts {
+        steps[i] = collatz_steps(n);
+    }
+
+    // results combined in a fixed order: the same answer on every run
+    int longest = 0;
+    int total = 0;
+    parallel for s in steps reduce (longest: max, total: +) {
+        longest = max(longest, s);
+        total += s;
+    }
+    print("longest {longest}, total {total}");
+
+    // a comprehension whose first loop runs in parallel keeps the order of its input
+    fixed long_ones = parallel [n for n in starts if collatz_steps(n) > 170];
+    print(long_ones);
+
+    fixed hits = Atomic(0);
+    parallel for n in starts {
+        if (collatz_steps(n) % 10 == 0) { hits.add(1); }
+    }
+    print(hits.get());
+}
