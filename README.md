@@ -23,7 +23,7 @@ int main() {
 
 ## Building and using it
 
-You need `make`, and `clang` for both building the compiler and building CSafe programs.
+You need `make`, and `clang` for building the compiler. Building a CSafe program needs `clang` too with the default C back end; with `--backend native` it needs nothing else (see below).
 
 ```
 make                                   # builds build/csafe
@@ -33,7 +33,7 @@ build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
 ```
 
-Options go before the file name: `--quiet` hides warnings, `--explain` prints the proof report, `--opt N` sets the C optimization level, `--emit-c PATH` keeps the generated C.
+Options go before the file name: `--quiet` hides warnings, `--explain` prints the proof report, `--opt N` sets the C optimization level, `--emit-c PATH` keeps the generated C, `--backend native` writes the executable directly.
 
 ## Layout
 
@@ -58,7 +58,7 @@ The specification describes eight build stages. This table says where the implem
 | 4 | Parallel code | Not started |
 | 5 | Foreign code (C, Python, C++) | Not started |
 | 6 | Extended prover reach | Not started |
-| 7 | Native x86-64 code generator | Not started |
+| 7 | Native x86-64 code generator | First version done: see below |
 | 8 | The compiler again in assembly | Not started |
 
 ### The prover
@@ -85,6 +85,17 @@ Other options: `--strict` makes every unproved obligation an error (as does `str
 | collatz | Arithmetic that could overflow | 62% | 2 of 5 |
 
 Where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+
+### The native code generator
+
+`csafe build --backend native file.csafe` writes a static x86-64 Linux executable without running any other program: the compiler selects the instructions, encodes them, lays out code and data, and writes the ELF file.
+
+- The run-time library stays in C (`runtime/csafe_rt.h`). When the compiler is built, `make` compiles `runtime/native_rt.c` into a static executable, `build/csafe_rt.bin`, which keeps its symbol table. It exports a `csn_*` function for everything generated code calls, and has the `main` that starts the run time and calls the program through `csn_prog`. `CSAFE_NATIVE_RT` names another image.
+- Building a program copies that image and adds three loadable segments above it (code, read-only data, data), in the program-header slots of the image's notes; `csn_prog` is pointed at the program's entry and its table of source locations.
+- Per-type behaviour (equality, hashing, text form, ordering, releasing what a value holds) is described by `csn_type` tables that generic run-time functions read; the `cs_tdesc` function pointers are tiny generated stubs. Reference counting of strings, lists, maps, objects and closures, arithmetic, comparisons, list indexing and calls are generated inline.
+- The generator is simple: values live in stack slots, except that the most used whole-number and float variables of each function are kept in registers, and operands that can be read in place are not copied. Overflow, index and division tests jump to stop code at the end of each function; proved obligations have no test unless `--checked`.
+- `src/x64_enc.c` encodes instructions, `src/x64_types.c` lays out values and writes the type tables, `src/x64_gen.c` generates code (following `src/emit_c.c`, which is the reference), `src/x64_elf.c` reads the image and writes the executable. `CSAFE_NATIVE_MAP=PATH` writes where each function went. `make build/csafe_rt_debug.bin` builds an image that, with `CSN_ALLOC_REPORT=1`, reports how many blocks are alive at exit.
+- Foreign code (C, Python, C++) needs `--backend c`.
 
 ### Known gaps
 
