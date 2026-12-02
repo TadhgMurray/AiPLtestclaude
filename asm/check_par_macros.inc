@@ -144,8 +144,9 @@ global %1
 ; Named frame locals. FRAME_BEGIN, then LOCAL name, size (size a multiple of 8) for each
 ; local, then FENTER_FRAME. A local is addressed as [rbp + name]; it is an ordinary
 ; constant, so the same name can be given another place in the next function.
-%macro FRAME_BEGIN 0
+%macro FRAME_BEGIN 1                    ; FRAME_BEGIN prefix: names of the locals start with prefix_
 %assign FR_off 40                       ; the saved registers lie above
+%define LOCV %1 %+ _loc                 ; the local that holds the Loc (see VLOC)
 %endmacro
 %macro LOCAL 2
 %assign FR_off FR_off + %2
@@ -187,4 +188,11 @@ global %1
     je %2
     cmp %1, CE_CALL_CLOSURE
     je %2
+%endmacro
+
+; VLOC r64, r32: load the frame local `prefix_loc` (a Loc the function keeps in its frame)
+; into a register pair, the way a Loc is passed.
+%macro VLOC 2
+    mov %1, [rbp + LOCV]
+    mov %2, [rbp + LOCV + 8]
 %endmacro
