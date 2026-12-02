@@ -84,6 +84,66 @@ Result<int, string> ref_field(int i) {
     return Ok(h.size());
 }
 
+Result<Tag, string> pt(int x) {
+    if (x == 1) { return Err("one"); }
+    return Ok(Tag("made{x}"));
+}
+
+class Shelf {
+    Tag[] xs;
+    set<int> seen;
+    Shelf(int i) { xs = tags(i); seen = {i, 40}; }
+}
+
+set<int> numbers(int i) { return {i, 2, 40}; }
+
+struct Inner { Tag tag; int n; }
+struct Outer { Inner inner; int n; }
+
+Result<int, string> contains_on_temporary(int i) {
+    if (tags(i).contains(try pt(i))) { return Ok(1); }
+    return Ok(0);
+}
+
+Result<int, string> in_temporary_set(int i) {
+    if ((try p(i)) in numbers(i)) { return Ok(1); }
+    return Ok(0);
+}
+
+Result<int, string> key_of_temporary(int i) {
+    return Ok(len(table(i)[try p(i)].name));
+}
+
+Result<int, string> push_through_temporary(int i) {
+    Shelf(i).xs.push(try pt(i));
+    return Ok(1);
+}
+
+Result<int, string> assign_through_temporary(int i) {
+    Shelf(i).xs[try p(i)] = Tag("n{i}");
+    return Ok(2);
+}
+
+Result<int, string> add_through_temporary(int i) {
+    Shelf(i).seen.add(try p(i));
+    return Ok(3);
+}
+
+Result<int, string> text_argument(int i) {
+    fixed t = Tag("{try p(i)}");
+    return Ok(len(t.name));
+}
+
+Result<int, string> very_long_text(int i) {
+    fixed t = "this text is well over one hundred and four bytes long before its last part, so that it no longer fits in place: {i} and {try p(i)}";
+    return Ok(len(t));
+}
+
+Result<int, string> nested_literal(Tag shared, int i) {
+    fixed o = Outer { inner: Inner { tag: shared, n: try p(i) }, n: 1 };
+    return Ok(o.inner.n + o.n);
+}
+
 (int => int) adder(Tag t) { return (int n) => len(t.name) + n; }
 
 Result<int, string> temporary_function(int i) {
@@ -103,5 +163,16 @@ void main() {
         print(long_text(i));
         print(ref_field(i));
         print(temporary_function(i));
+        print(contains_on_temporary(i));
+        print(in_temporary_set(i));
+        print(key_of_temporary(i));
+        print(push_through_temporary(i));
+        print(assign_through_temporary(i));
+        print(add_through_temporary(i));
+        print(text_argument(i));
+        print(very_long_text(i));
+        fixed shared = Tag("shared{i}");
+        print(nested_literal(shared, i));
+        print(shared.name);
     }
 }
