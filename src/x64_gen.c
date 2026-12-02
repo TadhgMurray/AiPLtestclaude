@@ -1993,7 +1993,10 @@ static void binop_x(CExpr *e) {
         bool c_ = chk(e) && !e->wrapping;
         if (e->op == OP_MUL) {
             if (c_ && wide && !sg) { load_int(RCX, b, bt); x_unary(4, RCX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); break; }
-            if (cb && fits32(b.imm)) x_imul_rri(RAX, RAX, (int32_t)b.imm);
+            int k2 = cb ? log2_exact(b.imm) : -1;
+            if (!c_ && k2 > 0) x_shift_ri(4, RAX, k2);
+            else if (!c_ && cb && (b.imm == 3 || b.imm == 5 || b.imm == 9)) x_lea(RAX, mbi(RAX, RAX, (int)b.imm - 1, 0));
+            else if (cb && fits32(b.imm)) x_imul_rri(RAX, RAX, (int32_t)b.imm);
             else if (b.k == L_REG) x_imul_rr(RAX, b.reg);
             else { load_int(RCX, b, bt); x_imul_rr(RAX, RCX); }
         } else alu_with(e->op == OP_ADD ? ALU_ADD : ALU_SUB, b, bt);
