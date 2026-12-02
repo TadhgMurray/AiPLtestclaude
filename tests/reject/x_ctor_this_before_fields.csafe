@@ -1,0 +1,12 @@
+// Breaks 5.3: a constructor cannot call a method of the object before every field has a value.
+class C {
+    string name;
+    C() {
+        show(); // ERROR
+        name = "x";
+    }
+    void show() { print(name); }
+}
+void main() {
+    C c = C();
+}

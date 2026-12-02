@@ -56,7 +56,7 @@ for h in headers:
             i += 1
         body = text[start:i - 1]
         tail = re.match(r"\s*(\w+)\s*;", text[i:])
-        if tail and "VEC(" not in body: structs.append((tail.group(1), fields_of(body)))
+        if tail: structs.append((tail.group(1), fields_of(body)))
     for m in re.finditer(r"struct\s+(\w+)\s*\{", text):
         if text[max(0, m.start() - 8):m.start()].strip().endswith("typedef"): continue
         start = m.end()

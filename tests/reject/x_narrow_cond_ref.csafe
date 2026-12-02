@@ -1,0 +1,9 @@
+// Breaks 4.7: a `ref` call later in the same condition may set the variable back to `none`.
+class Node { int n = 1; }
+bool clr(ref Node? x) { x = none; return true; }
+void main() {
+    Node? v = Node{};
+    if (v != none && clr(ref v)) {
+        print(v.n); // ERROR
+    }
+}

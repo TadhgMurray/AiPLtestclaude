@@ -180,8 +180,20 @@ static CVar *narrowable(FnCtx *ctx, Expr *e) {
     return v;
 }
 
+// A variable that the same condition hands to a call with `ref` may have been set back
+// to `none` by that call, whatever a test elsewhere in the condition found.
+static void collect_ref_args(Expr *e, NameVec *out);
+static NameVec *narrow_blocked;
 void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth) {
     if (!cond) return;
+    if (!narrow_blocked) {
+        NameVec refs = {0};
+        collect_ref_args(cond, &refs);
+        narrow_blocked = &refs;
+        narrow_from_cond(ctx, cond, truth);
+        narrow_blocked = NULL;
+        return;
+    }
     if (cond->kind == E_UNARY && cond->op == T_BANG) { narrow_from_cond(ctx, cond->a, !truth); return; }
     if (cond->kind != E_BINARY) return;
     if (cond->op == T_ANDAND) {
@@ -199,6 +211,7 @@ void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth) {
         if (!not_none) return;
         CVar *v = narrowable(ctx, other);
         if (!v) return;
+        for (int i = 0; i < narrow_blocked->len; i++) if (narrow_blocked->data[i] == v->name) return;
         Type *cur = v->narrowed ? v->narrowed : v->type;
         push_narrow(ctx, v, cur->elem);
     }

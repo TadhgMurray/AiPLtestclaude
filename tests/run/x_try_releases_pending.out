@@ -1,0 +1,8 @@
+Err("one")
+Err("one")
+Err("one")
+Err("one")
+Ok(1)
+Ok(4)
+Ok(8)
+Ok(8)
