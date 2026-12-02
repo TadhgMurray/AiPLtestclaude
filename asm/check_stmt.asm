@@ -141,6 +141,9 @@ assign_ops:
     dd T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT, T_PLUSW, T_MINUSW, T_STARW
     dd T_AMP, T_PIPE, T_CARET, T_SHL, T_SHR
 
+section .bss
+narrow_blocked:  resq 1             ; NameVec * while narrow_from_cond works, else NULL
+
 section .text
 
 ; ===========================================================================
@@ -930,11 +933,27 @@ narrow_from_cond:
     push rbx
     push r12
     push r13
+    sub rsp, 16                       ; [rsp] = a NameVec: the variables the condition passes by `ref`
     mov rbx, rdi
     mov r12, rsi
     movzx r13d, dl
     test r12, r12
     je .out
+    cmp qword [narrow_blocked], 0
+    jne .normal
+    mov qword [rsp], 0                ; the outermost call: collect them, then run the real thing
+    mov qword [rsp+8], 0
+    mov rdi, r12
+    mov rsi, rsp
+    call collect_ref_args
+    mov [narrow_blocked], rsp
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, r13d
+    call narrow_from_cond
+    mov qword [narrow_blocked], 0
+    jmp .out
+.normal:
     mov eax, [r12+Expr.kind]
     cmp eax, E_UNARY
     jne .not_unary
@@ -998,6 +1017,18 @@ narrow_from_cond:
     call narrowable
     test rax, rax
     je .out
+    mov rcx, [narrow_blocked]         ; a variable the condition hands to a call with `ref`
+    mov rdx, [rax+CVar.name]          ; may have been set back to none by it: not narrowed
+    xor esi, esi
+.blocked:
+    cmp esi, [rcx+Vec.len]
+    jge .allowed
+    mov rdi, [rcx+Vec.data]
+    cmp rdx, [rdi+rsi*8]
+    je .out
+    inc esi
+    jmp .blocked
+.allowed:
     mov rsi, rax
     mov rdx, [rsi+CVar.narrowed]
     test rdx, rdx
@@ -1008,6 +1039,7 @@ narrow_from_cond:
     mov rdi, rbx
     call push_narrow
 .out:
+    add rsp, 16
     pop r13
     pop r12
     pop rbx
