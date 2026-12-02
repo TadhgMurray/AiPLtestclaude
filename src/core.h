@@ -257,6 +257,7 @@ struct Func {
     Loc eff_loc;              // where the first such change is
     const char *eff_what;
     bool address_taken;       // used as a function value
+    bool this_escapes;        // constructor: calls a method of the object it is building, or hands the object on
     bool is_generator;        // returns stream<T>: the body runs piece by piece, pausing at each `yield`
     Type *yield_type;
     int nyields;
@@ -314,7 +315,8 @@ Type *type_foreign(TypeDecl *d);
 typedef VEC(ImportDecl *) ImportList;
 extern ImportList foreign_imports;   // every C, C++ and Python import of the program
 extern char *foreign_cpp_source;     // code generator: the C++ wrapper file to build, or NULL
-enum { EFF_GLOBAL = 1, EFF_HEAP = 2, EFF_IO = 4 };      // changes a global; changes an object; reads or writes the outside world
+enum { EFF_GLOBAL = 1, EFF_HEAP = 2, EFF_IO = 4, EFF_LOCAL = 8 };   // changes a global; changes an object; reads or writes the outside world; changes a variable of the function it is in
+int expr_effects(CExpr *e);          // EFF_* bits: what working this expression out may change
 extern bool effects_known;           // every function's `effects` has been worked out
 
 // ---- prove.c

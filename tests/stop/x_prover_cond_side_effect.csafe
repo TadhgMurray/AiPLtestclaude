@@ -1,0 +1,8 @@
+// 11.10: a condition that changes what it tested is not read a second time by the prover.
+bool clear(ref int[] v) { v.clear(); return true; }
+void main() {
+    int[] v = [1, 2, 3];
+    if (len(v) == 3 && clear(ref v)) {
+        print(v[2]); // STOP
+    }
+}

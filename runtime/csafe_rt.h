@@ -299,6 +299,8 @@ static inline uint32_t cs_str_decode(cs_str *s, int64_t i) {
     int64_t n = cs_str_charlen(s, i);
     uint32_t v = n == 4 ? (c & 0x07u) : n == 3 ? (c & 0x0Fu) : n == 2 ? (c & 0x1Fu) : c;
     for (int64_t k = 1; k < n; k++) v = (v << 6) | (s->d[i + k] & 0x3Fu);
+    // text read from outside need not be valid UTF-8; bytes that are not a character read as U+FFFD
+    if (__builtin_expect(v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) || (n == 1 && c >= 0x80), 0)) return 0xFFFD;
     return v;
 }
 static int cs_utf8_encode(uint32_t c, char *out) {
