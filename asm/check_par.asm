@@ -39,6 +39,7 @@ extern t_error, t_void, t_bool, t_int, t_string
 global program_uses_threads, effects_known
 global check_parallel_for, check_parallel_block, check_parallel_comp, check_lock
 global py_attempt, note_contract_cond, check_parallel_regions
+global expr_effects, note_ctor_this_use
 
 section .bss
 align 8
@@ -47,10 +48,13 @@ edges:          resq 2              ; VEC(Edge): calls that pass effects on
 accs:           resq 2              ; VEC(Access): the uses found in the region being analysed
 conds:          resq 2              ; VEC(Cond): the contract conditions noted
 cond_locals:    resq 2              ; VarVec: variables a condition makes for itself
+this_uses:      resq 2              ; VEC(ThisUse): uses of `this` in constructors, settled at the end
+fx_memo:        resq 128            ; the 64 slots { CExpr *e; int bits } of expr_effects
 cond_kind:      resq 1              ; const char *: "requires", "assert", ...
 cur:            resq 1              ; Func *: the function whose effects are being collected
 reg:            resq 1              ; Region *: the region being analysed
 cur_task:       resd 1              ; int: the task of it being looked at
+fx_bits:        resd 1              ; int: what expr_effects has found so far
 cond_bad:       resb 1              ; bool: this condition has been reported already
 program_uses_threads: resb 1        ; bool: has parallel code, a Mutex or an Atomic
 effects_known:  resb 1              ; bool: every function's `effects` has been worked out
@@ -2415,6 +2419,8 @@ FUNC eff_write
     mov rdx, [cur]
     cmp byte [rdx + Func.is_ctor], 0
     je .shared
+    cmp byte [rdx + Func.this_escapes], 0   ; a constructor that lets the object out is not alone with it
+    jne .shared
     cmp dword [rax + CExpr.kind], CE_VAR
     jne .shared
     mov rsi, [rax + CExpr.var]
@@ -4288,6 +4294,333 @@ FUNC cond_stmts
 .done:
     FLEAVE
 
+; ---------------------------------------------------------------------------
+; What working an expression out may change
+;
+; The prover asks this before it reads a condition a second time or leaves a proved test
+; out of the program. The answer is a set of EFF_* bits.
+; ---------------------------------------------------------------------------
+
+; static void fx_expr(CExpr *e)                       rdi = e
+;   Adds to fx_bits what the expression's own operations and calls may change.
+;   rbx = e, r12d = i / k, [rsp] = g
+FUNC fx_expr
+    test rdi, rdi
+    jz .nil
+    FENTER 16
+    mov rbx, rdi
+    mov eax, [rbx + CExpr.kind]
+    cmp eax, CE_INTR
+    je .intr
+    JCALL eax, .call
+    cmp eax, CE_CLOSURE
+    je .closure
+    cmp eax, CE_BLOCK
+    je .block
+    jmp .rec
+.intr:
+    mov edi, [rbx + CExpr.op]
+    call intr_writes
+    test al, al
+    jz .io
+    cmp dword [rbx + CExpr.nargs], 0
+    je .io
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax]
+    call cond_own_place
+    test al, al
+    jnz .io
+    or dword [fx_bits], EFF_LOCAL | EFF_HEAP
+.io:
+    mov edi, [rbx + CExpr.op]
+    call intr_io
+    test rax, rax
+    jz .stream
+    or dword [fx_bits], EFF_IO
+.stream:
+    cmp dword [rbx + CExpr.op], I_STREAM_NEXT
+    jne .rec
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax]
+    cmp dword [rax + CExpr.kind], CE_VAR
+    jne .shared_stream
+    mov rax, [rax + CExpr.var]
+    cmp byte [rax + CVar.fresh_stream], 0
+    jne .rec
+.shared_stream:
+    or dword [fx_bits], EFF_HEAP
+    jmp .rec
+.call:
+    xor r12d, r12d
+.call_args:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .scan
+    mov rdi, rbx
+    mov esi, r12d
+    call call_writes_arg
+    test al, al
+    jz .call_next
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r12*8]
+    call cond_own_place
+    test al, al
+    jnz .call_next
+    or dword [fx_bits], EFF_LOCAL | EFF_HEAP
+.call_next:
+    inc r12d
+    jmp .call_args
+.scan:                              ; every function that could be called adds its effects
+    xor r12d, r12d
+.func_loop:
+    cmp r12d, [all_funcs + VEC_len]
+    jge .rec
+    mov rax, [all_funcs + VEC_data]
+    mov rax, [rax + r12*8]
+    mov [rsp], rax
+    cmp dword [rax + Func.state], 2
+    jne .func_next
+    cmp dword [rax + Func.effects], 0
+    je .func_next
+    mov ecx, [rbx + CExpr.kind]
+    cmp ecx, CE_CALL
+    je .h_call
+    cmp ecx, CE_CALL_VIRT
+    je .h_virt
+    cmp ecx, CE_CALL_IFACE
+    je .h_iface
+    cmp byte [rax + Func.address_taken], 0      ; a function value
+    je .func_next
+    mov rcx, [rbx + CExpr.a]
+    mov rcx, [rcx + CExpr.type]
+    cmp [rax + Func.ftype], rcx
+    jne .func_next
+    jmp .hit
+.h_call:
+    cmp rax, [rbx + CExpr.fn]
+    jne .func_next
+    jmp .hit
+.h_virt:
+    mov rdi, rax
+    mov rsi, [rbx + CExpr.fn]
+    call overrides
+    test al, al
+    jz .func_next
+    jmp .hit
+.h_iface:
+    cmp byte [rax + Func.is_method], 0
+    je .func_next
+    mov rcx, [rax + Func.decl]
+    test rcx, rcx
+    jz .func_next
+    mov rdi, [rbx + CExpr.type2]
+    call type_info
+    movsxd rcx, dword [rbx + CExpr.index]
+    imul rcx, rcx, Method_size
+    add rcx, [rax + TypeInfo.methods]
+    mov rcx, [rcx + Method.name]
+    mov rax, [rsp]
+    mov rdx, [rax + Func.decl]
+    cmp [rdx + FuncDecl.name], rcx
+    jne .func_next
+.hit:
+    mov rax, [rsp]
+    mov eax, [rax + Func.effects]
+    or [fx_bits], eax
+.func_next:
+    inc r12d
+    jmp .func_loop
+.closure:                           ; a reference to a variable of this function; a task's own effects
+    xor r12d, r12d
+.clo_loop:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .clo_task
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    jz .clo_next
+    cmp byte [rax + r12], 0
+    je .clo_next
+    or dword [fx_bits], EFF_LOCAL
+.clo_next:
+    inc r12d
+    jmp .clo_loop
+.clo_task:
+    mov rax, [rbx + CExpr.fn]
+    cmp byte [rax + Func.is_task], 0
+    je .rec
+    mov eax, [rax + Func.effects]
+    or [fx_bits], eax
+    jmp .rec
+.block:
+    mov rdi, [rbx + CExpr.stmts]
+    mov esi, [rbx + CExpr.nstmts]
+    call fx_stmts
+.rec:
+    mov rdi, [rbx + CExpr.a]
+    call fx_expr
+    mov rdi, [rbx + CExpr.b]
+    call fx_expr
+    cmp dword [rbx + CExpr.kind], CE_INDEX
+    je .no_c
+    mov rdi, [rbx + CExpr.c]
+    call fx_expr
+.no_c:
+    cmp dword [rbx + CExpr.kind], CE_BLOCK
+    jne .rec_args
+    cmp dword [rbx + CExpr.index], 0
+    jne .done                       ; a quantifier's own parts are not looked at
+.rec_args:
+    xor r12d, r12d
+.args:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .done
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r12*8]
+    call fx_expr
+    inc r12d
+    jmp .args
+.done:
+    FLEAVE
+.nil:
+    ret
+
+; static void fx_stmts(CStmt **ss, int n)             rdi = ss, esi = n
+;   rbx = ss, r12d = n, r13d = i, r14 = the statement
+FUNC fx_stmts
+    FENTER 0
+    mov rbx, rdi
+    mov r12d, esi
+    xor r13d, r13d
+.loop:
+    cmp r13d, r12d
+    jge .done
+    mov r14, [rbx + r13*8]
+    cmp dword [r14 + CStmt.kind], CS_ASSIGN
+    jne .not_assign
+    mov rdi, [r14 + CStmt.target]
+    call cond_own_place
+    test al, al
+    jnz .not_assign
+    or dword [fx_bits], EFF_LOCAL | EFF_HEAP
+.not_assign:
+    cmp dword [r14 + CStmt.kind], CS_YIELD
+    jne .rest
+    or dword [fx_bits], EFF_HEAP
+.rest:
+    mov rdi, [r14 + CStmt.e]
+    call fx_expr
+    mov rdi, [r14 + CStmt.target]
+    call fx_expr
+    mov rdi, [r14 + CStmt.msg]
+    call fx_expr
+    mov rdi, [r14 + CStmt.body]
+    mov esi, [r14 + CStmt.nbody]
+    call fx_stmts
+    mov rdi, [r14 + CStmt.els]
+    mov esi, [r14 + CStmt.nels]
+    call fx_stmts
+    mov rdi, [r14 + CStmt.step]
+    mov esi, [r14 + CStmt.nstep]
+    call fx_stmts
+    inc r13d
+    jmp .loop
+.done:
+    FLEAVE
+
+; int expr_effects(CExpr *e)                          rdi = e
+;   EFF_* bits: what working the expression out may change. The answers are remembered
+;   in a table of 64 slots, picked by the address of the expression.
+;   rbx = e, r12 = its slot in the table
+FUNC expr_effects
+    test rdi, rdi
+    jz .zero
+    mov rax, rdi
+    shr rax, 4
+    and eax, 63
+    shl rax, 4                      ; sizeof(slot) = 16: { CExpr *e; int bits; }
+    lea rcx, [fx_memo]
+    add rcx, rax
+    cmp [rcx], rdi
+    jne .compute
+    mov eax, [rcx + 8]
+    ret
+.compute:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rcx
+    mov dword [cond_locals + VEC_len], 0
+    call cond_locals_expr
+    mov dword [fx_bits], 0
+    mov rdi, rbx
+    call fx_expr
+    mov [r12], rbx
+    mov eax, [fx_bits]
+    mov [r12 + 8], eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.zero:
+    xor eax, eax
+    ret
+
+; ---------------------------------------------------------------------------
+; Constructors that use `this`
+;
+; A constructor of a class that is extended must not call the object's methods or hand
+; the object on: the subclass's own fields have no values yet at that point, and a call
+; could land in the subclass. Recorded while checking, settled when every class is known.
+; ---------------------------------------------------------------------------
+
+; void note_ctor_this_use(Type *cls, Loc loc)         rdi = cls, rsi:rdx = loc
+FUNC note_ctor_this_use
+    sub rsp, 24                     ; a ThisUse at [rsp]
+    mov [rsp + ThisUse.cls], rdi
+    mov [rsp + ThisUse.loc], rsi
+    mov [rsp + ThisUse.loc + 8], edx
+    lea rdi, [this_uses]
+    mov rsi, rsp
+    mov edx, ThisUse_size
+    call vec_push_n
+    add rsp, 24
+    ret
+
+; static void check_ctor_this_uses(void)
+;   Every recorded use in a class that has subclasses is an error.
+;   r12d = i, rbx = the use, r13 = the class's TypeInfo
+FUNC check_ctor_this_uses
+    FENTER 0
+    xor r12d, r12d
+.loop:
+    cmp r12d, [this_uses + VEC_len]
+    jge .done
+    movsxd rbx, r12d
+    imul rbx, rbx, ThisUse_size
+    add rbx, [this_uses + VEC_data]
+    mov rdi, [rbx + ThisUse.cls]
+    call type_info
+    mov r13, rax
+    cmp dword [r13 + TypeInfo.nsubclasses], 0
+    jle .next
+    mov rdi, [rbx + ThisUse.cls]
+    call type_str
+    mov rcx, rax                    ; the class, twice
+    mov r8, rax
+    mov rax, [r13 + TypeInfo.subclasses]
+    mov rdi, [rax]
+    call type_str
+    mov r9, rax
+    LOCLD rdi, esi, rbx + ThisUse.loc
+    STR rdx, "the constructor of `%s` cannot call the object's methods or hand the object on here: `%s` is extended by `%s`, whose own fields have no values yet at this point"
+    xor eax, eax
+    call error_at
+.next:
+    inc r12d
+    jmp .loop
+.done:
+    FLEAVE
+
 ; static void check_contract_conditions(void)
 ;   Tests every condition noted, each with its own list of local variables.
 ;   r12d = i, rbx = the condition
@@ -4314,11 +4647,13 @@ FUNC check_contract_conditions
     FLEAVE
 
 ; void check_parallel_regions(void)
-;   After the whole program is checked: work out what every function changes, test the
-;   contract conditions, and see whether the tasks of each region could collide.
+;   After the whole program is checked: settle the uses of `this` in constructors, work
+;   out what every function changes, test the contract conditions, and see whether the
+;   tasks of each region could collide.
 ;   rbx = region, r12d = i, r13d = k, r14d = bad
 FUNC check_parallel_regions
     FENTER 0
+    call check_ctor_this_uses
     call compute_effects
     mov byte [effects_known], 1
     call check_contract_conditions

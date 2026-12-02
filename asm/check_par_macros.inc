@@ -9,31 +9,6 @@
 ;   - A Loc travels in two registers (first eight bytes, then the last four) and sits in
 ;     memory as 12 bytes; LOCLD loads one.
 
-; ---------------------------------------------------------------- FnCtx and Scope
-; The checker's context structure (check.h) holds VEC members, which the generator of
-; layouts.inc does not cover, so the offsets used here are written out. (The guard keeps
-; layouts.inc's own values should it ever contain them.)
-%ifndef FnCtx_size
-%define FnCtx_size          320
-%define FnCtx.outer         0
-%define FnCtx.fn            8
-%define FnCtx.mod           16
-%define FnCtx.scope         24
-%define FnCtx.out           72
-%define FnCtx.flow          80
-%define FnCtx.loop_depth    176
-%define FnCtx.in_ctor       181
-%define FnCtx.in_global_init 183
-%define FnCtx.cap_outer     192         ; VEC(CVar *)
-%define FnCtx.cap_inner     208         ; VEC(CVar *)
-%define FnCtx.cap_init      224         ; VEC(CExpr *)
-%define FnCtx.is_task       252
-%define FnCtx.task_loop_depth 256
-%define FnCtx.lock_depth    260
-%define FnCtx.ret_type      56
-%define Scope.vars          8
-%endif
-
 ; VEC(T) from util.h: { T *data; int len; int cap; }
 %define VEC_data    0
 %define VEC_len     8
@@ -99,6 +74,12 @@
 %define Access.width    232
 %define Access.loc      240
 %define MAXSTEPS        24
+
+; ThisUse: a use of `this` in a constructor to settle at the end
+;   { Type *cls; Loc loc; }
+%define ThisUse_size    24
+%define ThisUse.cls     0
+%define ThisUse.loc     8
 
 ; Cond: a contract condition to test later
 ;   { CExpr *c; const char *what; }
