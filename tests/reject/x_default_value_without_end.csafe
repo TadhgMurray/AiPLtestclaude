@@ -1,0 +1,7 @@
+// Breaks 5.1: a field's default value cannot make another value of the same type that needs the default again.
+class S {
+    S? s = S{}; // ERROR
+}
+void main() {
+    S x = S{};
+}

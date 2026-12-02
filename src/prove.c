@@ -1286,7 +1286,13 @@ static bool cmp_terms(State *st, CExpr *c, Lin *d) {
     return lin_addmul(d, &a.lin, &b.lin, -1);
 }
 
+// Conditions are read a second time when they are assumed or proved, after having been
+// worked out once (with their effects). That second reading is only right if the
+// condition changed nothing it reads: no variable, list or object.
+static bool rereadable(CExpr *c) { return (expr_effects(c) & (EFF_LOCAL | EFF_HEAP)) == 0; }
+
 static void assume(State *st, CExpr *c, bool truth) {
+    if (c && !rereadable(c)) return;
     if (!c || st->dead) return;
     switch (c->kind) {
     case CE_BOOL:
@@ -1355,6 +1361,7 @@ static void quant_enter(State *st, CExpr *q) {
 static bool prove(State *st, CExpr *c) {
     if (st->dead) return true;
     if (!c) return false;
+    if (!rereadable(c)) return false;
     switch (c->kind) {
     case CE_BOOL: return c->ival != 0;
     case CE_NOT: return prove_not(st, c->a);
@@ -1716,6 +1723,13 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         ev(st, s->e, true);
         if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
         bool ok = prove(st, s->e);
+        // a test whose condition does something (prints, changes a variable) still has to run, proved or not
+        if (ok && !st->dead && expr_effects(s->e)) ok = false;
+        if (s->msg) {
+            // the message is only worked out when the test fails, but what it calls and indexes is looked at all the same
+            State failed = st_copy(st);
+            ev(&failed, s->msg, true);
+        }
         if (!recording_off) {
             s->proved = ok;
             if (s->stop == STOP_ASSERT) {

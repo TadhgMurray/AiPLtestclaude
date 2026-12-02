@@ -495,6 +495,25 @@ own:
     return e;
 }
 
+// In a constructor, calling a method of the object, handing `this` on or capturing it
+// needs every field to have its value: until then the object is not a complete one.
+void ctor_this_used(FnCtx *ctx, Loc loc) {
+    FnCtx *c = ctx;
+    while (c && !c->this_type) c = c->outer;
+    if (!c || !c->in_ctor || !c->field_proxy) return;
+    if (!c->flow.dead) {
+        for (int i = 0; i < c->nfield_proxy; i++) {
+            CVar *p = c->field_proxy[i];
+            if (p->da >= 0 && !(c->flow.assigned[p->da / 64] & (1ull << (p->da % 64)))) {
+                error_at(loc, "the object cannot be used here: its field `%s` has no value yet. A constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", p->name);
+                return;
+            }
+        }
+    }
+    c->fn->this_escapes = true;
+    note_ctor_this_use(c->this_type, loc);
+}
+
 CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx) {
     for (FnCtx *c = ctx; c; c = c->outer) {
         if (c->this_type) {
@@ -528,6 +547,7 @@ static CExpr *field_of_this(FnCtx *ctx, const char *name, Loc loc, bool reading)
                 c->flow.assigned[p->da / 64] |= 1ull << (p->da % 64);
             }
         }
+        if (c != ctx) ctor_this_used(ctx, loc);         // a lambda in a constructor takes the object with it
         CExpr *self = read_var(ctx, c->this_var, c, loc);
         return field_read(self, idx, f->type, loc);
     }
@@ -733,7 +753,12 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             }
             return check_typename(ctx, e, NULL);
         }
-        CExpr *base = place_expr(ctx, e->a, false);
+        CExpr *base;
+        FnCtx *own = NULL;
+        if (e->a->kind == E_THIS && (base = resolve_this(ctx, e->a->loc, &own)) != NULL) {
+            // `this.field` reads or sets one field; it does not need the whole object (unless a lambda takes the object along)
+            if (own != ctx) ctor_this_used(ctx, loc);
+        } else base = place_expr(ctx, e->a, false);
         if (base->type->kind == TY_ERROR) return base;
         CExpr *f = field_access(ctx, base, e->name, loc);
         // inside a constructor, a field of `this` must have a value before it is read
@@ -1358,6 +1383,7 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     case E_THIS: {
         CExpr *t = resolve_this(ctx, loc, NULL);
         if (!t) { error_at(loc, "`this` can only be used inside a method"); return ce_error(loc); }
+        ctor_this_used(ctx, loc);
         return t;
     }
     case E_SUPER:
