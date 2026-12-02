@@ -133,7 +133,17 @@ CSN void *csn_alloc0(int64_t n) { return cs_small_alloc0((size_t)n); }
 CSN void csn_str_free(cs_str *s) { cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
 CSN void csn_list_free(cs_list *l, const cs_tdesc *td) { cs_list_free(l, td); }
 CSN void csn_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_free(m, kd, vd); }
-CSN void csn_obj_free(cs_obj *o) { size_t n = o->cls->size; cs_weak_gone(o); o->cls->drop(o); cs_small_free(o, n); }
+// The drop function may leave one object it held in cs_obj_tail (see csn_obj_drop);
+// that one is released here, by cs_obj_release's loop.
+CSN void csn_obj_free(cs_obj *o) {
+    size_t n = o->cls->size;
+    cs_weak_gone(o);
+    o->cls->drop(o);
+    cs_small_free(o, n);
+    cs_obj *tail = cs_obj_tail;
+    cs_obj_tail = NULL;
+    cs_obj_release(tail);
+}
 CSN void csn_clo_free(cs_closure *c) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
 CSN void csn_gen_free(cs_gen *g) { g->drop(g); cs_small_free(g, g->size); }
 
