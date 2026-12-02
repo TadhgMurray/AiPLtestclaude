@@ -648,9 +648,9 @@ static VL lit_loc(CExpr *e) {
     case CE_INT: {
         int64_t v = e->ival;
         TL *tt = L(t);
-        if (tt->size == 1) v = tt->sign ? (int8_t)v : (uint8_t)v;
-        else if (tt->size == 2) v = tt->sign ? (int16_t)v : (uint16_t)v;
-        else if (tt->size == 4) v = tt->sign ? (int32_t)v : (uint32_t)v;
+        if (tt->size == 1) v = tt->sign ? (int64_t)(int8_t)v : (int64_t)(uint8_t)v;
+        else if (tt->size == 2) v = tt->sign ? (int64_t)(int16_t)v : (int64_t)(uint16_t)v;
+        else if (tt->size == 4) v = tt->sign ? (int64_t)(int32_t)v : (int64_t)(uint32_t)v;
         return limm(v);
     }
     case CE_BOOL: return limm(e->ival ? 1 : 0);
