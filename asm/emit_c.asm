@@ -60,10 +60,13 @@ global emit_c_program, find_unique_locals, uq_is_fresh
 %define EScope.loop_id  28
 %define EScope_size     32
 
-; struct Seq { SB pre, post; }: statements to run before and after a value
+; struct Seq { SB pre, post; VEC(EVar) owned; }: statements to run before and after a
+; value; owned lists the temporaries of pre that post releases, so that they can be
+; released too if a later operand leaves early (`try`)
 %define Seq.pre     0
 %define Seq.post    SB_size
-%define Seq_size    (2 * SB_size)
+%define Seq.owned   (2 * SB_size)
+%define Seq_size    (2 * SB_size + VEC_SIZE)
 
 ; struct UqDep { CVar *outer, *inner; }
 %define UqDep.outer 0
@@ -2690,6 +2693,169 @@ has_effects:
     pop rbx
     ret
 
+; static void seq_own(Seq *q, const char *cname, Type *t): q's post releases cname
+;   rbx = cname, r12 = t
+seq_own:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rsi
+    mov r12, rdx
+    add rdi, Seq.owned
+    mov esi, EVar_size
+    call vslot
+    mov [rax + EVar.cname], rbx
+    mov [rax + EVar.type], r12
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; static void scope_add_seq(Seq *q, int from)
+;   q's temporaries from `from` on are released if what follows leaves early.
+;   rbx = q, r12d = i
+scope_add_seq:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12d, esi
+.loop:
+    cmp r12d, [rbx + Seq.owned + VEC_LEN]
+    jge .done
+    movsxd rax, r12d
+    shl rax, 4                        ; * EVar_size
+    add rax, [rbx + Seq.owned + VEC_DATA]
+    mov rdi, [rax + EVar.cname]
+    mov rsi, [rax + EVar.type]
+    call scope_add
+    inc r12d
+    jmp .loop
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; SCOPE_SEQ q, from: push_escope(0, 0); scope_add_seq(q, from)   (q: an address expression)
+%macro SCOPE_SEQ 2
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    lea rdi, [%1]
+    mov esi, %2
+    call scope_add_seq
+%endmacro
+
+; POP_SCOPE: pop_escope(false)
+%macro POP_SCOPE 0
+    xor edi, edi
+    call pop_escope
+%endmacro
+
+; static bool can_leave(CExpr *e): can working out e leave early (it holds a block
+;   that returns: `try`)?   rbx = e, r12d = i
+can_leave:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    test rdi, rdi
+    jz .no
+    cmp dword [rbx + CExpr.kind], CE_BLOCK
+    jne .parts
+    mov rdi, [rbx + CExpr.stmts]
+    mov esi, [rbx + CExpr.nstmts]
+    call stmts_leave
+    test al, al
+    jnz .yes
+.parts:
+    mov rdi, [rbx + CExpr.a]
+    call can_leave
+    test al, al
+    jnz .yes
+    mov rdi, [rbx + CExpr.b]
+    call can_leave
+    test al, al
+    jnz .yes
+    mov rdi, [rbx + CExpr.c]
+    call can_leave
+    test al, al
+    jnz .yes
+    xor r12d, r12d
+.args:
+    cmp r12d, [rbx + CExpr.nargs]
+    jge .no
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r12 * 8]
+    call can_leave
+    test al, al
+    jnz .yes
+    inc r12d
+    jmp .args
+.yes:
+    mov eax, 1
+    jmp .done
+.no:
+    xor eax, eax
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; static bool stmts_leave(CStmt **ss, int n): does one of them return (or hold
+;   something that can leave early)?   rbx = ss, r12d = n, r13d = i, r14 = s
+stmts_leave:
+    FRAME 8
+    mov rbx, rdi
+    mov r12d, esi
+    xor r13d, r13d
+.stmt:
+    cmp r13d, r12d
+    jge .no
+    mov r14, [rbx + r13 * 8]
+    mov eax, [r14 + CStmt.kind]
+    cmp eax, CS_RETURN
+    je .yes
+    cmp eax, CS_TAILCALL
+    je .yes
+    mov rdi, [r14 + CStmt.e]
+    call can_leave
+    test al, al
+    jnz .yes
+    mov rdi, [r14 + CStmt.target]
+    call can_leave
+    test al, al
+    jnz .yes
+    mov rdi, [r14 + CStmt.msg]
+    call can_leave
+    test al, al
+    jnz .yes
+    mov rdi, [r14 + CStmt.body]
+    mov esi, [r14 + CStmt.nbody]
+    call stmts_leave
+    test al, al
+    jnz .yes
+    mov rdi, [r14 + CStmt.els]
+    mov esi, [r14 + CStmt.nels]
+    call stmts_leave
+    test al, al
+    jnz .yes
+    mov rdi, [r14 + CStmt.step]
+    mov esi, [r14 + CStmt.nstep]
+    call stmts_leave
+    test al, al
+    jnz .yes
+    inc r13d
+    jmp .stmt
+.yes:
+    mov eax, 1
+    UNFRAME
+.no:
+    xor eax, eax
+    UNFRAME
+
 ; static bool is_quiet_path(CExpr *e): a path that can be read without any test that
 ;   might stop the program.   rbx = e
 is_quiet_path:
@@ -2824,6 +2990,11 @@ borrow_all:
     call release_s
     lea rcx, [r14 + Seq.post]
     SBPF rcx, "%s ", rax
+    mov rdi, r14
+    mov rsi, [rbp + .t]
+    mov rdx, [rbp + .e]
+    mov rdx, [rdx + CExpr.type]
+    call seq_own
 .no_post:
     mov rsi, [rbp + .e]
     mov rsi, [rsi + CExpr.type]
@@ -2889,6 +3060,10 @@ addr_of:
     call release_s
     lea rcx, [r12 + Seq.post]
     SBPF rcx, "%s ", rax
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, [rbx + CExpr.type]
+    call seq_own
 .done:
     XFMT "&%s", r13
     UNFRAME
@@ -2969,10 +3144,11 @@ is_place:
 ;   values is made private first; those statements go to q->pre.
 ;   rbx = p, r12 = q, r13 = l / m, r14 = i / k, r15d = loc
 lv:
-    FRAME 24
+    FRAME 32
 .slot   equ -48
 .x      equ -56
 .y      equ -64
+.qm     equ -72           ; q's owned temporaries before this place's base
     mov rbx, rdi
     mov r12, rsi
     mov eax, [rbx + CExpr.kind]
@@ -3023,6 +3199,8 @@ lv:
 .out:
     UNFRAME
 .index:
+    mov eax, [r12 + Seq.owned + VEC_LEN]
+    mov [rbp + .qm], rax
     mov rdi, [rbx + CExpr.a]
     mov rsi, r12
     call lv
@@ -3031,8 +3209,12 @@ lv:
     mov r14, rax                      ; i
     LOCID rbx + CExpr.loc
     mov r15d, eax                     ; loc
+    SCOPE_SEQ r12, [rbp + .qm]        ; released if the index leaves early
     mov rdi, [rbx + CExpr.b]
     call ex
+    mov [rbp + .x], rax
+    POP_SCOPE
+    mov rax, [rbp + .x]
     lea rcx, [r12 + Seq.pre]
     SBPF rcx, "int64_t %s = %s; ", r14, rax
     mov rax, [rbx + CExpr.a]          ; a variable whose storage is never shared needs no test
@@ -3088,6 +3270,8 @@ lv:
     XFMT "((%s *)%s->data)[%s]", rax, r13, r14
     UNFRAME
 .map_get:
+    mov eax, [r12 + Seq.owned + VEC_LEN]
+    mov [rbp + .qm], rax
     mov rdi, [rbx + CExpr.a]
     mov rsi, r12
     call lv
@@ -3098,9 +3282,11 @@ lv:
     mov r14, rax                      ; k
     call tmpn
     mov [rbp + .slot], rax
-    mov rdi, [rbx + CExpr.b]          ; arguments right to left
+    SCOPE_SEQ r12, [rbp + .qm]        ; released if the key leaves early
+    mov rdi, [rbx + CExpr.b]
     call ex
     mov [rbp + .x], rax
+    POP_SCOPE
     mov rdi, [r15 + Type.elem]
     call ctype
     lea rcx, [r12 + Seq.pre]
@@ -3253,19 +3439,21 @@ section .text
 ; static char *call_x(CExpr *e): a call of a known function (CE_CALL, CE_CALL_VIRT)
 ;   rbx = e, r12 = f, r13 = a (the argument codes), r14d = i, r15 = arg
 call_x:
-    FRAME 208
-.q      equ -88           ; Seq (48 bytes: -88 .. -41)
-.after  equ -112          ; SB
-.args   equ -136          ; SB
-.wq     equ -184          ; Seq
-.n      equ -192
-.is_new equ -200
-.recv   equ -208          ; has_recv
-.seq    equ -216
-.t      equ -224
-.l      equ -232
-.x      equ -240
-.y      equ -248
+    FRAME 256
+.q      equ -104           ; Seq (64 bytes: -104 .. -41)
+.after  equ -128          ; SB
+.args   equ -152          ; SB
+.wq     equ -216          ; Seq
+.n      equ -224
+.is_new equ -232
+.recv   equ -240          ; has_recv
+.seq    equ -248
+.t      equ -256
+.l      equ -264
+.x      equ -272
+.y      equ -280
+.ob     equ -288          ; the object of a constructor, made early (or 0)
+.qm     equ -296
     mov rbx, rdi
     mov r12, [rbx + CExpr.fn]
     ZERO .q, Seq_size
@@ -3321,9 +3509,32 @@ call_x:
     setnz al
 .set_seq:
     mov [rbp + .seq], rax
+    ; the object is made before its arguments: it is released if one of them leaves early
+    mov qword [rbp + .ob], 0
+    cmp byte [rbp + .is_new], 0
+    je .no_early_object
+    xor r14d, r14d
+.early_object:
+    cmp r14d, [rbp + .n]
+    jge .no_early_object
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r14 * 8]
+    call can_leave
+    inc r14d
+    test al, al
+    jz .early_object
+    call tmpn
+    mov [rbp + .ob], rax
+.no_early_object:
     xor edi, edi
     xor esi, esi
     call push_escope
+    mov rdi, [rbp + .ob]
+    test rdi, rdi
+    jz .no_ob_scope
+    mov rsi, [r12 + Func.owner]
+    call scope_add
+.no_ob_scope:
     xor r14d, r14d
 .arg:
     cmp r14d, [rbp + .n]
@@ -3408,6 +3619,9 @@ call_x:
     jmp .arg_next
 .ref_copy:                            ; copy in, copy out
     call .copy_in
+    mov rsi, [r15 + CExpr.type]       ; released if a later argument leaves early
+    mov rdi, [rbp + .t]
+    call scope_add
     mov rcx, [rbp + .t]
     XFMT "&%s", rcx
     mov [r13 + r14 * 8], rax
@@ -3453,10 +3667,15 @@ call_x:
 ;   (arg in r15; [rbp+.l] = l)
 .ptr_to_place:
     sub rsp, 8
+    mov eax, [rbp + .q + Seq.owned + VEC_LEN]
+    mov [rbp + .qm], rax
     mov rdi, r15
     lea rsi, [rbp + .q]
     call lv
     mov [rbp + .l], rax
+    lea rdi, [rbp + .q]               ; released if a later argument leaves early
+    mov esi, [rbp + .qm]
+    call scope_add_seq
     call tmpn
     mov [rbp + .x], rax
     mov rdi, [r15 + CExpr.type]
@@ -3521,8 +3740,12 @@ call_x:
     je .not_new
     ; create an object, then run the constructor on it
     mov r15, [r12 + Func.owner]       ; ct
+    mov r14, [rbp + .ob]              ; ob (made above when an argument can leave early)
+    test r14, r14
+    jnz .have_ob
     call tmpn
-    mov r14, rax                      ; ob
+    mov r14, rax
+.have_ob:
     LSBSTR .args                      ; arguments right to left
     mov [rbp + .x], rax
     lea rax, [s_empty]
@@ -4437,18 +4660,22 @@ rsel_type:
 ;   rbx = e, r12 = e->args, r13d = loc, r14/r15 = scratch,
 ;   [rbp+.q] = Seq q, [rbp+.c] = char *c[4]
 intr_x:
-    FRAME 152
-.q      equ -88           ; Seq (48 bytes)
-.c      equ -120          ; char *c[4] (32 bytes)
-.x      equ -128
-.y      equ -136
-.z      equ -144
-.w      equ -152
-.v      equ -160
-.u      equ -168
-.s      equ -176
-.r      equ -184
-.p      equ -192
+    FRAME 200
+.q      equ -104           ; Seq (64 bytes)
+.c      equ -136          ; char *c[4] (32 bytes)
+.x      equ -144
+.y      equ -152
+.z      equ -160
+.w      equ -168
+.v      equ -176
+.u      equ -184
+.s      equ -192
+.r      equ -200
+.p      equ -208
+.vx     equ -216
+.kx     equ -224
+.ct     equ -232
+.tdx    equ -240
     mov rbx, rdi
     ZERO .q, Seq_size
     ZERO .c, 32
@@ -4576,9 +4803,11 @@ intr_x:
     call .lv0
     call tmpn
     mov [rbp + .v], rax
-    mov rdi, [r12 + 8]                ; arguments right to left
+    SCOPE_SEQ rbp + .q, 0             ; what the place needed is released if the value leaves early
+    mov rdi, [r12 + 8]
     call ex
     mov [rbp + .x], rax
+    POP_SCOPE
     mov rdi, r15
     call ctype
     LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .v], [rbp + .x]
@@ -4613,6 +4842,7 @@ intr_x:
     mov [rbp + .p], rax               ; i
     call tmpn
     mov [rbp + .v], rax
+    SCOPE_SEQ rbp + .q, 0
     mov rdi, [r12 + 16]               ; arguments right to left
     call ex
     mov [rbp + .x], rax
@@ -4621,7 +4851,9 @@ intr_x:
     mov [rbp + .y], rax
     mov rdi, [r12 + 8]
     call ex
-    LSBPF .q + Seq.pre, "int64_t %s = %s; %s %s = %s; ", [rbp + .p], rax, [rbp + .y], [rbp + .v], [rbp + .x]
+    mov [rbp + .kx], rax
+    POP_SCOPE
+    LSBPF .q + Seq.pre, "int64_t %s = %s; %s %s = %s; ", [rbp + .p], [rbp + .kx], [rbp + .y], [rbp + .v], [rbp + .x]
     mov rdi, r15
     call td
     mov [rbp + .x], rax
@@ -4644,8 +4876,12 @@ intr_x:
     mov rdi, r15
     call ctype
     mov [rbp + .y], rax
+    SCOPE_SEQ rbp + .q, 0
     mov rdi, [r12 + 8]
     call ex
+    mov [rbp + .kx], rax
+    POP_SCOPE
+    mov rax, [rbp + .kx]
     LSBPF .q + Seq.pre, "int64_t %s = %s; %s %s; cs_list_remove_at(&%s, %s, %s, &%s, %d); ", [rbp + .p], rax, [rbp + .y], [rbp + .r], r14, [rbp + .x], [rbp + .p], [rbp + .r], r13
     mov rdx, [rbp + .r]
     mov rdi, r15
@@ -4694,10 +4930,12 @@ intr_x:
     lea rsi, [rbp + .q]
     call borrow1
     mov r14, rax
+    SCOPE_SEQ rbp + .q, 0             ; the list is released if the element leaves early
     mov rdi, [r12 + 8]
     lea rsi, [rbp + .q]
     call addr_of
     mov [rbp + .x], rax
+    POP_SCOPE
     call .elem_type
     mov rdi, r15
     call td
@@ -4730,10 +4968,12 @@ intr_x:
     lea rsi, [rbp + .q]
     call borrow1
     mov r14, rax
+    SCOPE_SEQ rbp + .q, 0             ; the map is released if the key leaves early
     mov rdi, [r12 + 8]
     lea rsi, [rbp + .q]
     call addr_of
     mov r15, rax
+    POP_SCOPE
     mov rdi, [r12]
     mov rdi, [rdi + CExpr.type]
     call map_tds
@@ -4746,10 +4986,12 @@ intr_x:
     lea rsi, [rbp + .q]
     call borrow1
     mov r14, rax                      ; m
+    SCOPE_SEQ rbp + .q, 0             ; the map is released if the key leaves early
     mov rdi, [r12 + 8]
     lea rsi, [rbp + .q]
     call addr_of
     mov [rbp + .x], rax               ; k
+    POP_SCOPE
     call tmpn
     mov [rbp + .p], rax
     mov r15, [r12]
@@ -4790,15 +5032,24 @@ intr_x:
     mov [rbp + .v], rax
     call tmpn                         ; the key is worked out before the value, as written
     mov [rbp + .p], rax               ; kt
+    SCOPE_SEQ rbp + .q, 0             ; released if the key or the value leaves early
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, [rbp + .p]               ; (the key, if the value does)
+    mov rsi, [r15 + Type.elem]
+    call scope_add
     mov rdi, [r12 + 16]               ; arguments right to left
     call ex
     mov [rbp + .x], rax
+    POP_SCOPE
     mov rdi, [r15 + Type.val]
     call ctype
     mov [rbp + .y], rax
     mov rdi, [r12 + 8]
     call ex
     mov [rbp + .z], rax
+    POP_SCOPE
     mov rdi, [r15 + Type.elem]
     call ctype
     LSBPF .q + Seq.pre, "%s %s = %s; %s %s = %s; ", rax, [rbp + .p], [rbp + .z], [rbp + .y], [rbp + .v], [rbp + .x]
@@ -4829,10 +5080,12 @@ intr_x:
     mov r15, [r12]
     mov r15, [r15 + CExpr.type]
     call .lv0
+    SCOPE_SEQ rbp + .q, 0
     mov rdi, [r12 + 8]
     lea rsi, [rbp + .q]
     call addr_of
     mov [rbp + .x], rax
+    POP_SCOPE
     mov rdi, r15
     call map_tds
     XFMT "cs_map_remove(&%s, %s, %s)", r14, [rbp + .x], rax
@@ -4887,13 +5140,16 @@ intr_x:
 
 .set_add:
     call .lv0
+    SCOPE_SEQ rbp + .q, 0
     mov rsi, [r12]
     mov rsi, [rsi + CExpr.type]
     mov rdi, r14
     mov rdx, [r12 + 8]
     xor ecx, ecx
     call map_put_x
-    LSBPUTS .q + Seq.pre, rax
+    mov [rbp + .x], rax
+    POP_SCOPE
+    LSBPUTS .q + Seq.pre, [rbp + .x]
     lea rdx, [s_void0]
     jmp .wrap_void
 
@@ -5166,7 +5422,20 @@ intr_x:
     mov rsi, r15
     call release_s
     LSBPF .q + Seq.post, "%s ", rax
+    mov rdi, [r12 + 8]
+    mov rdi, [rdi + CExpr.type]
+    call counted
+    test al, al
+    jz .extend_place
+    lea rdi, [rbp + .q]
+    mov rsi, r15
+    mov rdx, [r12 + 8]
+    mov rdx, [rdx + CExpr.type]
+    call seq_own
+.extend_place:
+    SCOPE_SEQ rbp + .q, 0             ; the list to add is released if the place leaves early
     call .lv0
+    POP_SCOPE
     mov rax, [r12]
     mov rax, [rax + CExpr.type]
     mov rdi, [rax + Type.elem]
@@ -5429,20 +5698,63 @@ conv_x:
 ;   rbx = e, r12 = b (the buffer's name), r13d = i, r14 = the piece, r15 = fmt / v,
 ;   [rbp+.s] = SB s, [rbp+.q] = Seq q
 strbuild_x:
-    FRAME 120
+    FRAME 144
 .s      equ -64
-.q      equ -112
-.v      equ -120
-.width  equ -128
-.prec   equ -136
-.st     equ -144
-.hex    equ -152
-.x      equ -160
+.q      equ -128
+.v      equ -136
+.width  equ -144
+.prec   equ -152
+.st     equ -160
+.hex    equ -168
+.x      equ -176
+.pre    equ -184          ; the parts worked out first, or 0
     mov rbx, rdi
     SB_ZERO .s
     call tmpn
     mov r12, rax
     LSBPF .s, "({ cs_buf %s; %s.p = NULL; %s.len = %s.cap = 0; ", r12, r12, r12, r12
+    ; a part that can leave early: every part is worked out before the buffer is filled
+    mov qword [rbp + .pre], 0
+    mov rdi, rbx
+    call can_leave
+    test al, al
+    jz .pieces
+    movsxd rdi, dword [rbx + CExpr.nargs]
+    lea rdi, [rdi * 8 + 8]
+    call xalloc
+    mov [rbp + .pre], rax
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    xor r13d, r13d
+.early:
+    cmp r13d, [rbx + CExpr.nargs]
+    jge .early_done
+    mov rax, [rbx + CExpr.args]
+    mov r14, [rax + r13 * 8]
+    mov rdi, r14
+    call is_lit
+    test al, al
+    jnz .early_next
+    call tmpn
+    mov rcx, [rbp + .pre]
+    mov [rcx + r13 * 8], rax
+    mov r15, rax
+    mov rdi, r14
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, [r14 + CExpr.type]
+    call ctype
+    LSBPF .s, "%s %s = %s; ", rax, r15, [rbp + .x]
+    mov rdi, r15
+    mov rsi, [r14 + CExpr.type]
+    call scope_add
+.early_next:
+    inc r13d
+    jmp .early
+.early_done:
+    POP_SCOPE
+.pieces:
     xor r13d, r13d
 .piece:
     cmp r13d, [rbx + CExpr.nargs]
@@ -5468,10 +5780,28 @@ strbuild_x:
     jmp .next
 .value:
     ZERO .q, Seq_size
+    mov rax, [rbp + .pre]             ; worked out above: borrowed, then released
+    test rax, rax
+    jz .borrow
+    mov rax, [rax + r13 * 8]
+    test rax, rax
+    jz .borrow
+    mov [rbp + .v], rax
+    mov rdi, [r14 + CExpr.type]
+    call counted
+    test al, al
+    jz .have_value
+    mov rdi, [r14 + CExpr.type]
+    mov rsi, [rbp + .v]
+    call release_s
+    LSBPF .q + Seq.post, "%s ", rax
+    jmp .have_value
+.borrow:
     mov rdi, r14
     lea rsi, [rbp + .q]
     call borrow1
     mov [rbp + .v], rax
+.have_value:
     LSBSTR .q + Seq.pre
     LSBPF .s, "{ %s", rax
     test r15, r15
@@ -5607,23 +5937,25 @@ block_x:
 ;   rbx = e, r12 = t (e->type), r13d = loc, r14 / r15 = scratch,
 ;   [rbp+.q] = Seq q, [rbp+.c] = char *c[4]
 ex:
-    FRAME 680
-.q      equ -88           ; Seq (48 bytes)
-.c      equ -120          ; char *c[4]
-.s      equ -144          ; SB
-.args   equ -168          ; SB
-.tmpv   equ -344          ; CExpr tmpv (176 bytes)
-.base   equ -520          ; CExpr base (176 bytes)
-.fake   equ -632          ; CVar fake (112 bytes)
-.x      equ -640
-.y      equ -648
-.z      equ -656
-.w      equ -664
-.v      equ -672
-.u      equ -680
-.r      equ -688
-.i      equ -696
-.ops    equ -720          ; CExpr *ops[2] (16 bytes)
+    FRAME 712
+.q      equ -104           ; Seq (64 bytes)
+.c      equ -136          ; char *c[4]
+.s      equ -160          ; SB
+.args   equ -184          ; SB
+.tmpv   equ -360          ; CExpr tmpv (176 bytes)
+.base   equ -536          ; CExpr base (176 bytes)
+.fake   equ -648          ; CVar fake (112 bytes)
+.x      equ -656
+.y      equ -664
+.z      equ -672
+.w      equ -680
+.v      equ -688
+.u      equ -696
+.r      equ -704
+.i      equ -712
+.ops    equ -736          ; CExpr *ops[2] (16 bytes)
+.cx     equ -744
+.bx     equ -752
     mov rbx, rdi
     mov r12, [rbx + CExpr.type]
     cmp dword [r12 + Type.kind], TY_ERROR
@@ -5705,10 +6037,12 @@ ex:
 .map_get:
     call .borrow_a
     mov r14, rax                      ; m
+    SCOPE_SEQ rbp + .q, 0             ; the map is released if the key leaves early
     mov rdi, [rbx + CExpr.b]
     lea rsi, [rbp + .q]
     call addr_of
     mov r15, rax                      ; k
+    POP_SCOPE
     mov rdi, [rbx + CExpr.a]          ; arguments right to left
     mov rdi, [rdi + CExpr.type]
     call map_tds
@@ -6163,9 +6497,7 @@ ex:
 .clo_args:
     SB_ZERO .args
     LSBPUTS .args, r14
-    xor edi, edi                      ; released if a later argument leaves early
-    xor esi, esi
-    call push_escope
+    SCOPE_SEQ rbp + .q, 0             ; released if an argument leaves early: a function value worked out here
     xor r15d, r15d
 .clo_arg:
     cmp r15d, [rbx + CExpr.nargs]
@@ -6536,9 +6868,25 @@ ex:
     mov rdi, r15
     call need
     mov rdi, [rbx + CExpr.a]
+    call can_leave
+    test al, al
+    jnz .to_iface_early
+    mov rdi, [rbx + CExpr.a]
     call ex
     mov ecx, [r15 + Type.id]          ; sid
     XFMT "({ struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })", rcx, r14, rcx, r14, r14, rcx, rcx, r14, rax, r14, rcx, [r12 + Type.id]
+    UNFRAME
+.to_iface_early:
+    ; it can leave early: worked out before the box exists
+    call tmpn
+    mov [rbp + .x], rax               ; sv
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    mov [rbp + .y], rax
+    mov rdi, r15
+    call ctype
+    mov ecx, [r15 + Type.id]          ; sid
+    XFMT "({ %s %s = %s; struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })", rax, [rbp + .x], [rbp + .y], rcx, r14, rcx, r14, r14, rcx, rcx, r14, [rbp + .x], r14, rcx, [r12 + Type.id]
     UNFRAME
 .to_iface_obj:
     mov rdi, [rbx + CExpr.a]          ; arguments right to left
@@ -6581,6 +6929,7 @@ ex:
     mov r15, rax                      ; lo
     call tmpn
     mov [rbp + .y], rax               ; hi
+    SCOPE_SEQ rbp + .q, 0             ; released if a bound leaves early
     ; arguments right to left: the end, the start, the C type
     mov rdi, [rbx + CExpr.c]
     test rdi, rdi
@@ -6598,6 +6947,7 @@ ex:
     call ex
 .slice_start:
     mov [rbp + .w], rax
+    POP_SCOPE
     mov rdi, [rbx + CExpr.a]
     mov rdi, [rdi + CExpr.type]
     call ctype
@@ -6902,24 +7252,27 @@ find_place_read:
 ; static void st_assign(CStmt *s)
 ;   rbx = s, r12 = target, r13 = t, r14 / r15 = scratch, [rbp+.q] = Seq q
 st_assign:
-    FRAME 448
-.q      equ -88           ; Seq
-.fake   equ -200          ; CVar (112 bytes)
-.fakev  equ -376          ; CExpr (176 bytes)
-.eff    equ -384          ; bool effects
-.rd     equ -392
-.saved  equ -400
-.slot   equ -408
-.l      equ -416
-.n      equ -424
-.x      equ -432
-.y      equ -440
-.z      equ -448
-.w      equ -456
-.v      equ -464
-.u      equ -472
-.t      equ -480
-.p      equ -488
+    FRAME 488
+.q      equ -104           ; Seq
+.fake   equ -216          ; CVar (112 bytes)
+.fakev  equ -392          ; CExpr (176 bytes)
+.eff    equ -400          ; bool effects
+.rd     equ -408
+.saved  equ -416
+.slot   equ -424
+.l      equ -432
+.n      equ -440
+.x      equ -448
+.y      equ -456
+.z      equ -464
+.w      equ -472
+.v      equ -480
+.u      equ -488
+.t      equ -496
+.p      equ -504
+.kx     equ -512
+.tds    equ -520
+.cvt    equ -528
     mov rbx, rdi
     mov r12, [rbx + CStmt.target]
     mov r13, [r12 + CExpr.type]
@@ -7002,10 +7355,19 @@ st_assign:
     mov rdi, r13
     call ctype
     LINE "{ %s %s = %s;", rax, [rbp + .v], [rbp + .x]
+    xor edi, edi                      ; the value is released if the place or the key leaves early
+    xor esi, esi
+    call push_escope
+    mov rdi, [rbp + .v]
+    mov rsi, r13
+    call scope_add
     mov rdi, [r12 + CExpr.a]
     lea rsi, [rbp + .q]
     call lv
     mov [rbp + .l], rax               ; m
+    lea rdi, [rbp + .q]
+    xor esi, esi
+    call scope_add_seq
     LSBSTR .q + Seq.pre
     LINE "%s", rax
     call tmpn
@@ -7023,6 +7385,7 @@ st_assign:
     mov rdi, [r12 + CExpr.b]
     call ex
     mov [rbp + .z], rax
+    POP_SCOPE
     mov rdi, [r14 + Type.elem]
     call ctype
     LINE "%s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s);", rax, [rbp + .t], [rbp + .z], [rbp + .u], [rbp + .y], [rbp + .slot], [rbp + .l], [rbp + .t], [rbp + .x], [rbp + .u]
@@ -7082,10 +7445,17 @@ st_assign:
     mov rdi, r13
     call ctype
     LINE "{ %s %s = %s;", rax, [rbp + .n], r14
+    xor edi, edi                      ; the value is released if the place's index leaves early
+    xor esi, esi
+    call push_escope
+    mov rdi, [rbp + .n]
+    mov rsi, r13
+    call scope_add
     mov rdi, r12
     lea rsi, [rbp + .q]
     call lv
     mov [rbp + .l], rax
+    POP_SCOPE
     LSBSTR .q + Seq.pre
     LINE "%s", rax
     LSBSTR .q + Seq.post              ; arguments right to left
