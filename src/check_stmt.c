@@ -205,17 +205,43 @@ void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth) {
 }
 
 // Names of variables assigned directly anywhere inside s.
+// Variables handed to a call with `ref` anywhere inside an expression: the call may give them a new value.
+static void collect_ref_args(Expr *e, NameVec *out) {
+    if (!e) return;
+    if (e->kind == E_CALL && e->refs)
+        for (int i = 0; i < e->nitems; i++)
+            if (e->refs[i] && e->items[i]->kind == E_IDENT) vec_push(*out, e->items[i]->name);
+    collect_ref_args(e->a, out);
+    collect_ref_args(e->b, out);
+    collect_ref_args(e->c, out);
+    for (int i = 0; i < e->nitems; i++) {
+        if (e->items) collect_ref_args(e->items[i], out);
+        if (e->vals) collect_ref_args(e->vals[i], out);
+    }
+    for (int i = 0; i < e->nparts; i++) if (e->parts[i].is_expr) collect_ref_args(e->parts[i].e, out);
+    for (int i = 0; i < e->ncomps; i++) { collect_ref_args(e->comps[i].iter, out); collect_ref_args(e->comps[i].cond, out); }
+}
+
+// The names of the variables that running a statement may give a new value.
 static void collect_assigned(Stmt *s, NameVec *out) {
     if (!s) return;
+    collect_ref_args(s->init, out);
+    collect_ref_args(s->cond, out);
+    collect_ref_args(s->iter, out);
+    collect_ref_args(s->scrut, out);
+    collect_ref_args(s->expr, out);
+    collect_ref_args(s->msg, out);
+    for (int i = 0; i < s->nvalues; i++) collect_ref_args(s->values[i], out);
+    for (int i = 0; i < s->ntargets; i++) collect_ref_args(s->targets[i], out);
     switch (s->kind) {
     case S_ASSIGN: case S_INCDEC:
         for (int i = 0; i < s->ntargets; i++)
             if (s->targets[i]->kind == E_IDENT) vec_push(*out, s->targets[i]->name);
         break;
     case S_IF: collect_assigned(s->then_s, out); collect_assigned(s->else_s, out); break;
-    case S_WHILE: case S_FORIN: collect_assigned(s->body, out); break;
+    case S_WHILE: case S_FORIN: case S_LOCK: case S_PARALLEL: collect_assigned(s->body, out); break;
     case S_FORC: collect_assigned(s->init_s, out); collect_assigned(s->step_s, out); collect_assigned(s->body, out); break;
-    case S_CASE: for (int i = 0; i < s->narms; i++) collect_assigned(s->arms[i].body, out); break;
+    case S_CASE: for (int i = 0; i < s->narms; i++) { collect_ref_args(s->arms[i].guard, out); collect_assigned(s->arms[i].body, out); } break;
     case S_BLOCK: for (int i = 0; i < s->nstmts; i++) collect_assigned(s->stmts[i], out); break;
     default: break;
     }

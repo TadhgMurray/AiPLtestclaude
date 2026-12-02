@@ -167,6 +167,7 @@ static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, E
     if (ast) {
         if (isref) {
             CExpr *p = check_place(ctx, ast, true, "pass with `ref`");
+            if (p->kind == CE_VAR && p->var->narrowed) p->var->narrowed = NULL;     // the call may set it to `none`
             if (p->type != pt && p->type->kind != TY_ERROR)
                 error_at(ast->loc, "a `ref` argument must be exactly `%s`, but this is `%s`", type_str(pt), type_str(p->type));
             return p;

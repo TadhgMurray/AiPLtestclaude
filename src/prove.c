@@ -1415,11 +1415,18 @@ static void mods_expr(CExpr *e, ModSet *m) {
     case CE_INTR:
         switch ((Intr)e->op) {
         case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
-        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:
             mod_place(m, e->args[0]);
+            break;
+        case I_PAR_FOR: case I_PAR_RUN: case I_STREAM_NEXT: case I_PY_ATTEMPT:
+            m->clobber = true;
             break;
         default: break;
         }
+        break;
+    case CE_CLOSURE:
+        // a parallel task (or Py.attempt) reaches these variables in place and may change them
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) mod_place(m, e->args[i]);
         break;
     case CE_BLOCK:
         mods_stmts(e->stmts, e->nstmts, m);
@@ -1436,6 +1443,8 @@ static void mods_stmts(CStmt **ss, int n, ModSet *m) {
         CStmt *s = ss[i];
         if (s->kind == CS_LET) mod_root(m, s->var);
         if (s->kind == CS_ASSIGN) mod_place(m, s->target);
+        if (s->kind == CS_YIELD) m->clobber = true;            // other code runs before the generator continues
+        if (s->kind == CS_LOCK) mod_root(m, s->var);           // whatever the last holder left in the Mutex
         mods_expr(s->e, m);
         mods_expr(s->target, m);
         mods_expr(s->msg, m);

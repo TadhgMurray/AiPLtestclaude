@@ -1,0 +1,10 @@
+// 13.2, 12.2: rows that share storage are each made private by the pass that owns them.
+void main() {
+    int[][] rows = [[0] * 2000] * 8;
+    parallel for i in 0..8 {
+        for k in 0..2000 { rows[i][k] = i + k; }
+    }
+    int s = 0;
+    for r in rows { for v in r { s += v; } }
+    print(s);
+}
