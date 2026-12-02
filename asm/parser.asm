@@ -1537,4 +1537,3959 @@ FUNC parse_forvars
     mov rax, r12
     FLEAVE
 
-;@@PART2@@
+; ======================================================================== expressions
+
+; const char *skip_nested(const char *s, const char *end)
+;   s is just past a `{` inside text; returns the matching `}` (or end). Strings
+;   and characters inside are skipped, and so are `{...}` nested in strings.
+;   rbx = s, r12 = end, r13d = depth
+FUNC skip_nested
+    FENTER 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, 1
+.loop:
+    cmp rbx, r12
+    jae .at_end
+    mov al, [rbx]
+    cmp al, '"'
+    jne .not_string
+    inc rbx
+.string:
+    cmp rbx, r12
+    jae .string_end
+    mov al, [rbx]
+    cmp al, '"'
+    je .string_end
+    cmp al, '\'
+    jne .string_brace
+    inc rbx
+    jmp .string_step
+.string_brace:
+    cmp al, '{'
+    jne .string_step
+    lea rdi, [rbx + 1]
+    mov rsi, r12
+    call skip_nested
+    mov rbx, rax
+.string_step:
+    inc rbx
+    jmp .string
+.string_end:
+    inc rbx
+    jmp .loop
+.not_string:
+    cmp al, "'"
+    jne .not_char
+    inc rbx
+.char:
+    cmp rbx, r12
+    jae .char_end
+    mov al, [rbx]
+    cmp al, "'"
+    je .char_end
+    cmp al, '\'
+    jne .char_step
+    inc rbx
+.char_step:
+    inc rbx
+    jmp .char
+.char_end:
+    inc rbx
+    jmp .loop
+.not_char:
+    cmp al, '{'
+    jne .not_open
+    inc r13d
+.not_open:
+    cmp al, '}'
+    jne .next
+    dec r13d
+    jnz .next
+    mov rax, rbx
+    FLEAVE
+.next:
+    inc rbx
+    jmp .loop
+.at_end:
+    mov rax, r12
+    FLEAVE
+
+; void push_text_part(Vec *parts, const char *data, size_t len)
+;   Appends the StrPart { false, xstrndup(data, len), len, NULL, NULL }.
+;   rbx = parts, r12 = data, r13 = len; [rsp] = the StrPart
+FUNC push_text_part
+    FENTER StrPart_size
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rdi, r12
+    mov rsi, r13
+    call xstrndup
+    mov byte [rsp + StrPart.is_expr], 0
+    mov [rsp + StrPart.text], rax
+    mov [rsp + StrPart.len], r13d
+    mov qword [rsp + StrPart.e], 0
+    mov qword [rsp + StrPart.fmt], 0
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, StrPart_size
+    call vec_push_n
+    FLEAVE
+
+; Expr *parse_string(Parser *p, Token *t)
+;   A text literal: its text pieces and its {expressions}, each expression parsed
+;   by a parser of its own over the tokens of the part between the braces.
+;   rbx = p, r12 = t, r13 = s (next byte), r14 = end, r15 = the E_STR node
+%define PSR_PARTS   0       ; Vec of StrPart
+%define PSR_LIT     16      ; SB with the literal text so far
+%define PSR_COL     40      ; int col: the column of s
+%define PSR_A       44      ; int a
+%define PSR_BYTE    48      ; bool is_byte
+%define PSR_CLOSE   56      ; const char *close
+%define PSR_SUB     64      ; Parser sp_ (64 bytes)
+%define PSR_PART    128     ; StrPart part (40 bytes)
+FUNC parse_string
+    FENTER 168
+    mov rbx, rdi
+    mov r12, rsi
+    mov edi, E_STR
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    call mk_expr
+    mov r15, rax
+    xor eax, eax
+    mov [rsp + PSR_PARTS + V.data], rax
+    mov [rsp + PSR_PARTS + V.len], rax
+    mov [rsp + PSR_LIT + SB.data], rax
+    mov [rsp + PSR_LIT + SB.len], rax
+    mov [rsp + PSR_LIT + SB.cap], rax
+    mov r13, [r12 + Token.text]
+    movsxd r14, dword [r12 + Token.len]
+    add r14, r13
+    mov eax, [r12 + Token.loc + Loc.col]
+    inc eax
+    mov [rsp + PSR_COL], eax
+.loop:
+    cmp r13, r14
+    jae .end
+    cmp byte [r13], '{'
+    jne .char
+    ; ---- an expression in braces
+    lea rdi, [r13 + 1]
+    mov rsi, r14
+    call skip_nested
+    mov [rsp + PSR_CLOSE], rax
+    cmp rax, r14
+    jb .closed
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    PERR "`{` in text has no matching `}`; write `\{` for a brace"
+.closed:
+    cmp qword [rsp + PSR_LIT + SB.len], 0
+    je .no_pending_text
+    lea rdi, [rsp + PSR_PARTS]
+    mov rsi, [rsp + PSR_LIT + SB.data]
+    mov rdx, [rsp + PSR_LIT + SB.len]
+    call push_text_part
+    mov qword [rsp + PSR_LIT + SB.len], 0
+.no_pending_text:
+    ; sub = lex(t->loc.file, s + 1, close - s - 1, t->loc.line, col + 1)
+    mov edi, [r12 + Token.loc + Loc.file]
+    lea rsi, [r13 + 1]
+    mov rdx, [rsp + PSR_CLOSE]
+    sub rdx, r13
+    dec rdx
+    mov ecx, [r12 + Token.loc + Loc.line]
+    mov r8d, [rsp + PSR_COL]
+    inc r8d
+    call lex
+    ; the sub-parser shares the speculation state, not the split log
+    mov [rsp + PSR_SUB + P.toks], rax
+    mov [rsp + PSR_SUB + P.ntoks], edx
+    mov dword [rsp + PSR_SUB + P.pos], 0
+    mov eax, [rbx + P.spec]
+    mov [rsp + PSR_SUB + P.spec], eax
+    mov rax, [rbx + P.spec_jmp]
+    mov [rsp + PSR_SUB + P.spec_jmp], rax
+    xor eax, eax
+    mov [rsp + PSR_SUB + P.splits + V.data], rax
+    mov [rsp + PSR_SUB + P.splits + V.len], rax
+    mov [rsp + PSR_SUB + P.no_struct_lit], rax
+    mov rax, [rbx + P.mod]
+    mov [rsp + PSR_SUB + P.mod], rax
+    cmp edx, 1
+    jg .not_empty
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    PERR "`{}` in text is empty; write `\{` for a brace"
+.not_empty:
+    xor eax, eax
+    mov byte [rsp + PSR_PART + StrPart.is_expr], 1
+    mov [rsp + PSR_PART + StrPart.text], rax
+    mov [rsp + PSR_PART + StrPart.len], eax
+    mov [rsp + PSR_PART + StrPart.e], rax
+    mov [rsp + PSR_PART + StrPart.fmt], rax
+    lea rdi, [rsp + PSR_SUB]
+    call parse_expr
+    mov [rsp + PSR_PART + StrPart.e], rax
+    ; the token after the expression: `:` and a format, or the end
+    movsxd rax, dword [rsp + PSR_SUB + P.pos]
+    imul rax, rax, Token_size
+    add rax, [rsp + PSR_SUB + P.toks]
+    mov ecx, [rax + Token.kind]
+    cmp ecx, T_COLON
+    jne .no_format
+    mov rsi, [rax + Token.text]     ; rsi = f, rdx = fe; spaces around are dropped
+    inc rsi
+    mov rdx, [rsp + PSR_CLOSE]
+.skip_lead:
+    cmp rsi, rdx
+    jae .trim_tail
+    cmp byte [rsi], ' '
+    jne .trim_tail
+    inc rsi
+    jmp .skip_lead
+.trim_tail:
+    cmp rdx, rsi
+    jbe .have_format
+    cmp byte [rdx - 1], ' '
+    jne .have_format
+    dec rdx
+    jmp .trim_tail
+.have_format:
+    mov rdi, rsi
+    sub rdx, rsi
+    mov rsi, rdx
+    call xstrndup
+    mov [rsp + PSR_PART + StrPart.fmt], rax
+    jmp .push_part
+.no_format:
+    cmp ecx, T_EOF
+    je .push_part
+    mov [rsp + PSR_A], ecx
+    mov r13, [rax + Token.loc]      ; s is reloaded below, so r13/r14 may be used
+    mov r14d, [rax + Token.loc + 8]
+    mov edi, ecx
+    call tok_name
+    mov r8, rax
+    mov rsi, r13
+    mov edx, r14d
+    PERR "unexpected `%s` inside `{...}` in text"
+.push_part:
+    lea rdi, [rsp + PSR_PARTS]
+    lea rsi, [rsp + PSR_PART]
+    mov edx, StrPart_size
+    call vec_push_n
+    ; count the columns up to and including the `}` (UTF-8 lead bytes only)
+    mov rcx, [rsp + PSR_CLOSE]
+    mov eax, [rsp + PSR_COL]
+.count:
+    cmp r13, rcx
+    ja .counted
+    movzx edx, byte [r13]
+    and edx, 0xC0
+    cmp edx, 0x80
+    je .continuation
+    inc eax
+.continuation:
+    inc r13
+    jmp .count
+.counted:
+    mov [rsp + PSR_COL], eax
+    mov r13, rcx
+    inc r13                         ; s = close + 1
+    jmp .loop
+.char:
+    ; ---- one character or escape
+    mov dword [rsp + PSR_A], 0
+    mov byte [rsp + PSR_BYTE], 0
+    mov rdi, r13
+    mov rsi, r14
+    lea rdx, [rsp + PSR_A]
+    lea rcx, [rsp + PSR_BYTE]
+    call decode_char
+    test rax, rax
+    jns .valid
+    mov rsi, [r12 + Token.loc]
+    mov edx, [rsp + PSR_COL]
+    PERR "this text contains an escape that is not valid"
+.valid:
+    cmp byte [rsp + PSR_BYTE], 0
+    je .utf8
+    lea rdi, [rsp + PSR_LIT]
+    mov esi, eax
+    call sb_putc
+    jmp .advance
+.utf8:
+    lea rdi, [rsp + PSR_LIT]
+    mov rsi, rax
+    call utf8_put
+.advance:
+    ; col += 1 + (an escape ? a - 1 : 0); s += a
+    mov ecx, [rsp + PSR_A]
+    mov eax, [rsp + PSR_COL]
+    inc eax
+    cmp byte [r13], '\'
+    jne .no_escape
+    add eax, ecx
+    dec eax
+.no_escape:
+    mov [rsp + PSR_COL], eax
+    movsxd rcx, ecx
+    add r13, rcx
+    jmp .loop
+.end:
+    cmp qword [rsp + PSR_LIT + SB.len], 0
+    jne .last_text
+    cmp dword [rsp + PSR_PARTS + V.len], 0
+    jne .finish
+.last_text:
+    lea rdi, [rsp + PSR_PARTS]
+    mov rsi, [rsp + PSR_LIT + SB.data]
+    test rsi, rsi
+    jnz .have_lit
+    mov rsi, empty_str
+.have_lit:
+    mov rdx, [rsp + PSR_LIT + SB.len]
+    call push_text_part
+.finish:
+    mov rax, [rsp + PSR_PARTS + V.data]
+    mov [r15 + Expr.parts], rax
+    mov eax, [rsp + PSR_PARTS + V.len]
+    mov [r15 + Expr.nparts], eax
+    mov rax, r15
+    FLEAVE
+
+; bool lambda_ahead(Parser *p)
+;   rdi = p. Leaf. `x =>`, or a parenthesized list whose `)` is followed by `=>`
+;   before any `;`, `{`, `}` or the end.
+;   rdx = toks, esi = i, r8d = ntoks, r9d = depth
+FUNC lambda_ahead
+    CUR rdi
+    cmp dword [rax + Token.kind], T_IDENT
+    jne .not_ident
+    PEEKN rdi, 1
+    cmp dword [rax + Token.kind], T_ARROW
+    je .yes
+    jmp .no
+.not_ident:
+    cmp dword [rax + Token.kind], T_LPAREN
+    jne .no
+    mov rdx, [rdi + P.toks]
+    mov esi, [rdi + P.pos]
+    mov r8d, [rdi + P.ntoks]
+    xor r9d, r9d
+.scan:
+    cmp esi, r8d
+    jge .no
+    movsxd rax, esi
+    imul rax, rax, Token_size
+    mov ecx, [rdx + rax + Token.kind]
+    cmp ecx, T_LPAREN
+    jne .not_open
+    inc r9d
+    jmp .step
+.not_open:
+    cmp ecx, T_RPAREN
+    jne .not_close
+    dec r9d
+    jnz .step
+    lea ecx, [rsi + 1]
+    cmp ecx, r8d
+    jge .no
+    cmp dword [rdx + rax + Token_size + Token.kind], T_ARROW
+    je .yes
+    jmp .no
+.not_close:
+    cmp ecx, T_SEMI
+    je .no
+    cmp ecx, T_LBRACE
+    je .no
+    cmp ecx, T_RBRACE
+    je .no
+    cmp ecx, T_EOF
+    je .no
+.step:
+    inc esi
+    jmp .scan
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; Expr *parse_lambda(Parser *p)
+;   rbx = p, r12 = the E_LAMBDA node, r13b = saved no_struct_lit
+;   [rsp + 0] Vec params, [rsp + 16] Param pa (40 bytes)
+%define LM_V   0
+%define LM_PA  16
+FUNC parse_lambda
+    FENTER 56
+    mov rbx, rdi
+    LOC_HERE
+    mov edi, E_LAMBDA
+    call mk_expr
+    mov r12, rax
+    xor eax, eax
+    mov [rsp + LM_V + V.data], rax
+    mov [rsp + LM_V + V.len], rax
+    AT T_IDENT
+    jne .list
+    ; x => ...
+    mov rcx, [rax + Token.text]
+    mov [rsp + LM_PA + Param.name], rcx
+    mov qword [rsp + LM_PA + Param.type], 0
+    mov rcx, [rax + Token.loc]
+    mov [rsp + LM_PA + Param.loc], rcx
+    mov ecx, [rax + Token.loc + 8]
+    mov [rsp + LM_PA + Param.loc + 8], ecx
+    mov dword [rsp + LM_PA + Param.is_ref], 0
+    mov qword [rsp + LM_PA + Param.def], 0
+    lea rdi, [rsp + LM_V]
+    lea rsi, [rsp + LM_PA]
+    mov edx, Param_size
+    call vec_push_n
+    NEXT
+    jmp .arrow
+.list:
+    EXPECT T_LPAREN, "to start the lambda's parameters"
+.param:
+    AT T_RPAREN
+    je .params_done
+    xor eax, eax
+    mov [rsp + LM_PA + Param.name], rax
+    mov [rsp + LM_PA + Param.type], rax
+    mov [rsp + LM_PA + Param.loc], rax
+    mov [rsp + LM_PA + Param.loc + 8], rax
+    mov [rsp + LM_PA + Param.def], rax
+    LOC_HERE
+    mov [rsp + LM_PA + Param.loc], rsi
+    mov [rsp + LM_PA + Param.loc + 8], edx
+    AT T_IDENT
+    jne .typed
+    PEEKKIND 1
+    cmp eax, T_COMMA
+    je .untyped
+    cmp eax, T_RPAREN
+    jne .typed
+.untyped:
+    CUR rbx
+    mov rax, [rax + Token.text]
+    mov [rsp + LM_PA + Param.name], rax
+    NEXT
+    jmp .push
+.typed:
+    mov rdi, rbx
+    call parse_type
+    mov [rsp + LM_PA + Param.type], rax
+    EXPECT T_IDENT, "as the parameter's name"
+    mov rcx, [rax + Token.text]
+    mov [rsp + LM_PA + Param.name], rcx
+    mov rcx, [rax + Token.loc]
+    mov [rsp + LM_PA + Param.loc], rcx
+    mov ecx, [rax + Token.loc + 8]
+    mov [rsp + LM_PA + Param.loc + 8], ecx
+.push:
+    lea rdi, [rsp + LM_V]
+    lea rsi, [rsp + LM_PA]
+    mov edx, Param_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .param
+.params_done:
+    EXPECT T_RPAREN, "to close the lambda's parameters"
+.arrow:
+    EXPECT T_ARROW, "in the lambda"
+    mov rax, [rsp + LM_V + V.data]
+    mov [r12 + Expr.params], rax
+    mov eax, [rsp + LM_V + V.len]
+    mov [r12 + Expr.nparams], eax
+    mov r13b, [rbx + P.no_struct_lit]
+    mov byte [rbx + P.no_struct_lit], 0
+    AT T_LBRACE
+    jne .expr_body
+    mov rdi, rbx
+    call parse_block
+    mov [r12 + Expr.body_block], rax
+    jmp .done
+.expr_body:
+    mov [rbx + P.no_struct_lit], r13b
+    mov rdi, rbx
+    call parse_expr
+    mov [r12 + Expr.body_expr], rax
+.done:
+    mov [rbx + P.no_struct_lit], r13b
+    mov rax, r12
+    FLEAVE
+
+; void parse_args(Parser *p, Expr *call)
+;   After `(`: the arguments, each maybe marked `ref`, up to `)`.
+;   rbx = p, r12 = call, r13b = saved no_struct_lit; [rsp] Vec args, [rsp+16] Vec refs
+FUNC parse_args
+    FENTER 32
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + 0 + V.data], rax
+    mov [rsp + 0 + V.len], rax
+    mov [rsp + 16 + V.data], rax
+    mov [rsp + 16 + V.len], rax
+    mov r13b, [rbx + P.no_struct_lit]
+    mov byte [rbx + P.no_struct_lit], 0
+.arg:
+    AT T_RPAREN
+    je .done
+    ACCEPT K_REF
+    lea rdi, [rsp + 16]
+    mov esi, eax
+    call vec_push1
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp, rax
+    ACCEPT T_COMMA
+    jnz .arg
+.done:
+    EXPECT T_RPAREN, "to close the argument list"
+    mov [rbx + P.no_struct_lit], r13b
+    mov rax, [rsp + V.data]
+    mov [r12 + Expr.items], rax
+    mov eax, [rsp + V.len]
+    mov [r12 + Expr.nitems], eax
+    mov rax, [rsp + 16 + V.data]
+    mov [r12 + Expr.refs], rax
+    FLEAVE
+
+; void parse_comp_clauses(Parser *p, Expr *e)
+;   `for vars in iter [if cond]` clauses of a comprehension.
+;   rbx = p, r12 = e; [rsp] Vec of CompClause, [rsp+16] CompClause c (56 bytes)
+%define CC_V  0
+%define CC_C  16
+FUNC parse_comp_clauses
+    FENTER 72
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + CC_V + V.data], rax
+    mov [rsp + CC_V + V.len], rax
+.clause:
+    AT K_FOR
+    jne .done
+    NEXT
+    lea rdi, [rsp + CC_C + CompClause.vars]
+    mov rsi, rbx
+    call parse_forvars
+    mov qword [rsp + CC_C + CompClause.iter], 0
+    mov qword [rsp + CC_C + CompClause.cond], 0
+    EXPECT K_IN, "in the comprehension"
+    ; the loop source stops before `if`, `for` or the closing bracket
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + CC_C + CompClause.iter], rax
+    ACCEPT K_IF
+    jz .no_cond
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + CC_C + CompClause.cond], rax
+.no_cond:
+    lea rdi, [rsp + CC_V]
+    lea rsi, [rsp + CC_C]
+    mov edx, CompClause_size
+    call vec_push_n
+    jmp .clause
+.done:
+    mov rax, [rsp + CC_V + V.data]
+    mov [r12 + Expr.comps], rax
+    mov eax, [rsp + CC_V + V.len]
+    mov [r12 + Expr.ncomps], eax
+    FLEAVE
+
+; Expr *parse_struct_lit(Parser *p, TypeExpr *te, Loc loc)
+;   `{ name: value, ... }` after a type name.
+;   rbx = p, r12 = the E_STRUCT_LIT node, r13b = saved no_struct_lit, r14 = name token
+;   [rsp] Vec vals, [rsp+16] Vec names
+FUNC parse_struct_lit
+    FENTER 32
+    mov rbx, rdi
+    mov r12, rsi                    ; te for a moment
+    mov edi, E_STRUCT_LIT
+    mov rsi, rdx
+    mov rdx, rcx
+    call mk_expr
+    mov [rax + Expr.texpr], r12
+    mov r12, rax
+    xor eax, eax
+    mov [rsp + 0 + V.data], rax
+    mov [rsp + 0 + V.len], rax
+    mov [rsp + 16 + V.data], rax
+    mov [rsp + 16 + V.len], rax
+    EXPECT T_LBRACE, "to start the fields"
+    mov r13b, [rbx + P.no_struct_lit]
+    mov byte [rbx + P.no_struct_lit], 0
+.field:
+    AT T_RBRACE
+    je .done
+    EXPECT T_IDENT, "as a field name"
+    mov r14, rax
+    EXPECT T_COLON, "after the field name"
+    VPUSH rsp + 16, [r14 + Token.text]
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp, rax
+    ACCEPT T_COMMA
+    jnz .field
+.done:
+    EXPECT T_RBRACE, "to close the fields"
+    mov [rbx + P.no_struct_lit], r13b
+    mov rax, [rsp + 16 + V.data]
+    mov [r12 + Expr.names], rax
+    mov rax, [rsp + V.data]
+    mov [r12 + Expr.vals], rax
+    mov eax, [rsp + V.len]
+    mov [r12 + Expr.nitems], eax
+    mov rax, r12
+    FLEAVE
+
+; Expr *parse_primary(Parser *p)
+;   rbx = p, r12 = t (first token), r13:r14d = its loc, r15 = node being built
+%define PR_V      0        ; Vec (items, keys)
+%define PR_V2     16       ; Vec (values)
+%define PR_SAVE   32       ; bool saved no_struct_lit
+%define PR_TARGS  40       ; TypeExpr **targs
+%define PR_NT     48       ; int ntargs
+%define PR_K      56       ; Expr *: the first element / key
+%define PR_VAL    64       ; Expr *: the first value
+FUNC parse_primary
+    FENTER 72
+    mov rbx, rdi
+    CUR rbx
+    mov r12, rax
+    mov r13, [r12 + Token.loc]
+    mov r14d, [r12 + Token.loc + 8]
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_INT
+    je .int
+    cmp eax, T_FLOAT
+    je .float
+    cmp eax, T_CHAR
+    je .char
+    cmp eax, T_STRING
+    je .string
+    cmp eax, K_TRUE
+    je .bool
+    cmp eax, K_FALSE
+    je .bool
+    cmp eax, K_NONE
+    je .none
+    cmp eax, K_THIS
+    je .this
+    cmp eax, K_SUPER
+    je .super
+    cmp eax, T_IDENT
+    je .ident
+    cmp eax, T_TYPENAME
+    je .typename
+    cmp eax, T_LPAREN
+    je .paren
+    cmp eax, T_LBRACKET
+    je .list
+    cmp eax, T_LBRACE
+    je .braces
+    jmp .other
+
+.int:
+    mov edi, E_INT
+    jmp .with_ival
+.char:
+    mov edi, E_CHAR
+.with_ival:
+    NEXT
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov rcx, [r12 + Token.ival]
+    mov [rax + Expr.ival], rcx
+    FLEAVE
+.float:
+    NEXT
+    mov edi, E_FLOAT
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    movsd xmm0, [r12 + Token.fval]
+    movsd [rax + Expr.fval], xmm0
+    FLEAVE
+.string:
+    NEXT
+    mov rdi, rbx
+    mov rsi, r12
+    call parse_string
+    FLEAVE
+.bool:
+    NEXT
+    mov edi, E_BOOL
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    xor ecx, ecx
+    cmp dword [r12 + Token.kind], K_TRUE
+    sete cl
+    mov [rax + Expr.ival], rcx
+    FLEAVE
+.none:
+    mov edi, E_NONE
+    jmp .bare
+.this:
+    mov edi, E_THIS
+    jmp .bare
+.super:
+    mov edi, E_SUPER
+.bare:
+    NEXT
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    FLEAVE
+
+.ident:
+    NEXT
+    mov edi, E_IDENT
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r15, rax
+    mov rax, [r12 + Token.text]
+    mov [r15 + Expr.name], rax
+    AT T_LT
+    jne .ret_e
+    mov rdi, rbx
+    lea rsi, [r15 + Expr.targs]
+    lea rdx, [r15 + Expr.ntargs]
+    mov ecx, T_LPAREN
+    mov r8d, T_LPAREN
+    mov r9d, T_LPAREN
+    call try_targs
+    jmp .ret_e
+
+.typename:
+    NEXT
+    mov qword [rsp + PR_TARGS], 0
+    mov dword [rsp + PR_NT], 0
+    AT T_LT
+    jne .typename_args_done
+    mov rdi, rbx
+    lea rsi, [rsp + PR_TARGS]
+    lea rdx, [rsp + PR_NT]
+    mov ecx, T_LPAREN
+    mov r8d, T_LBRACE
+    mov r9d, T_DOT
+    call try_targs
+.typename_args_done:
+    AT T_LBRACE
+    jne .typename_expr
+    cmp byte [rbx + P.no_struct_lit], 0
+    jne .typename_expr
+    ; Name { ... }: a struct literal
+    mov edi, TE_NAME
+    mov rsi, r13
+    mov edx, r14d
+    call mk_te
+    mov rcx, [r12 + Token.text]
+    mov [rax + TypeExpr.name], rcx
+    mov rcx, [rsp + PR_TARGS]
+    mov [rax + TypeExpr.args], rcx
+    mov ecx, [rsp + PR_NT]
+    mov [rax + TypeExpr.nargs], ecx
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r13
+    mov ecx, r14d
+    call parse_struct_lit
+    FLEAVE
+.typename_expr:
+    mov edi, E_TYPENAME
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov rcx, [r12 + Token.text]
+    mov [rax + Expr.name], rcx
+    mov rcx, [rsp + PR_TARGS]
+    mov [rax + Expr.targs], rcx
+    mov ecx, [rsp + PR_NT]
+    mov [rax + Expr.ntargs], ecx
+    FLEAVE
+
+.paren:
+    ; (e) or a tuple (a, b, ...)
+    NEXT
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PR_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + PR_K], rax
+    AT T_COMMA
+    jne .paren_close
+    xor eax, eax
+    mov [rsp + PR_V + V.data], rax
+    mov [rsp + PR_V + V.len], rax
+    VPUSH rsp + PR_V, [rsp + PR_K]
+.tuple_item:
+    ACCEPT T_COMMA
+    jz .tuple_done
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + PR_V, rax
+    jmp .tuple_item
+.tuple_done:
+    EXPECT T_RPAREN, "to close the tuple"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    mov edi, E_TUPLE
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov rcx, [rsp + PR_V + V.data]
+    mov [rax + Expr.items], rcx
+    mov ecx, [rsp + PR_V + V.len]
+    mov [rax + Expr.nitems], ecx
+    FLEAVE
+.paren_close:
+    EXPECT T_RPAREN, "to close the parenthesis"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    mov rax, [rsp + PR_K]
+    FLEAVE
+
+.list:
+    ; [a, b, ...] or [e for ...]
+    NEXT
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PR_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    mov edi, E_LIST
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r15, rax
+    AT T_RBRACKET
+    je .list_close
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + PR_K], rax
+    AT K_FOR
+    jne .list_items
+    mov dword [r15 + Expr.kind], E_COMP
+    mov dword [r15 + Expr.brace_kind], 0
+    mov rax, [rsp + PR_K]
+    mov [r15 + Expr.a], rax
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_comp_clauses
+    jmp .list_close
+.list_items:
+    xor eax, eax
+    mov [rsp + PR_V + V.data], rax
+    mov [rsp + PR_V + V.len], rax
+    VPUSH rsp + PR_V, [rsp + PR_K]
+.list_item:
+    ACCEPT T_COMMA
+    jz .list_items_done
+    AT T_RBRACKET
+    je .list_items_done
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + PR_V, rax
+    jmp .list_item
+.list_items_done:
+    mov rax, [rsp + PR_V + V.data]
+    mov [r15 + Expr.items], rax
+    mov eax, [rsp + PR_V + V.len]
+    mov [r15 + Expr.nitems], eax
+.list_close:
+    EXPECT T_RBRACKET, "to close the list"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    jmp .ret_e
+
+.braces:
+    ; {} or a map {k: v, ...} or a set {a, ...}, or a comprehension of either
+    NEXT
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PR_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    mov edi, E_BRACES
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r15, rax
+    AT T_RBRACE
+    je .braces_close
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + PR_K], rax
+    ACCEPT T_COLON
+    jz .set
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + PR_VAL], rax
+    AT K_FOR
+    jne .map_items
+    mov dword [r15 + Expr.kind], E_COMP
+    mov dword [r15 + Expr.brace_kind], 1
+    mov rax, [rsp + PR_K]
+    mov [r15 + Expr.a], rax
+    mov rax, [rsp + PR_VAL]
+    mov [r15 + Expr.b], rax
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_comp_clauses
+    jmp .braces_close
+.map_items:
+    xor eax, eax
+    mov [rsp + PR_V + V.data], rax
+    mov [rsp + PR_V + V.len], rax
+    mov [rsp + PR_V2 + V.data], rax
+    mov [rsp + PR_V2 + V.len], rax
+    VPUSH rsp + PR_V, [rsp + PR_K]
+    VPUSH rsp + PR_V2, [rsp + PR_VAL]
+.map_item:
+    ACCEPT T_COMMA
+    jz .map_done
+    AT T_RBRACE
+    je .map_done
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + PR_V, rax
+    EXPECT T_COLON, "between a key and its value"
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + PR_V2, rax
+    jmp .map_item
+.map_done:
+    mov dword [r15 + Expr.brace_kind], 1
+    mov rax, [rsp + PR_V + V.data]
+    mov [r15 + Expr.items], rax
+    mov rax, [rsp + PR_V2 + V.data]
+    mov [r15 + Expr.vals], rax
+    mov eax, [rsp + PR_V + V.len]
+    mov [r15 + Expr.nitems], eax
+    jmp .braces_close
+.set:
+    AT K_FOR
+    jne .set_items
+    mov dword [r15 + Expr.kind], E_COMP
+    mov dword [r15 + Expr.brace_kind], 2
+    mov rax, [rsp + PR_K]
+    mov [r15 + Expr.a], rax
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_comp_clauses
+    jmp .braces_close
+.set_items:
+    xor eax, eax
+    mov [rsp + PR_V + V.data], rax
+    mov [rsp + PR_V + V.len], rax
+    VPUSH rsp + PR_V, [rsp + PR_K]
+.set_item:
+    ACCEPT T_COMMA
+    jz .set_done
+    AT T_RBRACE
+    je .set_done
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + PR_V, rax
+    jmp .set_item
+.set_done:
+    mov dword [r15 + Expr.brace_kind], 2
+    mov rax, [rsp + PR_V + V.data]
+    mov [r15 + Expr.items], rax
+    mov eax, [rsp + PR_V + V.len]
+    mov [r15 + Expr.nitems], eax
+.braces_close:
+    EXPECT T_RBRACE, "to close the braces"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    jmp .ret_e
+
+.other:
+    ; int(x), float(x), ...: a conversion
+    mov edi, [r12 + Token.kind]
+    call is_basic_type_tok
+    test eax, eax
+    jz .not_conv
+    cmp dword [r12 + Token.kind], K_VOID
+    je .not_conv
+    PEEKKIND 1
+    cmp eax, T_LPAREN
+    jne .not_conv
+    add dword [rbx + P.pos], 2
+    mov edi, E_CONVCALL
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r15, rax
+    mov edi, TE_NAME
+    mov rsi, r13
+    mov edx, r14d
+    call mk_te
+    mov ecx, [r12 + Token.kind]
+    mov [rax + TypeExpr.tok], ecx
+    mov [r15 + Expr.texpr], rax
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PR_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Expr.a], rax
+    EXPECT T_RPAREN, "to close the conversion"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    jmp .ret_e
+.not_conv:
+    cmp dword [r12 + Token.kind], K_PARALLEL
+    jne .not_parallel
+    ; parallel [f(x) for x in xs]
+    NEXT
+    AT T_LBRACKET
+    je .parallel_list
+    PERR_HERE "`parallel` in an expression must be followed by a list comprehension: `parallel [f(x) for x in xs]`"
+.parallel_list:
+    mov rdi, rbx
+    call parse_primary
+    cmp dword [rax + Expr.kind], E_COMP
+    je .parallel_comp
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`parallel` in an expression must be followed by a list comprehension: `parallel [f(x) for x in xs]`"
+.parallel_comp:
+    mov byte [rax + Expr.is_parallel], 1
+    mov [rax + Expr.loc], r13
+    mov [rax + Expr.loc + 8], r14d
+    FLEAVE
+.not_parallel:
+    cmp dword [r12 + Token.kind], K_FORALL
+    je .quant
+    cmp dword [r12 + Token.kind], K_EXISTS
+    je .quant
+    mov edi, [r12 + Token.kind]
+    call tok_name
+    mov r8, rax
+    mov rsi, r13
+    mov edx, r14d
+    PERR "expected an expression, but found `%s`"
+.quant:
+    ; forall (x in range) body, exists (x in range) body
+    NEXT
+    mov edi, E_QUANT
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r15, rax
+    mov eax, [r12 + Token.kind]
+    mov [r15 + Expr.op], eax
+    cmp eax, K_FORALL
+    jne .exists
+    EXPECT T_LPAREN, "after `forall`"
+    jmp .quant_name
+.exists:
+    EXPECT T_LPAREN, "after `exists`"
+.quant_name:
+    CUR rbx
+    mov r12, rax                    ; the name token (t is no longer needed)
+    EXPECT T_IDENT, "as the name that goes through the range"
+    mov rax, [r12 + Token.text]
+    mov [r15 + Expr.name], rax
+    EXPECT K_IN, "after the name"
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PR_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Expr.a], rax
+    EXPECT T_RPAREN, "to close the range"
+    mov al, [rsp + PR_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Expr.b], rax
+.ret_e:
+    mov rax, r15
+    FLEAVE
+
+; Expr *parse_postfix(Parser *p)
+;   A primary expression followed by calls, indexing, slices and `.member`s.
+;   rbx = p, r12 = e (the expression so far), r13:r14d = loc of the suffix,
+;   r15 = the token after `.` / the new node
+%define PF_SAVE   0        ; bool saved no_struct_lit
+%define PF_SLICE  1        ; bool is_slice
+%define PF_LO     8        ; Expr *lo
+%define PF_HI     16       ; Expr *hi
+%define PF_DOT    24       ; const char *: the `.` inside a float token
+%define PF_F1     32       ; Expr *f1
+FUNC parse_postfix
+    FENTER 40
+    mov rbx, rdi
+    call parse_primary
+    mov r12, rax
+.suffix:
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    AT T_LPAREN
+    je .call
+    cmp dword [rax + Token.kind], T_LBRACKET
+    je .index
+    cmp dword [rax + Token.kind], T_DOT
+    je .member
+    mov rax, r12
+    FLEAVE
+
+.call:
+    NEXT
+    mov edi, E_CALL
+    mov rsi, [r12 + Expr.loc]
+    mov edx, [r12 + Expr.loc + 8]
+    call mk_expr
+    mov [rax + Expr.a], r12
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call parse_args
+    jmp .suffix
+
+.index:
+    NEXT
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + PF_SAVE], al
+    mov byte [rbx + P.no_struct_lit], 0
+    xor eax, eax
+    mov [rsp + PF_LO], rax
+    mov [rsp + PF_HI], rax
+    mov [rsp + PF_SLICE], al
+    AT T_DOTDOT
+    jne .index_expr
+    ; [..hi] or [..]
+    NEXT
+    mov byte [rsp + PF_SLICE], 1
+    AT T_RBRACKET
+    je .index_close
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + PF_HI], rax
+    jmp .index_close
+.index_expr:
+    mov rdi, rbx
+    call parse_expr
+    cmp dword [rax + Expr.kind], E_RANGE
+    jne .plain_index
+    cmp dword [rax + Expr.op], 0    ; op marks a parenthesized range
+    jne .plain_index
+    mov byte [rsp + PF_SLICE], 1
+    mov rcx, [rax + Expr.a]
+    mov [rsp + PF_LO], rcx
+    mov rcx, [rax + Expr.b]
+    mov [rsp + PF_HI], rcx
+    jmp .index_close
+.plain_index:
+    mov [rsp + PF_LO], rax
+.index_close:
+    EXPECT T_RBRACKET, "to close the index"
+    mov al, [rsp + PF_SAVE]
+    mov [rbx + P.no_struct_lit], al
+    mov edi, E_INDEX
+    cmp byte [rsp + PF_SLICE], 0
+    je .index_kind
+    mov edi, E_SLICE
+.index_kind:
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov [rax + Expr.a], r12
+    mov rcx, [rsp + PF_LO]
+    mov [rax + Expr.b], rcx
+    mov rcx, [rsp + PF_HI]
+    mov [rax + Expr.c], rcx
+    cmp byte [rsp + PF_SLICE], 0
+    je .index_done
+    cmp qword [rsp + PF_LO], 0
+    sete byte [rax + Expr.open_lo]
+    cmp qword [rsp + PF_HI], 0
+    sete byte [rax + Expr.open_hi]
+.index_done:
+    mov r12, rax
+    jmp .suffix
+
+.member:
+    NEXT
+    CUR rbx
+    mov r15, rax                    ; n
+    mov eax, [r15 + Token.kind]
+    cmp eax, T_INT
+    jne .not_int
+    ; t.0
+    NEXT
+    mov edi, E_TUPLE_FIELD
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov [rax + Expr.a], r12
+    mov rcx, [r15 + Token.ival]
+    mov [rax + Expr.ival], rcx
+    mov r12, rax
+    jmp .suffix
+.not_int:
+    cmp eax, T_FLOAT
+    jne .not_float
+    ; `t.0.1` reaches the lexer as `t` `.` `0.1`: it is two tuple parts
+    mov rdi, [r15 + Token.text]
+    mov esi, '.'
+    movsxd rdx, dword [r15 + Token.len]
+    call memchr
+    test rax, rax
+    jz .not_float
+    mov [rsp + PF_DOT], rax
+    mov rdi, [r15 + Token.text]
+    mov esi, 'e'
+    movsxd rdx, dword [r15 + Token.len]
+    call memchr
+    test rax, rax
+    jnz .not_float
+    mov rdi, [r15 + Token.text]
+    mov esi, 'E'
+    movsxd rdx, dword [r15 + Token.len]
+    call memchr
+    test rax, rax
+    jnz .not_float
+    NEXT
+    mov edi, E_TUPLE_FIELD
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov [rsp + PF_F1], rax
+    mov [rax + Expr.a], r12
+    mov rdi, [r15 + Token.text]     ; the digits before the dot
+    mov rsi, [rsp + PF_DOT]
+    sub rsi, rdi
+    call xstrndup
+    mov rdi, rax
+    xor esi, esi
+    mov edx, 10
+    call strtoull
+    mov rcx, [rsp + PF_F1]
+    mov [rcx + Expr.ival], rax
+    mov edi, E_TUPLE_FIELD
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov r12, rax
+    mov rcx, [rsp + PF_F1]
+    mov [r12 + Expr.a], rcx
+    mov rdi, [rsp + PF_DOT]         ; the digits after the dot
+    inc rdi
+    movsxd rsi, dword [r15 + Token.len]
+    add rsi, [r15 + Token.text]
+    sub rsi, rdi
+    call xstrndup
+    mov rdi, rax
+    xor esi, esi
+    mov edx, 10
+    call strtoull
+    mov [r12 + Expr.ival], rax
+    jmp .suffix
+.not_float:
+    mov eax, [r15 + Token.kind]
+    cmp eax, T_IDENT
+    je .name
+    cmp eax, T_TYPENAME
+    je .name
+    cmp eax, K_AS
+    jl .bad_member
+    cmp eax, K_F64
+    jg .bad_member
+.name:
+    NEXT
+    mov edi, E_FIELD
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    call mk_expr
+    mov r13, rax                    ; f (the loc of the suffix is no longer needed)
+    mov [r13 + Expr.a], r12
+    mov eax, [r15 + Token.kind]
+    cmp eax, T_IDENT
+    je .name_text
+    cmp eax, T_TYPENAME
+    je .name_text
+    mov edi, eax                    ; a keyword used as a member name
+    call tok_name
+    mov rdi, rax
+    call intern
+    jmp .have_name
+.name_text:
+    mov rax, [r15 + Token.text]
+.have_name:
+    mov [r13 + Expr.name], rax
+    cmp dword [r15 + Token.kind], T_TYPENAME
+    jne .lower_member
+    mov dword [r13 + Expr.op], 1    ; capitalized member: a type or an enum case
+    AT T_LBRACE
+    jne .member_done
+    cmp byte [rbx + P.no_struct_lit], 0
+    jne .member_done
+    cmp dword [r12 + Expr.kind], E_IDENT
+    jne .member_done
+    ; module.Name { ... }
+    mov edi, TE_NAME
+    mov rsi, [r12 + Expr.loc]
+    mov edx, [r12 + Expr.loc + 8]
+    call mk_te
+    mov rcx, [r15 + Token.text]
+    mov [rax + TypeExpr.name], rcx
+    mov rcx, [r12 + Expr.name]
+    mov [rax + TypeExpr.qual], rcx
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [r12 + Expr.loc]
+    mov ecx, [r12 + Expr.loc + 8]
+    call parse_struct_lit
+    mov r12, rax
+    jmp .suffix
+.lower_member:
+    AT T_LT
+    jne .member_done
+    mov rdi, rbx
+    lea rsi, [r13 + Expr.targs]
+    lea rdx, [r13 + Expr.ntargs]
+    mov ecx, T_LPAREN
+    mov r8d, T_LPAREN
+    mov r9d, T_LPAREN
+    call try_targs
+.member_done:
+    mov r12, r13
+    jmp .suffix
+.bad_member:
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    PERR "expected a name after `.`"
+
+; Expr *parse_unary(Parser *p)
+;   rbx = p, r12 = t, r13 = the node. `-x`, `!x`, `~x`, `try x`, or a postfix expression.
+FUNC parse_unary
+    FENTER 0
+    mov rbx, rdi
+    CUR rbx
+    mov r12, rax
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_MINUS
+    je .unary
+    cmp eax, T_BANG
+    je .unary
+    cmp eax, T_TILDE
+    je .unary
+    cmp eax, K_TRY
+    je .try
+    mov rdi, rbx
+    call parse_postfix
+    FLEAVE
+.unary:
+    NEXT
+    mov edi, E_UNARY
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    call mk_expr
+    mov r13, rax
+    mov eax, [r12 + Token.kind]
+    mov [r13 + Expr.op], eax
+    jmp .operand
+.try:
+    NEXT
+    mov edi, E_TRY
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    call mk_expr
+    mov r13, rax
+.operand:
+    mov rdi, rbx
+    call parse_unary
+    mov [r13 + Expr.a], rax
+    mov rax, r13
+    FLEAVE
+
+; Expr *parse_bin(Parser *p, int level)
+;   The left-associative operators of bin_levels[level] and tighter.
+;   rbx = p, r12d = level, r13 = left operand, r14d = operator, r15 = loc (file, line);
+;   [rsp] = loc col
+FUNC parse_bin
+    FENTER 8
+    mov rbx, rdi
+    mov r12d, esi
+    cmp r12d, 6
+    jne .level
+    call parse_unary
+    FLEAVE
+.level:
+    lea esi, [r12 + 1]
+    call parse_bin
+    mov r13, rax
+.loop:
+    CURKIND
+    mov r14d, eax
+    movsxd rax, r12d
+    imul rax, rax, 20               ; a row: five 4-byte tokens
+    lea rcx, [bin_levels + rax]
+    xor edx, edx
+.scan:
+    cmp edx, 5
+    jge .done
+    mov eax, [rcx + rdx*4]
+    test eax, eax
+    jz .done
+    cmp eax, r14d
+    je .hit
+    inc edx
+    jmp .scan
+.hit:
+    LOC_HERE
+    mov r15, rsi
+    mov [rsp], edx
+    NEXT
+    mov rdi, rbx
+    lea esi, [r12 + 1]
+    call parse_bin
+    mov edi, r14d
+    mov rsi, r13
+    mov rdx, rax
+    mov rcx, r15
+    mov r8d, [rsp]
+    call mk_binary
+    mov r13, rax
+    jmp .loop
+.done:
+    mov rax, r13
+    FLEAVE
+
+; Expr *parse_range(Parser *p)
+;   rbx = p, r12 = the left side, r13 = the E_RANGE node. `a..b`, or `a..` before `]`.
+FUNC parse_range
+    FENTER 0
+    mov rbx, rdi
+    xor esi, esi
+    call parse_bin
+    mov r12, rax
+    AT T_DOTDOT
+    jne .plain
+    LOC_HERE
+    NEXT
+    mov edi, E_RANGE
+    call mk_expr
+    mov r13, rax
+    mov [r13 + Expr.a], r12
+    AT T_RBRACKET
+    je .open
+    mov rdi, rbx
+    xor esi, esi
+    call parse_bin
+    mov [r13 + Expr.b], rax
+.open:
+    mov r12, r13
+.plain:
+    mov rax, r12
+    FLEAVE
+
+; bool is_cmp_tok(Tok k)    edi = k. Leaf.
+FUNC is_cmp_tok
+    mov eax, 1
+    cmp edi, T_EQ
+    je .yes
+    cmp edi, T_NE
+    je .yes
+    cmp edi, T_LT
+    je .yes
+    cmp edi, T_LE
+    je .yes
+    cmp edi, T_GT
+    je .yes
+    cmp edi, T_GE
+    je .yes
+    cmp edi, K_IN
+    je .yes
+    xor eax, eax
+.yes:
+    ret
+
+; Expr *parse_compare(Parser *p)
+;   One comparison (E_BINARY) or a chain of them (E_CMPCHAIN).
+;   rbx = p, r12 = the first operand, r13:r14d = loc of the first operator;
+;   [rsp] Vec operands, [rsp+16] Vec ops
+FUNC parse_compare
+    FENTER 32
+    mov rbx, rdi
+    call parse_range
+    mov r12, rax
+    CURKIND
+    mov edi, eax
+    call is_cmp_tok
+    test eax, eax
+    jnz .chain
+    mov rax, r12
+    FLEAVE
+.chain:
+    xor eax, eax
+    mov [rsp + 0 + V.data], rax
+    mov [rsp + 0 + V.len], rax
+    mov [rsp + 16 + V.data], rax
+    mov [rsp + 16 + V.len], rax
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    VPUSH rsp, r12
+.next:
+    CURKIND
+    mov r15d, eax
+    mov edi, eax
+    call is_cmp_tok
+    test eax, eax
+    jz .done
+    lea rdi, [rsp + 16]
+    mov esi, r15d
+    call vec_push4
+    NEXT
+    mov rdi, rbx
+    call parse_range
+    VPUSH rsp, rax
+    jmp .next
+.done:
+    cmp dword [rsp + 16 + V.len], 1
+    jne .many
+    mov rax, [rsp + 16 + V.data]
+    mov edi, [rax]
+    mov rax, [rsp + V.data]
+    mov rsi, [rax]
+    mov rdx, [rax + 8]
+    mov rcx, r13
+    mov r8d, r14d
+    call mk_binary
+    FLEAVE
+.many:
+    mov edi, E_CMPCHAIN
+    mov rsi, r13
+    mov edx, r14d
+    call mk_expr
+    mov rcx, [rsp + V.data]
+    mov [rax + Expr.items], rcx
+    mov ecx, [rsp + V.len]
+    mov [rax + Expr.nitems], ecx
+    mov rcx, [rsp + 16 + V.data]
+    mov [rax + Expr.ops], rcx
+    FLEAVE
+
+; Expr *parse_left_assoc(Parser *p, Tok op, Expr *(*operand)(Parser *))
+;   operand (op operand)*, grouped to the left: parse_and, parse_or and
+;   parse_fallback of the C are this with `&&`, `||` and `??`.
+;   rbx = p, r12d = op, r13 = operand, r14 = left side, r15 = loc (file, line);
+;   [rsp] = loc col
+FUNC parse_left_assoc
+    FENTER 8
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13, rdx
+    call r13
+    mov r14, rax
+.loop:
+    CURKIND
+    cmp eax, r12d
+    jne .done
+    LOC_HERE
+    mov r15, rsi
+    mov [rsp], edx
+    NEXT
+    mov rdi, rbx
+    call r13
+    mov edi, r12d
+    mov rsi, r14
+    mov rdx, rax
+    mov rcx, r15
+    mov r8d, [rsp]
+    call mk_binary
+    mov r14, rax
+    jmp .loop
+.done:
+    mov rax, r14
+    FLEAVE
+
+; Expr *parse_and(Parser *p)        comparisons joined by `&&`
+FUNC parse_and
+    sub rsp, 8
+    mov esi, T_ANDAND
+    mov rdx, parse_compare
+    call parse_left_assoc
+    add rsp, 8
+    ret
+
+; Expr *parse_or(Parser *p)         `&&` expressions joined by `||`
+FUNC parse_or
+    sub rsp, 8
+    mov esi, T_OROR
+    mov rdx, parse_and
+    call parse_left_assoc
+    add rsp, 8
+    ret
+
+; Expr *parse_fallback(Parser *p)   `||` expressions joined by `??`
+FUNC parse_fallback
+    sub rsp, 8
+    mov esi, T_QQ
+    mov rdx, parse_or
+    call parse_left_assoc
+    add rsp, 8
+    ret
+
+; Expr *parse_expr(Parser *p)
+;   rbx = p, r12 = the condition, r13 = the E_COND node.
+;   A lambda, or `c ? a : b`, or a `??` expression.
+FUNC parse_expr
+    FENTER 0
+    mov rbx, rdi
+    call lambda_ahead
+    test eax, eax
+    jz .not_lambda
+    mov rdi, rbx
+    call parse_lambda
+    FLEAVE
+.not_lambda:
+    mov rdi, rbx
+    call parse_fallback
+    mov r12, rax
+    AT T_QUESTION
+    jne .plain
+    LOC_HERE
+    NEXT
+    mov edi, E_COND
+    call mk_expr
+    mov r13, rax
+    mov [r13 + Expr.a], r12
+    mov rdi, rbx
+    call parse_expr
+    mov [r13 + Expr.b], rax
+    EXPECT T_COLON, "in the `? :` expression"
+    mov rdi, rbx
+    call parse_expr
+    mov [r13 + Expr.c], rax
+    mov r12, r13
+.plain:
+    mov rax, r12
+    FLEAVE
+
+; Expr *parse_head_expr(Parser *p)
+;   An expression where `Name {` is not read as a struct literal (before a `{` body).
+;   rbx = p, r12b = saved no_struct_lit
+FUNC parse_head_expr
+    FENTER 0
+    mov rbx, rdi
+    mov r12b, [rbx + P.no_struct_lit]
+    mov byte [rbx + P.no_struct_lit], 1
+    call parse_expr
+    mov [rbx + P.no_struct_lit], r12b
+    FLEAVE
+
+; ======================================================================== statements
+
+; bool is_assign_op(Tok k)      edi = k. Leaf. `=` and the compound assignments.
+FUNC is_assign_op
+    xor eax, eax
+    cmp edi, T_ASSIGN
+    jl .no
+    cmp edi, T_SHREQ
+    jg .no
+    mov eax, 1
+.no:
+    ret
+
+; bool is_target(Expr *e)       rdi = e. Leaf. Something that can be assigned to.
+FUNC is_target
+    mov ecx, [rdi + Expr.kind]
+    mov eax, 1
+    cmp ecx, E_IDENT
+    je .yes
+    cmp ecx, E_FIELD
+    je .yes
+    cmp ecx, E_INDEX
+    je .yes
+    cmp ecx, E_TUPLE_FIELD
+    je .yes
+    xor eax, eax
+.yes:
+    ret
+
+; Stmt *parse_vardecl(Parser *p, bool need_semi)
+;   `var x = e`, `var (a, b) = e`, `fixed x = e`, `fixed pattern = e`, `T x = e`, `T x`.
+;   rbx = p, r12d = need_semi, r13:r14d = loc of the start, r15 = the S_VARDECL node
+FUNC parse_vardecl
+    FENTER 0
+    mov rbx, rdi
+    movzx r12d, sil
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    mov edi, S_VARDECL
+    call mk_stmt
+    mov r15, rax
+    ACCEPT K_VAR
+    jz .not_var
+    mov byte [r15 + Stmt.is_var], 1
+    AT T_IDENT
+    jne .var_pattern
+    PEEKKIND 1
+    cmp eax, T_ASSIGN
+    jne .var_no_value
+    call .take_name
+    jmp .var_value
+.var_no_value:
+    cmp eax, T_SEMI
+    jne .var_pattern
+    CUR rbx
+    mov r8, [rax + Token.text]
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`var` works out the type from a value, so `%s` needs one; or write the type instead of `var`"
+.var_pattern:
+    mov rdi, rbx
+    call parse_pattern
+    mov [r15 + Stmt.pat], rax
+.var_value:
+    EXPECT T_ASSIGN, "in the declaration"
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.init], rax
+    jmp .semi
+.not_var:
+    ACCEPT K_FIXED
+    jz .typed
+    mov byte [r15 + Stmt.is_fixed], 1
+    AT T_IDENT
+    jne .typed
+    PEEKKIND 1
+    cmp eax, T_ASSIGN
+    jne .typed
+    ; fixed x = e
+    mov byte [r15 + Stmt.is_var], 1
+    call .take_name
+    jmp .var_value
+.typed:
+    mov rdi, rbx
+    call try_decl_start
+    test rax, rax
+    jz .no_type
+    ; T x [= e]
+    mov [r15 + Stmt.texpr], rax
+    call .take_name
+    ACCEPT T_ASSIGN
+    jz .semi
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.init], rax
+    jmp .semi
+.no_type:
+    cmp byte [r15 + Stmt.is_fixed], 0
+    je .bad
+    ; fixed pattern = e
+    mov byte [r15 + Stmt.is_var], 1
+    jmp .var_pattern
+.bad:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "expected a declaration"
+.semi:
+    test r12d, r12d
+    jz .done
+    EXPECT T_SEMI, "after the declaration"
+.done:
+    mov rax, r15
+    FLEAVE
+
+; (local subroutine of parse_vardecl: s->name and s->loc from the current token,
+;  then step over it; called with one return address on the aligned stack, makes
+;  no calls)
+.take_name:
+    CUR rbx
+    mov rcx, [rax + Token.text]
+    mov [r15 + Stmt.name], rcx
+    mov rcx, [rax + Token.loc]
+    mov [r15 + Stmt.loc], rcx
+    mov ecx, [rax + Token.loc + 8]
+    mov [r15 + Stmt.loc + 8], ecx
+    NEXT
+    ret
+
+; Stmt *parse_simple(Parser *p, bool need_semi)
+;   A declaration, an assignment, `x++`, or an expression used as a statement.
+;   rbx = p, r12d = need_semi, r13:r14d = loc of the start, r15 = e, then the statement
+%define SM_T     0        ; Vec targets
+%define SM_V     16       ; Vec values
+%define SM_I     32       ; int i
+%define SM_SAVE  36       ; int save
+%define SM_SLOG  40       ; int slog
+FUNC parse_simple
+    FENTER 48
+    mov rbx, rdi
+    movzx r12d, sil
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    AT K_VAR
+    je .decl
+    cmp dword [rax + Token.kind], K_FIXED
+    je .decl
+    mov eax, [rbx + P.pos]
+    mov [rsp + SM_SAVE], eax
+    mov eax, [rbx + P.splits + V.len]
+    mov [rsp + SM_SLOG], eax
+    mov rdi, rbx
+    call try_decl_start
+    mov r15, rax
+    mov rdi, rbx
+    mov esi, [rsp + SM_SAVE]
+    mov edx, [rsp + SM_SLOG]
+    call rewind_to
+    test r15, r15
+    jz .not_decl
+.decl:
+    mov rdi, rbx
+    mov esi, r12d
+    call parse_vardecl
+    FLEAVE
+.not_decl:
+    mov rdi, rbx
+    call parse_expr
+    mov r15, rax
+    CURKIND
+    cmp eax, T_COMMA
+    je .assign
+    mov edi, eax
+    call is_assign_op
+    test eax, eax
+    jnz .assign
+    CURKIND
+    cmp eax, T_INC
+    je .incdec
+    cmp eax, T_DEC
+    je .incdec
+    mov edi, S_EXPR
+    mov rsi, r13
+    mov edx, r14d
+    call mk_stmt
+    mov [rax + Stmt.expr], r15
+    mov r15, rax
+    jmp .semi
+
+.assign:
+    ; targets = values
+    xor eax, eax
+    mov [rsp + SM_T + V.data], rax
+    mov [rsp + SM_T + V.len], rax
+    mov [rsp + SM_V + V.data], rax
+    mov [rsp + SM_V + V.len], rax
+    VPUSH rsp + SM_T, r15
+.more_targets:
+    ACCEPT T_COMMA
+    jz .targets_done
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + SM_T, rax
+    jmp .more_targets
+.targets_done:
+    CURKIND
+    mov edi, eax
+    call is_assign_op
+    test eax, eax
+    jnz .have_op
+    PERR_HERE "expected `=` after the list of targets"
+.have_op:
+    LOC_HERE
+    mov edi, S_ASSIGN
+    call mk_stmt
+    mov r15, rax
+    CURKIND
+    mov [r15 + Stmt.op], eax
+    NEXT
+.more_values:
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + SM_V, rax
+    ACCEPT T_COMMA
+    jnz .more_values
+    mov dword [rsp + SM_I], 0
+.check_target:
+    mov eax, [rsp + SM_I]
+    cmp eax, [rsp + SM_T + V.len]
+    jge .targets_ok
+    mov rcx, [rsp + SM_T + V.data]
+    mov rdi, [rcx + rax*8]
+    call is_target
+    test eax, eax
+    jnz .next_target
+    mov eax, [rsp + SM_I]
+    mov rcx, [rsp + SM_T + V.data]
+    mov rax, [rcx + rax*8]
+    mov rsi, [rax + Expr.loc]
+    mov edx, [rax + Expr.loc + 8]
+    PERR "this cannot be assigned to"
+.next_target:
+    inc dword [rsp + SM_I]
+    jmp .check_target
+.targets_ok:
+    mov eax, [rsp + SM_T + V.len]
+    cmp eax, [rsp + SM_V + V.len]
+    je .counts_ok
+    movsxd r8, dword [rsp + SM_T + V.len]
+    mov r9, empty_str
+    cmp r8d, 1
+    je .one_target
+    mov r9, s_plural
+.one_target:
+    movsxd r10, dword [rsp + SM_V + V.len]
+    mov r11, empty_str
+    cmp r10d, 1
+    je .one_value
+    mov r11, s_plural
+.one_value:
+    mov rsi, [r15 + Stmt.loc]
+    mov edx, [r15 + Stmt.loc + 8]
+    PERR "%d target%s on the left but %d value%s on the right"
+.counts_ok:
+    cmp dword [rsp + SM_T + V.len], 1
+    jle .store_assign
+    cmp dword [r15 + Stmt.op], T_ASSIGN
+    je .store_assign
+    mov rsi, [r15 + Stmt.loc]
+    mov edx, [r15 + Stmt.loc + 8]
+    PERR "only `=` can assign several targets at once"
+.store_assign:
+    mov rax, [rsp + SM_T + V.data]
+    mov [r15 + Stmt.targets], rax
+    mov eax, [rsp + SM_T + V.len]
+    mov [r15 + Stmt.ntargets], eax
+    mov rax, [rsp + SM_V + V.data]
+    mov [r15 + Stmt.values], rax
+    mov eax, [rsp + SM_V + V.len]
+    mov [r15 + Stmt.nvalues], eax
+    jmp .semi
+
+.incdec:
+    ; x++ or x--
+    mov rdi, r15
+    call is_target
+    test eax, eax
+    jnz .incdec_ok
+    CURKIND
+    mov edi, eax
+    call tok_name
+    mov r8, rax
+    mov rsi, [r15 + Expr.loc]
+    mov edx, [r15 + Expr.loc + 8]
+    PERR "this cannot be changed with `%s`"
+.incdec_ok:
+    LOC_HERE
+    mov edi, S_INCDEC
+    call mk_stmt
+    mov r13, rax                    ; the statement (loc of the start no longer needed)
+    CURKIND
+    mov [r13 + Stmt.op], eax
+    NEXT
+    mov edi, 8
+    call xalloc
+    mov [r13 + Stmt.targets], rax
+    mov [rax], r15
+    mov dword [r13 + Stmt.ntargets], 1
+    mov r15, r13
+.semi:
+    test r12d, r12d
+    jz .done
+    EXPECT T_SEMI, "at the end of the statement"
+.done:
+    mov rax, r15
+    FLEAVE
+
+; void parse_loop_clauses(Parser *p, Stmt *s)
+;   `invariant e` and `decreases e` between a loop's head and its body.
+;   rbx = p, r12 = s, r13:r14d = loc of `decreases`; [rsp] = Vec invariants
+FUNC parse_loop_clauses
+    FENTER V_size
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+.clause:
+    ACCEPT K_INVARIANT
+    jz .not_invariant
+    mov rdi, rbx
+    call parse_head_expr
+    VPUSH rsp, rax
+    jmp .clause
+.not_invariant:
+    AT K_DECREASES
+    jne .done
+    mov r13, [rax + Token.loc]
+    mov r14d, [rax + Token.loc + 8]
+    NEXT
+    cmp qword [r12 + Stmt.decreases], 0
+    je .first
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a loop can have only one `decreases`"
+.first:
+    mov rdi, rbx
+    call parse_head_expr
+    mov [r12 + Stmt.decreases], rax
+    jmp .clause
+.done:
+    mov rax, [rsp + V.data]
+    mov [r12 + Stmt.invariants], rax
+    mov eax, [rsp + V.len]
+    mov [r12 + Stmt.ninvariants], eax
+    FLEAVE
+
+; Arm *parse_arms(Parser *p, int *n)
+;   `| pattern | pattern if (guard) => statement` arms of a case.
+;   rbx = p, r12 = n
+%define AR_V     0        ; Vec of Arm
+%define AR_PATS  16       ; Vec of Pat *
+%define AR_A     32       ; Arm a (48 bytes)
+FUNC parse_arms
+    FENTER 80
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + AR_V + V.data], rax
+    mov [rsp + AR_V + V.len], rax
+.arm:
+    AT T_PIPE
+    jne .done
+    xor eax, eax
+    mov [rsp + AR_A + Arm.pats], rax
+    mov [rsp + AR_A + Arm.npats], rax
+    mov [rsp + AR_A + Arm.guard], rax
+    mov [rsp + AR_A + Arm.body], rax
+    mov [rsp + AR_A + Arm.loc], rax
+    mov [rsp + AR_A + Arm.loc + 8], rax
+    LOC_HERE
+    mov [rsp + AR_A + Arm.loc], rsi
+    mov [rsp + AR_A + Arm.loc + 8], edx
+    xor eax, eax
+    mov [rsp + AR_PATS + V.data], rax
+    mov [rsp + AR_PATS + V.len], rax
+.pattern:
+    ACCEPT T_PIPE
+    jz .patterns_done
+    mov rdi, rbx
+    call parse_pattern
+    VPUSH rsp + AR_PATS, rax
+    jmp .pattern
+.patterns_done:
+    mov rax, [rsp + AR_PATS + V.data]
+    mov [rsp + AR_A + Arm.pats], rax
+    mov eax, [rsp + AR_PATS + V.len]
+    mov [rsp + AR_A + Arm.npats], eax
+    ACCEPT K_IF
+    jz .no_guard
+    EXPECT T_LPAREN, "after `if` in the arm"
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + AR_A + Arm.guard], rax
+    EXPECT T_RPAREN, "to close the arm's condition"
+.no_guard:
+    EXPECT T_ARROW, "after the pattern"
+    mov rdi, rbx
+    call parse_stmt
+    mov [rsp + AR_A + Arm.body], rax
+    cmp dword [rax + Stmt.kind], S_VARDECL
+    jne .push
+    mov rsi, [rax + Stmt.loc]
+    mov edx, [rax + Stmt.loc + 8]
+    PERR "a declaration cannot be the whole arm; put it in `{ }`"
+.push:
+    lea rdi, [rsp + AR_V]
+    lea rsi, [rsp + AR_A]
+    mov edx, Arm_size
+    call vec_push_n
+    jmp .arm
+.done:
+    mov eax, [rsp + AR_V + V.len]
+    mov [r12], eax
+    mov rax, [rsp + AR_V + V.data]
+    FLEAVE
+
+; Stmt *parse_block(Parser *p)
+;   `{ statements }`. rbx = p, r12:r13d = loc of `{`, r14 = the S_BLOCK node;
+;   [rsp] = Vec of statements
+FUNC parse_block
+    FENTER V_size
+    mov rbx, rdi
+    LOC_HERE
+    mov r12, rsi
+    mov r13d, edx
+    EXPECT T_LBRACE, "to start the block"
+    mov edi, S_BLOCK
+    mov rsi, r12
+    mov edx, r13d
+    call mk_stmt
+    mov r14, rax
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+.stmt:
+    AT T_RBRACE
+    je .end
+    cmp dword [rax + Token.kind], T_EOF
+    jne .not_eof
+    mov rsi, r12
+    mov edx, r13d
+    PERR "this `{` is never closed"
+.not_eof:
+    mov rdi, rbx
+    call parse_stmt
+    VPUSH rsp, rax
+    jmp .stmt
+.end:
+    LOC_HERE
+    mov [r14 + Stmt.end_loc], rsi
+    mov [r14 + Stmt.end_loc + 8], edx
+    NEXT
+    mov rax, [rsp + V.data]
+    mov [r14 + Stmt.stmts], rax
+    mov eax, [rsp + V.len]
+    mov [r14 + Stmt.nstmts], eax
+    mov rax, r14
+    FLEAVE
+
+; Stmt *parse_stmt(Parser *p)
+;   rbx = p, r12 = t (first token), r13:r14d = its loc, r15 = the statement
+%define ST_RV    0        ; Vec of ReduceVar
+%define ST_R     16       ; ReduceVar r (24 bytes)
+%define ST_PAR   40       ; bool is_parallel
+%define ST_REF   41       ; bool is_ref
+FUNC parse_stmt
+    FENTER 48
+    mov rbx, rdi
+    CUR rbx
+    mov r12, rax
+    mov r13, [r12 + Token.loc]
+    mov r14d, [r12 + Token.loc + 8]
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_LBRACE
+    je .block
+    cmp eax, T_SEMI
+    je .empty
+    cmp eax, K_IF
+    je .if
+    cmp eax, K_WHILE
+    je .while
+    cmp eax, K_PARALLEL
+    je .parallel
+    cmp eax, K_FOR
+    je .for
+    cmp eax, K_CASE
+    je .case
+    cmp eax, K_TAIL
+    je .return
+    cmp eax, K_RETURN
+    je .return
+    cmp eax, K_BREAK
+    je .break
+    cmp eax, K_CONTINUE
+    je .continue
+    cmp eax, K_ASSERT
+    je .assert
+    cmp eax, K_CHECK
+    je .assert
+    cmp eax, K_YIELD
+    je .yield
+    cmp eax, K_LOCK
+    je .lock
+    cmp eax, K_ELSE
+    je .else
+.simple:
+    mov rdi, rbx
+    mov esi, 1
+    call parse_simple
+    FLEAVE
+
+.block:
+    mov rdi, rbx
+    call parse_block
+    FLEAVE
+.empty:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "an empty statement; remove the extra `;`"
+.else:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`else` without a matching `if`"
+
+.if:
+    NEXT
+    mov edi, S_IF
+    call .new
+    EXPECT T_LPAREN, "after `if`"
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.cond], rax
+    EXPECT T_RPAREN, "to close the condition"
+    AT T_LBRACE
+    je .then
+    PERR_HERE "the body of `if` must be in `{ }`"
+.then:
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.then_s], rax
+    ACCEPT K_ELSE
+    jz .ret_s
+    AT K_IF
+    jne .else_block
+    mov rdi, rbx
+    call parse_stmt
+    mov [r15 + Stmt.else_s], rax
+    jmp .ret_s
+.else_block:
+    AT T_LBRACE
+    je .else_body
+    PERR_HERE "the body of `else` must be in `{ }`"
+.else_body:
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.else_s], rax
+    jmp .ret_s
+
+.while:
+    NEXT
+    mov edi, S_WHILE
+    call .new
+    EXPECT T_LPAREN, "after `while`"
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.cond], rax
+    EXPECT T_RPAREN, "to close the condition"
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_loop_clauses
+    AT T_LBRACE
+    je .while_body
+    PERR_HERE "the body of `while` must be in `{ }`"
+.while_body:
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.body], rax
+    jmp .ret_s
+
+.parallel:
+    PEEKKIND 1
+    cmp eax, T_LBRACE
+    jne .not_par_block
+    ; parallel { ... }
+    NEXT
+    mov edi, S_PARALLEL
+    call .new
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.body], rax
+    jmp .ret_s
+.not_par_block:
+    cmp eax, K_FOR
+    je .par_for
+    cmp eax, T_LBRACKET
+    je .simple
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`parallel` must be followed by `for`, a block in `{ }`, or a list comprehension"
+.par_for:
+    NEXT
+    ; and on with `for`
+.for:
+    cmp dword [r12 + Token.kind], K_PARALLEL
+    sete byte [rsp + ST_PAR]
+    NEXT
+    ACCEPT K_REF
+    mov [rsp + ST_REF], al
+    test eax, eax
+    jnz .forvars
+    AT T_LPAREN
+    jne .forvars
+    mov rdi, rbx
+    call try_pattern_in
+    test rax, rax
+    jnz .for_pattern
+    ; C's classic form: for (init; cond; step)
+    cmp byte [rsp + ST_PAR], 0
+    je .forc
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`parallel for` needs the `for x in xs` form"
+.forc:
+    NEXT
+    mov edi, S_FORC
+    call .new
+    AT T_SEMI
+    je .forc_init_done
+    mov rdi, rbx
+    xor esi, esi
+    call parse_simple
+    mov [r15 + Stmt.init_s], rax
+.forc_init_done:
+    EXPECT T_SEMI, "after the first part of `for`"
+    AT T_SEMI
+    je .forc_cond_done
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.cond], rax
+.forc_cond_done:
+    EXPECT T_SEMI, "after the condition of `for`"
+    AT T_RPAREN
+    je .forc_step_done
+    mov rdi, rbx
+    xor esi, esi
+    call parse_simple
+    mov [r15 + Stmt.step_s], rax
+.forc_step_done:
+    EXPECT T_RPAREN, "to close `for (...)`"
+    jmp .for_body
+.for_pattern:
+    ; for (pattern) in ...
+    mov r12, rax                    ; the pattern (t is no longer needed)
+    mov edi, S_FORIN
+    call .new
+    mov [r15 + Stmt.fv + ForVars.pat], r12
+    mov rax, [r12 + Pat.loc]
+    mov [r15 + Stmt.fv + ForVars.loc], rax
+    mov eax, [r12 + Pat.loc + 8]
+    mov [r15 + Stmt.fv + ForVars.loc + 8], eax
+    jmp .for_in
+.forvars:
+    mov edi, S_FORIN
+    call .new
+    lea rdi, [r15 + Stmt.fv]
+    mov rsi, rbx
+    call parse_forvars
+.for_in:
+    mov al, [rsp + ST_REF]
+    mov [r15 + Stmt.is_ref], al
+    EXPECT K_IN, "in the `for` loop"
+    mov rdi, rbx
+    call parse_head_expr
+    mov [r15 + Stmt.iter], rax
+    mov al, [rsp + ST_PAR]
+    mov [r15 + Stmt.is_parallel], al
+    AT K_REDUCE
+    jne .for_body
+    ; reduce (name: op, ...)
+    cmp byte [rsp + ST_PAR], 0
+    jne .reduce
+    PERR_HERE "`reduce` belongs to `parallel for`"
+.reduce:
+    NEXT
+    EXPECT T_LPAREN, "after `reduce`"
+    xor eax, eax
+    mov [rsp + ST_RV + V.data], rax
+    mov [rsp + ST_RV + V.len], rax
+.reduce_var:
+    xor eax, eax
+    mov [rsp + ST_R + ReduceVar.name], rax
+    mov [rsp + ST_R + ReduceVar.op], rax
+    mov [rsp + ST_R + ReduceVar.loc + 4], rax
+    LOC_HERE
+    mov [rsp + ST_R + ReduceVar.loc], rsi
+    mov [rsp + ST_R + ReduceVar.loc + 8], edx
+    EXPECT T_IDENT, "as the variable to combine"
+    mov rax, [rax + Token.text]
+    mov [rsp + ST_R + ReduceVar.name], rax
+    EXPECT T_COLON, "after the variable's name"
+    CUR rbx
+    mov r12, rax                    ; o
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_PLUS
+    je .reduce_op
+    cmp eax, T_STAR
+    je .reduce_op
+    cmp eax, T_ANDAND
+    je .reduce_op
+    cmp eax, T_OROR
+    je .reduce_op
+    cmp eax, T_IDENT
+    jne .reduce_bad
+    mov rdi, [r12 + Token.text]
+    STRLIT rsi, "min"
+    call strcmp
+    mov ecx, RD_MIN
+    test eax, eax
+    jz .reduce_named
+    mov rdi, [r12 + Token.text]
+    STRLIT rsi, "max"
+    call strcmp
+    mov ecx, RD_MAX
+    test eax, eax
+    jz .reduce_named
+.reduce_bad:
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    PERR "`reduce` can combine with `+`, `*`, `min`, `max`, `&&` or `||`"
+.reduce_named:
+    mov eax, ecx
+.reduce_op:
+    mov [rsp + ST_R + ReduceVar.op], eax
+    NEXT
+    lea rdi, [rsp + ST_RV]
+    lea rsi, [rsp + ST_R]
+    mov edx, ReduceVar_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .reduce_var
+    EXPECT T_RPAREN, "to close `reduce (...)`"
+    mov rax, [rsp + ST_RV + V.data]
+    mov [r15 + Stmt.reduces], rax
+    mov eax, [rsp + ST_RV + V.len]
+    mov [r15 + Stmt.nreduces], eax
+.for_body:
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_loop_clauses
+    AT T_LBRACE
+    je .for_block
+    PERR_HERE "the body of `for` must be in `{ }`"
+.for_block:
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.body], rax
+    jmp .ret_s
+
+.case:
+    NEXT
+    mov edi, S_CASE
+    call .new
+    EXPECT T_LPAREN, "after `case`"
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.scrut], rax
+    EXPECT T_RPAREN, "to close `case (...)`"
+    EXPECT T_LBRACE, "to start the arms"
+    AT T_PIPE
+    je .arms
+    PERR_HERE "each arm of a `case` starts with `|`"
+.arms:
+    mov rdi, rbx
+    lea rsi, [r15 + Stmt.narms]
+    call parse_arms
+    mov [r15 + Stmt.arms], rax
+    EXPECT T_RBRACE, "to close the `case`"
+    jmp .ret_s
+
+.return:
+    mov edi, S_RETURN
+    call .new
+    ACCEPT K_TAIL
+    jz .return_kw
+    mov byte [r15 + Stmt.is_tail], 1
+    AT K_RETURN
+    je .return_kw
+    PERR_HERE "expected `return` after `tail`"
+.return_kw:
+    NEXT
+    AT T_SEMI
+    je .return_semi
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.expr], rax
+.return_semi:
+    EXPECT T_SEMI, "after `return`"
+    jmp .ret_s
+
+.break:
+    NEXT
+    EXPECT T_SEMI, "after `break`"
+    mov edi, S_BREAK
+    call .new
+    jmp .ret_s
+.continue:
+    NEXT
+    EXPECT T_SEMI, "after `continue`"
+    mov edi, S_CONTINUE
+    call .new
+    jmp .ret_s
+
+.assert:
+    NEXT
+    mov edi, S_CHECK
+    cmp dword [r12 + Token.kind], K_ASSERT
+    jne .assert_kind
+    mov edi, S_ASSERT
+.assert_kind:
+    call .new
+    cmp dword [r12 + Token.kind], K_ASSERT
+    jne .check_paren
+    EXPECT T_LPAREN, "after `assert`"
+    jmp .assert_cond
+.check_paren:
+    EXPECT T_LPAREN, "after `check`"
+.assert_cond:
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.cond], rax
+    EXPECT T_RPAREN, "to close the condition"
+    cmp dword [r12 + Token.kind], K_CHECK
+    jne .assert_semi
+    ACCEPT K_ELSE
+    jz .assert_semi
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.msg], rax
+.assert_semi:
+    EXPECT T_SEMI, "at the end of the statement"
+    jmp .ret_s
+
+.yield:
+    NEXT
+    mov edi, S_YIELD
+    call .new
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.expr], rax
+    EXPECT T_SEMI, "after `yield`"
+    jmp .ret_s
+
+.lock:
+    NEXT
+    mov edi, S_LOCK
+    call .new
+    EXPECT T_LPAREN, "after `lock`"
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + Stmt.expr], rax
+    EXPECT T_RPAREN, "to close `lock (...)`"
+    EXPECT K_AS, "after `lock (...)`: write `lock (m) as name { ... }`"
+    EXPECT T_IDENT, "as the name for the locked value"
+    mov rax, [rax + Token.text]
+    mov [r15 + Stmt.name], rax
+    AT T_LBRACE
+    je .lock_body
+    PERR_HERE "the body of `lock` must be in `{ }`"
+.lock_body:
+    mov rdi, rbx
+    call parse_block
+    mov [r15 + Stmt.body], rax
+.ret_s:
+    mov rax, r15
+    FLEAVE
+
+; (local subroutine of parse_stmt: r15 = mk_stmt(edi, loc of t). Entered with
+;  one return address on the aligned stack, so it realigns before calling.)
+.new:
+    sub rsp, 8
+    mov rsi, r13
+    mov edx, r14d
+    call mk_stmt
+    mov r15, rax
+    add rsp, 8
+    ret
+
+; ======================================================================== declarations
+
+; TParam *parse_tparams(Parser *p, int *n)
+;   `<T, U: Iface, ...>` after a function or type name.
+;   rbx = p, r12 = n, r13 = the token; [rsp] Vec, [rsp+16] TParam tp (32 bytes)
+FUNC parse_tparams
+    FENTER 48
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+    EXPECT T_LT, "to start the type placeholders"
+.tparam:
+    xor eax, eax
+    mov [rsp + 16 + TParam.name], rax
+    mov [rsp + 16 + TParam.constraint], rax
+    mov [rsp + 16 + TParam.loc], rax
+    mov [rsp + 16 + TParam.loc + 8], rax
+    CUR rbx
+    mov r13, rax
+    cmp dword [r13 + Token.kind], T_TYPENAME
+    je .name_ok
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "a type placeholder must start with a capital letter"
+.name_ok:
+    NEXT
+    mov rax, [r13 + Token.text]
+    mov [rsp + 16 + TParam.name], rax
+    mov rax, [r13 + Token.loc]
+    mov [rsp + 16 + TParam.loc], rax
+    mov eax, [r13 + Token.loc + 8]
+    mov [rsp + 16 + TParam.loc + 8], eax
+    ACCEPT T_COLON
+    jz .push
+    CUR rbx
+    mov r13, rax
+    cmp dword [r13 + Token.kind], T_TYPENAME
+    je .constraint_ok
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "expected an interface name after `:`"
+.constraint_ok:
+    NEXT
+    mov rax, [r13 + Token.text]
+    mov [rsp + 16 + TParam.constraint], rax
+.push:
+    lea rdi, [rsp]
+    lea rsi, [rsp + 16]
+    mov edx, TParam_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .tparam
+    mov rdi, rbx
+    call expect_gt
+    mov eax, [rsp + V.len]
+    mov [r12], eax
+    mov rax, [rsp + V.data]
+    FLEAVE
+
+; Param *parse_params(Parser *p, int *n)
+;   `(ref T name = default, ...)` of a function.
+;   rbx = p, r12 = n, r13 = the name token; [rsp] Vec, [rsp+16] Param pa (40 bytes)
+FUNC parse_params
+    FENTER 56
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+    EXPECT T_LPAREN, "to start the parameters"
+.param:
+    AT T_RPAREN
+    je .done
+    xor eax, eax
+    mov [rsp + 16 + Param.name], rax
+    mov [rsp + 16 + Param.type], rax
+    mov [rsp + 16 + Param.loc], rax
+    mov [rsp + 16 + Param.loc + 8], rax
+    mov [rsp + 16 + Param.def], rax
+    ACCEPT K_REF
+    mov [rsp + 16 + Param.is_ref], al
+    mov rdi, rbx
+    call parse_type
+    mov [rsp + 16 + Param.type], rax
+    CUR rbx
+    mov r13, rax
+    cmp dword [r13 + Token.kind], T_TYPENAME
+    jne .name_ok
+    mov r8, [r13 + Token.text]
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "the parameter name `%s` must start with a lowercase letter"
+.name_ok:
+    EXPECT T_IDENT, "as the parameter's name"
+    mov rax, [r13 + Token.text]
+    mov [rsp + 16 + Param.name], rax
+    mov rax, [r13 + Token.loc]
+    mov [rsp + 16 + Param.loc], rax
+    mov eax, [r13 + Token.loc + 8]
+    mov [rsp + 16 + Param.loc + 8], eax
+    ACCEPT T_ASSIGN
+    jz .push
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + 16 + Param.def], rax
+.push:
+    lea rdi, [rsp]
+    lea rsi, [rsp + 16]
+    mov edx, Param_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .param
+.done:
+    EXPECT T_RPAREN, "to close the parameters"
+    mov eax, [rsp + V.len]
+    mov [r12], eax
+    mov rax, [rsp + V.data]
+    FLEAVE
+
+; void parse_contracts(Parser *p, FuncDecl *f, bool decreases_ok)
+;   `requires e`, `ensures e` (and, when decreases_ok, one `decreases e`) after the
+;   parameters; stored in f. (Shared by parse_func_tail and parse_foreign_block.)
+;   rbx = p, r12 = f, r13d = decreases_ok, r14:r15d = loc of `decreases`
+;   [rsp] Vec requires, [rsp+16] Vec ensures
+FUNC parse_contracts
+    FENTER 32
+    mov rbx, rdi
+    mov r12, rsi
+    movzx r13d, dl
+    xor eax, eax
+    mov [rsp + 0 + V.data], rax
+    mov [rsp + 0 + V.len], rax
+    mov [rsp + 16 + V.data], rax
+    mov [rsp + 16 + V.len], rax
+.clause:
+    ACCEPT K_REQUIRES
+    jz .not_requires
+    mov rdi, rbx
+    call parse_head_expr
+    VPUSH rsp, rax
+    jmp .clause
+.not_requires:
+    ACCEPT K_ENSURES
+    jz .not_ensures
+    mov rdi, rbx
+    call parse_head_expr
+    VPUSH rsp + 16, rax
+    jmp .clause
+.not_ensures:
+    test r13d, r13d
+    jz .done
+    AT K_DECREASES
+    jne .done
+    mov r14, [rax + Token.loc]
+    mov r15d, [rax + Token.loc + 8]
+    NEXT
+    cmp qword [r12 + FuncDecl.decreases], 0
+    je .first
+    mov rsi, r14
+    mov edx, r15d
+    PERR "a function can have only one `decreases`"
+.first:
+    mov rdi, rbx
+    call parse_head_expr
+    mov [r12 + FuncDecl.decreases], rax
+    jmp .clause
+.done:
+    mov rax, [rsp + V.data]
+    mov [r12 + FuncDecl.requires], rax
+    mov eax, [rsp + V.len]
+    mov [r12 + FuncDecl.nrequires], eax
+    mov rax, [rsp + 16 + V.data]
+    mov [r12 + FuncDecl.ensures], rax
+    mov eax, [rsp + 16 + V.len]
+    mov [r12 + FuncDecl.nensures], eax
+    FLEAVE
+
+; void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only)
+;   Parameters, contracts and the body (a block, or arms) of a function.
+;   rbx = p, r12 = f, r13d = sig_only
+FUNC parse_func_tail
+    FENTER 0
+    mov rbx, rdi
+    mov r12, rsi
+    movzx r13d, dl
+    lea rsi, [r12 + FuncDecl.nparams]
+    call parse_params
+    mov [r12 + FuncDecl.params], rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, 1
+    call parse_contracts
+    test r13d, r13d
+    jz .body
+    mov byte [r12 + FuncDecl.is_sig], 1
+    EXPECT T_SEMI, "after the method's signature"
+    FLEAVE
+.body:
+    AT T_LBRACE
+    je .have_brace
+    mov r8, [r12 + FuncDecl.name]
+    PERR_HERE "expected `{` to start the body of `%s`"
+.have_brace:
+    PEEKKIND 1
+    cmp eax, T_PIPE
+    jne .block
+    ; a body written by cases: { | pattern => ... }
+    NEXT
+    mov rdi, rbx
+    lea rsi, [r12 + FuncDecl.narms]
+    call parse_arms
+    mov [r12 + FuncDecl.arms], rax
+    LOC_HERE
+    mov [r12 + FuncDecl.end_loc], rsi
+    mov [r12 + FuncDecl.end_loc + 8], edx
+    EXPECT T_RBRACE, "to close the function"
+    FLEAVE
+.block:
+    mov rdi, rbx
+    call parse_block
+    mov [r12 + FuncDecl.body], rax
+    mov rcx, [rax + Stmt.end_loc]
+    mov [r12 + FuncDecl.end_loc], rcx
+    mov ecx, [rax + Stmt.end_loc + 8]
+    mov [r12 + FuncDecl.end_loc + 8], ecx
+    FLEAVE
+
+; FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner)
+;   rdi = p, rsi = name, rdx:rcx = loc, r8 = ret, r9 = owner
+;   rbx = p, r12 = name, r13:r14d = loc, r15 = ret, [rsp] = owner
+FUNC new_func
+    FENTER 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14d, ecx
+    mov r15, r8
+    mov [rsp], r9
+    mov edi, FuncDecl_size
+    call xalloc
+    mov [rax + FuncDecl.name], r12
+    mov [rax + FuncDecl.loc], r13
+    mov [rax + FuncDecl.loc + 8], r14d
+    mov [rax + FuncDecl.ret], r15
+    mov rcx, [rsp]
+    mov [rax + FuncDecl.owner], rcx
+    mov rcx, [rbx + P.mod]
+    mov [rax + FuncDecl.module], rcx
+    mov cl, [rcx + Module.is_lib]
+    mov [rax + FuncDecl.is_lib], cl
+    FLEAVE
+
+; void parse_members(Parser *p, TypeDecl *d)
+;   The body of a struct, class or interface: fields, methods, constructors and
+;   invariants, up to `}` and an optional `;`.
+;   rbx = p, r12 = d, r13:r14d = loc of the member, r15 = function / name token
+%define MB_FIELDS   0       ; Vec of FieldDecl
+%define MB_METHODS  16      ; Vec of FuncDecl *
+%define MB_CTORS    32      ; Vec of FuncDecl *
+%define MB_INVS     48      ; Vec of Expr *
+%define MB_PRIVATE  64      ; bool flags
+%define MB_FIXED    65
+%define MB_WEAK     66
+%define MB_OVERRIDE 67
+%define MB_STRICT   68
+%define MB_TYPE     72      ; TypeExpr *t
+%define MB_FD       80      ; FieldDecl fd (40 bytes)
+FUNC parse_members
+    FENTER 120
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + MB_FIELDS + V.data], rax
+    mov [rsp + MB_FIELDS + V.len], rax
+    mov [rsp + MB_METHODS + V.data], rax
+    mov [rsp + MB_METHODS + V.len], rax
+    mov [rsp + MB_CTORS + V.data], rax
+    mov [rsp + MB_CTORS + V.len], rax
+    mov [rsp + MB_INVS + V.data], rax
+    mov [rsp + MB_INVS + V.len], rax
+    EXPECT T_LBRACE, "to start the body"
+.member:
+    AT T_RBRACE
+    je .end
+    cmp dword [rax + Token.kind], T_EOF
+    jne .not_eof
+    mov r8, [r12 + TypeDecl.name]
+    mov rsi, [r12 + TypeDecl.loc]
+    mov edx, [r12 + TypeDecl.loc + 8]
+    PERR "`%s` is never closed with `}`"
+.not_eof:
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    AT K_INVARIANT
+    jne .not_invariant
+    cmp dword [r12 + TypeDecl.kind], D_CLASS
+    je .invariant
+    mov rsi, r13
+    mov edx, r14d
+    PERR "only a class can have an `invariant`"
+.invariant:
+    NEXT
+    mov rdi, rbx
+    call parse_expr
+    VPUSH rsp + MB_INVS, rax
+    EXPECT T_SEMI, "after the invariant"
+    jmp .member
+.not_invariant:
+    mov dword [rsp + MB_PRIVATE], 0
+    mov byte [rsp + MB_STRICT], 0
+.modifier:
+    ACCEPT K_PRIVATE
+    jz .not_private
+    mov byte [rsp + MB_PRIVATE], 1
+    jmp .modifier
+.not_private:
+    ACCEPT K_FIXED
+    jz .not_fixed
+    mov byte [rsp + MB_FIXED], 1
+    jmp .modifier
+.not_fixed:
+    ACCEPT K_WEAK
+    jz .not_weak
+    mov byte [rsp + MB_WEAK], 1
+    jmp .modifier
+.not_weak:
+    ACCEPT K_OVERRIDE
+    jz .not_override
+    mov byte [rsp + MB_OVERRIDE], 1
+    jmp .modifier
+.not_override:
+    ACCEPT K_STRICT
+    jz .modifiers_done
+    mov byte [rsp + MB_STRICT], 1
+    jmp .modifier
+.modifiers_done:
+    cmp dword [r12 + TypeDecl.kind], D_CLASS
+    jne .not_ctor
+    AT T_TYPENAME
+    jne .not_ctor
+    mov rcx, [rax + Token.text]
+    cmp rcx, [r12 + TypeDecl.name]
+    jne .not_ctor
+    PEEKKIND 1
+    cmp eax, T_LPAREN
+    jne .not_ctor
+    ; a constructor: ClassName(...)
+    mov rdi, rbx
+    mov rsi, [r12 + TypeDecl.name]
+    mov rdx, r13
+    mov ecx, r14d
+    xor r8d, r8d
+    mov r9, r12
+    call new_func
+    mov r15, rax
+    NEXT
+    mov byte [r15 + FuncDecl.is_ctor], 1
+    mov al, [rsp + MB_PRIVATE]
+    mov [r15 + FuncDecl.is_private], al
+    mov rdi, rbx
+    mov rsi, r15
+    xor edx, edx
+    call parse_func_tail
+    cmp qword [r15 + FuncDecl.arms], 0
+    je .ctor_ok
+    mov rsi, [r15 + FuncDecl.loc]
+    mov edx, [r15 + FuncDecl.loc + 8]
+    PERR "a constructor cannot be written by cases"
+.ctor_ok:
+    VPUSH rsp + MB_CTORS, r15
+    jmp .member
+.not_ctor:
+    mov rdi, rbx
+    call parse_type
+    mov [rsp + MB_TYPE], rax
+    CUR rbx
+    mov r15, rax                    ; the name token
+    cmp dword [r15 + Token.kind], T_TYPENAME
+    jne .name_ok
+    mov r8, [r15 + Token.text]
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    PERR "the name `%s` must start with a lowercase letter"
+.name_ok:
+    EXPECT T_IDENT, "as the member's name"
+    AT T_LPAREN
+    je .method
+    cmp dword [rax + Token.kind], T_LT
+    jne .field
+.method:
+    mov rdi, rbx
+    mov rsi, [r15 + Token.text]
+    mov rdx, [r15 + Token.loc]
+    mov ecx, [r15 + Token.loc + 8]
+    mov r8, [rsp + MB_TYPE]
+    mov r9, r12
+    call new_func
+    mov r15, rax                    ; the method (the name token is no longer needed)
+    mov al, [rsp + MB_PRIVATE]
+    mov [r15 + FuncDecl.is_private], al
+    mov al, [rsp + MB_OVERRIDE]
+    mov [r15 + FuncDecl.is_override], al
+    mov al, [rsp + MB_STRICT]
+    mov [r15 + FuncDecl.is_strict], al
+    cmp byte [rsp + MB_FIXED], 0
+    jne .method_bad
+    cmp byte [rsp + MB_WEAK], 0
+    je .method_ok
+.method_bad:
+    STRLIT r8, "fixed"
+    cmp byte [rsp + MB_FIXED], 0
+    jne .method_report
+    STRLIT r8, "weak"
+.method_report:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a method cannot be `%s`"
+.method_ok:
+    AT T_LT
+    jne .method_tail
+    mov rdi, rbx
+    lea rsi, [r15 + FuncDecl.ntparams]
+    call parse_tparams
+    mov [r15 + FuncDecl.tparams], rax
+.method_tail:
+    mov rdi, rbx
+    mov rsi, r15
+    xor edx, edx
+    cmp dword [r12 + TypeDecl.kind], D_INTERFACE
+    sete dl
+    call parse_func_tail
+    VPUSH rsp + MB_METHODS, r15
+    jmp .member
+.field:
+    cmp dword [r12 + TypeDecl.kind], D_INTERFACE
+    jne .field_ok
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    PERR "an interface lists methods only"
+.field_ok:
+    cmp byte [rsp + MB_OVERRIDE], 0
+    jne .field_bad
+    cmp byte [rsp + MB_STRICT], 0
+    je .field_good
+.field_bad:
+    STRLIT r8, "override"
+    cmp byte [rsp + MB_OVERRIDE], 0
+    jne .field_report
+    STRLIT r8, "strict"
+.field_report:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a field cannot be `%s`"
+.field_good:
+    mov rax, [r15 + Token.text]
+    mov [rsp + MB_FD + FieldDecl.name], rax
+    mov rax, [rsp + MB_TYPE]
+    mov [rsp + MB_FD + FieldDecl.type], rax
+    mov qword [rsp + MB_FD + FieldDecl.def], 0
+    mov rax, [r15 + Token.loc]
+    mov [rsp + MB_FD + FieldDecl.loc], rax
+    mov eax, [r15 + Token.loc + 8]
+    mov [rsp + MB_FD + FieldDecl.loc + 8], eax
+    mov dword [rsp + MB_FD + FieldDecl.is_private], 0
+    mov al, [rsp + MB_PRIVATE]
+    mov [rsp + MB_FD + FieldDecl.is_private], al
+    mov al, [rsp + MB_FIXED]
+    mov [rsp + MB_FD + FieldDecl.is_fixed], al
+    mov al, [rsp + MB_WEAK]
+    mov [rsp + MB_FD + FieldDecl.is_weak], al
+    ACCEPT T_ASSIGN
+    jz .field_semi
+    mov rdi, rbx
+    call parse_expr
+    mov [rsp + MB_FD + FieldDecl.def], rax
+.field_semi:
+    EXPECT T_SEMI, "after the field"
+    lea rdi, [rsp + MB_FIELDS]
+    lea rsi, [rsp + MB_FD]
+    mov edx, FieldDecl_size
+    call vec_push_n
+    jmp .member
+.end:
+    NEXT
+    ACCEPT T_SEMI
+    mov rax, [rsp + MB_FIELDS + V.data]
+    mov [r12 + TypeDecl.fields], rax
+    mov eax, [rsp + MB_FIELDS + V.len]
+    mov [r12 + TypeDecl.nfields], eax
+    mov rax, [rsp + MB_METHODS + V.data]
+    mov [r12 + TypeDecl.methods], rax
+    mov eax, [rsp + MB_METHODS + V.len]
+    mov [r12 + TypeDecl.nmethods], eax
+    mov rax, [rsp + MB_CTORS + V.data]
+    mov [r12 + TypeDecl.ctors], rax
+    mov eax, [rsp + MB_CTORS + V.len]
+    mov [r12 + TypeDecl.nctors], eax
+    mov rax, [rsp + MB_INVS + V.data]
+    mov [r12 + TypeDecl.invariants], rax
+    mov eax, [rsp + MB_INVS + V.len]
+    mov [r12 + TypeDecl.ninvariants], eax
+    FLEAVE
+
+; TypeDecl *parse_typedecl(Parser *p, bool is_private)
+;   struct, class, interface or enum, starting at its keyword.
+;   rbx = p, r12 = kw (the keyword token), r13 = the name token / a case token,
+;   r14 = the field name token, r15 = d
+%define TD_V      0        ; Vec (supers, cases)
+%define TD_FS     16       ; Vec of FieldDecl (a case's data)
+%define TD_CD     32       ; CaseDecl cd (40 bytes)
+%define TD_FD     72       ; FieldDecl fd (40 bytes)
+FUNC parse_typedecl
+    FENTER 112
+    mov rbx, rdi
+    mov [rsp], sil                  ; is_private, kept in TD_V until it is used
+    CUR rbx
+    mov r12, rax
+    NEXT
+    mov edi, TypeDecl_size
+    call xalloc
+    mov r15, rax
+    mov eax, D_INTERFACE
+    mov ecx, [r12 + Token.kind]
+    cmp ecx, K_STRUCT
+    jne .not_struct
+    mov eax, D_STRUCT
+.not_struct:
+    cmp ecx, K_CLASS
+    jne .not_class
+    mov eax, D_CLASS
+.not_class:
+    cmp ecx, K_ENUM
+    jne .not_enum
+    mov eax, D_ENUM
+.not_enum:
+    mov [r15 + TypeDecl.kind], eax
+    mov al, [rsp]
+    mov [r15 + TypeDecl.is_private], al
+    mov rax, [rbx + P.mod]
+    mov [r15 + TypeDecl.module], rax
+    CUR rbx
+    mov r13, rax
+    cmp dword [r13 + Token.kind], T_IDENT
+    jne .not_lower
+    mov r8, [r13 + Token.text]
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "the type name `%s` must start with a capital letter"
+.not_lower:
+    cmp dword [r13 + Token.kind], T_TYPENAME
+    je .name_ok
+    mov edi, [r12 + Token.kind]
+    call tok_name
+    mov r8, rax
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "expected a name after `%s`"
+.name_ok:
+    NEXT
+    mov rax, [r13 + Token.text]
+    mov [r15 + TypeDecl.name], rax
+    mov rax, [r13 + Token.loc]
+    mov [r15 + TypeDecl.loc], rax
+    mov eax, [r13 + Token.loc + 8]
+    mov [r15 + TypeDecl.loc + 8], eax
+    AT T_LT
+    jne .no_tparams
+    mov rdi, rbx
+    lea rsi, [r15 + TypeDecl.ntparams]
+    call parse_tparams
+    mov [r15 + TypeDecl.tparams], rax
+.no_tparams:
+    cmp dword [r15 + TypeDecl.kind], D_ENUM
+    je .enum
+    ACCEPT T_COLON
+    jz .members
+    ; : Super, Iface, ...
+    xor eax, eax
+    mov [rsp + TD_V + V.data], rax
+    mov [rsp + TD_V + V.len], rax
+.super:
+    mov rdi, rbx
+    call parse_type
+    VPUSH rsp + TD_V, rax
+    ACCEPT T_COMMA
+    jnz .super
+    mov rax, [rsp + TD_V + V.data]
+    mov [r15 + TypeDecl.supers], rax
+    mov eax, [rsp + TD_V + V.len]
+    mov [r15 + TypeDecl.nsupers], eax
+.members:
+    mov rdi, rbx
+    mov rsi, r15
+    call parse_members
+    jmp .done
+
+.enum:
+    xor eax, eax
+    mov [rsp + TD_V + V.data], rax
+    mov [rsp + TD_V + V.len], rax
+    EXPECT T_LBRACE, "to start the cases"
+.case:
+    AT T_RBRACE
+    je .cases_done
+    mov r13, rax                    ; c
+    cmp dword [r13 + Token.kind], T_IDENT
+    jne .case_not_lower
+    mov r8, [r13 + Token.text]
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "the case name `%s` must start with a capital letter"
+.case_not_lower:
+    cmp dword [r13 + Token.kind], T_TYPENAME
+    je .case_ok
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "expected a case name"
+.case_ok:
+    NEXT
+    mov rax, [r13 + Token.text]
+    mov [rsp + TD_CD + CaseDecl.name], rax
+    mov rax, [r13 + Token.loc]
+    mov [rsp + TD_CD + CaseDecl.loc], rax
+    mov eax, [r13 + Token.loc + 8]
+    mov [rsp + TD_CD + CaseDecl.loc + 8], rax     ; also clears the padding
+    xor eax, eax
+    mov [rsp + TD_CD + CaseDecl.fields], rax
+    mov [rsp + TD_CD + CaseDecl.nfields], rax
+    ACCEPT T_LPAREN
+    jz .case_push
+    ; Case(T name, ...)
+    xor eax, eax
+    mov [rsp + TD_FS + V.data], rax
+    mov [rsp + TD_FS + V.len], rax
+.case_field:
+    AT T_RPAREN
+    je .case_fields_done
+    xor eax, eax
+    mov [rsp + TD_FD + 0], rax
+    mov [rsp + TD_FD + 8], rax
+    mov [rsp + TD_FD + 16], rax
+    mov [rsp + TD_FD + 24], rax
+    mov [rsp + TD_FD + 32], rax
+    mov rdi, rbx
+    call parse_type
+    mov [rsp + TD_FD + FieldDecl.type], rax
+    EXPECT T_IDENT, "as the name of this piece of the case's data"
+    mov rcx, [rax + Token.text]
+    mov [rsp + TD_FD + FieldDecl.name], rcx
+    mov rcx, [rax + Token.loc]
+    mov [rsp + TD_FD + FieldDecl.loc], rcx
+    mov ecx, [rax + Token.loc + 8]
+    mov [rsp + TD_FD + FieldDecl.loc + 8], ecx
+    lea rdi, [rsp + TD_FS]
+    lea rsi, [rsp + TD_FD]
+    mov edx, FieldDecl_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .case_field
+.case_fields_done:
+    EXPECT T_RPAREN, "to close the case's data"
+    mov rax, [rsp + TD_FS + V.data]
+    mov [rsp + TD_CD + CaseDecl.fields], rax
+    mov eax, [rsp + TD_FS + V.len]
+    mov [rsp + TD_CD + CaseDecl.nfields], eax
+.case_push:
+    lea rdi, [rsp + TD_V]
+    lea rsi, [rsp + TD_CD]
+    mov edx, CaseDecl_size
+    call vec_push_n
+    ACCEPT T_COMMA
+    jnz .case
+.cases_done:
+    EXPECT T_RBRACE, "to close the enum"
+    ACCEPT T_SEMI
+    mov rax, [rsp + TD_V + V.data]
+    mov [r15 + TypeDecl.cases], rax
+    mov eax, [rsp + TD_V + V.len]
+    mov [r15 + TypeDecl.ncases], eax
+    test eax, eax
+    jnz .done
+    mov rsi, [r15 + TypeDecl.loc]
+    mov edx, [r15 + TypeDecl.loc + 8]
+    PERR "an enum needs at least one case"
+.done:
+    mov rax, r15
+    FLEAVE
+
+; const char *raw_tokens_until_semi(Parser *p)
+;   The text of a foreign type, put back together from its tokens (or a string).
+;   rbx = p, r12 = the token, r13d = prev_word, r14d = word; [rsp] = SB
+FUNC raw_tokens_until_semi
+    FENTER SB_size
+    mov rbx, rdi
+    xor eax, eax
+    mov [rsp + SB.data], rax
+    mov [rsp + SB.len], rax
+    mov [rsp + SB.cap], rax
+    xor r13d, r13d
+    AT T_STRING
+    jne .tokens
+    PEEKKIND 1
+    cmp eax, T_SEMI
+    jne .tokens
+    CUR rbx
+    NEXT
+    mov edx, [rax + Token.len]
+    mov rcx, [rax + Token.text]
+    mov rdi, s_pct_star_s
+    mov esi, edx
+    mov rdx, rcx
+    xor eax, eax
+    call xfmt
+    FLEAVE
+.tokens:
+    AT T_SEMI
+    je .done
+    mov r12, rax
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_EOF
+    jne .not_eof
+    mov rsi, [r12 + Token.loc]
+    mov edx, [r12 + Token.loc + 8]
+    PERR "expected `;` after the foreign type"
+.not_eof:
+    ; word = a name, a number or a keyword
+    mov r14d, 1
+    cmp eax, T_IDENT
+    je .have_word
+    cmp eax, T_TYPENAME
+    je .have_word
+    cmp eax, T_INT
+    je .have_word
+    cmp eax, K_AS
+    jl .no_word
+    cmp eax, K_F64
+    jle .have_word
+.no_word:
+    xor r14d, r14d
+.have_word:
+    test r14d, r14d
+    jz .no_space
+    test r13d, r13d
+    jz .no_space
+    mov rdi, rsp
+    mov esi, ' '
+    call sb_putc
+.no_space:
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_IDENT
+    je .put_text
+    cmp eax, T_TYPENAME
+    je .put_text
+    cmp eax, T_INT
+    jne .put_name
+    mov rdi, rsp
+    mov rsi, s_pct_star_s
+    mov edx, [r12 + Token.len]
+    mov rcx, [r12 + Token.text]
+    xor eax, eax
+    call sb_printf
+    jmp .put_done
+.put_text:
+    mov rdi, rsp
+    mov rsi, [r12 + Token.text]
+    call sb_puts
+    jmp .put_done
+.put_name:
+    mov edi, eax
+    call tok_name
+    mov rdi, rsp
+    mov rsi, rax
+    call sb_puts
+.put_done:
+    mov r13d, r14d
+    NEXT
+    jmp .tokens
+.done:
+    cmp qword [rsp + SB.len], 0
+    jne .have_text
+    PERR_HERE "expected the foreign type after `=`"
+.have_text:
+    mov rdi, rsp
+    call sb_str
+    mov rdi, rax
+    call intern
+    FLEAVE
+
+; void push_quoted(Parser *p, Vec *v, const char *where)
+;   expect(p, T_STRING, where), then push its text (as xfmt("%.*s") makes a copy).
+;   rbx = p, r12 = v, r13 = where
+FUNC push_quoted
+    FENTER 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov esi, T_STRING
+    mov rdx, r13
+    call expect
+    mov rdi, s_pct_star_s
+    mov esi, [rax + Token.len]
+    mov rdx, [rax + Token.text]
+    xor eax, eax
+    call xfmt
+    mov rdi, r12
+    mov rsi, rax
+    call vec_push8
+    FLEAVE
+
+; void parse_foreign_block(Parser *p, ImportDecl *im)
+;   import c "header.h" link "lib" { declarations }      and the same with `cpp`
+;   rbx = p, r12 = im, r13 = ret type / name token, r14 = recv, r15 = f
+%define FB_HEADERS  0       ; Vec
+%define FB_LINKS    16      ; Vec
+%define FB_TYPES    32      ; Vec of ForeignType
+%define FB_FUNCS    48      ; Vec of FuncDecl *
+%define FB_FT       64      ; ForeignType ft (40 bytes)
+FUNC parse_foreign_block
+    FENTER 104
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + FB_HEADERS + V.data], rax
+    mov [rsp + FB_HEADERS + V.len], rax
+    mov [rsp + FB_LINKS + V.data], rax
+    mov [rsp + FB_LINKS + V.len], rax
+    mov [rsp + FB_TYPES + V.data], rax
+    mov [rsp + FB_TYPES + V.len], rax
+    mov [rsp + FB_FUNCS + V.data], rax
+    mov [rsp + FB_FUNCS + V.len], rax
+    mov rdi, rbx
+    STRLIT rsi, "c"
+    call is_ident
+    mov ecx, FOREIGN_CPP
+    test eax, eax
+    jz .lang
+    mov ecx, FOREIGN_C
+.lang:
+    mov [r12 + ImportDecl.foreign], ecx
+    NEXT
+.header:
+    mov rdi, rbx
+    lea rsi, [rsp + FB_HEADERS]
+    STRLIT rdx, "as the header to include"
+    call push_quoted
+    ACCEPT T_COMMA
+    jnz .header
+    mov rdi, rbx
+    STRLIT rsi, "link"
+    call is_ident
+    test eax, eax
+    jz .links_done
+    NEXT
+.link:
+    mov rdi, rbx
+    lea rsi, [rsp + FB_LINKS]
+    STRLIT rdx, "as the library to link"
+    call push_quoted
+    ACCEPT T_COMMA
+    jnz .link
+.links_done:
+    mov rax, [rsp + FB_HEADERS + V.data]
+    mov [r12 + ImportDecl.headers], rax
+    mov eax, [rsp + FB_HEADERS + V.len]
+    mov [r12 + ImportDecl.nheaders], eax
+    mov rax, [rsp + FB_LINKS + V.data]
+    mov [r12 + ImportDecl.links], rax
+    mov eax, [rsp + FB_LINKS + V.len]
+    mov [r12 + ImportDecl.nlinks], eax
+    EXPECT T_LBRACE, "to start the foreign declarations"
+.decl:
+    AT T_RBRACE
+    je .end
+    mov rdi, rbx
+    STRLIT rsi, "type"
+    call is_ident
+    test eax, eax
+    jz .function
+    PEEKKIND 1
+    cmp eax, T_TYPENAME
+    jne .function
+    ; type Name = foreign type;
+    xor eax, eax
+    mov [rsp + FB_FT + ForeignType.name], rax
+    mov [rsp + FB_FT + ForeignType.raw], rax
+    mov [rsp + FB_FT + ForeignType.loc], rax
+    mov [rsp + FB_FT + ForeignType.loc + 8], rax
+    mov [rsp + FB_FT + ForeignType.type], rax
+    NEXT
+    LOC_HERE
+    mov [rsp + FB_FT + ForeignType.loc], rsi
+    mov [rsp + FB_FT + ForeignType.loc + 8], edx
+    CUR rbx
+    mov rax, [rax + Token.text]
+    mov [rsp + FB_FT + ForeignType.name], rax
+    NEXT
+    EXPECT T_ASSIGN, "after the type's name: write `type Name = foreign type;`"
+    mov rdi, rbx
+    call raw_tokens_until_semi
+    mov [rsp + FB_FT + ForeignType.raw], rax
+    EXPECT T_SEMI, "after the foreign type"
+    lea rdi, [rsp + FB_TYPES]
+    lea rsi, [rsp + FB_FT]
+    mov edx, ForeignType_size
+    call vec_push_n
+    jmp .decl
+.function:
+    ; Ret [Type.]name(params) requires/ensures [= "template"];
+    mov rdi, rbx
+    call parse_type
+    mov r13, rax
+    xor r14d, r14d
+    AT T_TYPENAME
+    jne .no_recv
+    PEEKKIND 1
+    cmp eax, T_DOT
+    jne .no_recv
+    CUR rbx
+    mov r14, [rax + Token.text]
+    add dword [rbx + P.pos], 2
+.no_recv:
+    CUR rbx
+    mov r15, rax                    ; the name token for now
+    mov eax, [r15 + Token.kind]
+    cmp eax, T_IDENT
+    je .name_ok
+    test r14, r14
+    jz .bad_name
+    cmp eax, K_AS
+    jl .bad_name
+    cmp eax, K_F64
+    jle .name_ok
+.bad_name:
+    mov edi, eax
+    call tok_name
+    mov r8, rax
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    PERR "expected the name of a foreign function, but found `%s`"
+.name_ok:
+    NEXT
+    mov rsi, [r15 + Token.text]
+    cmp dword [r15 + Token.kind], T_IDENT
+    je .have_name
+    mov edi, [r15 + Token.kind]     ; a method named like a keyword
+    call tok_name
+    mov rdi, rax
+    call intern
+    mov rsi, rax
+.have_name:
+    mov rdi, rbx
+    mov rdx, [r15 + Token.loc]
+    mov ecx, [r15 + Token.loc + 8]
+    mov r8, r13
+    xor r9d, r9d
+    call new_func
+    mov r15, rax                    ; f
+    mov eax, [r12 + ImportDecl.foreign]
+    mov [r15 + FuncDecl.foreign], eax
+    mov [r15 + FuncDecl.recv_type], r14
+    mov rdi, rbx
+    lea rsi, [r15 + FuncDecl.nparams]
+    call parse_params
+    mov [r15 + FuncDecl.params], rax
+    mov rdi, rbx
+    mov rsi, r15
+    xor edx, edx
+    call parse_contracts
+    ACCEPT T_ASSIGN
+    jz .no_template
+    EXPECT T_STRING, "as the foreign expression to use for this call"
+    mov rdi, s_pct_star_s
+    mov esi, [rax + Token.len]
+    mov rdx, [rax + Token.text]
+    xor eax, eax
+    call xfmt
+    mov [r15 + FuncDecl.tmpl], rax
+.no_template:
+    mov byte [r15 + FuncDecl.is_sig], 1
+    LOC_HERE
+    mov [r15 + FuncDecl.end_loc], rsi
+    mov [r15 + FuncDecl.end_loc + 8], edx
+    EXPECT T_SEMI, "after the foreign declaration"
+    VPUSH rsp + FB_FUNCS, r15
+    jmp .decl
+.end:
+    EXPECT T_RBRACE, "to close the foreign declarations"
+    ACCEPT T_SEMI
+    mov rax, [rsp + FB_TYPES + V.data]
+    mov [r12 + ImportDecl.ftypes], rax
+    mov eax, [rsp + FB_TYPES + V.len]
+    mov [r12 + ImportDecl.nftypes], eax
+    mov rax, [rsp + FB_FUNCS + V.data]
+    mov [r12 + ImportDecl.ffuncs], rax
+    mov eax, [rsp + FB_FUNCS + V.len]
+    mov [r12 + ImportDecl.nffuncs], eax
+    FLEAVE
+
+; void parse_module_path(Parser *p, ImportDecl *im, const char *where)
+;   name.name.name (each expected with `where`) into im->path / im->npath.
+;   rbx = p, r12 = im, r13 = where; [rsp] = Vec
+FUNC parse_module_path
+    FENTER V_size
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+.part:
+    mov rdi, rbx
+    mov esi, T_IDENT
+    mov rdx, r13
+    call expect
+    VPUSH rsp, [rax + Token.text]
+    ACCEPT T_DOT
+    jnz .part
+    mov rax, [rsp + V.data]
+    mov [r12 + ImportDecl.path], rax
+    mov eax, [rsp + V.len]
+    mov [r12 + ImportDecl.npath], eax
+    FLEAVE
+
+; void parse_import(Parser *p, Module *m, Vec *out)
+;   One `import ...;` (Python, C/C++, `a, B from m`, or `m [as x]`), appended to out.
+;   rbx = p, r12 = out, r13d = names_form; [rsp] = ImportDecl im, then a Vec
+%define IM_IM     0                  ; ImportDecl im (136 bytes)
+%define IM_NAMES  ImportDecl_size    ; Vec of names
+FUNC parse_import
+    FENTER ImportDecl_size + V_size
+    mov rbx, rdi
+    mov r12, rdx
+    mov rdi, rsp                    ; im = {0}
+    xor eax, eax
+    mov ecx, ImportDecl_size / 8
+    rep stosq
+    LOC_HERE
+    mov [rsp + IM_IM + ImportDecl.loc], rsi
+    mov [rsp + IM_IM + ImportDecl.loc + 8], edx
+    NEXT
+    mov rdi, rbx
+    STRLIT rsi, "python"
+    call is_ident
+    test eax, eax
+    jz .not_python
+    PEEKKIND 1
+    cmp eax, T_IDENT
+    jne .not_python
+    ; import python a.b [as x];
+    NEXT
+    mov dword [rsp + IM_IM + ImportDecl.foreign], FOREIGN_PYTHON
+    mov rdi, rbx
+    lea rsi, [rsp + IM_IM]
+    STRLIT rdx, "as a Python module name"
+    call parse_module_path
+    mov rax, [rsp + IM_IM + ImportDecl.path]
+    movsxd rcx, dword [rsp + IM_IM + ImportDecl.npath]
+    mov rax, [rax + rcx*8 - 8]
+    mov [rsp + IM_IM + ImportDecl.alias], rax
+    ACCEPT K_AS
+    jz .semi
+    EXPECT T_IDENT, "after `as`"
+    mov rax, [rax + Token.text]
+    mov [rsp + IM_IM + ImportDecl.alias], rax
+    jmp .semi
+.not_python:
+    mov rdi, rbx
+    STRLIT rsi, "c"
+    call is_ident
+    test eax, eax
+    jnz .maybe_foreign
+    mov rdi, rbx
+    STRLIT rsi, "cpp"
+    call is_ident
+    test eax, eax
+    jz .not_foreign
+.maybe_foreign:
+    PEEKKIND 1
+    cmp eax, T_STRING
+    jne .not_foreign
+    ; import c "header.h" ... { ... }
+    mov rdi, rbx
+    lea rsi, [rsp + IM_IM]
+    call parse_foreign_block
+    jmp .push
+.not_foreign:
+    ; names_form: `import a, B from m;`
+    xor r13d, r13d
+    CURKIND
+    cmp eax, T_IDENT
+    je .first_name
+    cmp eax, T_TYPENAME
+    jne .module
+.first_name:
+    PEEKKIND 1
+    cmp eax, T_COMMA
+    je .names
+    cmp eax, T_IDENT
+    jne .module
+    PEEKN rbx, 1
+    mov rdi, [rax + Token.text]
+    STRLIT rsi, "from"
+    call strcmp
+    test eax, eax
+    jnz .module
+.names:
+    mov r13d, 1
+    xor eax, eax
+    mov [rsp + IM_NAMES + V.data], rax
+    mov [rsp + IM_NAMES + V.len], rax
+.name:
+    CUR rbx
+    mov ecx, [rax + Token.kind]
+    cmp ecx, T_IDENT
+    je .name_ok
+    cmp ecx, T_TYPENAME
+    je .name_ok
+    PERR_HERE "expected a name to import"
+.name_ok:
+    VPUSH rsp + IM_NAMES, [rax + Token.text]
+    NEXT
+    ACCEPT T_COMMA
+    jnz .name
+    mov rdi, rbx
+    STRLIT rsi, "from"
+    call is_ident
+    test eax, eax
+    jnz .from
+    PERR_HERE "expected `from` after the names to import"
+.from:
+    NEXT
+    mov rax, [rsp + IM_NAMES + V.data]
+    mov [rsp + IM_IM + ImportDecl.names], rax
+    mov eax, [rsp + IM_NAMES + V.len]
+    mov [rsp + IM_IM + ImportDecl.nnames], eax
+.module:
+    mov rdi, rbx
+    lea rsi, [rsp + IM_IM]
+    STRLIT rdx, "as a module name"
+    call parse_module_path
+    test r13d, r13d
+    jnz .semi
+    ACCEPT K_AS
+    jz .semi
+    EXPECT T_IDENT, "after `as`"
+    mov rax, [rax + Token.text]
+    mov [rsp + IM_IM + ImportDecl.alias], rax
+.semi:
+    EXPECT T_SEMI, "after the import"
+.push:
+    mov rdi, r12
+    lea rsi, [rsp + IM_IM]
+    mov edx, ImportDecl_size
+    call vec_push_n
+    FLEAVE
+
+; Module *parse_file(int file, const char *name, bool is_lib)
+;   The parser's entry point: lexes the source of `file` and parses the whole module.
+;   rbx = p (the Parser, in this frame), r12 = m, r13:r14d = loc of the declaration,
+;   r15 = function / name token / global
+%define PF_P        0                ; Parser P (64 bytes)
+%define PF_IMPORTS  64               ; Vec of ImportDecl
+%define PF_FUNCS    80               ; Vec of FuncDecl *
+%define PF_TYPES    96               ; Vec of TypeDecl *
+%define PF_GLOBALS  112              ; Vec of GlobalDecl *
+%define PF_PRIVATE  128              ; bool flags
+%define PF_STRICT   129
+%define PF_FIXED    130
+%define PF_TYPE     136              ; TypeExpr *t
+%define PF_FILE     144              ; int file
+%define PF_ISLIB    148              ; bool is_lib
+%define PF_NAME     152              ; const char *name
+%define PF_TEXT     160              ; const char *text
+parse_file:
+    FENTER 168
+    mov [rsp + PF_FILE], edi
+    mov [rsp + PF_NAME], rsi
+    mov [rsp + PF_ISLIB], dl
+    call src_text
+    mov [rsp + PF_TEXT], rax
+    mov rdi, rax
+    call strlen
+    mov edi, [rsp + PF_FILE]
+    mov rsi, [rsp + PF_TEXT]
+    mov rdx, rax
+    mov ecx, 1
+    mov r8d, 1
+    call lex
+    lea rbx, [rsp + PF_P]
+    mov [rbx + P.toks], rax
+    mov [rbx + P.ntoks], edx
+    xor eax, eax
+    mov [rbx + P.pos], eax
+    mov [rbx + P.spec], eax
+    mov [rbx + P.spec_jmp], rax
+    mov [rbx + P.splits + V.data], rax
+    mov [rbx + P.splits + V.len], rax
+    mov [rbx + P.no_struct_lit], rax
+    mov edi, Module_size
+    call xalloc
+    mov r12, rax
+    mov [rbx + P.mod], r12
+    mov rdi, [rsp + PF_NAME]
+    call intern
+    mov [r12 + Module.name], rax
+    mov edi, [rsp + PF_FILE]
+    call src_path
+    mov [r12 + Module.path], rax
+    mov eax, [rsp + PF_FILE]
+    mov [r12 + Module.file], eax
+    mov al, [rsp + PF_ISLIB]
+    mov [r12 + Module.is_lib], al
+    xor eax, eax
+    mov [rsp + PF_IMPORTS + V.data], rax
+    mov [rsp + PF_IMPORTS + V.len], rax
+    mov [rsp + PF_FUNCS + V.data], rax
+    mov [rsp + PF_FUNCS + V.len], rax
+    mov [rsp + PF_TYPES + V.data], rax
+    mov [rsp + PF_TYPES + V.len], rax
+    mov [rsp + PF_GLOBALS + V.data], rax
+    mov [rsp + PF_GLOBALS + V.len], rax
+.decl:
+    AT T_EOF
+    je .end
+    mov r13, [rax + Token.loc]
+    mov r14d, [rax + Token.loc + 8]
+    cmp dword [rax + Token.kind], K_IMPORT
+    jne .not_import
+    mov eax, [rsp + PF_FUNCS + V.len]
+    or eax, [rsp + PF_TYPES + V.len]
+    or eax, [rsp + PF_GLOBALS + V.len]
+    jz .import
+    mov rsi, r13
+    mov edx, r14d
+    PERR "imports go at the top of the file, before any declaration"
+.import:
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rsp + PF_IMPORTS]
+    call parse_import
+    jmp .decl
+.not_import:
+    mov dword [rsp + PF_PRIVATE], 0
+.modifier:
+    ACCEPT K_PRIVATE
+    jz .not_private
+    mov byte [rsp + PF_PRIVATE], 1
+    jmp .modifier
+.not_private:
+    ACCEPT K_STRICT
+    jz .not_strict
+    mov byte [rsp + PF_STRICT], 1
+    jmp .modifier
+.not_strict:
+    ACCEPT K_FIXED
+    jz .modifiers_done
+    mov byte [rsp + PF_FIXED], 1
+    jmp .modifier
+.modifiers_done:
+    CURKIND
+    cmp eax, K_STRUCT
+    je .typedecl
+    cmp eax, K_CLASS
+    je .typedecl
+    cmp eax, K_ENUM
+    je .typedecl
+    cmp eax, K_INTERFACE
+    je .typedecl
+    cmp eax, K_VAR
+    jne .not_var
+    mov rsi, r13
+    mov edx, r14d
+    PERR "`var` is only for local variables; a global needs its type written out"
+.typedecl:
+    cmp byte [rsp + PF_STRICT], 0
+    jne .typedecl_bad
+    cmp byte [rsp + PF_FIXED], 0
+    je .typedecl_ok
+.typedecl_bad:
+    STRLIT r8, "strict"
+    cmp byte [rsp + PF_STRICT], 0
+    jne .typedecl_report
+    STRLIT r8, "fixed"
+.typedecl_report:
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a type cannot be `%s`"
+.typedecl_ok:
+    mov rdi, rbx
+    movzx esi, byte [rsp + PF_PRIVATE]
+    call parse_typedecl
+    VPUSH rsp + PF_TYPES, rax
+    jmp .decl
+.not_var:
+    mov rdi, rbx
+    call parse_type
+    mov [rsp + PF_TYPE], rax
+    CUR rbx
+    mov r15, rax                    ; the name token
+    cmp dword [r15 + Token.kind], T_TYPENAME
+    jne .name_ok
+    mov r8, [r15 + Token.text]
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    PERR "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized"
+.name_ok:
+    EXPECT T_IDENT, "as the name being declared"
+    AT T_LPAREN
+    je .function
+    cmp dword [rax + Token.kind], T_LT
+    jne .global
+.function:
+    mov rdi, rbx
+    mov rsi, [r15 + Token.text]
+    mov rdx, [r15 + Token.loc]
+    mov ecx, [r15 + Token.loc + 8]
+    mov r8, [rsp + PF_TYPE]
+    xor r9d, r9d
+    call new_func
+    mov r15, rax                    ; f
+    mov al, [rsp + PF_PRIVATE]
+    mov [r15 + FuncDecl.is_private], al
+    mov al, [rsp + PF_STRICT]
+    mov [r15 + FuncDecl.is_strict], al
+    cmp byte [rsp + PF_FIXED], 0
+    je .function_ok
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a function cannot be `fixed`"
+.function_ok:
+    AT T_LT
+    jne .function_tail
+    mov rdi, rbx
+    lea rsi, [r15 + FuncDecl.ntparams]
+    call parse_tparams
+    mov [r15 + FuncDecl.tparams], rax
+.function_tail:
+    mov rdi, rbx
+    mov rsi, r15
+    xor edx, edx
+    call parse_func_tail
+    VPUSH rsp + PF_FUNCS, r15
+    jmp .decl
+.global:
+    mov edi, GlobalDecl_size
+    call xalloc
+    mov rcx, [r15 + Token.text]
+    mov [rax + GlobalDecl.name], rcx
+    mov rcx, [r15 + Token.loc]
+    mov [rax + GlobalDecl.loc], rcx
+    mov ecx, [r15 + Token.loc + 8]
+    mov [rax + GlobalDecl.loc + 8], ecx
+    mov r15, rax                    ; g
+    mov rax, [rsp + PF_TYPE]
+    mov [r15 + GlobalDecl.type], rax
+    mov al, [rsp + PF_FIXED]
+    mov [r15 + GlobalDecl.is_fixed], al
+    mov al, [rsp + PF_PRIVATE]
+    mov [r15 + GlobalDecl.is_private], al
+    mov [r15 + GlobalDecl.module], r12
+    cmp byte [rsp + PF_STRICT], 0
+    je .global_ok
+    mov rsi, r13
+    mov edx, r14d
+    PERR "a variable cannot be `strict`"
+.global_ok:
+    ACCEPT T_ASSIGN
+    jnz .global_init
+    mov r8, [r15 + GlobalDecl.name]
+    PERR_HERE "a global variable needs a starting value: `%s = ...;`"
+.global_init:
+    mov rdi, rbx
+    call parse_expr
+    mov [r15 + GlobalDecl.init], rax
+    EXPECT T_SEMI, "after the global variable"
+    VPUSH rsp + PF_GLOBALS, r15
+    jmp .decl
+.end:
+    mov rax, [rsp + PF_IMPORTS + V.data]
+    mov [r12 + Module.imports], rax
+    mov eax, [rsp + PF_IMPORTS + V.len]
+    mov [r12 + Module.nimports], eax
+    mov rax, [rsp + PF_FUNCS + V.data]
+    mov [r12 + Module.funcs], rax
+    mov eax, [rsp + PF_FUNCS + V.len]
+    mov [r12 + Module.nfuncs], eax
+    mov rax, [rsp + PF_TYPES + V.data]
+    mov [r12 + Module.types], rax
+    mov eax, [rsp + PF_TYPES + V.len]
+    mov [r12 + Module.ntypes], eax
+    mov rax, [rsp + PF_GLOBALS + V.data]
+    mov [r12 + Module.globals], rax
+    mov eax, [rsp + PF_GLOBALS + V.len]
+    mov [r12 + Module.nglobals], eax
+    mov rax, r12
+    FLEAVE
+
+section .note.GNU-stack noalloc noexec nowrite progbits
