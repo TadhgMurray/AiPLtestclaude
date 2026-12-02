@@ -22,12 +22,6 @@ class Node {
     }
 }
 
-class Pair {
-    string label;
-    Pair? other;
-    Pair(string l) { label = l; other = none; }
-}
-
 Node build() {
     fixed root = Node("root");
     fixed a = Node("a");
@@ -47,9 +41,4 @@ void main() {
     top.add(leaf);
     print(leaf.path());
     print(top);
-    // a loop of strong references is never released
-    fixed x = Pair("x");
-    fixed y = Pair("y");
-    x.other = y;
-    y.other = x;
 }

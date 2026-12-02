@@ -121,4 +121,3 @@ The native generator is there for independence and for comparison, not for speed
 ### Known gaps
 
 - A tail call is guaranteed to reuse the stack only when a function calls itself, or calls a function with the same parameter types. `tail return` reports an error where it cannot be guaranteed.
-- Releasing a very long chain of linked values (hundreds of thousands of links) uses stack in proportion to its length.

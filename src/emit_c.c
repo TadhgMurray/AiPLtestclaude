@@ -463,8 +463,15 @@ static void gen_helpers(Type *t) {
             sb_printf(&s_leaks, "    { \"%s\", &cs_live_%d },\n", type_str(t), N);
         }
         sb_printf(h, "static void drop_%d(void *o_) { %so = o_; (void)o;", N, CT);
+        int tail_f = -1;
+        for (int i = 0; i < ti->nfields; i++) {
+            Type *ft = ti->fields[i].type;
+            if (ft->kind == TY_CLASS || (ft->kind == TY_OPT && ft->elem->kind == TY_CLASS)) tail_f = i;
+        }
         for (int i = 0; i < ti->nfields; i++)
-            if (managed(ti->fields[i].type)) sb_printf(h, " %s(o->f%d);", hname(ti->fields[i].type, "rel"), i);
+            if (i != tail_f && managed(ti->fields[i].type)) sb_printf(h, " %s(o->f%d);", hname(ti->fields[i].type, "rel"), i);
+        // a long chain of objects is released link by link in cs_obj_release's loop, not by a call per link
+        if (tail_f >= 0) sb_printf(h, " cs_obj_tail = (cs_obj *)o->f%d;", tail_f);
         sb_puts(h, " }\n");
         sb_printf(h, "static void showobj_%d(cs_buf *b, void *o_) { %so = o_; (void)o; cs_buf_puts(b, \"%s{\");", N, CT, t->decl->name);
         for (int i = 0; i < ti->nfields; i++) {
@@ -514,7 +521,7 @@ static void gen_helpers(Type *t) {
             break;
         }
         sb_puts(&ret, "if (v && CS_RC(v) >= 0) CS_RC_INC(v); return v;");
-        sb_puts(&rel, "if (!v || CS_RC(v) <= 0 || !CS_RC_DEC0(v)) return; switch (v->tag) {");
+        sb_printf(&rel, "while (v && CS_RC(v) > 0 && CS_RC_DEC0(v)) { %s next_ = NULL; switch (v->tag) {", CT);
         sb_puts(&eq, "if (a == b) return true; if (a->tag != b->tag) return false; switch (a->tag) {");
         sb_puts(&hash, "uint64_t h = cs_hash_u64((uint64_t)v->tag + 1); switch (v->tag) {");
         sb_puts(&show, "switch (v->tag) {");
@@ -525,9 +532,13 @@ static void gen_helpers(Type *t) {
             sb_printf(&hash, " case %d:", i);
             sb_printf(&show, " case %d: cs_buf_puts(b, \"%s\");", i, c->name);
             if (c->nfields) sb_puts(&show, " cs_buf_putc(b, '(');");
+            // a long chain (a list built from cases, a deep tree's spine) must not be released by a call per link
+            int tail_k = -1;
+            for (int k = 0; k < c->nfields; k++) if (c->fields[k].type == t) tail_k = k;
             for (int k = 0; k < c->nfields; k++) {
                 Type *ft = c->fields[k].type;
-                if (managed(ft)) sb_printf(&rel, " %s(v->u.c%d.f%d);", hname(ft, "rel"), i, k);
+                if (k == tail_k) sb_printf(&rel, " next_ = v->u.c%d.f%d;", i, k);
+                else if (managed(ft)) sb_printf(&rel, " %s(v->u.c%d.f%d);", hname(ft, "rel"), i, k);
                 sb_printf(&eq, " && %s(a->u.c%d.f%d, b->u.c%d.f%d)", hname(ft, "eq"), i, k, i, k);
                 sb_printf(&hash, " h = cs_hash_u64(h ^ %s(v->u.c%d.f%d));", hname(ft, "hash"), i, k);
                 if (k) sb_puts(&show, " cs_buf_puts(b, \", \");");
@@ -543,7 +554,7 @@ static void gen_helpers(Type *t) {
                 sb_printf(h, "static T%d T%d_c%d = { -1, %d };\n", N, N, i, i);
             }
         }
-        sb_printf(&rel, " } cs_small_free(v, sizeof(T%d));", N);
+        sb_printf(&rel, " } cs_small_free(v, sizeof(T%d)); v = next_; }", N);
         sb_puts(&eq, " } return false;");
         sb_puts(&hash, " } return h;");
         sb_puts(&show, " }");

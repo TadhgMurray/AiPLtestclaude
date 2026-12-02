@@ -1,0 +1,31 @@
+// 12.1: releasing a chain of two million linked values does not need two million nested calls.
+enum Chain { End, Link(int value, Chain rest) }
+
+class Node {
+    int value;
+    Node? next;
+    Node(int v, Node? n) { value = v; next = n; }
+}
+
+int length(Chain c) {
+    int n = 0;
+    Chain at = c;
+    while (true) {
+        case (at) {
+            | End => return n;
+            | Link(_, rest) => { n++; at = rest; }
+        }
+    }
+}
+
+void main() {
+    Chain c = End;
+    for i in 0..2000000 { c = Link(i, c); }
+    print(length(c));
+    Node? head = none;
+    for i in 0..2000000 { head = Node(i, head); }
+    int count = 0;
+    Node? at = head;
+    while (at != none) { count++; at = at.next; }
+    print(count);
+}

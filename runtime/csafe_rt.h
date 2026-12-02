@@ -932,8 +932,20 @@ typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *c
 #define cs_weak_gone(o) ((void)0)
 #endif
 static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && CS_RC(o) >= 0) CS_RC_INC(o); return o; }
+// An object's drop function may leave one object it held in cs_obj_tail instead of
+// releasing it; that one is released here, in a loop. So a chain of a million linked
+// objects is released without a million nested calls.
+static __thread cs_obj *cs_obj_tail;
 static inline void cs_obj_release(cs_obj *o) {
-    if (o && CS_RC(o) > 0 && CS_RC_DEC0(o)) { size_t n = o->cls->size; cs_weak_gone(o); CS_LEAK_FREE(o->cls); o->cls->drop(o); cs_small_free(o, n); }
+    while (o && CS_RC(o) > 0 && CS_RC_DEC0(o)) {
+        size_t n = o->cls->size;
+        cs_weak_gone(o);
+        CS_LEAK_FREE(o->cls);
+        o->cls->drop(o);
+        cs_small_free(o, n);
+        o = cs_obj_tail;
+        cs_obj_tail = NULL;
+    }
 }
 static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
     for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;
