@@ -63,6 +63,8 @@ asm-check:
 	@mkdir -p build
 	@python3 tools/gen_layouts.py && $(CC) -std=gnu11 -Isrc -o build/gen_layouts asm/gen_layouts.c && build/gen_layouts | cmp -s - asm/layouts.inc \
 		&& echo "asm/layouts.inc matches the C headers" || { echo "asm/layouts.inc is out of date: run make asm-layouts"; exit 1; }
+	@$(CC) -std=gnu11 -Isrc -o build/check_x64_inc asm/check_x64_inc.c && build/check_x64_inc asm/x64.inc
+	@$(CC) -std=gnu11 -Isrc -o build/check_x64_gen_defs asm/check_x64_gen_defs.c && build/check_x64_gen_defs asm/x64_gen_defs.inc
 
 clean:
 	rm -rf build

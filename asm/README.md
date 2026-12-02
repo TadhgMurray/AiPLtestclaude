@@ -25,4 +25,43 @@ Rules for the assembly sources:
 - Every function has a comment giving its C signature and what its registers hold.
 - Local helper functions and data stay local to the file (no `global`).
 
-Progress is listed in the top-level README.
+## Parts
+
+| Part | What it is | Lines of C | Lines of assembly |
+|---|---|---|---|
+| `util` | Messages, memory, text buffers, reading files | 180 | 771 |
+| `lexer` | Source text to tokens | 318 | 1,371 |
+| `parser` | Tokens to the syntax tree | 1,862 | 5,486 |
+| `types` | The type table | 250 | 1,174 |
+| `check_decl` | Checker: declarations, modules, generics | 953 | 4,268 |
+| `check_stmt` | Checker: statements, narrowing, generators | 1,310 | 5,546 |
+| `check_expr` | Checker: expressions, closures | 1,476 | 6,446 |
+| `check_call` | Checker: calls, built-in functions, literals, comprehensions | 1,342 | 6,726 |
+| `check_pat` | Checker: `case` and patterns | 1,006 | 4,505 |
+| `check_par` | Checker: parallel code, effects, collisions | 1,241 | 4,983 |
+| `check_foreign` | Checker: C, C++ and Python imports | 318 | 1,422 |
+| `prove` | The prover | 1,946 | being written |
+| `emit_c` | Code generator: C | 2,613 | 8,827 |
+| `x64_enc` | Native generator: instruction encoding | 226 | 1,536 |
+| `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
+| `x64_gen` | Native generator: functions and expressions | 3,746 | 12,682 |
+| `x64_elf` | Native generator: writing the executable | 124 | 513 |
+| `main` | The command line | 232 | 985 |
+
+## Checking
+
+- `make asm-check` confirms that the constants the assembly uses (`layouts.inc`, `x64.inc`,
+  `x64_gen_defs.inc`) match the C headers.
+- `make compare` runs both compilers over every program in `tests/` and `bench/`, in plain,
+  `--checked` and `--no-prove` modes, and compares messages, exit status, proof reports,
+  generated C, and the executables written by the native code generator, byte for byte.
+- `CSAFE=$PWD/build/csafe-asm ./tests/run_tests.sh` runs the conformance tests with the
+  assembly compiler (add `CSAFE_FLAGS="--backend native"` for its native code generator).
+
+`x64_gen_extra/` holds three further programs written to exercise the native code generator
+(many arguments, tail calls, number conversions, generators, closures); the comparison was
+also run over them.
+
+One thing the assembly has to copy exactly: where the C passes several arguments that each
+write output or number temporaries, the assembly works them out in the order the reference
+build does.

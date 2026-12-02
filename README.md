@@ -57,7 +57,7 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 | `SPEC.md` | The language specification |
 | `docs/TOUR.md` | A tour of the language in tested examples |
 | `src/` | The compiler, in C: lexer, parser, checker, prover, C code generator |
-| `asm/` | The second implementation of the compiler, in assembly (in progress) |
+| `asm/` | The second implementation of the compiler, in hand-written x86-64 assembly |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
 | `tests/` | Conformance tests: programs that must run, be refused, or stop, and expected proof reports |
@@ -76,7 +76,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | In progress: 4 of 18 parts are in assembly and verified (`util`, `lexer`, `types`, `parser`); see `asm/README.md` |
+| 8 | The compiler again in assembly | 17 of 18 parts are in assembly (about 70,000 lines) and verified: both compilers give the same messages, proof reports, generated C and native executables, byte for byte, on all 328 programs. The prover is the part still being written; see `asm/README.md` |
 
 ### The prover
 
