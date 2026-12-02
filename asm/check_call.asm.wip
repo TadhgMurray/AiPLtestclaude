@@ -1,0 +1,696 @@
+; check_call.asm: the checker's part for calls, values of declared types, lambdas,
+; comprehensions, `try` and conversions (replaces src/check_call.c; declarations in
+; src/check.h).
+;
+; Conventions of this file (see check_call_macros.inc):
+;   - Every function follows the System V calling convention, the file-local ones too, and
+;     keeps its arguments and temporaries in named stack slots (FRAME / LOCAL / V(name)).
+;     Registers hold only values that are used at once, never across a call.
+;   - Arguments that C passes on the stack (call_function, infer_generic, ...) are read
+;     in place from the caller's frame (ARGSTK). A `Loc` takes two registers, or two
+;     stack slots when fewer than two registers are left. A `bool` result is in al only.
+;   - A `Loc` kept in a slot occupies 16 bytes (12 used); LOC_xxx macros load it.
+;   - Where the C code evaluates an array of `tab[]` entries (built-in functions), the
+;     same calls are made in the same order, because the types they intern are observable.
+
+%include "layouts.inc"
+%include "macros.inc"
+%include "check_call_macros.inc"
+
+default rel
+bits 64
+
+extern xalloc, xgrow, xfmt, intern, error_at, strcmp
+extern ce_new, ce_int, ce_str, ce_var, ce_intr, ce_cmp, ce_block
+extern check_expr, check_expr_to, coerce, check_place, check_cond, read_var, place_root
+extern is_pure, show_expr, try_coerce, require_writable, place_expr, field_access
+extern resolve_this, expr_mentions, unify_types
+extern mod_lookup, mod_lookup_own, resolve_type, type_tbinds, func_instance, method_instance
+extern new_lambda_func, ensure_checked, find_method, find_field, prelude_func, find_case
+extern nominal_template, func_template, type_is_hashable, check_constraint, next_id
+extern wrap_decreases, ctx_init, push_scope, pop_scope, check_name_free, new_tmp
+extern lookup_local, emit, cs_new, cs_let, cs_expr, check_stmt, narrow_from_cond, pop_narrows
+extern lower_forin, ctor_after_super
+extern py_call, py_attr, py_coerce, py_attempt
+extern type_info, type_list, type_set, type_map, type_opt, type_mutex, type_atomic
+extern type_func, type_nominal, type_foreign
+extern type_str, type_is_int, type_is_float, type_is_number, type_has_param, type_subst
+extern sb_puts, sb_str
+extern t_error, t_void, t_bool, t_int, t_float, t_char, t_string, t_byte, t_py
+extern prelude, all_funcs, program_uses_threads, error_count
+
+global check_call, check_typename, check_struct_lit, check_lambda, check_comp
+global check_try, check_conv, comp_body
+
+section .rodata
+s_empty:        db 0
+s_s:            db "s", 0
+s_was:          db "was", 0
+s_were:         db "were", 0
+
+section .text
+
+; ---------------------------------------------------------------------------
+; static CExpr *ce_error(Loc loc)        rdi = loc.file | loc.line << 32, esi = loc.col
+;   An expression of the error type, the stand-in for a call that went wrong.
+; ---------------------------------------------------------------------------
+ce_error:
+    mov rdx, rdi
+    mov ecx, esi
+    mov edi, CE_INT
+    mov rsi, [t_error]
+    jmp ce_new
+
+; ---------------------------------------------------------------------------
+; static void vec_push8(VEC *v, void *x)       rdi = v, rsi = x
+;   vec_push for a vector of pointers: grows to 8 elements first, then doubles.
+;   rbx = v, r12 = x
+; ---------------------------------------------------------------------------
+vec_push8:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    sub rsp, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov eax, [rbx+VEC_len]
+    cmp eax, [rbx+VEC_cap]
+    jne .room
+    mov eax, [rbx+VEC_cap]            ; ncap = cap ? cap * 2 : 8
+    mov esi, eax
+    add eax, eax
+    jnz .grow
+    mov eax, 8
+.grow:
+    mov [rsp], rax                    ; ncap
+    mov rdi, [rbx+VEC_data]
+    shl rsi, 3                        ; sizeof(void *) * cap
+    mov rdx, rax
+    shl rdx, 3                        ; sizeof(void *) * ncap
+    call xgrow
+    mov [rbx+VEC_data], rax
+    mov eax, [rsp]
+    mov [rbx+VEC_cap], eax
+.room:
+    movsxd rcx, dword [rbx+VEC_len]
+    mov rax, [rbx+VEC_data]
+    mov [rax+rcx*8], r12
+    inc dword [rbx+VEC_len]
+    add rsp, 16
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ---------------------------------------------------------------------------
+; static bool inside_type(FnCtx *ctx, Type *owner)       rdi = ctx, rsi = owner
+;   Is the code being checked inside a declaration of the type `owner` (the type of
+;   `this` of the context or of an enclosing one has the same declaration)?
+; ---------------------------------------------------------------------------
+inside_type:
+    mov rdx, [rsi+Type.decl]
+.loop:
+    test rdi, rdi
+    jz .no
+    mov rax, [rdi+FnCtx.this_type]
+    test rax, rax
+    jz .next
+    cmp [rax+Type.decl], rdx
+    je .yes
+.next:
+    mov rdi, [rdi+FnCtx.outer]
+    jmp .loop
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; ---------------------------------------------------------------------------
+; static bool needs_context(Expr *e)                      rdi = e
+;   Expressions whose type can only be worked out from where they are used: a lambda,
+;   `none`, `[]`, `{}` and a bare type name.
+; ---------------------------------------------------------------------------
+needs_context:
+    mov eax, [rdi+Expr.kind]
+    cmp eax, E_LAMBDA
+    je .yes
+    cmp eax, E_NONE
+    je .yes
+    cmp eax, E_TYPENAME
+    je .yes
+    cmp eax, E_LIST
+    je .empty
+    cmp eax, E_BRACES
+    je .empty
+    xor eax, eax
+    ret
+.empty:
+    cmp dword [rdi+Expr.nitems], 0
+    sete al
+    movzx eax, al
+    ret
+.yes:
+    mov eax, 1
+    ret
+
+; ---------------------------------------------------------------------------
+; static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n)
+;   rdi = t (a parameter type that may mention placeholders), rsi = a (the type of the
+;   argument), rdx = tps (the n placeholders), rcx = bound (what each is bound to so
+;   far, or NULL). Binds the placeholders that occur in t to the matching parts of a;
+;   false when a placeholder would have to be two different types.
+;   Slots: i = placeholder index / argument index
+; ---------------------------------------------------------------------------
+FRAME unify
+LOCAL t
+LOCAL a
+LOCAL tps
+LOCAL bound
+LOCAL n
+LOCAL i
+unify:
+    ENTER
+    mov V(t), rdi
+    mov V(a), rsi
+    mov V(tps), rdx
+    mov V(bound), rcx
+    mov V(n), r8
+    test rdi, rdi                     ; if (!t || !a) return true
+    jz .true
+    test rsi, rsi
+    jz .true
+    cmp dword [rdi+Type.kind], TY_PARAM
+    jne .not_param
+    xor ecx, ecx                      ; the placeholder: look for it in tps
+.find:
+    cmp ecx, V(n)
+    jge .true
+    mov rdx, V(tps)
+    cmp [rdx+rcx*8], rdi
+    je .found
+    inc ecx
+    jmp .find
+.found:
+    mov V(i), rcx
+    mov eax, [rsi+Type.kind]          ; a type that says nothing yet binds nothing
+    cmp eax, TY_NONE
+    je .true
+    cmp eax, TY_EMPTY_LIST
+    je .true
+    cmp eax, TY_EMPTY_BRACES
+    je .true
+    cmp eax, TY_ERROR
+    je .true
+    cmp rsi, [t_void]
+    je .true
+    mov rdx, V(bound)
+    mov rax, [rdx+rcx*8]
+    test rax, rax
+    jnz .bound_already
+    mov [rdx+rcx*8], rsi              ; bound[i] = a
+    jmp .true
+.bound_already:
+    cmp rax, rsi
+    je .true
+    mov rdi, rax                      ; u = unify_types(bound[i], a)
+    call unify_types
+    test rax, rax
+    jz .false
+    mov rdx, V(bound)
+    mov ecx, V(i)
+    mov [rdx+rcx*8], rax
+    jmp .true
+
+.not_param:
+    call type_has_param               ; rdi = t
+    test al, al
+    jz .true
+    mov rdi, V(t)
+    mov rsi, V(a)
+    mov eax, [rdi+Type.kind]
+    cmp eax, TY_OPT                   ; a T? parameter meets a plain T argument
+    jne .same_kind
+    cmp dword [rsi+Type.kind], TY_OPT
+    je .same_kind
+    mov rdi, [rdi+Type.elem]
+    jmp .recurse
+.same_kind:
+    cmp eax, [rsi+Type.kind]
+    jne .true
+    cmp eax, TY_LIST
+    je .elem
+    cmp eax, TY_SET
+    je .elem
+    cmp eax, TY_OPT
+    je .elem
+    cmp eax, TY_STREAM
+    je .elem
+    cmp eax, TY_MUTEX
+    je .elem
+    cmp eax, TY_ATOMIC
+    je .elem
+    cmp eax, TY_MAP
+    je .map
+    cmp eax, TY_TUPLE
+    je .tuple
+    cmp eax, TY_FUNC
+    je .tuple
+%if TY_INTERFACE - TY_STRUCT != 3
+%error "unify: struct, class, enum and interface must be consecutive"
+%endif
+    lea ecx, [rax-TY_STRUCT]
+    cmp ecx, 3
+    jbe .nominal
+    jmp .true
+
+.elem:                                ; unify(t->elem, a->elem)
+    mov rdi, [rdi+Type.elem]
+    mov rsi, [rsi+Type.elem]
+.recurse:                             ; return unify(rdi, rsi, tps, bound, n)
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(n)
+    call unify
+    jmp .ret
+.map:                                 ; the key, then the value
+    mov rdi, [rdi+Type.elem]
+    mov rsi, [rsi+Type.elem]
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(n)
+    call unify
+    test al, al
+    jz .false
+    mov rdi, V(t)
+    mov rdi, [rdi+Type.val]
+    mov rsi, V(a)
+    mov rsi, [rsi+Type.val]
+    jmp .recurse
+.tuple:                               ; the same number of parts, then each pair
+    mov eax, [rdi+Type.nargs]
+    cmp eax, [rsi+Type.nargs]
+    jne .true
+    jmp .parts
+.nominal:                             ; the same declaration, then each type argument
+    mov rax, [rdi+Type.decl]
+    cmp rax, [rsi+Type.decl]
+    jne .true
+.parts:
+    mov dword V(i), 0
+.part:
+    mov ecx, V(i)
+    mov rdi, V(t)
+    cmp ecx, [rdi+Type.nargs]
+    jge .parts_done
+    mov rax, [rdi+Type.args]
+    mov rdi, [rax+rcx*8]
+    mov rsi, V(a)
+    mov rax, [rsi+Type.args]
+    mov rsi, [rax+rcx*8]
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(n)
+    call unify
+    test al, al
+    jz .false
+    inc dword V(i)
+    jmp .part
+.parts_done:
+    mov rdi, V(t)
+    cmp dword [rdi+Type.kind], TY_FUNC     ; a function type also has a result
+    jne .true
+    mov rsi, V(a)
+    mov rdi, [rdi+Type.ret]
+    mov rsi, [rsi+Type.ret]
+    jmp .recurse
+.true:
+    mov eax, 1
+    jmp .ret
+.false:
+    xor eax, eax
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Module *dmod,
+;                           Type **ptypes, bool *prefs, Expr **items, CExpr **pre, int nparams,
+;                           TypeExpr **explicit_targs, int nexplicit,
+;                           Type *ret_templ, Type *expected, Type **bound, Loc loc,
+;                           const char *name)
+;   rdi = ctx, rsi = tps, rdx = tdecls, ecx = ntps, r8 = dmod, r9 = ptypes; the rest on the
+;   stack in the order written (loc takes two slots).
+;   Works out what each of the ntps type placeholders stands for, from the written type
+;   arguments, or from the arguments of the call (checking those that are not checked yet and
+;   leaving them in pre), or from the type expected of the result; leaves the answer in bound.
+;   Slots: it = the argument expression being looked at, pt = parameter type with what is
+;   known substituted, cur = the argument just checked, ex = expected result type,
+;   saved = bound[] before the result type is looked at
+; ---------------------------------------------------------------------------
+FRAME infer_generic
+LOCAL ctx
+LOCAL tps
+LOCAL tdecls
+LOCAL ntps
+LOCAL dmod
+LOCAL ptypes
+ARGSTK prefs, 0
+ARGSTK items, 1
+ARGSTK pre, 2
+ARGSTK nparams, 3
+ARGSTK targs, 4
+ARGSTK nexplicit, 5
+ARGSTK ret_templ, 6
+ARGSTK expected, 7
+ARGSTK bound, 8
+ARGSTK loc, 9
+ARGSTK name, 11
+LOCAL i
+LOCAL ok
+LOCAL it
+LOCAL pt
+LOCAL cur
+LOCAL ex
+LOCAL saved, 256
+infer_generic:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(tps), rsi
+    mov V(tdecls), rdx
+    mov V(ntps), rcx
+    mov V(dmod), r8
+    mov V(ptypes), r9
+    mov rdx, V(bound)                 ; for (i = 0; i < ntps; i++) bound[i] = NULL
+    xor eax, eax
+.clear:
+    cmp eax, V(ntps)
+    jge .cleared
+    mov qword [rdx+rax*8], 0
+    inc eax
+    jmp .clear
+.cleared:
+    cmp dword V(nexplicit), 0
+    je .infer
+
+    ; ---- the type arguments are written out
+    mov eax, V(nexplicit)
+    cmp eax, V(ntps)
+    je .explicit_count_ok
+    mov r10d, eax                     ; "`%s` takes %d type argument%s, but %d %s given"
+    mov eax, V(ntps)
+    SEL_S r9, eax, r11
+    SEL_WAS r11, r10d, rdx
+    mov [rsp], r10
+    mov [rsp+8], r11
+    mov rcx, V(name)
+    mov r8d, V(ntps)
+    ERR_AT VA(loc), "`%s` takes %d type argument%s, but %d %s given"
+    jmp .false
+.explicit_count_ok:
+    mov dword V(i), 0
+.explicit:
+    mov eax, V(i)
+    cmp eax, V(ntps)
+    jge .constraints
+    mov rcx, V(ctx)                   ; bound[i] = resolve_type(ctx->mod, ctx->tbinds, targs[i])
+    mov rdi, [rcx+FnCtx.mod]
+    mov rsi, [rcx+FnCtx.tbinds]
+    mov rdx, V(targs)
+    mov rdx, [rdx+rax*8]
+    call resolve_type
+    mov rdx, V(bound)
+    mov ecx, V(i)
+    mov [rdx+rcx*8], rax
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .false
+    inc dword V(i)
+    jmp .explicit
+
+    ; ---- work the types out from the arguments
+.infer:
+    mov dword V(ok), 1
+    mov dword V(i), 0                 ; pass 1: unify the arguments that are already checked
+.p1:
+    mov eax, V(i)
+    cmp eax, V(nparams)
+    jge .p1_done
+    mov rdx, V(pre)
+    mov rsi, [rdx+rax*8]
+    test rsi, rsi
+    jz .p1_next
+    mov rcx, V(ptypes)
+    mov rdi, [rcx+rax*8]
+    mov rsi, [rsi+CExpr.type]
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(ntps)
+    call unify
+    test al, al
+    jnz .p1_next
+    mov dword V(ok), 0
+.p1_next:
+    inc dword V(i)
+    jmp .p1
+.p1_done:
+
+    mov dword V(i), 0                 ; pass 2: check the arguments that say what they are
+.p2:
+    mov eax, V(i)
+    cmp eax, V(nparams)
+    jge .p2_done
+    mov rdx, V(pre)
+    cmp qword [rdx+rax*8], 0
+    jne .p2_next
+    mov rdx, V(items)
+    mov rdi, [rdx+rax*8]
+    test rdi, rdi
+    jz .p2_next
+    mov V(it), rdi
+    call needs_context
+    test al, al
+    jnz .p2_next
+    call .subst                       ; pt = type_subst(ptypes[i], ...)
+    mov rdi, V(pt)
+    call type_has_param
+    test al, al
+    jz .p2_next
+    mov rcx, V(prefs)                 ; a `ref` argument is a place, not a value
+    test rcx, rcx
+    jz .p2_value
+    mov eax, V(i)
+    cmp byte [rcx+rax], 0
+    je .p2_value
+    mov rdi, V(ctx)
+    mov rsi, V(it)
+    mov edx, 1
+    LSTR rcx, "pass with `ref`"
+    call check_place
+    jmp .p2_checked
+.p2_value:
+    mov rdi, V(ctx)
+    mov rsi, V(it)
+    xor edx, edx
+    call check_expr
+.p2_checked:
+    mov V(cur), rax
+    mov ecx, V(i)
+    mov rdx, V(pre)
+    mov [rdx+rcx*8], rax
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .false
+    call .unify_cur
+    test al, al
+    jnz .p2_next
+    mov rax, V(cur)                   ; "this argument is `%s`, which does not fit with ..."
+    mov rdi, [rax+CExpr.type]
+    call type_str
+    mov rcx, rax
+    mov r8, V(name)
+    mov rax, V(it)
+    ERR_AT rax+Expr.loc, "this argument is `%s`, which does not fit with the other arguments of `%s`"
+    jmp .false
+.p2_next:
+    inc dword V(i)
+    jmp .p2
+.p2_done:
+
+    mov dword V(i), 0                 ; pass 3: the arguments that need the others first
+.p3:
+    mov eax, V(i)
+    cmp eax, V(nparams)
+    jge .p3_done
+    mov rdx, V(pre)
+    cmp qword [rdx+rax*8], 0
+    jne .p3_next
+    mov rdx, V(items)
+    mov rdi, [rdx+rax*8]
+    test rdi, rdi
+    jz .p3_next
+    mov V(it), rdi
+    call needs_context
+    test al, al
+    jz .p3_next
+    call .subst
+    mov rdi, V(pt)
+    call type_has_param
+    test al, al
+    jz .p3_next
+    mov rcx, V(it)
+    cmp dword [rcx+Expr.kind], E_LAMBDA
+    jne .p3_value
+    mov rdi, V(ctx)                   ; a lambda is checked against the parameter type
+    mov rsi, rcx
+    mov rdx, V(pt)
+    call check_lambda
+    jmp .p3_checked
+.p3_value:
+    mov rdi, V(ctx)
+    mov rsi, rcx
+    xor edx, edx
+    call check_expr
+.p3_checked:
+    mov V(cur), rax
+    mov ecx, V(i)
+    mov rdx, V(pre)
+    mov [rdx+rcx*8], rax
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .false
+    call .unify_cur
+    test al, al
+    jnz .p3_next
+    mov dword V(ok), 0
+.p3_next:
+    inc dword V(i)
+    jmp .p3
+.p3_done:
+
+    cmp qword V(expected), 0          ; what the result is expected to be fills in the rest
+    je .no_expected
+    cmp qword V(ret_templ), 0
+    je .no_expected
+    mov rax, V(expected)
+    mov V(ex), rax
+    cmp dword [rax+Type.kind], TY_OPT ; a T? expected of a plain T result
+    jne .ex_ready
+    mov rcx, V(ret_templ)
+    cmp dword [rcx+Type.kind], TY_OPT
+    je .ex_ready
+    mov rax, [rax+Type.elem]
+    mov V(ex), rax
+.ex_ready:
+    xor ecx, ecx                      ; saved[i] = bound[i]  (for the first 32 only)
+    mov rdx, V(bound)
+.save:
+    cmp ecx, V(ntps)
+    jge .saved
+    cmp ecx, 32
+    jge .saved
+    mov rax, [rdx+rcx*8]
+    mov [VA(saved)+rcx*8], rax
+    inc ecx
+    jmp .save
+.saved:
+    mov rdi, V(ret_templ)             ; unify(ret_templ, ex, ...): the result is not looked at
+    mov rsi, V(ex)
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(ntps)
+    call unify
+    xor ecx, ecx                      ; what the arguments said wins over the result type
+    mov rdx, V(bound)
+.restore:
+    cmp ecx, V(ntps)
+    jge .no_expected
+    cmp ecx, 32
+    jge .no_expected
+    mov rax, [VA(saved)+rcx*8]
+    test rax, rax
+    jz .restore_next
+    mov [rdx+rcx*8], rax
+.restore_next:
+    inc ecx
+    jmp .restore
+.no_expected:
+    cmp dword V(ok), 0
+    jne .constraints
+    mov rcx, V(name)
+    ERR_AT VA(loc), "the arguments of `%s` do not agree on what type to use"
+    jmp .false
+
+    ; ---- every placeholder must now stand for something that meets its constraint
+.constraints:
+    mov dword V(i), 0
+.fin:
+    mov eax, V(i)
+    cmp eax, V(ntps)
+    jge .true
+    mov rdx, V(bound)
+    cmp qword [rdx+rax*8], 0
+    jne .have
+    mov rdx, V(tdecls)
+    shl rax, 5                        ; sizeof(TParam)
+%if TParam_size != 32
+%error "TParam is expected to be 32 bytes"
+%endif
+    mov rcx, [rdx+rax+TParam.name]
+    mov r8, V(name)
+    mov r9, r8
+    ERR_AT VA(loc), "cannot work out the type for `%s` in `%s` from this use; write it out, as in `%s<...>`"
+    jmp .false
+.have:
+    mov rdx, V(tdecls)                ; what = xfmt("the type used for `%s`", tdecls[i].name)
+    shl rax, 5
+    mov rsi, [rdx+rax+TParam.name]
+    LSTR rdi, "the type used for `%s`"
+    xor eax, eax
+    call xfmt
+    mov r9, rax
+    mov eax, V(i)
+    mov rdx, V(bound)
+    mov rdi, [rdx+rax*8]
+    mov rdx, V(tdecls)
+    shl rax, 5
+    mov rsi, [rdx+rax+TParam.constraint]
+    mov rdx, V(dmod)
+    LOC_RCX VA(loc)
+    call check_constraint
+    test al, al
+    jz .false
+    inc dword V(i)
+    jmp .fin
+.true:
+    mov eax, 1
+    jmp .ret
+.false:
+    xor eax, eax
+.ret:
+    LEAVE
+
+; pt = type_subst(ptypes[i], tps, bound, ntps)
+.subst:
+    mov eax, V(i)
+    mov rdx, V(ptypes)
+    mov rdi, [rdx+rax*8]
+    mov rsi, V(tps)
+    mov rdx, V(bound)
+    mov ecx, V(ntps)
+    call type_subst
+    mov V(pt), rax
+    ret
+; al = unify(ptypes[i], cur->type, tps, bound, ntps)
+.unify_cur:
+    mov eax, V(i)
+    mov rdx, V(ptypes)
+    mov rdi, [rdx+rax*8]
+    mov rax, V(cur)
+    mov rsi, [rax+CExpr.type]
+    mov rdx, V(tps)
+    mov rcx, V(bound)
+    mov r8d, V(ntps)
+    jmp unify
+
+; ---- END OF WRITTEN CODE
