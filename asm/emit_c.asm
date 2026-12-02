@@ -8823,3 +8823,5 @@ emit_c_program:
 section .rodata
 s_py_finish:    db "    cs_py_finish();", 10, 0
 section .text
+
+section .note.GNU-stack noalloc noexec nowrite progbits
