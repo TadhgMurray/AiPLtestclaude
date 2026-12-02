@@ -92,18 +92,20 @@ Other options: `--strict` makes every unproved obligation an error (as does `str
 
 ### Speed
 
-`bench/run.sh` builds each benchmark in CSafe and in C++ (`clang++ -O3`) and reports the best of three runs. One run on the development machine:
+`bench/run.sh` builds each benchmark in C++ (`clang++ -O3`) and in CSafe with both code generators, and reports the best of three runs. One run on the development machine, with nothing else running; speeds are the C++ time divided by the CSafe time, and vary by about a tenth from run to run:
 
-| Benchmark | What it stresses | Speed relative to C++ | Obligations proved |
-|---|---|---|---|
-| sieve | A large list of flags | 105% | 7 of 7 |
-| nbody | Structs of floats in a list | 100% | 33 of 33 |
-| matmul | Flat matrices, `i * n + j` indexing | 95% | 26 of 27 |
-| fib | Function calls, small arithmetic | 67% | 2 of 3 |
-| words | Short strings and a map | 64% | 4 of 13 |
-| collatz | Arithmetic that could overflow | 62% | 2 of 5 |
+| Benchmark | What it stresses | Through C | Native | Obligations proved |
+|---|---|---|---|---|
+| sieve | A large list of flags | 110% | 105% | 7 of 7 |
+| nbody | Structs of floats in a list | 101% | 32% | 33 of 33 |
+| matmul | Flat matrices, `i * n + j` indexing | 100% | 20% | 26 of 27 |
+| fib | Function calls, small arithmetic | 67% | 42% | 2 of 3 |
+| collatz | Arithmetic that could overflow | 60% | 49% | 2 of 5 |
+| words | Short strings and a map | 58% | 49% | 4 of 13 |
 
-Where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+Through C, where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+
+The native generator is there for independence and for comparison, not for speed: it has no loop optimizations and no vectorization and keeps only a handful of variables in registers, which costs most in the floating-point loops of `matmul` and `nbody`.
 
 ### The native code generator
 
