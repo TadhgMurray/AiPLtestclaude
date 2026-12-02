@@ -739,7 +739,18 @@ static char *peek(CExpr *e) {
     }
 }
 
-typedef struct { SB pre, post; } Seq;
+// pre runs before the value, post after it; owned lists the temporaries of pre that post
+// releases, so that they can be released too if a later operand leaves early (`try`).
+typedef struct { SB pre, post; VEC(EVar) owned; } Seq;
+
+static void seq_own(Seq *q, const char *cname, Type *t) {
+    EVar v = { cname, t };
+    vec_push(q->owned, v);
+}
+// q's temporaries from `from` on are released if what follows leaves early
+static void scope_add_seq(Seq *q, int from) {
+    for (int i = from; i < q->owned.len; i++) scope_add(q->owned.data[i].cname, q->owned.data[i].type);
+}
 
 static char *wrap(Type *rt, Seq *q, char *value) {
     if (q->pre.len == 0 && q->post.len == 0) return value;
@@ -773,6 +784,25 @@ static bool has_effects(CExpr *e) {
     return false;
 }
 
+// Can working out e leave early (it holds a block that returns: `try`)?
+static bool stmts_leave(CStmt **ss, int n);
+static bool can_leave(CExpr *e) {
+    if (!e) return false;
+    if (e->kind == CE_BLOCK && stmts_leave(e->stmts, e->nstmts)) return true;
+    if (can_leave(e->a) || can_leave(e->b) || can_leave(e->c)) return true;
+    for (int i = 0; i < e->nargs; i++) if (can_leave(e->args[i])) return true;
+    return false;
+}
+static bool stmts_leave(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_RETURN || s->kind == CS_TAILCALL) return true;
+        if (can_leave(s->e) || can_leave(s->target) || can_leave(s->msg)) return true;
+        if (stmts_leave(s->body, s->nbody) || stmts_leave(s->els, s->nels) || stmts_leave(s->step, s->nstep)) return true;
+    }
+    return false;
+}
+
 // A path that can be read without any test that might stop the program.
 static bool is_quiet_path(CExpr *e) {
     switch (e->kind) {
@@ -803,7 +833,7 @@ static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
         char *t = tmpn();
         char *x = ex(e);
         sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
-        if (managed(e->type)) sb_printf(&q->post, "%s ", release_s(e->type, t));
+        if (managed(e->type)) { sb_printf(&q->post, "%s ", release_s(e->type, t)); seq_own(q, t, e->type); }
         scope_add(t, e->type);
         codes[i] = t;
     }
@@ -825,7 +855,7 @@ static char *addr_of(CExpr *e, Seq *q) {
     } else {
         char *x = ex(e);
         sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
-        if (managed(e->type)) sb_printf(&q->post, "%s ", release_s(e->type, t));
+        if (managed(e->type)) { sb_printf(&q->post, "%s ", release_s(e->type, t)); seq_own(q, t, e->type); }
     }
     return xfmt("&%s", t);
 }
@@ -872,10 +902,15 @@ static char *lv(CExpr *p, Seq *q) {
     case CE_TUPLE_GET: return xfmt("%s.f%d", lv(p->a, q), p->index);
     case CE_OPT_GET: return type_opt_is_pointer(p->a->type) ? lv(p->a, q) : xfmt("%s.v", lv(p->a, q));
     case CE_INDEX: {
+        int qm = q->owned.len;
         char *l = lv(p->a, q);
         char *i = tmpn();
         int loc = locid(p->loc);
-        sb_printf(&q->pre, "int64_t %s = %s; ", i, ex(p->b));
+        push_escope(0, 0);
+        scope_add_seq(q, qm);           // released if the index leaves early
+        char *bx = ex(p->b);
+        pop_escope(false);
+        sb_printf(&q->pre, "int64_t %s = %s; ", i, bx);
         if (!(p->a->kind == CE_VAR && p->a->var->unique) && !p->no_cow) sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
         if (par_chk(p)) sb_printf(&q->pre, "cs_stripe(%s, %s, %s, %d); ", i, cv(p->var), ex(p->c), loc);
         if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, chk(p) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
@@ -883,10 +918,14 @@ static char *lv(CExpr *p, Seq *q) {
         return xfmt("((%s *)%s->data)[%s]", ctype(p->type), l, i);
     }
     case CE_MAP_GET: {
+        int qm = q->owned.len;
         char *m = lv(p->a, q);
         Type *mt = p->a->type;
         char *k = tmpn(), *slot = tmpn();
+        push_escope(0, 0);
+        scope_add_seq(q, qm);           // released if the key leaves early
         char *kx = ex(p->b);
+        pop_escope(false);
         sb_printf(&q->pre, "%s %s = %s; ", ctype(mt->elem), k, kx);
         sb_printf(&q->pre, "cs_map_unique(&%s, %s); ", m, map_tds(mt));
         char *rel = release_s(mt->elem, k);
@@ -933,7 +972,11 @@ static char *call_x(CExpr *e) {
     for (int i = 0; i < n; i++) if (!is_path(e->args[i]) || (e->refs && e->refs[i])) nonsimple++;
     bool seq = n >= 2 && nonsimple >= 1;
     SB after = {0};
+    // the object is made before its arguments: it is released if one of them leaves early
+    char *ob = NULL;
+    if (is_new) for (int i = 0; i < n; i++) if (can_leave(e->args[i])) { ob = tmpn(); break; }
     push_escope(0, 0);
+    if (ob) scope_add(ob, f->owner);
     for (int i = 0; i < n; i++) {
         CExpr *arg = e->args[i];
         bool is_ref = e->refs && e->refs[i];
@@ -942,7 +985,9 @@ static char *call_x(CExpr *e) {
             if (f->owner->kind == TY_STRUCT) {
                 // a struct method works on its struct through a pointer
                 if (is_place(arg) && !through_object(arg) && !(arg->kind == CE_VAR && arg->var->is_tmp && 0)) {
+                    int qm = q.owned.len;
                     char *l = lv(arg, &q);
+                    scope_add_seq(&q, qm);      // released if a later argument leaves early
                     char *pt = tmpn();
                     sb_printf(&q.pre, "%s *%s = &%s; ", ctype(arg->type), pt, l);
                     a[0] = pt;
@@ -964,7 +1009,9 @@ static char *call_x(CExpr *e) {
         }
         if (is_ref) {
             if (!through_object(arg)) {
+                int qm = q.owned.len;
                 char *l = lv(arg, &q);
+                scope_add_seq(&q, qm);          // released if a later argument leaves early
                 char *pt = tmpn();
                 sb_printf(&q.pre, "%s *%s = &%s; ", ctype(arg->type), pt, l);
                 a[i] = pt;
@@ -976,6 +1023,7 @@ static char *call_x(CExpr *e) {
                 char *t = tmpn();
                 char *x = ex(arg);
                 sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, x);
+                scope_add(t, arg->type);        // released if a later argument leaves early
                 a[i] = xfmt("&%s", t);
                 Seq wq = {0};
                 char *l = lv(arg, &wq);
@@ -998,7 +1046,7 @@ static char *call_x(CExpr *e) {
     if (f->decl && f->decl->foreign) sb_printf(&args, "%s%d", n ? ", " : "", locid(e->loc));     // a stop inside names the call, not the declaration
     if (is_new) {
         Type *ct = f->owner;
-        char *ob = tmpn();
+        if (!ob) ob = tmpn();
         return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s %s(%s%s%s); %s; })",
                     ctype(ct), ob, ct->id, ob, ob, ct->id, ct->id, sb_str(&q.pre), f->cname, ob, n ? ", " : "", sb_str(&args), ob);
     }
@@ -1319,7 +1367,10 @@ static char *intr_x(CExpr *e) {
     case I_LIST_PUSH: {
         Type *et = a[0]->type->elem;
         char *l = lv(a[0], &q), *v = tmpn();
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // what the place needed is released if the value leaves early
         char *x = ex(a[1]);
+        pop_escope(false);
         sb_printf(&q.pre, "%s %s = %s; ", ctype(et), v, x);
         const char *te = td(et);
         return wrap(t_void, &q, xfmt("*(%s *)cs_list_push_slot(&%s, %s) = %s", ctype(et), l, te, v));
@@ -1334,9 +1385,12 @@ static char *intr_x(CExpr *e) {
     case I_LIST_INSERT: {
         Type *et = a[0]->type->elem;
         char *l = lv(a[0], &q), *i = tmpn(), *v = tmpn();
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);
         char *x2 = ex(a[2]);
         const char *cet = ctype(et);
         char *x1 = ex(a[1]);
+        pop_escope(false);
         sb_printf(&q.pre, "int64_t %s = %s; %s %s = %s; ", i, x1, cet, v, x2);
         const char *te = td(et);
         return wrap(t_void, &q, xfmt("*(%s *)cs_list_insert_slot(&%s, %s, %s, %d) = %s", ctype(et), l, te, i, loc, v));
@@ -1346,7 +1400,10 @@ static char *intr_x(CExpr *e) {
         char *l = lv(a[0], &q), *r = tmpn(), *i = tmpn();
         const char *te = td(et);
         const char *cet = ctype(et);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);
         char *x1 = ex(a[1]);
+        pop_escope(false);
         sb_printf(&q.pre, "int64_t %s = %s; %s %s; cs_list_remove_at(&%s, %s, %s, &%s, %d); ", i, x1, cet, r, l, te, i, r, loc);
         return wrap(et, &q, r);
     }
@@ -1362,7 +1419,10 @@ static char *intr_x(CExpr *e) {
         return wrap(e->type, &q, xfmt("cs_list_repeat(%s, %s, %s, %d)", c[0], c[1], td(e->type->elem), loc));
     case I_LIST_CONTAINS: {
         char *l = borrow1(a[0], &q);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // the list is released if the element leaves early
         char *v = addr_of(a[1], &q);
+        pop_escope(false);
         return wrap(t_bool, &q, xfmt("cs_list_contains(%s, %s, %s)", l, v, td(a[0]->type->elem)));
     }
     case I_STR_CONCAT:
@@ -1392,13 +1452,19 @@ static char *intr_x(CExpr *e) {
         return wrap(t_string, &q, xfmt("cs_str_from_char(%s)", c[0]));
     case I_MAP_HAS: {
         char *m = borrow1(a[0], &q);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // the map is released if the key leaves early
         char *k = addr_of(a[1], &q);
+        pop_escope(false);
         return wrap(t_bool, &q, xfmt("cs_map_has(%s, %s, %s)", m, k, map_tds(a[0]->type)));
     }
     case I_MAP_GETOPT: {
         Type *mt = a[0]->type, *vt = mt->val;
         char *m = borrow1(a[0], &q);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // the map is released if the key leaves early
         char *k = addr_of(a[1], &q);
+        pop_escope(false);
         char *p = tmpn();
         const char *tds = map_tds(mt);
         sb_printf(&q.pre, "%s *%s = cs_map_find(%s, %s, %s); ", ctype(vt), p, m, k, tds);
@@ -1413,9 +1479,15 @@ static char *intr_x(CExpr *e) {
         // the key is worked out before the value, as written (in the C that is written; this compiler,
         // like GCC always did, takes the value's expression first)
         char *kt = tmpn();
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // released if the key or the value leaves early
+        push_escope(0, 0);
+        scope_add(kt, mt->elem);        // (the key, if the value does)
         char *vx = ex(a[2]);
+        pop_escope(false);
         const char *cvt = ctype(mt->val);
         char *kx = ex(a[1]);
+        pop_escope(false);
         sb_printf(&q.pre, "%s %s = %s; %s %s = %s; ", ctype(mt->elem), kt, kx, cvt, v, vx);
         char *ex_ = tmpn(), *slot = tmpn();
         char *rel_v = release_s(mt->val, xfmt("(*%s)", slot));
@@ -1428,7 +1500,10 @@ static char *intr_x(CExpr *e) {
     case I_MAP_REMOVE: {
         Type *mt = a[0]->type;
         char *m = lv(a[0], &q);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);
         char *k = addr_of(a[1], &q);
+        pop_escope(false);
         return wrap(t_void, &q, xfmt("cs_map_remove(&%s, %s, %s)", m, k, map_tds(mt)));
     }
     case I_MAP_CLEAR: {
@@ -1452,7 +1527,11 @@ static char *intr_x(CExpr *e) {
     case I_SET_ADD: {
         Type *mt = a[0]->type;
         char *m = lv(a[0], &q);
-        sb_puts(&q.pre, map_put_x(m, mt, a[1], NULL));
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);
+        char *put = map_put_x(m, mt, a[1], NULL);
+        pop_escope(false);
+        sb_puts(&q.pre, put);
         return wrap(t_void, &q, "(void)0");
     }
     case I_RANGE_HAS: {
@@ -1589,7 +1668,11 @@ static char *intr_x(CExpr *e) {
         char *other = tmpn();
         sb_printf(&q.pre, "cs_list *%s = %s; ", other, ex(a[1]));
         sb_printf(&q.post, "%s ", release_s(a[1]->type, other));
+        if (managed(a[1]->type)) seq_own(&q, other, a[1]->type);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // the list to add is released if the place leaves early
         char *l = lv(a[0], &q);
+        pop_escope(false);
         return wrap(t_void, &q, xfmt("cs_list_extend(&%s, %s, %s)", l, other, td(a[0]->type->elem)));
     }
     case I_MUTEX_NEW: {
@@ -1677,6 +1760,21 @@ static char *strbuild_x(CExpr *e) {
     char *b = tmpn();
     SB s = {0};
     sb_printf(&s, "({ cs_buf %s; %s.p = NULL; %s.len = %s.cap = 0; ", b, b, b, b);
+    // a part that can leave early: every part is worked out before the buffer is filled
+    char **pre = NULL;
+    if (can_leave(e)) {
+        pre = xalloc(sizeof(char *) * (size_t)(e->nargs + 1));
+        push_escope(0, 0);
+        for (int i = 0; i < e->nargs; i++) {
+            CExpr *p = e->args[i];
+            if (is_lit(p)) continue;
+            pre[i] = tmpn();
+            char *x = ex(p);
+            sb_printf(&s, "%s %s = %s; ", ctype(p->type), pre[i], x);
+            scope_add(pre[i], p->type);
+        }
+        pop_escope(false);
+    }
     for (int i = 0; i < e->nargs; i++) {
         CExpr *p = e->args[i];
         const char *fmt = e->fmts ? e->fmts[i] : NULL;
@@ -1685,7 +1783,11 @@ static char *strbuild_x(CExpr *e) {
             continue;
         }
         Seq q = {0};
-        char *v = borrow1(p, &q);
+        char *v;
+        if (pre && pre[i]) {
+            v = pre[i];
+            if (managed(p->type)) sb_printf(&q.post, "%s ", release_s(p->type, v));
+        } else v = borrow1(p, &q);
         Type *t = p->type;
         sb_printf(&s, "{ %s", sb_str(&q.pre));
         if (fmt) {
@@ -1744,7 +1846,10 @@ static char *ex(CExpr *e) {
     case CE_MAP_GET: {
         Type *mt = e->a->type;
         char *m = borrow1(e->a, &q);
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // the map is released if the key leaves early
         char *k = addr_of(e->b, &q);
+        pop_escope(false);
         const char *tds = map_tds(mt);
         return wrap(t, &q, retain_x(t, xfmt("(*(%s *)cs_map_get(%s, %s, %s, %d))", ctype(t), m, k, tds, loc)));
     }
@@ -1886,6 +1991,7 @@ static char *ex(CExpr *e) {
         SB args = {0};
         sb_puts(&args, f);
         push_escope(0, 0);
+        scope_add_seq(&q, 0);           // a function value worked out here
         for (int i = 0; i < e->nargs; i++) {
             char *tn = tmpn();
             char *x = ex(e->args[i]);
@@ -2019,6 +2125,13 @@ static char *ex(CExpr *e) {
         if (e->a->type->kind == TY_STRUCT) {
             int sid = e->a->type->id;
             need(e->a->type);
+            if (can_leave(e->a)) {
+                // it can leave early: worked out before the box exists
+                char *sv = tmpn();
+                char *x = ex(e->a);
+                return xfmt("({ %s %s = %s; struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
+                            ctype(e->a->type), sv, x, sid, v, sid, v, v, sid, sid, v, sv, v, sid, t->id);
+            }
             return xfmt("({ struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
                         sid, v, sid, v, v, sid, sid, v, ex(e->a), v, sid, t->id);
         }
@@ -2037,8 +2150,11 @@ static char *ex(CExpr *e) {
     case CE_SLICE: {
         char *b = borrow1(e->a, &q);
         char *base = tmpn(), *lo = tmpn(), *hi = tmpn();
+        push_escope(0, 0);
+        scope_add_seq(&q, 0);           // released if a bound leaves early
         char *hx = e->c ? ex(e->c) : xfmt("%s->len", base);
         char *lx = e->b ? ex(e->b) : "0";
+        pop_escope(false);
         sb_printf(&q.pre, "%s %s = %s; int64_t %s = %s; int64_t %s = %s; ", ctype(e->a->type), base, b, lo, lx, hi, hx);
         if (e->a->type == t_string) return wrap(t, &q, xfmt("cs_str_slice(%s, %s, %s, %d, %s)", base, lo, hi, loc, chk(e) ? "true" : "false"));
         return wrap(t, &q, xfmt("cs_list_slice(%s, %s, %s, %s, %d, %s)", base, lo, hi, td(t->elem), loc, chk(e) ? "true" : "false"));
@@ -2136,12 +2252,16 @@ static void st_assign(CStmt *s) {
         char *v = tmpn();
         char *x = ex(s->e);
         line("{ %s %s = %s;", ctype(t), v, x);
+        push_escope(0, 0);
+        scope_add(v, t);                // the value is released if the place or the key leaves early
         char *m = lv(target->a, &q);
+        scope_add_seq(&q, 0);
         line("%s", sb_str(&q.pre));
         char *kt = tmpn(), *ex_ = tmpn(), *slot = tmpn();
         const char *tds = map_tds(mt);
         const char *cvt = ctype(mt->val);
         char *kx = ex(target->b);
+        pop_escope(false);
         line("%s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s);", ctype(mt->elem), kt, kx, ex_, cvt, slot, m, kt, tds, ex_);
         char *rel_v = release_s(mt->val, xfmt("(*%s)", slot));
         char *rel_k = release_s(mt->elem, kt);
@@ -2161,7 +2281,10 @@ static void st_assign(CStmt *s) {
     Seq q = {0};
     char *n = tmpn();
     line("{ %s %s = %s;", ctype(t), n, val);
+    push_escope(0, 0);
+    scope_add(n, t);                    // the value is released if the place's index leaves early
     char *l = lv(target, &q);
+    pop_escope(false);
     line("%s", sb_str(&q.pre));
     line("%s %s = %s; %s }", release_s(t, l), l, n, sb_str(&q.post));
 }
