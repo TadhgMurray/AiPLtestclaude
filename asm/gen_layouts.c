@@ -444,6 +444,10 @@ int main(void) {
     printf("%%define Func.unknown_callers %zu\n", offsetof(Func, unknown_callers));
     printf("%%define Func.caller_unproved %zu\n", offsetof(Func, caller_unproved));
     printf("%%define Func.is_strict %zu\n", offsetof(Func, is_strict));
+    printf("%%define Func.needs %zu\n", offsetof(Func, needs));
+    printf("%%define Func.entry_syms %zu\n", offsetof(Func, entry_syms));
+    printf("%%define Func.prove_done %zu\n", offsetof(Func, prove_done));
+    printf("%%define Func.needs_blocked %zu\n", offsetof(Func, needs_blocked));
     printf("%%define Func.is_task %zu\n", offsetof(Func, is_task));
     printf("%%define Func.effects %zu\n", offsetof(Func, effects));
     printf("%%define Func.eff_loc %zu\n", offsetof(Func, eff_loc));
@@ -887,6 +891,7 @@ int main(void) {
     printf("%%define CS_LOCK %d\n", (int)CS_LOCK);
     printf("%%define EFF_GLOBAL %d\n", (int)EFF_GLOBAL);
     printf("%%define EFF_HEAP %d\n", (int)EFF_HEAP);
+    printf("%%define EFF_IO %d\n", (int)EFF_IO);
     printf("%%define SYM_FUNC %d\n", (int)SYM_FUNC);
     printf("%%define SYM_TYPE %d\n", (int)SYM_TYPE);
     printf("%%define SYM_GLOBAL %d\n", (int)SYM_GLOBAL);

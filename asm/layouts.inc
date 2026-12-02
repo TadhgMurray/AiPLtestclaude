@@ -431,7 +431,7 @@
 %define CStmt.proved 96
 %define CStmt.compound 97
 
-%define Func_size 288
+%define Func_size 312
 %define Func.name 0
 %define Func.cname 8
 %define Func.id 16
@@ -471,14 +471,18 @@
 %define Func.unknown_callers 232
 %define Func.caller_unproved 233
 %define Func.is_strict 234
-%define Func.is_task 235
-%define Func.effects 236
-%define Func.eff_loc 240
-%define Func.eff_what 256
-%define Func.address_taken 264
-%define Func.is_generator 265
-%define Func.yield_type 272
-%define Func.nyields 280
+%define Func.needs 240
+%define Func.entry_syms 248
+%define Func.prove_done 256
+%define Func.needs_blocked 257
+%define Func.is_task 258
+%define Func.effects 260
+%define Func.eff_loc 264
+%define Func.eff_what 280
+%define Func.address_taken 288
+%define Func.is_generator 289
+%define Func.yield_type 296
+%define Func.nyields 304
 
 %define TBind_size 24
 %define TBind.name 0
@@ -919,6 +923,7 @@
 %define CS_LOCK 13
 %define EFF_GLOBAL 1
 %define EFF_HEAP 2
+%define EFF_IO 4
 %define SYM_FUNC 0
 %define SYM_TYPE 1
 %define SYM_GLOBAL 2
