@@ -761,9 +761,9 @@ CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc) {
 static CExpr *equality(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     bool ne = tok == T_NE;
     // comparisons with none
-    if (l->type->kind == TY_NONE || r->type->kind == TY_NONE) {
-        CExpr *x = l->type->kind == TY_NONE ? r : l;
-        if (x->type->kind == TY_NONE) return ce_bool(!ne, loc);
+    if (l->kind == CE_NONE || r->kind == CE_NONE) {
+        CExpr *x = l->kind == CE_NONE ? r : l;
+        if (x->kind == CE_NONE) return ce_bool(!ne, loc);
         if (x->type->kind != TY_OPT) {
             // a plain T is never none
             if (is_pure(x)) return ce_bool(ne, loc);

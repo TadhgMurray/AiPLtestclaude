@@ -94,8 +94,25 @@ int main(int argc, char **argv) {
     }
     const char *cc = getenv("CSAFE_CC");
     if (!cc) cc = "clang";
-    char *cargv[] = { (char *)cc, "-std=gnu11", xfmt("-O%d", opt), "-w", "-fno-strict-aliasing", xfmt("-I%s", rt_dir), (char *)cpath, "-o", (char *)out, "-lm", NULL };
-    int rc = run_wait(cargv);
+    VEC(char *) cargs = {0};
+    vec_push(cargs, (char *)cc);
+    vec_push(cargs, "-std=gnu11");
+    vec_push(cargs, xfmt("-O%d", opt));
+    vec_push(cargs, "-w");
+    vec_push(cargs, "-fno-strict-aliasing");
+    vec_push(cargs, xfmt("-I%s", rt_dir));
+    // extra flags for the C compiler, used by the test suite to turn on sanitizers
+    const char *extra = getenv("CSAFE_CFLAGS");
+    if (extra) {
+        char *copy = xstrndup(extra, strlen(extra));
+        for (char *tok = strtok(copy, " "); tok; tok = strtok(NULL, " ")) vec_push(cargs, tok);
+    }
+    vec_push(cargs, (char *)cpath);
+    vec_push(cargs, "-o");
+    vec_push(cargs, (char *)out);
+    vec_push(cargs, "-lm");
+    vec_push(cargs, NULL);
+    int rc = run_wait(cargs.data);
     if (!emit_path) unlink(tmp_c);
     if (rc != 0) fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
     if (!is_run) return 0;

@@ -656,6 +656,7 @@ static char *wrap(Type *rt, Seq *q, char *value) {
 static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
     int last = -1;
     for (int i = 0; i < n; i++) if (!is_path(es[i])) last = i;
+    push_escope(0, 0);
     for (int i = 0; i < n; i++) {
         CExpr *e = es[i];
         if (is_lit(e)) { codes[i] = lit_x(e); continue; }
@@ -663,8 +664,10 @@ static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
         char *t = tmpn();
         sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, ex(e));
         if (managed(e->type)) sb_printf(&q->post, "%s ", release_s(e->type, t));
+        scope_add(t, e->type);
         codes[i] = t;
     }
+    pop_escope(false);
 }
 
 static char *borrow1(CExpr *e, Seq *q) {
@@ -781,6 +784,7 @@ static char *call_x(CExpr *e) {
     for (int i = 0; i < n; i++) if (!is_path(e->args[i]) || (e->refs && e->refs[i])) nonsimple++;
     bool seq = n >= 2 && nonsimple >= 1;
     SB after = {0};
+    push_escope(0, 0);
     for (int i = 0; i < n; i++) {
         CExpr *arg = e->args[i];
         bool is_ref = e->refs && e->refs[i];
@@ -827,9 +831,11 @@ static char *call_x(CExpr *e) {
         if (seq && !is_lit(arg)) {
             char *t = tmpn();
             sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, ex(arg));
+            scope_add(t, arg->type);
             a[i] = t;
         } else a[i] = ex(arg);
     }
+    pop_escope(false);
     sb_puts(&q.post, sb_str(&after));
     SB args = {0};
     for (int i = 0; i < n; i++) sb_printf(&args, "%s%s", i ? ", " : "", a[i]);
@@ -1277,8 +1283,11 @@ static char *ex(CExpr *e) {
         char *l = tmpn();
         SB s = {0};
         sb_printf(&s, "({ cs_list *%s = cs_list_new(%s, %d); ", l, td(et), e->nargs);
+        push_escope(0, 0);
+        scope_add(l, t);
         for (int i = 0; i < e->nargs; i++)
             sb_printf(&s, "((%s *)%s->data)[%d] = %s; %s->len = %d; ", ctype(et), l, i, ex(e->args[i]), l, i + 1);
+        pop_escope(false);
         sb_printf(&s, "%s; })", l);
         return xstrndup(s.data, s.len);
     }
@@ -1286,6 +1295,8 @@ static char *ex(CExpr *e) {
         char *m = tmpn();
         SB s = {0};
         sb_printf(&s, "({ cs_map *%s = cs_map_new(); ", m);
+        push_escope(0, 0);
+        scope_add(m, t);
         if (e->kind == CE_SET) {
             for (int i = 0; i < e->nargs; i++) sb_printf(&s, "{ %s } ", map_put_x(m, t, e->args[i], NULL));
         } else {
@@ -1296,15 +1307,18 @@ static char *ex(CExpr *e) {
                           release_s(t->elem, kt), release_s(t->val, xfmt("(*%s)", slot)), slot, v);
             }
         }
+        pop_escope(false);
         sb_printf(&s, "%s; })", m);
         return xstrndup(s.data, s.len);
     }
     case CE_TUPLE: case CE_STRUCT: {
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ %s %s; ", ctype(t), r);
+        sb_printf(&s, "({ %s %s = {0}; ", ctype(t), r);
+        push_escope(0, 0);
+        scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s.f%d = %s; ", r, i, ex(e->args[i]));
-        if (e->nargs == 0) sb_printf(&s, "memset(&%s, 0, sizeof %s); ", r, r);
+        pop_escope(false);
         sb_printf(&s, "%s; })", r);
         return xstrndup(s.data, s.len);
     }
@@ -1313,8 +1327,11 @@ static char *ex(CExpr *e) {
         if (e->nargs == 0) { need(t); return xfmt("(&T%d_c%d)", t->id, e->index); }
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ %s%s = cs_alloc(sizeof(T%d)); %s->rc = 1; %s->tag = %d; ", ctype(t), r, t->id, r, r, e->index);
+        sb_printf(&s, "({ %s%s = cs_alloc0(sizeof(T%d)); %s->rc = 1; %s->tag = %d; ", ctype(t), r, t->id, r, r, e->index);
+        push_escope(0, 0);
+        scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s->u.c%d.f%d = %s; ", r, e->index, i, ex(e->args[i]));
+        pop_escope(false);
         sb_printf(&s, "%s; })", r);
         return xstrndup(s.data, s.len);
     }
@@ -1322,7 +1339,10 @@ static char *ex(CExpr *e) {
         char *r = tmpn();
         SB s = {0};
         sb_printf(&s, "({ %s%s = cs_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; ", ctype(t), r, t->id, r, r, t->id);
+        push_escope(0, 0);
+        scope_add(r, t);
         for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s->f%d = %s; ", r, i, ex(e->args[i]));
+        pop_escope(false);
         sb_printf(&s, "%s; })", r);
         return xstrndup(s.data, s.len);
     }
@@ -1331,7 +1351,7 @@ static char *ex(CExpr *e) {
         if (f->ncaptures == 0) return xfmt("(&clo_%d)", f->id);
         char *r = tmpn();
         SB s = {0};
-        sb_printf(&s, "({ struct Clo_%d *%s = cs_alloc(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; ",
+        sb_printf(&s, "({ struct Clo_%d *%s = cs_alloc0(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; ",
                   f->id, r, f->id, r, r, f->cname, r, f->id);
         for (int i = 0; i < f->ncaptures; i++) sb_printf(&s, "%s->c%d = %s; ", r, f->captures[i]->id, ex(e->args[i]));
         sb_printf(&s, "(cs_closure *)%s; })", r);

@@ -19,7 +19,7 @@ one() {
         if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
         timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
         if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output)"; return; fi
-        if [ $rc -ge 70 ]; then echo "FAIL $kind/$name (exit status $rc: $(head -1 "$exe.err2"))"; return; fi
+        if [ $rc -ge 70 ] || { [ -n "$CSAFE_TEST_STRICT" ] && [ $rc -ne 0 ]; }; then echo "FAIL $kind/$name (exit status $rc: $(grep -m1 -E "ERROR|SUMMARY|runtime error" "$exe.err2" || head -1 "$exe.err2"))"; return; fi
         echo "PASS $kind/$name";;
     reject)
         want=$(grep -n '// ERROR' "$f" | head -1 | cut -d: -f1)
