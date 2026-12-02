@@ -3648,3 +3648,1671 @@ map_put_x:
     mov rsi, [rbp + .b + SB.len]
     call xstrndup
     UNFRAME
+
+; ======================================================================== foreign code
+
+; C functions are called directly; the header that declares them is included at the top
+; of the generated file. C++ is reached through a wrapper file that this compiler also
+; writes: one `extern "C"` function per declaration, built with the C++ compiler.
+
+; static const char *cpp_elem(Type *t): the fixed-width names are the same in C++
+cpp_elem:
+    jmp ctype
+
+; static void cpp_type(TypeDecl *d)
+;   A C++ type used by value: allocation and deletion wrappers (once).   rbx = d, r12d = i
+cpp_type:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    xor r12d, r12d
+.seen:
+    cmp r12d, [cpp_types + VEC_LEN]
+    jge .new
+    mov rax, [cpp_types + VEC_DATA]
+    cmp [rax + r12 * 8], rbx
+    je .done
+    inc r12d
+    jmp .seen
+.new:
+    lea rdi, [cpp_types]
+    mov rsi, rbx
+    call vpush8
+    mov rax, [rbx + TypeDecl.name]
+    SBPF s_protos, `extern void *csw_new_%s(int loc);\nextern void csw_del_%s(void *p);\n`, rax, rax
+    SBPF s_cpp, `typedef %s csw_T_%s;\n`, [rbx + TypeDecl.foreign_raw], [rbx + TypeDecl.name]
+    mov rax, [rbx + TypeDecl.name]
+    SBPF s_cpp, `extern \"C\" void *csw_new_%s(int loc_) { CSW_TRY return new csw_T_%s(); CSW_CATCH return 0; }\n`, rax, rax
+    mov rax, [rbx + TypeDecl.name]
+    SBPF s_cpp, `extern \"C\" void csw_del_%s(void *p) { delete (csw_T_%s *)p; }\n`, rax, rax
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; static char *foreign_expr(FuncDecl *d, char **args, int n)
+;   The call written out from the declaration: `name(a1, a2)`, `a0.name(a1)`, or the
+;   given expression with $n filled in.
+;   rbx = d, r12 = args, r13d = n, r14 = c (template) / i, r15d = off / first,
+;   [rbp+.b] = SB b
+foreign_expr:
+    FRAME 40
+.b      equ -64
+.end    equ -72
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, edx
+    SB_ZERO .b
+    xor r15d, r15d                    ; $0 is the object of a method; parameters start at $1
+    cmp qword [rbx + FuncDecl.recv_type], 0
+    jne .have_off
+    inc r15d
+.have_off:
+    mov r14, [rbx + FuncDecl.tmpl]
+    test r14, r14
+    jz .plain
+.tmpl:
+    movzx esi, byte [r14]
+    test esi, esi
+    jz .done
+    cmp esi, '$'
+    je .dollar
+    lea rdi, [rbp + .b]
+    call sb_putc
+    inc r14
+    jmp .tmpl
+.dollar:
+    lea rdi, [r14 + 1]
+    lea rsi, [rbp + .end]
+    mov edx, 10
+    call strtol
+    sub eax, r15d                     ; k
+    lea rcx, [s_zero]
+    test eax, eax
+    js .put_arg
+    cmp eax, r13d
+    jge .put_arg
+    mov rcx, [r12 + rax * 8]
+.put_arg:
+    LSBPF .b, "(%s)", rcx
+    mov r14, [rbp + .end]             ; c = end - 1, then c++
+    jmp .tmpl
+.plain:
+    xor r15d, r15d                    ; first
+    cmp qword [rbx + FuncDecl.recv_type], 0
+    je .function
+    LSBPF .b, "%s.%s(", [r12], [rbx + FuncDecl.name]
+    mov r15d, 1
+    jmp .args
+.function:
+    LSBPF .b, "%s(", [rbx + FuncDecl.name]
+.args:
+    mov r14d, r15d
+.arg:
+    cmp r14d, r13d
+    jge .args_done
+    lea rax, [s_empty]
+    lea rcx, [s_comma]
+    cmp r14d, r15d
+    cmovg rax, rcx
+    LSBPF .b, "%s%s", rax, [r12 + r14 * 8]
+    inc r14d
+    jmp .arg
+.args_done:
+    lea rdi, [rbp + .b]
+    mov esi, ')'
+    call sb_putc
+.done:
+    mov rdi, [rbp + .b + SB.data]
+    mov rsi, [rbp + .b + SB.len]
+    call xstrndup
+    UNFRAME
+
+; static char *foreign_call_c(CExpr *e)
+;   Inside a C function's wrapper: the call with the wrapper's parameters converted.
+;   rbx = f, r12 = args, r13d = i, r14 = the parameter, r15 = its name / the call
+foreign_call_c:
+    FRAME 24
+.t      equ -48
+.x      equ -56
+.y      equ -64
+    mov rbx, [rdi + CExpr.fn]
+    movsxd rdi, dword [rbx + Func.nparams]
+    lea rdi, [rdi * 8 + 8]
+    call xalloc
+    mov r12, rax
+    xor r13d, r13d
+.param:
+    cmp r13d, [rbx + Func.nparams]
+    jge .params_done
+    mov rax, [rbx + Func.params]
+    mov r14, [rax + r13 * 8]
+    mov r15, [r14 + CVar.cname]
+    mov rax, [r14 + CVar.type]
+    mov [rbp + .t], rax
+    cmp dword [rax + Type.kind], TY_LIST
+    jne .not_list
+    mov rdi, [rax + Type.elem]        ; arguments right to left: ctype, then td
+    call ctype
+    mov [rbp + .x], rax
+    cmp byte [r14 + CVar.is_ref], 0
+    je .list_value
+    mov rax, [rbp + .t]
+    mov rdi, [rax + Type.elem]
+    call td
+    XFMT "(cs_list_unique(%s, %s), (%s *)(*%s)->data)", r15, rax, [rbp + .x], r15
+    jmp .store
+.list_value:
+    XFMT "((%s *)%s->data)", [rbp + .x], r15
+    jmp .store
+.not_list:
+    mov rax, r15
+    cmp byte [r14 + CVar.is_ref], 0
+    jne .store
+    mov rcx, [rbp + .t]
+    cmp rcx, [t_string]
+    jne .not_string
+    XFMT "cs_c_str(%s, loc_)", r15
+    jmp .store
+.not_string:
+    cmp dword [rcx + Type.kind], TY_OPT
+    jne .store
+    mov rdx, [rcx + Type.elem]
+    cmp rdx, [t_string]
+    jne .opt
+    XFMT "(%s ? cs_c_str(%s, loc_) : NULL)", r15, r15
+    jmp .store
+.opt:
+    XFMT "(%s.has ? %s.v : NULL)", r15, r15
+.store:
+    mov [r12 + r13 * 8], rax
+    inc r13d
+    jmp .param
+.params_done:
+    mov rdi, [rbx + Func.decl]
+    mov rsi, r12
+    mov edx, [rbx + Func.nparams]
+    call foreign_expr
+    mov r15, rax                      ; call
+    mov r14, [rbx + Func.ret]         ; rt
+    cmp r14, [t_void]
+    jne .not_void
+    XFMT "(void)(%s)", r15
+    UNFRAME
+.not_void:
+    cmp r14, [t_bool]
+    jne .not_bool
+    XFMT "((%s) != 0)", r15
+    UNFRAME
+.not_bool:
+    cmp r14, [t_string]
+    jne .not_str
+    XFMT "cs_str_from_c(%s, loc_)", r15
+    UNFRAME
+.not_str:
+    cmp dword [r14 + Type.kind], TY_OPT
+    jne .not_opt
+    mov rax, [r14 + Type.elem]
+    cmp rax, [t_string]
+    jne .opt_ret
+    XFMT "cs_str_from_c_opt(%s)", r15
+    UNFRAME
+.opt_ret:
+    call tmpn
+    mov r13, rax                      ; r
+    mov rdi, r14                      ; arguments right to left
+    call ctype
+    mov [rbp + .x], rax
+    mov rdi, [r14 + Type.elem]
+    call ctype
+    XFMT "({ %s %s = %s; (%s){ %s != NULL, %s }; })", rax, r13, r15, [rbp + .x], r13, r13
+    UNFRAME
+.not_opt:
+    mov rax, r15
+    cmp dword [r14 + Type.kind], TY_FOREIGN
+    je .out
+    mov rdi, r14
+    call ctype
+    XFMT "((%s)(%s))", rax, r15
+.out:
+    UNFRAME
+
+; static char *foreign_call_cpp(CExpr *e)
+;   Inside a C++ function's wrapper: writes the extern "C" function of the wrapper file
+;   (to s_cpp, its prototype to s_protos) and gives the call of it.
+;   rbx = f, r12 = args, r13d = i, r14 = the parameter, r15 = rt
+foreign_call_cpp:
+    FRAME 152
+.proto  equ -64
+.cdef   equ -88
+.cargs  equ -112
+.pre    equ -136
+.cret   equ -144
+.name   equ -152          ; the parameter's C name
+.t      equ -160
+.x      equ -168
+.call   equ -176
+.r      equ -184
+.n      equ -192
+    mov rbx, [rdi + CExpr.fn]
+    mov r15, [rbx + Func.ret]
+    SB_ZERO .proto
+    SB_ZERO .cdef
+    SB_ZERO .cargs
+    SB_ZERO .pre
+    movsxd rdi, dword [rbx + Func.nparams]
+    lea rdi, [rdi * 8 + 8]
+    call xalloc
+    mov r12, rax
+    ; the C type of the result as the wrapper gives it
+    lea rax, [s_void]
+    cmp r15, [t_void]
+    je .have_cret
+    lea rax, [s_char_p]
+    cmp r15, [t_string]
+    je .have_cret
+    lea rax, [s_void_p]
+    cmp dword [r15 + Type.kind], TY_FOREIGN
+    je .have_cret
+    cmp dword [r15 + Type.kind], TY_LIST
+    jne .cret_ctype
+    mov rdi, [r15 + Type.elem]
+    call cpp_elem
+    XFMT "%s *", rax
+    jmp .have_cret
+.cret_ctype:
+    mov rdi, r15
+    call ctype
+.have_cret:
+    mov [rbp + .cret], rax
+    xor r13d, r13d
+.param:
+    cmp r13d, [rbx + Func.nparams]
+    jge .params_done
+    mov rax, [rbx + Func.params]
+    mov r14, [rax + r13 * 8]
+    mov rax, [r14 + CVar.cname]
+    mov [rbp + .name], rax
+    mov rax, [r14 + CVar.type]
+    mov [rbp + .t], rax
+    XFMT "a%d", r13
+    mov [r12 + r13 * 8], rax
+    mov rax, [rbp + .t]
+    cmp rax, [t_string]
+    je .p_string
+    cmp dword [rax + Type.kind], TY_LIST
+    je .p_list
+    cmp dword [rax + Type.kind], TY_FOREIGN
+    je .p_foreign
+    cmp byte [r14 + CVar.is_ref], 0
+    jne .p_ref
+    mov rdi, rax
+    call ctype
+    LSBPF .proto, "%s a%d, ", rax, r13
+    LSBPF .cargs, "%s, ", [rbp + .name]
+    jmp .p_next
+.p_string:
+    LSBPF .proto, "const char *p%d, int64_t n%d, ", r13, r13
+    LSBPF .cargs, "(const char *)%s->d, %s->len, ", [rbp + .name], [rbp + .name]
+    LSBPF .pre, "std::string a%d(p%d, (size_t)n%d); ", r13, r13, r13
+    jmp .p_next
+.p_list:
+    mov rdi, [rax + Type.elem]
+    call cpp_elem
+    LSBPF .proto, "const %s *p%d, int64_t n%d, ", rax, r13, r13
+    mov rax, [rbp + .t]
+    mov rdi, [rax + Type.elem]
+    call ctype
+    LSBPF .cargs, "(const %s *)%s->data, %s->len, ", rax, [rbp + .name], [rbp + .name]
+    mov rax, [rbp + .t]
+    mov rdi, [rax + Type.elem]
+    call cpp_elem
+    LSBPF .pre, "std::vector<%s> a%d(p%d, p%d + n%d); ", rax, r13, r13, r13, r13
+    jmp .p_next
+.p_foreign:
+    mov rdi, [rax + Type.decl]
+    call cpp_type
+    LSBPF .proto, "void *p%d, ", r13
+    XFMT "%s)", [rbp + .name]
+    lea rcx, [s_open_paren]
+    lea rdx, [s_open_deref]
+    cmp byte [r14 + CVar.is_ref], 0
+    cmovne rcx, rdx
+    LSBPF .cargs, "%s%s->obj, ", rcx, rax
+    mov rax, [rbp + .t]
+    mov rax, [rax + Type.decl]
+    mov rax, [rax + TypeDecl.name]
+    LSBPF .pre, "csw_T_%s &a%d = *(csw_T_%s *)p%d; ", rax, r13, rax, r13
+    jmp .p_next
+.p_ref:
+    mov rdi, rax
+    call ctype
+    LSBPF .proto, "%s *p%d, ", rax, r13
+    LSBPF .cargs, "%s, ", [rbp + .name]
+    mov rdi, [rbp + .t]
+    call ctype
+    LSBPF .pre, "%s &a%d = *p%d; ", rax, r13, r13
+.p_next:
+    inc r13d
+    jmp .param
+.params_done:
+    cmp r15, [t_string]
+    je .len_param
+    cmp dword [r15 + Type.kind], TY_LIST
+    jne .no_len_param
+.len_param:
+    LSBPUTS .proto, "int64_t *len_, "
+.no_len_param:
+    LSBPUTS .proto, "int loc_"
+    LSBSTR .proto
+    SBPF s_protos, `extern %s csw_%d(%s);\n`, [rbp + .cret], [rbx + Func.id], rax
+    mov rdi, [rbx + Func.decl]
+    mov rsi, r12
+    mov edx, [rbx + Func.nparams]
+    call foreign_expr
+    mov [rbp + .call], rax
+    LSBSTR .pre                       ; arguments right to left
+    mov [rbp + .x], rax
+    LSBSTR .proto
+    LSBPF .cdef, `extern \"C\" %s csw_%d(%s) { CSW_TRY %s`, [rbp + .cret], [rbx + Func.id], rax, [rbp + .x]
+    cmp r15, [t_void]
+    jne .cd_not_void
+    LSBPF .cdef, "%s; return;", [rbp + .call]
+    jmp .cd_done
+.cd_not_void:
+    cmp r15, [t_string]
+    jne .cd_not_str
+    LSBPF .cdef, "std::string r_ = %s; char *b_ = (char *)malloc(r_.size() + 1); memcpy(b_, r_.data(), r_.size()); *len_ = (int64_t)r_.size(); return b_;", [rbp + .call]
+    jmp .cd_done
+.cd_not_str:
+    cmp dword [r15 + Type.kind], TY_LIST
+    jne .cd_not_list
+    mov rdi, [r15 + Type.elem]
+    call cpp_elem
+    LSBPF .cdef, "auto &&c_ = %s; std::vector<%s> r_(c_.begin(), c_.end()); %s *b_ = (%s *)malloc(r_.size() * sizeof(%s) + 1); if (!r_.empty()) memcpy(b_, r_.data(), r_.size() * sizeof(%s)); *len_ = (int64_t)r_.size(); return b_;", [rbp + .call], rax, rax, rax, rax, rax
+    jmp .cd_done
+.cd_not_list:
+    cmp dword [r15 + Type.kind], TY_FOREIGN
+    jne .cd_cast
+    mov rdi, [r15 + Type.decl]
+    call cpp_type
+    mov rax, [r15 + Type.decl]
+    LSBPF .cdef, "return new csw_T_%s(%s);", [rax + TypeDecl.name], [rbp + .call]
+    jmp .cd_done
+.cd_cast:
+    LSBPF .cdef, "return (%s)(%s);", [rbp + .cret], [rbp + .call]
+.cd_done:
+    lea rax, [s_return_0]
+    lea rcx, [s_empty]
+    cmp r15, [t_void]
+    cmove rax, rcx
+    LSBPF .cdef, ` CSW_CATCH %s}\n`, rax
+    LSBSTR .cdef
+    SBPUTS s_cpp, rax
+    call tmpn
+    mov [rbp + .r], rax
+    call tmpn
+    mov [rbp + .n], rax
+    call tmpn
+    mov r14, rax                      ; v
+    cmp r15, [t_string]
+    jne .ret_not_str
+    LSBSTR .cargs
+    mov rcx, [rbp + .n]
+    mov rdx, [rbp + .r]
+    XFMT "({ int64_t %s; char *%s = csw_%d(%s&%s, loc_); cs_str *%s = cs_str_new(%s, %s); free(%s); %s; })", rcx, rdx, [rbx + Func.id], rax, rcx, r14, rdx, rcx, rdx, r14
+    UNFRAME
+.ret_not_str:
+    cmp dword [r15 + Type.kind], TY_LIST
+    jne .ret_not_list
+    ; arguments right to left: ctype(elem), td(elem), the arguments, ctype(elem)
+    mov rdi, [r15 + Type.elem]
+    call ctype
+    mov r13, rax
+    mov rdi, [r15 + Type.elem]
+    call td
+    mov [rbp + .x], rax
+    LSBSTR .cargs
+    mov [rbp + .t], rax
+    mov rdi, [r15 + Type.elem]
+    call ctype
+    mov rcx, [rbp + .n]
+    mov rdx, [rbp + .r]
+    XFMT "({ int64_t %s; %s *%s = csw_%d(%s&%s, loc_); cs_list *%s = cs_list_new(%s, %s); if (%s) memcpy(%s->data, %s, (size_t)%s * sizeof(%s)); %s->len = %s; free(%s); %s; })", rcx, rax, rdx, [rbx + Func.id], [rbp + .t], rcx, r14, [rbp + .x], rcx, rcx, r14, rdx, rcx, r13, r14, rcx, rdx, r14
+    UNFRAME
+.ret_not_list:
+    cmp dword [r15 + Type.kind], TY_FOREIGN
+    jne .ret_plain
+    LSBSTR .cargs
+    mov rcx, [r15 + Type.decl]
+    XFMT "cs_foreign_new(csw_%d(%sloc_), csw_del_%s)", [rbx + Func.id], rax, [rcx + TypeDecl.name]
+    UNFRAME
+.ret_plain:
+    LSBSTR .cargs
+    XFMT "csw_%d(%sloc_)", [rbx + Func.id], rax
+    UNFRAME
+
+section .rodata
+s_char_p:       db "char *", 0
+s_void_p:       db "void *", 0
+s_open_paren:   db "(", 0
+s_open_deref:   db "(*", 0
+s_return_0:     db "return 0; ", 0
+section .text
+
+; static char *foreign_call_x(CExpr *e)
+foreign_call_x:
+    mov rax, [rdi + CExpr.fn]
+    mov rax, [rax + Func.decl]
+    cmp dword [rax + FuncDecl.foreign], FOREIGN_CPP
+    je foreign_call_cpp
+    jmp foreign_call_c
+
+; ---- Python. For every CSafe type that crosses over, two functions: topy_N makes a
+; Python copy of a value, frompy_N tests a Python value and makes a CSafe one from it.
+
+; static void py_helpers(Type *t)
+;   rbx = t, r12 = N, r13 = CT, r14 = the element / loop index, r15 = scratch,
+;   [rbp+.to], [rbp+.from] = the two bodies
+py_helpers:
+    FRAME 120
+.to     equ -64
+.from   equ -88
+.x      equ -96
+.y      equ -104
+.z      equ -112
+.w      equ -120
+.v      equ -128
+.u      equ -136
+.s      equ -144
+.r      equ -152
+.p      equ -160
+    mov rbx, rdi
+    test dword [rbx + Type.emit_state], 4
+    jnz .out
+    or dword [rbx + Type.emit_state], 4
+    mov r12d, [rbx + Type.id]
+    call ctype
+    mov r13, rax
+    SBPF s_protos, `static PyObject *topy_%d(%s v, int loc);\nstatic %s frompy_%d(PyObject *o, int loc);\n`, r12, r13, r13, r12
+    SB_ZERO .to
+    SB_ZERO .from
+    mov eax, [rbx + Type.kind]
+    cmp eax, TY_PY
+    je .py
+    cmp eax, TY_BOOL
+    je .bool
+    cmp eax, TY_U64
+    je .u64
+    cmp eax, TY_INT
+    je .int
+    cmp eax, TY_I8
+    je .int
+    cmp eax, TY_I16
+    je .int
+    cmp eax, TY_I32
+    je .int
+    cmp eax, TY_U8
+    je .int
+    cmp eax, TY_U16
+    je .int
+    cmp eax, TY_U32
+    je .int
+    cmp eax, TY_FLOAT
+    je .float
+    cmp eax, TY_F32
+    je .float
+    cmp eax, TY_CHAR
+    je .char
+    cmp eax, TY_STRING
+    je .string
+    cmp eax, TY_LIST
+    je .list
+    cmp eax, TY_TUPLE
+    je .tuple
+    cmp eax, TY_OPT
+    je .opt
+    cmp eax, TY_MAP
+    je .map
+    LSBPUTS .to, `cs_stopf(loc, \"internal error: this type cannot cross to Python\");`
+    LSBPUTS .from, `cs_stopf(loc, \"internal error: this type cannot cross from Python\");`
+    jmp .write
+.py:
+    LSBPUTS .to, `return cs_py_retain(v);`
+    LSBPUTS .from, `return cs_py_retain(o);`
+    jmp .write
+.bool:
+    LSBPUTS .to, `return PyBool_FromLong(v);`
+    LSBPUTS .from, `return cs_py_to_bool(o, loc);`
+    jmp .write
+.u64:
+    LSBPUTS .to, `return cs_py_check(PyLong_FromUnsignedLongLong(v), loc);`
+    LSBPUTS .from, `return cs_py_to_u64(o, loc);`
+    jmp .write
+.int:
+    mov rdi, rbx
+    call type_bits
+    mov r14d, eax                     ; bits
+    mov rdi, rbx
+    call type_is_signed
+    mov r15d, eax                     ; sg
+    LSBPUTS .to, `return cs_py_check(PyLong_FromLongLong((long long)v), loc);`
+    mov rdi, rbx
+    call type_str
+    cmp r14d, 64
+    jne .int_narrow
+    LSBPF .from, `return cs_py_to_int(o, INT64_MIN, INT64_MAX, \"%s\", loc);`, rax
+    jmp .write
+.int_narrow:
+    test r15b, r15b
+    jz .int_unsigned
+    lea ecx, [r14 - 1]
+    LSBPF .from, `return (%s)cs_py_to_int(o, -(INT64_C(1) << %d), (INT64_C(1) << %d) - 1, \"%s\", loc);`, r13, rcx, rcx, rax
+    jmp .write
+.int_unsigned:
+    LSBPF .from, `return (%s)cs_py_to_int(o, 0, (INT64_C(1) << %d) - 1, \"%s\", loc);`, r13, r14, rax
+    jmp .write
+.float:
+    LSBPUTS .to, `return cs_py_check(PyFloat_FromDouble((double)v), loc);`
+    LSBPF .from, `return (%s)cs_py_to_float(o, loc);`, r13
+    jmp .write
+.char:
+    LSBPUTS .to, `return cs_py_check(PyUnicode_FromOrdinal((int)v), loc);`
+    LSBPUTS .from, `return cs_py_to_char(o, loc);`
+    jmp .write
+.string:
+    LSBPUTS .to, `return cs_py_from_str(v, loc);`
+    LSBPUTS .from, `return cs_py_to_str(o, loc);`
+    jmp .write
+.list:
+    mov r14, [rbx + Type.elem]        ; et
+    mov rdi, r14
+    call py_helpers
+    mov rdi, r14
+    call ctype
+    LSBPF .to, `PyObject *l = cs_py_check(PyList_New((Py_ssize_t)v->len), loc); for (int64_t i = 0; i < v->len; i++) PyList_SET_ITEM(l, i, topy_%d(((%s *)v->data)[i], loc)); return l;`, [r14 + Type.id], rax
+    mov rdi, r14                      ; arguments right to left
+    call ctype
+    mov [rbp + .x], rax
+    mov rdi, r14
+    call td
+    LSBPF .from, `PyObject *f = cs_py_items(o, \"a list\", loc); int64_t n = (int64_t)PySequence_Fast_GET_SIZE(f); cs_list *l = cs_list_new(%s, n); for (int64_t i = 0; i < n; i++) { ((%s *)l->data)[i] = frompy_%d(PySequence_Fast_GET_ITEM(f, i), loc); l->len = i + 1; } Py_DECREF(f); return l;`, rax, [rbp + .x], [r14 + Type.id]
+    jmp .write
+.tuple:
+    LSBPF .to, `PyObject *t = cs_py_check(PyTuple_New(%d), loc);`, [rbx + Type.nargs]
+    LSBPF .from, `PyObject *f = cs_py_items(o, \"a tuple\", loc); if (PySequence_Fast_GET_SIZE(f) != %d) cs_stopf(loc, \"a Python sequence of %%d items cannot become a tuple of %d\", (int)PySequence_Fast_GET_SIZE(f)); %s r;`, [rbx + Type.nargs], [rbx + Type.nargs], r13
+    xor r14d, r14d
+.tuple_part:
+    cmp r14d, [rbx + Type.nargs]
+    jge .tuple_done
+    mov rax, [rbx + Type.args]
+    mov r15, [rax + r14 * 8]
+    mov rdi, r15
+    call py_helpers
+    LSBPF .to, ` PyTuple_SET_ITEM(t, %d, topy_%d(v.f%d, loc));`, r14, [r15 + Type.id], r14
+    LSBPF .from, ` r.f%d = frompy_%d(PySequence_Fast_GET_ITEM(f, %d), loc);`, r14, [r15 + Type.id], r14
+    inc r14d
+    jmp .tuple_part
+.tuple_done:
+    LSBPUTS .to, ` return t;`
+    LSBPUTS .from, ` Py_DECREF(f); return r;`
+    jmp .write
+.opt:
+    mov r14, [rbx + Type.elem]        ; et
+    mov rdi, r14
+    call py_helpers
+    mov rdi, rbx
+    call type_opt_is_pointer
+    test al, al
+    jz .opt_struct
+    LSBPF .to, `if (!v) Py_RETURN_NONE; return topy_%d(v, loc);`, [r14 + Type.id]
+    LSBPF .from, `if (o == Py_None) return NULL; return frompy_%d(o, loc);`, [r14 + Type.id]
+    jmp .write
+.opt_struct:
+    LSBPF .to, `if (!v.has) Py_RETURN_NONE; return topy_%d(v.v, loc);`, [r14 + Type.id]
+    LSBPF .from, `if (o == Py_None) return (%s){0}; return (%s){ true, frompy_%d(o, loc) };`, r13, r13, [r14 + Type.id]
+    jmp .write
+.map:
+    mov r14, [rbx + Type.elem]        ; kt
+    mov r15, [rbx + Type.val]         ; vt
+    mov rdi, r14
+    call py_helpers
+    mov rdi, r15
+    call py_helpers
+    mov rdi, rbx                      ; arguments right to left
+    call map_tds
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, rbx
+    call map_tds
+    mov [rbp + .z], rax
+    mov rdi, r14
+    call ctype
+    mov [rbp + .w], rax
+    mov rdi, rbx
+    call map_tds
+    LSBPF .to, `PyObject *d = cs_py_check(PyDict_New(), loc); int64_t n = cs_map_cap(v); for (int64_t i = 0; i < n; i++) { if (!cs_map_live(v, i, %s)) continue; PyObject *k = topy_%d(*(%s *)cs_map_key_at(v, i, %s), loc), *x = topy_%d(*(%s *)cs_map_val_at(v, i, %s), loc); if (PyDict_SetItem(d, k, x) != 0) cs_py_fail(loc); Py_DECREF(k); Py_DECREF(x); } return d;`, rax, [r14 + Type.id], [rbp + .w], [rbp + .z], [r15 + Type.id], [rbp + .y], [rbp + .x]
+    mov rdi, r15                      ; arguments right to left
+    lea rsi, [s_deref_slot]
+    call release_s
+    mov [rbp + .x], rax
+    mov rdi, r14
+    lea rsi, [s_kk]
+    call release_s
+    mov [rbp + .y], rax
+    mov rdi, rbx
+    call map_tds
+    mov [rbp + .z], rax
+    mov rdi, r15
+    call ctype
+    mov [rbp + .w], rax
+    mov rdi, r14
+    call ctype
+    LSBPF .from, `if (!PyDict_Check(o)) cs_py_wrong(o, \"a map\", loc); cs_map *m = cs_map_new(); PyObject *k, *x; Py_ssize_t pos = 0; while (PyDict_Next(o, &pos, &k, &x)) { %s kk = frompy_%d(k, loc); bool ex; %s *slot = cs_map_put(&m, &kk, %s, &ex); if (ex) { %s %s } *slot = frompy_%d(x, loc); } return m;`, rax, [r14 + Type.id], [rbp + .w], [rbp + .z], [rbp + .y], [rbp + .x], [r15 + Type.id]
+.write:
+    LSBSTR .to
+    SBPF s_helpers, `static PyObject *topy_%d_(%s v, int loc) { %s }\n`, r12, r13, rax
+    SBPF s_helpers, `static PyObject *topy_%d(%s v, int loc) { CS_PY_IN; PyObject *r_ = topy_%d_(v, loc); CS_PY_OUT; return r_; }\n`, r12, r13, r12
+    LSBSTR .from
+    SBPF s_helpers, `static %s frompy_%d_(PyObject *o, int loc) { %s }\n`, r13, r12, rax
+    SBPF s_helpers, `static %s frompy_%d(PyObject *o, int loc) { CS_PY_IN; %s r_ = frompy_%d_(o, loc); CS_PY_OUT; return r_; }\n`, r13, r12, r13, r12
+.out:
+    UNFRAME
+
+section .rodata
+s_deref_slot:   db "(*slot)", 0
+s_kk:           db "kk", 0
+section .text
+
+; static const char *py_cmp_name(int op)
+py_cmp_name:
+    lea rax, [s_py_ge]
+    cmp edi, OP_EQ
+    lea rcx, [s_py_eq]
+    cmove rax, rcx
+    cmp edi, OP_NE
+    lea rcx, [s_py_ne]
+    cmove rax, rcx
+    cmp edi, OP_LT
+    lea rcx, [s_py_lt]
+    cmove rax, rcx
+    cmp edi, OP_LE
+    lea rcx, [s_py_le]
+    cmove rax, rcx
+    cmp edi, OP_GT
+    lea rcx, [s_py_gt]
+    cmove rax, rcx
+    ret
+
+section .rodata
+s_py_eq:        db "Py_EQ", 0
+s_py_ne:        db "Py_NE", 0
+s_py_lt:        db "Py_LT", 0
+s_py_le:        db "Py_LE", 0
+s_py_gt:        db "Py_GT", 0
+s_py_ge:        db "Py_GE", 0
+section .text
+
+; ======================================================================== intrinsics
+
+; Intrinsics that only look at their operands and call one run-time function with
+; them: borrow the first n operands, format "fmt" with their codes (and then the
+; location, where the format has a %d for it), and wrap the result as type rsel.
+; Each record: dd op, dd n, dd rsel, dd 0, dq fmt.
+RS_ETYPE    equ 0                     ; the expression's own type
+RS_INT      equ 1
+RS_BOOL     equ 2
+RS_VOID     equ 3
+RS_STRING   equ 4
+RS_CHAR     equ 5
+%define SIMPLE_size 24
+
+%macro SIMPLE 4
+    [section .rodata]
+    %%fmt: db %4, 0
+    [section .data]
+    dd %1, %2, %3, 0
+    dq %%fmt
+    __SECT__
+%endmacro
+
+section .data
+align 8
+simple_intrs:
+section .text
+    SIMPLE I_STR_CONCAT,   2, RS_STRING, `cs_str_concat(%s, %s)`
+    SIMPLE I_STR_CONTAINS, 2, RS_BOOL,   `cs_str_contains(%s, %s)`
+    SIMPLE I_STR_DECODE,   2, RS_CHAR,   `cs_str_decode(%s, %s)`
+    SIMPLE I_STR_CHARLEN,  2, RS_INT,    `cs_str_charlen(%s, %s)`
+    SIMPLE I_STR_FROM_CHAR, 1, RS_STRING, `cs_str_from_char(%s)`
+    SIMPLE I_MAP_CAP,      1, RS_INT,    `cs_map_cap(%s)`
+    SIMPLE I_EXIT,         1, RS_VOID,   `(fflush(stdout), exit((int)%s))`
+    SIMPLE I_SLEEP,        1, RS_VOID,   `cs_sleep(%s)`
+    SIMPLE I_SEED,         1, RS_VOID,   `cs_seed(%s)`
+    SIMPLE I_APPEND_FILE,  2, RS_BOOL,   `cs_append_file(%s, %s)`
+    SIMPLE I_FILE_EXISTS,  1, RS_BOOL,   `cs_file_exists(%s)`
+    SIMPLE I_REMOVE_FILE,  1, RS_BOOL,   `cs_remove_file(%s)`
+    SIMPLE I_PY_GETITEM,   2, RS_ETYPE,  `cs_py_getitem(%s, %s, %d)`
+    SIMPLE I_PY_SETITEM,   3, RS_VOID,   `cs_py_setitem(%s, %s, %s, %d)`
+    SIMPLE I_PY_LEN,       1, RS_INT,    `cs_py_len(%s, %d)`
+    SIMPLE I_PY_ITER,      1, RS_ETYPE,  `cs_py_iter(%s, %d)`
+    SIMPLE I_PY_NEXT,      1, RS_ETYPE,  `cs_py_next(%s, %d)`
+    SIMPLE I_WEAK_NEW,     1, RS_ETYPE,  `cs_weak_of((cs_obj *)%s)`
+    SIMPLE I_PY_ATTEMPT,   1, RS_ETYPE,  `cs_py_attempt(%s)`
+    SIMPLE I_PAR_FOR,      2, RS_VOID,   `cs_parallel_for(%s, %s)`
+    SIMPLE I_PAR_RUN,      1, RS_VOID,   `cs_parallel_run(%s)`
+    SIMPLE I_PAR_CHUNKS,   1, RS_INT,    `cs_par_chunks(%s)`
+    SIMPLE I_ATOMIC_NEW,   1, RS_ETYPE,  `cs_atomic_new(%s)`
+    SIMPLE I_ATOMIC_GET,   1, RS_INT,    `cs_atomic_get(%s)`
+    SIMPLE I_ATOMIC_ADD,   2, RS_INT,    `cs_atomic_add(%s, %s)`
+    SIMPLE I_ATOMIC_SET,   2, RS_VOID,   `cs_atomic_set(%s, %s)`
+    SIMPLE I_ENV,          1, RS_ETYPE,  `cs_env(%s)`
+    SIMPLE I_READ_FILE,    1, RS_ETYPE,  `cs_read_file(%s)`
+    SIMPLE I_WRITE_FILE,   2, RS_BOOL,   `cs_write_file(%s, %s)`
+section .data
+    dd -1, 0, 0, 0                    ; end of the table
+    dq 0
+section .text
+
+; static Type *rsel_type(int rsel, CExpr *e): the type a SIMPLE record names
+rsel_type:
+    mov rax, [rsi + CExpr.type]
+    cmp edi, RS_INT
+    cmove rax, [t_int]
+    cmp edi, RS_BOOL
+    cmove rax, [t_bool]
+    cmp edi, RS_VOID
+    cmove rax, [t_void]
+    cmp edi, RS_STRING
+    cmove rax, [t_string]
+    cmp edi, RS_CHAR
+    cmove rax, [t_char]
+    ret
+
+; static char *intr_x(CExpr *e): a call of an intrinsic
+;   rbx = e, r12 = e->args, r13d = loc, r14/r15 = scratch,
+;   [rbp+.q] = Seq q, [rbp+.c] = char *c[4]
+intr_x:
+    FRAME 152
+.q      equ -88           ; Seq (48 bytes)
+.c      equ -120          ; char *c[4] (32 bytes)
+.x      equ -128
+.y      equ -136
+.z      equ -144
+.w      equ -152
+.v      equ -160
+.u      equ -168
+.s      equ -176
+.r      equ -184
+.p      equ -192
+    mov rbx, rdi
+    ZERO .q, Seq_size
+    ZERO .c, 32
+    LOCID rbx + CExpr.loc
+    mov r13d, eax
+    mov r12, [rbx + CExpr.args]
+    ; the simple ones first
+    lea r14, [simple_intrs]
+    mov eax, [rbx + CExpr.op]
+.find:
+    mov ecx, [r14]
+    cmp ecx, -1
+    je .not_simple
+    cmp ecx, eax
+    je .simple
+    add r14, SIMPLE_size
+    jmp .find
+.simple:
+    mov esi, [r14 + 4]
+    call .borrow
+    mov rax, [r14 + 16]               ; fmt
+    mov ecx, [r14 + 4]
+    cmp ecx, 1
+    je .simple1
+    cmp ecx, 2
+    je .simple2
+    XFMT rax, [rbp + .c], [rbp + .c + 8], [rbp + .c + 16], r13
+    jmp .simple_wrap
+.simple1:
+    XFMT rax, [rbp + .c], r13
+    jmp .simple_wrap
+.simple2:
+    XFMT rax, [rbp + .c], [rbp + .c + 8], r13
+.simple_wrap:
+    mov r15, rax
+    mov edi, [r14 + 8]
+    mov rsi, rbx
+    call rsel_type
+    mov rdi, rax
+    mov rdx, r15
+    jmp .wrap_rdi
+.not_simple:
+    cmp eax, I_PY_ATTEMPT
+    ja .zero
+    lea rcx, [intr_cases]
+    jmp [rcx + rax * 8]
+
+; .borrow (esi = n): borrow_all(e->args, n, c, &q)
+.borrow:
+    sub rsp, 8
+    mov rdi, r12
+    lea rdx, [rbp + .c]
+    lea rcx, [rbp + .q]
+    call borrow_all
+    add rsp, 8
+    ret
+
+; ways out: wrap(type, &q, value)
+.wrap_etype:                          ; rdx = value
+    mov rdi, [rbx + CExpr.type]
+    jmp .wrap_rdi
+.wrap_int:
+    mov rdi, [t_int]
+    jmp .wrap_rdi
+.wrap_bool:
+    mov rdi, [t_bool]
+    jmp .wrap_rdi
+.wrap_void:
+    mov rdi, [t_void]
+    jmp .wrap_rdi
+.wrap_string:
+    mov rdi, [t_string]
+.wrap_rdi:
+    lea rsi, [rbp + .q]
+    call wrap
+    UNFRAME
+.zero:
+    lea rax, [s_zero]
+    UNFRAME
+.done:
+    UNFRAME
+
+.len:
+    mov esi, 1
+    call .borrow
+    mov rax, [r12]
+    mov rax, [rax + CExpr.type]
+    mov eax, [rax + Type.kind]
+    cmp eax, TY_MAP
+    je .len_map
+    cmp eax, TY_SET
+    je .len_map
+    cmp eax, TY_RANGE
+    je .len_range
+    XFMT "%s->len", [rbp + .c]
+    jmp .ret_int
+.len_map:
+    XFMT "%s->count", [rbp + .c]
+    jmp .ret_int
+.len_range:
+    XFMT "cs_range_len(%s)", [rbp + .c]
+.ret_int:
+    mov rdx, rax
+    jmp .wrap_int
+
+; et (the element type of the list operand) into r15
+.elem_type:
+    mov r15, [r12]
+    mov r15, [r15 + CExpr.type]
+    mov r15, [r15 + Type.elem]
+    ret
+
+; l = lv(a[0], &q) into r14
+.lv0:
+    sub rsp, 8
+    mov rdi, [r12]
+    lea rsi, [rbp + .q]
+    call lv
+    mov r14, rax
+    add rsp, 8
+    ret
+
+.list_push:
+    call .elem_type
+    call .lv0
+    call tmpn
+    mov [rbp + .v], rax
+    mov rdi, [r12 + 8]                ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .v], [rbp + .x]
+    mov rdi, r15
+    call td
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    XFMT "*(%s *)cs_list_push_slot(&%s, %s) = %s", rax, r14, [rbp + .x], [rbp + .v]
+    mov rdx, rax
+    jmp .wrap_void
+
+.list_pop:
+    call .elem_type
+    call .lv0
+    call tmpn
+    mov [rbp + .r], rax
+    mov rdi, r15
+    call td
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s; cs_list_pop(&%s, %s, &%s, %d); ", rax, [rbp + .r], r14, [rbp + .x], [rbp + .r], r13
+    mov rdx, [rbp + .r]
+    mov rdi, r15
+    jmp .wrap_rdi
+
+.list_insert:
+    call .elem_type
+    call .lv0
+    call tmpn
+    mov [rbp + .p], rax               ; i
+    call tmpn
+    mov [rbp + .v], rax
+    mov rdi, [r12 + 16]               ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [r12 + 8]
+    call ex
+    LSBPF .q + Seq.pre, "int64_t %s = %s; %s %s = %s; ", [rbp + .p], rax, [rbp + .y], [rbp + .v], [rbp + .x]
+    mov rdi, r15
+    call td
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    XFMT "*(%s *)cs_list_insert_slot(&%s, %s, %s, %d) = %s", rax, r14, [rbp + .x], [rbp + .p], r13, [rbp + .v]
+    mov rdx, rax
+    jmp .wrap_void
+
+.list_remove_at:
+    call .elem_type
+    call .lv0
+    call tmpn
+    mov [rbp + .r], rax
+    call tmpn
+    mov [rbp + .p], rax               ; i
+    mov rdi, r15                      ; arguments right to left
+    call td
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [r12 + 8]
+    call ex
+    LSBPF .q + Seq.pre, "int64_t %s = %s; %s %s; cs_list_remove_at(&%s, %s, %s, &%s, %d); ", [rbp + .p], rax, [rbp + .y], [rbp + .r], r14, [rbp + .x], [rbp + .p], [rbp + .r], r13
+    mov rdx, [rbp + .r]
+    mov rdi, r15
+    jmp .wrap_rdi
+
+.list_clear:
+    call .lv0
+    call .elem_type
+    mov rdi, r15
+    call td
+    XFMT "cs_list_clear(&%s, %s)", r14, rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.list_unique:
+    call .lv0
+    call .elem_type
+    mov rdi, r15
+    call td
+    XFMT "cs_list_unique(&%s, %s)", r14, rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.list_concat:
+    mov esi, 2
+    call .borrow
+    mov rdi, [rbx + CExpr.type]
+    mov rdi, [rdi + Type.elem]
+    call td
+    XFMT "cs_list_concat(%s, %s, %s)", [rbp + .c], [rbp + .c + 8], rax
+    mov rdx, rax
+    jmp .wrap_etype
+
+.list_repeat:
+    mov esi, 2
+    call .borrow
+    mov rdi, [rbx + CExpr.type]
+    mov rdi, [rdi + Type.elem]
+    call td
+    XFMT "cs_list_repeat(%s, %s, %s, %d)", [rbp + .c], [rbp + .c + 8], rax, r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.list_contains:
+    mov rdi, [r12]
+    lea rsi, [rbp + .q]
+    call borrow1
+    mov r14, rax
+    mov rdi, [r12 + 8]
+    lea rsi, [rbp + .q]
+    call addr_of
+    mov [rbp + .x], rax
+    call .elem_type
+    mov rdi, r15
+    call td
+    XFMT "cs_list_contains(%s, %s, %s)", r14, [rbp + .x], rax
+    mov rdx, rax
+    jmp .wrap_bool
+
+.str_from_bytes:
+    mov esi, 1
+    call .borrow
+    mov rax, [rbp + .c]
+    XFMT "cs_str_new(%s->data, %s->len)", rax, rax
+    mov rdx, rax
+    jmp .wrap_string
+
+.str_bytes:
+    mov esi, 1
+    call .borrow
+    call tmpn
+    mov r14, rax                      ; l
+    mov rdi, [t_byte]
+    call td
+    mov rcx, [rbp + .c]
+    LSBPF .q + Seq.pre, "cs_list *%s = cs_list_new(%s, %s->len); if (%s->len) memcpy(%s->data, %s->d, (size_t)%s->len); %s->len = %s->len; ", r14, rax, rcx, rcx, r14, rcx, rcx, r14, rcx
+    mov rdx, r14
+    jmp .wrap_etype
+
+.map_has:
+    mov rdi, [r12]
+    lea rsi, [rbp + .q]
+    call borrow1
+    mov r14, rax
+    mov rdi, [r12 + 8]
+    lea rsi, [rbp + .q]
+    call addr_of
+    mov r15, rax
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call map_tds
+    XFMT "cs_map_has(%s, %s, %s)", r14, r15, rax
+    mov rdx, rax
+    jmp .wrap_bool
+
+.map_getopt:
+    mov rdi, [r12]
+    lea rsi, [rbp + .q]
+    call borrow1
+    mov r14, rax                      ; m
+    mov rdi, [r12 + 8]
+    lea rsi, [rbp + .q]
+    call addr_of
+    mov [rbp + .x], rax               ; k
+    call tmpn
+    mov [rbp + .p], rax
+    mov r15, [r12]
+    mov r15, [r15 + CExpr.type]       ; mt
+    mov rdi, r15                      ; arguments right to left
+    call map_tds
+    mov [rbp + .y], rax
+    mov rdi, [r15 + Type.val]
+    call ctype
+    LSBPF .q + Seq.pre, "%s *%s = cs_map_find(%s, %s, %s); ", rax, [rbp + .p], r14, [rbp + .x], [rbp + .y]
+    XFMT "(*%s)", [rbp + .p]
+    mov rsi, rax
+    mov rdi, [r15 + Type.val]
+    call retain_x
+    mov r14, rax                      ; got
+    mov rdi, [rbx + CExpr.type]
+    call type_opt_is_pointer
+    test al, al
+    jz .getopt_struct
+    XFMT "(%s ? %s : NULL)", [rbp + .p], r14
+    mov rdx, rax
+    jmp .wrap_etype
+.getopt_struct:
+    mov rdi, [rbx + CExpr.type]       ; arguments right to left
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [rbx + CExpr.type]
+    call ctype
+    XFMT "(%s ? (%s){ true, %s } : (%s){0})", [rbp + .p], rax, r14, [rbp + .y]
+    mov rdx, rax
+    jmp .wrap_etype
+
+.map_set:
+    mov r15, [r12]
+    mov r15, [r15 + CExpr.type]       ; mt
+    call .lv0                         ; m
+    call tmpn
+    mov [rbp + .v], rax
+    call tmpn                         ; the key is worked out before the value, as written
+    mov [rbp + .p], rax               ; kt
+    mov rdi, [r12 + 16]               ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, [r15 + Type.val]
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [r12 + 8]
+    call ex
+    mov [rbp + .z], rax
+    mov rdi, [r15 + Type.elem]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; %s %s = %s; ", rax, [rbp + .p], [rbp + .z], [rbp + .y], [rbp + .v], [rbp + .x]
+    call tmpn
+    mov [rbp + .u], rax               ; ex_
+    call tmpn
+    mov [rbp + .s], rax               ; slot
+    XFMT "(*%s)", [rbp + .s]          ; arguments right to left
+    mov rsi, rax
+    mov rdi, [r15 + Type.val]
+    call release_s
+    mov [rbp + .x], rax
+    mov rdi, [r15 + Type.elem]
+    mov rsi, [rbp + .p]
+    call release_s
+    mov [rbp + .y], rax
+    mov rdi, r15
+    call map_tds
+    mov [rbp + .z], rax
+    mov rdi, [r15 + Type.val]
+    call ctype
+    LSBPF .q + Seq.pre, "bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } ", [rbp + .u], rax, [rbp + .s], r14, [rbp + .p], [rbp + .z], [rbp + .u], [rbp + .u], [rbp + .y], [rbp + .x]
+    XFMT "*%s = %s", [rbp + .s], [rbp + .v]
+    mov rdx, rax
+    jmp .wrap_void
+
+.map_remove:
+    mov r15, [r12]
+    mov r15, [r15 + CExpr.type]
+    call .lv0
+    mov rdi, [r12 + 8]
+    lea rsi, [rbp + .q]
+    call addr_of
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call map_tds
+    XFMT "cs_map_remove(&%s, %s, %s)", r14, [rbp + .x], rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.map_clear:
+    call .lv0
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call map_tds
+    XFMT "cs_map_clear(&%s, %s)", r14, rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.map_live:
+    mov esi, 2
+    call .borrow
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call map_tds
+    XFMT "cs_map_live(%s, %s, %s)", [rbp + .c], [rbp + .c + 8], rax
+    mov rdx, rax
+    jmp .wrap_bool
+
+.map_key_at:
+.map_val_at:
+    mov esi, 2
+    call .borrow
+    mov r14, [r12]
+    mov r14, [r14 + CExpr.type]       ; mt
+    lea rax, [s_key]
+    mov r15, [r14 + Type.elem]        ; rt
+    cmp dword [rbx + CExpr.op], I_MAP_KEY_AT
+    je .at_have
+    lea rax, [s_val]
+    mov r15, [r14 + Type.val]
+.at_have:
+    mov [rbp + .x], rax
+    mov rdi, r14                      ; arguments right to left
+    call map_tds
+    mov [rbp + .y], rax
+    mov rdi, r15
+    call ctype
+    XFMT "(*(%s *)cs_map_%s_at(%s, %s, %s))", rax, [rbp + .x], [rbp + .c], [rbp + .c + 8], [rbp + .y]
+    mov rsi, rax
+    mov rdi, r15
+    call retain_x
+    mov rdx, rax
+    mov rdi, r15
+    jmp .wrap_rdi
+
+.set_add:
+    call .lv0
+    mov rsi, [r12]
+    mov rsi, [rsi + CExpr.type]
+    mov rdi, r14
+    mov rdx, [r12 + 8]
+    xor ecx, ecx
+    call map_put_x
+    LSBPUTS .q + Seq.pre, rax
+    lea rdx, [s_void0]
+    jmp .wrap_void
+
+.range_has:
+    mov esi, 2
+    call .borrow
+    call tmpn
+    mov r14, rax                      ; r
+    call tmpn
+    mov r15, rax                      ; x
+    LSBPF .q + Seq.pre, "cs_range %s = %s; int64_t %s = %s; ", r14, [rbp + .c], r15, [rbp + .c + 8]
+    XFMT "(%s >= %s.lo && %s < %s.hi)", r15, r14, r15, r14
+    mov rdx, rax
+    jmp .wrap_bool
+
+.print:
+    mov esi, 1
+    call .borrow
+    lea rax, [s_true]
+    lea rcx, [s_false]
+    cmp dword [rbx + CExpr.op], I_PRINT
+    cmovne rax, rcx
+    XFMT "cs_print(%s, %s)", [rbp + .c], rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.read_line:
+    lea rax, [s_cs_read_line]
+    UNFRAME
+.clock:
+    lea rax, [s_cs_clock]
+    UNFRAME
+.now:
+    lea rax, [s_cs_now]
+    UNFRAME
+.random:
+    lea rax, [s_cs_random]
+    UNFRAME
+
+.parse:
+    mov esi, 1
+    call .borrow
+    call tmpn
+    mov r14, rax                      ; v
+    call tmpn
+    mov r15, rax                      ; ok
+    lea rax, [s_int64]
+    lea rcx, [s_int]
+    cmp dword [rbx + CExpr.op], I_PARSE_INT
+    je .parse_have
+    lea rax, [s_double]
+    lea rcx, [s_float]
+.parse_have:
+    LSBPF .q + Seq.pre, "%s %s = 0; bool %s = cs_parse_%s(%s, &%s); ", rax, r14, r15, rcx, [rbp + .c], r14
+    mov rdi, [rbx + CExpr.type]
+    call ctype
+    XFMT "((%s){ %s, %s })", rax, r15, r14
+    mov rdx, rax
+    jmp .wrap_etype
+
+.abs:
+    mov esi, 1
+    call .borrow
+    mov r15, [rbx + CExpr.type]       ; t
+    mov rdi, r15
+    call type_is_float
+    test al, al
+    jz .abs_int
+    XFMT "fabs(%s)", [rbp + .c]
+    mov rdx, rax
+    jmp .wrap_etype
+.abs_int:
+    mov rdi, r15
+    call type_is_signed
+    mov rdx, [rbp + .c]
+    test al, al
+    jz .wrap_etype
+    call tmpn
+    mov r14, rax                      ; v
+    mov rdi, r15
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, r14, [rbp + .c]
+    mov rdi, r15                      ; arguments right to left
+    call int_min
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    XFMT "(%s < 0 ? CS_NEG(%s, %s, %s, %d) : %s)", r14, rax, [rbp + .x], r14, r13, r14
+    mov rdx, rax
+    jmp .wrap_etype
+
+.cmath:
+    mov esi, [rbx + CExpr.nargs]
+    call .borrow
+    cmp dword [rbx + CExpr.nargs], 1
+    jne .cmath2
+    XFMT "%s(%s)", [rbx + CExpr.sval], [rbp + .c]
+    jmp .cmath_wrap
+.cmath2:
+    XFMT "%s(%s, %s)", [rbx + CExpr.sval], [rbp + .c], [rbp + .c + 8]
+.cmath_wrap:
+    mov rdx, rax
+    mov rdi, [t_float]
+    jmp .wrap_rdi
+
+.args:
+    mov rdi, [t_string]
+    call td
+    XFMT "cs_args(%s)", rax
+    UNFRAME
+
+.list_dir:
+    mov esi, 1
+    call .borrow
+    mov rdi, [t_string]
+    call td
+    XFMT "cs_list_dir(%s, %s)", [rbp + .c], rax
+    mov rdx, rax
+    jmp .wrap_etype
+
+; c_escape(e->sval, e->slen) into rax
+.escaped_name:
+    sub rsp, 8
+    mov rdi, [rbx + CExpr.sval]
+    mov esi, [rbx + CExpr.slen]
+    call c_escape
+    add rsp, 8
+    ret
+
+.py_import:
+    call .escaped_name
+    XFMT `cs_py_import(\"%s\", %d)`, rax, r13
+    UNFRAME
+
+.py_getattr:
+    mov esi, 1
+    call .borrow
+    call .escaped_name
+    XFMT `cs_py_getattr(%s, \"%s\", %d)`, [rbp + .c], rax, r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.py_setattr:
+    mov esi, 2
+    call .borrow
+    call .escaped_name
+    XFMT `cs_py_setattr(%s, \"%s\", %s, %d)`, [rbp + .c], rax, [rbp + .c + 8], r13
+    mov rdx, rax
+    jmp .wrap_void
+
+.py_call:
+    movsxd rdi, dword [rbx + CExpr.nargs]
+    lea rdi, [rdi * 8 + 8]
+    call xalloc
+    mov r14, rax                      ; cc
+    mov rdi, r12
+    mov esi, [rbx + CExpr.nargs]
+    mov rdx, r14
+    lea rcx, [rbp + .q]
+    call borrow_all
+    ZERO .c, 32                       ; the SB args (in c's room, which is not used here)
+    mov r15d, 1
+.py_call_arg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .py_call_args_done
+    lea rax, [s_empty]
+    lea rcx, [s_comma]
+    cmp r15d, 1
+    cmovg rax, rcx
+    LSBPF .c, "%s%s", rax, [r14 + r15 * 8]
+    inc r15d
+    jmp .py_call_arg
+.py_call_args_done:
+    cmp dword [rbx + CExpr.nargs], 1
+    jne .py_call_some
+    XFMT "cs_py_call(%s, NULL, 0, %d)", [r14], r13
+    mov rdx, rax
+    jmp .wrap_etype
+.py_call_some:
+    LSBSTR .c
+    mov ecx, [rbx + CExpr.nargs]
+    dec ecx
+    XFMT "cs_py_call(%s, (PyObject *[]){ %s }, %d, %d)", [r14], rax, rcx, r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.py_to:
+    mov rdi, [rbx + CExpr.type]
+    call py_helpers
+    mov esi, 1
+    call .borrow
+    mov rax, [rbx + CExpr.type]
+    XFMT "frompy_%d(%s, %d)", [rax + Type.id], [rbp + .c], r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.py_from:
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call py_helpers
+    mov esi, 1
+    call .borrow
+    mov rax, [r12]
+    mov rax, [rax + CExpr.type]
+    XFMT "topy_%d(%s, %d)", [rax + Type.id], [rbp + .c], r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.py_binop:
+    mov esi, 2
+    call .borrow
+    mov eax, [rbx + CExpr.ival]
+    mov ecx, '%'
+    cmp eax, OP_ADD
+    mov edx, '+'
+    cmove ecx, edx
+    cmp eax, OP_SUB
+    mov edx, '-'
+    cmove ecx, edx
+    cmp eax, OP_MUL
+    mov edx, '*'
+    cmove ecx, edx
+    cmp eax, OP_DIV
+    mov edx, '/'
+    cmove ecx, edx
+    XFMT "cs_py_binop('%c', %s, %s, %d)", rcx, [rbp + .c], [rbp + .c + 8], r13
+    mov rdx, rax
+    jmp .wrap_etype
+
+.py_cmp:
+    mov esi, 2
+    call .borrow
+    mov edi, [rbx + CExpr.ival]
+    call py_cmp_name
+    XFMT "cs_py_cmp(%s, %s, %s, %d)", rax, [rbp + .c], [rbp + .c + 8], r13
+    mov rdx, rax
+    jmp .wrap_bool
+
+.weak_get:
+    mov esi, 1
+    call .borrow
+    mov rdi, [rbx + CExpr.type]
+    call ctype
+    XFMT "((%s)cs_weak_get(%s))", rax, [rbp + .c]
+    mov rdx, rax
+    jmp .wrap_etype
+
+.foreign:
+    mov rdi, rbx
+    call foreign_call_x
+    UNFRAME
+
+.cpp_new:
+    mov r14, [rbx + CExpr.type]
+    mov r14, [r14 + Type.decl]        ; d
+    mov rdi, r14
+    call cpp_type
+    mov rax, [r14 + TypeDecl.name]
+    XFMT "cs_foreign_new(csw_new_%s(%d), csw_del_%s)", rax, r13, rax
+    UNFRAME
+
+.list_extend:
+    call tmpn
+    mov r15, rax                      ; other
+    mov rdi, [r12 + 8]
+    call ex
+    LSBPF .q + Seq.pre, "cs_list *%s = %s; ", r15, rax
+    mov rdi, [r12 + 8]
+    mov rdi, [rdi + CExpr.type]
+    mov rsi, r15
+    call release_s
+    LSBPF .q + Seq.post, "%s ", rax
+    call .lv0
+    mov rax, [r12]
+    mov rax, [rax + CExpr.type]
+    mov rdi, [rax + Type.elem]
+    call td
+    XFMT "cs_list_extend(&%s, %s, %s)", r14, r15, rax
+    mov rdx, rax
+    jmp .wrap_void
+
+.mutex_new:
+    call tmpn
+    mov r15, rax                      ; v
+    mov rdi, [r12]                    ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, r15, [rbp + .x]
+    mov rdi, [r12]
+    mov rdi, [rdi + CExpr.type]
+    call td
+    XFMT "cs_mutex_new(%s, &%s)", rax, r15
+    mov rdx, rax
+    jmp .wrap_etype
+
+.stream_next:
+    ; the stream is held for the length of the call: the generator's body is free to drop other holders
+    mov r15, [rbx + CExpr.type]       ; ot
+    call tmpn
+    mov r14, rax                      ; g
+    call tmpn
+    mov [rbp + .r], rax
+    LOCID rbx + CExpr.loc             ; arguments right to left
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [r12]
+    call ex
+    mov rdx, [rbp + .r]
+    mov rdi, r15
+    push rax
+    push rdx
+    call type_opt_is_pointer
+    pop rdx
+    pop rcx
+    test al, al
+    jz .next_struct
+    XFMT "({ cs_gen *%s = %s; %s %s = NULL; if (!cs_gen_next(%s, &%s, %d)) %s = NULL; cs_gen_release(%s); %s; })", r14, rcx, [rbp + .y], rdx, r14, rdx, [rbp + .x], rdx, r14, rdx
+    UNFRAME
+.next_struct:
+    XFMT "({ cs_gen *%s = %s; %s %s = {0}; %s.has = cs_gen_next(%s, &%s.v, %d); cs_gen_release(%s); %s; })", r14, rcx, [rbp + .y], rdx, rdx, r14, rdx, [rbp + .x], r14, rdx
+    UNFRAME
+
+section .rodata
+s_key:          db "key", 0
+s_val:          db "val", 0
+s_void0:        db "(void)0", 0
+s_int:          db "int", 0
+s_cs_read_line: db "cs_read_line()", 0
+s_cs_clock:     db "cs_clock()", 0
+s_cs_now:       db "cs_now()", 0
+s_cs_random:    db "cs_random()", 0
+align 8
+; intr_x's case for each intrinsic that is not in simple_intrs
+intr_cases:
+    dq intr_x.len               ; I_LEN
+    dq intr_x.list_push         ; I_LIST_PUSH
+    dq intr_x.list_pop          ; I_LIST_POP
+    dq intr_x.list_insert       ; I_LIST_INSERT
+    dq intr_x.list_remove_at    ; I_LIST_REMOVE_AT
+    dq intr_x.list_clear        ; I_LIST_CLEAR
+    dq intr_x.list_concat       ; I_LIST_CONCAT
+    dq intr_x.list_repeat       ; I_LIST_REPEAT
+    dq intr_x.list_contains     ; I_LIST_CONTAINS
+    dq intr_x.zero              ; I_LIST_LAST
+    dq intr_x.zero              ; I_STR_CONCAT (simple)
+    dq intr_x.zero              ; I_STR_CONTAINS (simple)
+    dq intr_x.zero              ; I_STR_DECODE (simple)
+    dq intr_x.zero              ; I_STR_CHARLEN (simple)
+    dq intr_x.str_from_bytes    ; I_STR_FROM_BYTES
+    dq intr_x.str_bytes         ; I_STR_BYTES
+    dq intr_x.zero              ; I_STR_FROM_CHAR (simple)
+    dq intr_x.zero              ; I_STR_CMP
+    dq intr_x.map_has           ; I_MAP_HAS
+    dq intr_x.map_getopt        ; I_MAP_GETOPT
+    dq intr_x.map_set           ; I_MAP_SET
+    dq intr_x.map_remove        ; I_MAP_REMOVE
+    dq intr_x.map_clear         ; I_MAP_CLEAR
+    dq intr_x.zero              ; I_MAP_CAP (simple)
+    dq intr_x.map_live          ; I_MAP_LIVE
+    dq intr_x.map_key_at        ; I_MAP_KEY_AT
+    dq intr_x.map_val_at        ; I_MAP_VAL_AT
+    dq intr_x.set_add           ; I_SET_ADD
+    dq intr_x.range_has         ; I_RANGE_HAS
+    dq intr_x.print             ; I_PRINT
+    dq intr_x.print             ; I_WRITE
+    dq intr_x.read_line         ; I_READ_LINE
+    dq intr_x.parse             ; I_PARSE_INT
+    dq intr_x.parse             ; I_PARSE_FLOAT
+    dq intr_x.abs               ; I_ABS
+    dq intr_x.cmath             ; I_CMATH
+    dq intr_x.zero              ; I_EXIT (simple)
+    dq intr_x.args              ; I_ARGS
+    dq intr_x.clock             ; I_CLOCK
+    dq intr_x.zero              ; I_ENV (simple)
+    dq intr_x.zero              ; I_READ_FILE (simple)
+    dq intr_x.zero              ; I_WRITE_FILE (simple)
+    dq intr_x.random            ; I_RANDOM
+    dq intr_x.stream_next       ; I_STREAM_NEXT
+    dq intr_x.zero              ; I_PAR_FOR (simple)
+    dq intr_x.zero              ; I_PAR_RUN (simple)
+    dq intr_x.zero              ; I_PAR_CHUNKS (simple)
+    dq intr_x.list_unique       ; I_LIST_UNIQUE
+    dq intr_x.list_extend       ; I_LIST_EXTEND
+    dq intr_x.mutex_new         ; I_MUTEX_NEW
+    dq intr_x.zero              ; I_ATOMIC_NEW (simple)
+    dq intr_x.zero              ; I_ATOMIC_ADD (simple)
+    dq intr_x.zero              ; I_ATOMIC_GET (simple)
+    dq intr_x.zero              ; I_ATOMIC_SET (simple)
+    dq intr_x.zero              ; I_SLEEP (simple)
+    dq intr_x.now               ; I_NOW
+    dq intr_x.zero              ; I_SEED (simple)
+    dq intr_x.list_dir          ; I_LIST_DIR
+    dq intr_x.zero              ; I_APPEND_FILE (simple)
+    dq intr_x.zero              ; I_FILE_EXISTS (simple)
+    dq intr_x.zero              ; I_REMOVE_FILE (simple)
+    dq intr_x.zero              ; I_WEAK_NEW (simple)
+    dq intr_x.weak_get          ; I_WEAK_GET
+    dq intr_x.foreign           ; I_FOREIGN
+    dq intr_x.cpp_new           ; I_CPP_NEW
+    dq intr_x.py_import         ; I_PY_IMPORT
+    dq intr_x.py_getattr        ; I_PY_GETATTR
+    dq intr_x.py_setattr        ; I_PY_SETATTR
+    dq intr_x.py_call           ; I_PY_CALL
+    dq intr_x.zero              ; I_PY_GETITEM (simple)
+    dq intr_x.zero              ; I_PY_SETITEM (simple)
+    dq intr_x.py_to             ; I_PY_TO
+    dq intr_x.py_from           ; I_PY_FROM
+    dq intr_x.py_binop          ; I_PY_BINOP
+    dq intr_x.py_cmp            ; I_PY_CMP
+    dq intr_x.zero              ; I_PY_LEN (simple)
+    dq intr_x.zero              ; I_PY_ITER (simple)
+    dq intr_x.zero              ; I_PY_NEXT (simple)
+    dq intr_x.zero              ; I_PY_ATTEMPT (simple)
+%if ($ - intr_cases) != (I_PY_ATTEMPT + 1) * 8
+    %error "intr_cases does not cover every intrinsic"
+%endif
+section .text
