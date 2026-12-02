@@ -29,6 +29,7 @@ static VL lframe(int off) { VL l = { L_FRAME, 0, off, 0, -1 }; return l; }
 static VL lind(int off, int32_t disp) { VL l = { L_IND, 0, off, disp, -1 }; return l; }
 static VL labs_(int label, int32_t disp) { VL l = { L_ABS, 0, 0, disp, label }; return l; }
 static bool is_mem(VL l) { return l.k == L_FRAME || l.k == L_IND || l.k == L_ABS; }
+static bool simple_loc(CExpr *e, VL *out);
 static VL lreg(int r) { VL l = { L_REG, 0, 0, 0, -1, r }; return l; }
 static VL lxreg(int x) { VL l = { L_XREG, 0, 0, 0, -1, x }; return l; }
 
@@ -402,6 +403,13 @@ static void release_to_function(void) {
         if (s->kind == 2) break;
     }
 }
+static bool releases_to_function(void) {
+    for (Sc *s = scope; s; s = s->parent) {
+        if (s->vars.len) return true;
+        if (s->kind == 2) break;
+    }
+    return false;
+}
 static void release_locals_only(void) {
     for (Sc *s = scope; s && s->kind != 2; s = s->parent) release_sc(s);
 }
@@ -661,7 +669,7 @@ static VL lit_loc(CExpr *e) {
 
 // the address of element rcx of the list (or byte of the string) whose pointer is in rax,
 // after the bounds test; the element's address ends up in rax
-static void index_addr(CExpr *e, Type *elem, bool is_str) {
+static Mem index_mem(CExpr *e, Type *elem, bool is_str) {
     int loc = locid(e->loc);
     if (e->index2) {
         if (chk(e)) { x_alu_rm(ALU_CMP, RCX, mb(RAX, 8)); x_jcc(CC_G, stub(ST_INDEX_END, loc, 0, 0)); }
@@ -672,12 +680,20 @@ static void index_addr(CExpr *e, Type *elem, bool is_str) {
         x_alu_rm(ALU_CMP, RCX, mb(RAX, 8));
         x_jcc(CC_AE, stub(ST_INDEX, loc, is_str, 0));
     }
-    if (is_str) { x_lea(RAX, mbi(RAX, RCX, 1, 24)); return; }
+    if (is_str) return mbi(RAX, RCX, 1, 24);
     int sz = L(elem)->size;
     x_load(RAX, mb(RAX, 24), 8, false);
-    if (sz == 1 || sz == 2 || sz == 4 || sz == 8) x_lea(RAX, mbi(RAX, RCX, sz, 0));
-    else { x_imul_rri(RCX, RCX, sz); x_alu_rr(ALU_ADD, RAX, RCX); }
+    if (sz == 1 || sz == 2 || sz == 4 || sz == 8) return mbi(RAX, RCX, sz, 0);
+    x_imul_rri(RCX, RCX, sz);
+    x_alu_rr(ALU_ADD, RAX, RCX);
+    return mb(RAX, 0);
 }
+static void index_addr(CExpr *e, Type *elem, bool is_str) {
+    Mem m = index_mem(e, elem, is_str);
+    if (m.index >= 0 || m.disp) x_lea(RAX, m);
+}
+// rcx = the index (a whole number at l)
+static void load_index(VL l, Type *t) { load_int(RCX, l, t); }
 
 // A borrowed look at a path: no reference is taken. May emit code (bounds tests,
 // loading the object a field belongs to); the location stays valid while nothing changes.
@@ -788,11 +804,15 @@ static VL lv(CExpr *p, Post *q) {
         return lplus(lv(p->a, q), L(p->a->type)->voff);
     case CE_INDEX: {
         VL l = lv(p->a, q);
-        VL i = tmp8();
-        ev(p->b);
-        x_store(mb(RBP, i.off), RAX, 8);
-        if (!(p->a->kind == CE_VAR && p->a->var->unique)) list_unique(l, p->a->type);
-        load_int(RCX, i, t_int);
+        bool uniq = p->a->kind == CE_VAR && p->a->var->unique;
+        VL i;
+        if (!simple_loc(p->b, &i)) {
+            ev(p->b);
+            if (uniq) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
+            else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
+        }
+        if (!uniq) list_unique(l, p->a->type);
+        if (!(i.k == L_REG && i.reg == RCX)) load_int(RCX, i, t_int);
         load_int(RAX, l, p->a->type);
         index_addr(p, p->type, false);
         VL t = tmp8();
@@ -2235,6 +2255,17 @@ static void gen(CExpr *e, VL *dst) {
         fdepth = mark;
         return;
     }
+    if (is_path(e) && e->kind == CE_INDEX && vc(t) != VC_AGG) {
+        VL l = peek(e->a);
+        VL i = peek(e->b);
+        load_index(i, e->b->type);
+        load_int(RAX, l, e->a->type);
+        Mem m = index_mem(e, t, e->a->type == t_string);
+        if (vc(t) == VC_INT) { x_load(RAX, m, L(t)->size, L(t)->sign); if (managed(t)) retain_rax(); }
+        else x_movf_rm(0, m, vc(t) == VC_F32);
+        fdepth = mark;
+        return;
+    }
     if (is_path(e)) {
         VL p = peek(e);
         if (vc(t) == VC_AGG) {
@@ -2436,6 +2467,54 @@ static CExpr **find_place_read(CExpr **pe, bool *others_have_effects) {
     return found;
 }
 
+// store a plain value (described by v) at m; m's registers are not touched
+static void store_plain(Mem m, VL v, Type *t, Type *vt) {
+    if (vc(t) == VC_INT) {
+        if (v.k == L_IMM && fits32(v.imm)) { x_mov_mi(m, (int32_t)v.imm, L(t)->size); return; }
+        load_int(RDX, v, vt);
+        x_store(m, RDX, L(t)->size);
+    } else {
+        load_flt(2, v, vt);
+        x_movf_mr(m, 2, vc(t) == VC_F32);
+    }
+}
+
+// `x = y` and `x = x op y` when x is in a register: no trip through rax
+static bool assign_in_place(CVar *var, VL v, CExpr *e) {
+    VL b;
+    if (v.k != L_REG && v.k != L_XREG) return false;
+    if (simple_loc(e, &b)) {
+        if (v.k == L_REG) load_int(v.reg, b, e->type);
+        else load_flt(v.reg, b, e->type);
+        return true;
+    }
+    if (e->kind != CE_BINOP || e->a->kind != CE_VAR || e->a->var != var || !simple_loc(e->b, &b)) return false;
+    Type *t = e->type;
+    if (v.k == L_XREG) {
+        int op = e->op == OP_ADD ? 0x58 : e->op == OP_SUB ? 0x5C : e->op == OP_MUL ? 0x59 : e->op == OP_DIV ? 0x5E : 0;
+        if (!op) return false;
+        if (b.k == L_XREG) x_fop(op, v.reg, b.reg, t == t_f32);
+        else { if (b.k == L_IMM) b = in_mem(b, t); x_fop_m(op, v.reg, lmem(b, R11), t == t_f32); }
+        return true;
+    }
+    if (L(t)->size != 8) return false;
+    int op;
+    switch (e->op) {
+    case OP_ADD: op = ALU_ADD; break;
+    case OP_SUB: op = ALU_SUB; break;
+    case OP_BAND: op = ALU_AND; break;
+    case OP_BOR: op = ALU_OR; break;
+    case OP_BXOR: op = ALU_XOR; break;
+    default: return false;
+    }
+    if (b.k == L_IMM && fits32(b.imm)) x_alu_ri(op, v.reg, b.imm);
+    else if (b.k == L_REG) x_alu_rr(op, v.reg, b.reg);
+    else { load_int(RCX, b, e->b->type); x_alu_rr(op, v.reg, RCX); }
+    if ((e->op == OP_ADD || e->op == OP_SUB) && chk(e) && !e->wrapping)
+        x_jcc(type_is_signed(t) ? CC_O : CC_B, stub(ST_OVERFLOW, locid(e->loc), 0, 0));
+    return true;
+}
+
 static void st_assign(CStmt *s) {
     CExpr *target = s->target;
     Type *t = target->type;
@@ -2461,6 +2540,13 @@ static void st_assign(CStmt *s) {
             fakev.loc = target->loc;
             CExpr *saved = *rd;
             *rd = &fakev;
+            if (!managed(t) && vc(t) != VC_AGG) {
+                ev(s->e);
+                *rd = saved;
+                store_v(lind(slot.off, 0), t);
+                run_post(&q, NULL);
+                return;
+            }
             VL n = ev_tmp(s->e);
             *rd = saved;
             release_at(lind(slot.off, 0), t);
@@ -2499,7 +2585,7 @@ static void st_assign(CStmt *s) {
         VL v = var_loc(target->var);
         if (!managed(t)) {
             if (vc(t) == VC_AGG) { VL n = ev_tmp(s->e); copy_loc(v, n, t); }
-            else { ev(s->e); store_v(v, t); }
+            else if (!assign_in_place(target->var, v, s->e)) { ev(s->e); store_v(v, t); }
             return;
         }
         VL n = ev_tmp(s->e);
@@ -2509,6 +2595,32 @@ static void st_assign(CStmt *s) {
         return;
     }
     Post q = { 0 };
+    if (!managed(t) && vc(t) != VC_AGG) {
+        VL v;
+        Type *vt = s->e->type;
+        if (!simple_loc(s->e, &v)) { ev(s->e); v = save_v(t); vt = t; }
+        if (target->kind == CE_INDEX && target->a->type->kind == TY_LIST) {
+            VL l = lv(target->a, &q);
+            bool uniq = target->a->kind == CE_VAR && target->a->var->unique;
+            VL i;
+            if (!simple_loc(target->b, &i)) {
+                ev(target->b);
+                if (uniq) { x_mov_rr(RCX, RAX); i = lreg(RCX); }
+                else { i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
+            }
+            if (!uniq) list_unique(l, target->a->type);
+            if (!(i.k == L_REG && i.reg == RCX)) load_int(RCX, i, t_int);
+            load_int(RAX, l, target->a->type);
+            Mem m = index_mem(target, t, false);
+            store_plain(m, v, t, vt);
+        } else {
+            VL l = lv(target, &q);
+            if (l.k == L_REG || l.k == L_XREG) { load_v(v, vt); store_v(l, t); }
+            else { Mem m = lmem(l, R10); store_plain(m, v, t, vt); }
+        }
+        run_post(&q, NULL);
+        return;
+    }
     VL n = ev_tmp(s->e);
     VL l = lv(target, &q);
     release_at(l, t);
@@ -2637,7 +2749,8 @@ static void st(CStmt *s) {
         else if (var_reg(v, &l)) set_var(v, l);
         else { l = tmp_for(t); set_var(v, l); }
         int m2 = fdepth;
-        if (s->e) ev_to(s->e, l);
+        if (s->e && (l.k == L_REG || l.k == L_XREG)) { if (!assign_in_place(v, l, s->e)) ev_to(s->e, l); }
+        else if (s->e) ev_to(s->e, l);
         else if (l.k == L_REG) x_mov_ri(l.reg, 0);
         else if (l.k == L_XREG) x_xorp(l.reg, l.reg);
         else zero_bytes(l, L(t)->size);
@@ -2725,6 +2838,8 @@ static void st(CStmt *s) {
             if (vc(fn->ret) == VC_AGG) {
                 ev_to(s->e, lind(sret_slot, 0));
                 release_to_function();
+            } else if (!releases_to_function()) {
+                ev(s->e);
             } else {
                 ev(s->e);
                 VL n = save_v(fn->ret);
