@@ -47,9 +47,9 @@ Rules for the assembly sources:
 | `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
 | `x64_gen` | Native generator: functions and expressions | 3,857 | 13,027 |
 | `x64_elf` | Native generator: writing the executable | 124 | 513 |
-| `main` | The command line | 232 | 985 |
+| `main` | The command line | 251 | 1,039 |
 
-All 20,077 lines of C have a counterpart: 78,863 lines of assembly, plus 3,022 lines of shared
+All 20,096 lines of C have a counterpart: 78,917 lines of assembly, plus 3,022 lines of shared
 definitions and macros. `build/csafe-asm` is linked from the assembly parts and the C library only.
 
 ## Checking

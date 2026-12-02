@@ -80,7 +80,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | Done: all 18 parts (20,077 lines of C) are also written by hand in x86-64 assembly (78,863 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 329 test and benchmark programs; see `asm/README.md` |
+| 8 | The compiler again in assembly | Done: all 18 parts (20,096 lines of C) are also written by hand in x86-64 assembly (78,917 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 329 test and benchmark programs; see `asm/README.md` |
 
 ### The prover
 
@@ -96,16 +96,16 @@ Other options: `--strict` makes every unproved obligation an error (as does `str
 
 ### Speed
 
-`bench/run.sh` builds each benchmark in C++ (`clang++ -O3`) and in CSafe with both code generators, and reports the best of three runs. One run on the development machine, with nothing else running; speeds are the C++ time divided by the CSafe time, and vary by about a tenth from run to run:
+`bench/run.sh` builds each benchmark in C++ (`clang++ -O3`) and in CSafe with both code generators, and reports the best of three runs. The figures are from the development machine (the best times over four such runs); speeds are the C++ time divided by the CSafe time, and vary by about a tenth from run to run:
 
 | Benchmark | What it stresses | Through C | Native | Obligations proved |
 |---|---|---|---|---|
-| sieve | A large list of flags | 110% | 105% | 7 of 7 |
-| nbody | Structs of floats in a list | 101% | 32% | 33 of 33 |
-| matmul | Flat matrices, `i * n + j` indexing | 100% | 20% | 26 of 27 |
-| fib | Function calls, small arithmetic | 67% | 42% | 2 of 3 |
-| collatz | Arithmetic that could overflow | 60% | 49% | 2 of 5 |
-| words | Short strings and a map | 58% | 49% | 4 of 13 |
+| sieve | A large list of flags | 109% | 92% | 7 of 7 |
+| nbody | Structs of floats in a list | 105% | 37% | 33 of 33 |
+| matmul | Flat matrices, `i * n + j` indexing | 95% | 19% | 26 of 27 |
+| fib | Function calls, small arithmetic | 58% | 42% | 2 of 3 |
+| collatz | Arithmetic that could overflow | 62% | 51% | 2 of 5 |
+| words | Short strings and a map | 59% | 46% | 4 of 13 |
 
 Through C, where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
 
@@ -126,7 +126,7 @@ The native generator is there for independence and for comparison, not for speed
 
 ### The compiler in assembly
 
-`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 18 files, one for each C file in `src/`, 78,863 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
+`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 18 files, one for each C file in `src/`, 78,917 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
 
 The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 329 programs agree, and the 322 conformance tests pass with either compiler.
 
