@@ -576,12 +576,15 @@ static void do_call(Args *a, int label, VL ind) {
         if (g->cls != VC_INT) { put_arg(g, 0, true); x_movf_mr(m, 0, g->cls == VC_F32); }
         else { put_arg(g, RAX, false); x_store(m, RAX, 8); }
     }
-    for (int i = 0; i < a->len; i++) {
-        if (where[i] < 0) continue;
-        Arg *g = &a->data[i];
-        if (g->cls != VC_INT) put_arg(g, where[i], true);
-        else put_arg(g, gpr_args[where[i]], false);
-    }
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < a->len; i++) {
+            if (where[i] < 0) continue;
+            Arg *g = &a->data[i];
+            bool first = (g->src.k == L_REG && g->src.reg == RAX) || (g->src.k == L_XREG && g->src.reg == 0);
+            if (first != (pass == 0)) continue;
+            if (g->cls != VC_INT) put_arg(g, where[i], true);
+            else put_arg(g, gpr_args[where[i]], false);
+        }
     if (label >= 0) xcall(label);
     else { x_load(R11, lmem(ind, R11), 8, false); xcall_r(R11); }
 }
@@ -873,6 +876,13 @@ static void run_after(Afters *af) {
     }
 }
 
+// does any argument after i do anything (so that reading argument i later would differ)?
+static bool later_effects(CExpr *e, int i) {
+    for (int k = i + 1; k < e->nargs; k++)
+        if (has_effects(e->args[k]) || (e->refs && e->refs[k])) return true;
+    return false;
+}
+
 static void call_x(CExpr *e, VL *dst) {
     Func *f = e->fn;
     int n = e->nargs;
@@ -880,6 +890,20 @@ static void call_x(CExpr *e, VL *dst) {
     bool has_recv = f->is_method && !is_new;
     Post q = { 0 };
     Afters after = { 0 };
+    // the last argument may stay in rax / xmm0 when every argument after it is a plain value read in place
+    int direct = -1;
+    if (!is_new && !(e->kind == CE_CALL_VIRT && f->has_overrides) && n <= 5) {
+        int nx = 0;
+        for (int i = 0; i < n; i++) if (type_is_float(e->args[i]->type)) nx++;
+        for (int i = n - 1; i >= 0 && nx <= 8; i--) {
+            CExpr *arg = e->args[i];
+            VL sl;
+            if ((e->refs && e->refs[i]) || (i == 0 && has_recv)) break;
+            if (!managed(arg->type) && vc(arg->type) != VC_AGG && simple_loc(arg, &sl)) continue;
+            if (vc(arg->type) != VC_AGG) direct = i;
+            break;
+        }
+    }
     VL *a = xalloc(sizeof(VL) * (size_t)(n + 2));
     bool *aval = xalloc((size_t)n + 2);       // a[i] holds the value (true) or is the place passed by address (false)
     VL ob = { 0 };
@@ -931,6 +955,13 @@ static void call_x(CExpr *e, VL *dst) {
                 After af = { AF_WRITEBACK, arg, t, arg->type };
                 vec_push(after, af);
             }
+            continue;
+        }
+        VL sl;
+        if (!managed(arg->type) && vc(arg->type) != VC_AGG && simple_loc(arg, &sl) && !later_effects(e, i)) { a[i] = sl; continue; }
+        if (i == direct && (vc(arg->type) == VC_INT || vc(arg->type) == VC_F64 || vc(arg->type) == VC_F32)) {
+            ev(arg);
+            a[i] = vc(arg->type) == VC_INT ? lreg(RAX) : lxreg(0);
             continue;
         }
         VL t = ev_tmp(arg);
@@ -1636,9 +1667,14 @@ static void alu_with(int op, VL b, Type *bt) {
 // Work out two whole-number or float operands for an operation that only looks at
 // them: the first ends up in rax / xmm0, the second is described by *b (a simple
 // location, or rcx / xmm1). Same order of work as borrow_all.
-static void two_operands(CExpr *ea, CExpr *eb, VL *b) {
+static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
     VL a;
     bool fl = type_is_float(ea->type);
+    if (commutes && !has_effects(eb) && !simple_loc(eb, b) && simple_loc(ea, &a) && (!fl || a.k != L_IMM)) {
+        ev(eb);
+        *b = a;
+        return;
+    }
     if (simple_loc(eb, b)) {
         ev(ea);
         if (fl && b->k == L_IMM) *b = in_mem(*b, eb->type);
@@ -1657,6 +1693,7 @@ static void two_operands(CExpr *ea, CExpr *eb, VL *b) {
     if (fl) { x_movf_rr(1, 0); load_flt(0, t, ea->type); *b = lxreg(1); }
     else { x_mov_rr(RCX, RAX); load_int(RAX, t, ea->type); *b = lreg(RCX); }
 }
+static void two_operands(CExpr *ea, CExpr *eb, VL *b) { two_operands_c(ea, eb, b, false); }
 
 // ---- comparison
 
@@ -1679,8 +1716,15 @@ static void ucomi_with(VL b, Type *t, bool swap) {
 // Compare two scalars: the flags are set, and the condition that means "true" is
 // returned. For floats, == and != also need the parity flag (see the callers).
 static int scalar_cmp_flags(CExpr *e) {
-    VL b;
+    VL b, a;
     Type *ot = e->a->type;
+    if (!type_is_float(ot) && simple_loc(e->a, &a) && a.k == L_REG && simple_loc(e->b, &b) && L(ot)->size == 8 && L(e->b->type)->size == 8) {
+        if (b.k == L_IMM && fits32(b.imm)) x_alu_ri(ALU_CMP, a.reg, b.imm);
+        else if (b.k == L_REG) x_alu_rr(ALU_CMP, a.reg, b.reg);
+        else if (is_mem(b)) x_alu_rm(ALU_CMP, a.reg, lmem(b, R11));
+        else { load_int(RCX, b, e->b->type); x_alu_rr(ALU_CMP, a.reg, RCX); }
+        return cc_for(e->op, type_is_signed(ot) || ot->kind == TY_ENUM);
+    }
     two_operands(e->a, e->b, &b);
     if (type_is_float(ot)) {
         switch (e->op) {
@@ -1735,6 +1779,7 @@ static void cmp_x(CExpr *e) {
 }
 
 static int cc_not(int cc) { return cc ^ 1; }
+static int log2_exact(int64_t v);
 
 // Jump to `label` when e is `when`; fall through otherwise.
 static void cond_jump(CExpr *e, bool when, int label) {
@@ -1760,6 +1805,16 @@ static void cond_jump(CExpr *e, bool when, int label) {
         return;
     }
     case CE_CMP:
+        if ((e->op == OP_EQ || e->op == OP_NE) && e->b->kind == CE_INT && e->b->ival == 0 && e->a->kind == CE_BINOP &&
+            e->a->op == OP_MOD && e->a->b->kind == CE_INT && log2_exact(e->a->b->ival) > 0 && type_is_int(e->a->type)) {
+            ev(e->a->a);
+            int64_t mask = e->a->b->ival - 1;
+            if (fits32(mask)) x_alu_ri(ALU_AND, RAX, mask);
+            else { x_mov_ri(RCX, mask); x_alu_rr(ALU_AND, RAX, RCX); }
+            bool jump_if_zero = (e->op == OP_EQ) == when;
+            x_jcc(jump_if_zero ? CC_E : CC_NE, label);
+            return;
+        }
         if (is_scalar(e->a->type)) {
             int mark = fdepth;
             int cc = scalar_cmp_flags(e);
@@ -1794,7 +1849,8 @@ static void binop_x(CExpr *e) {
     Type *t = e->type;
     int loc = locid(e->loc);
     VL b;
-    two_operands(e->a, e->b, &b);
+    bool commutes = e->op == OP_ADD || e->op == OP_MUL || e->op == OP_BAND || e->op == OP_BOR || e->op == OP_BXOR;
+    two_operands_c(e->a, e->b, &b, commutes);
     if (type_is_float(t)) {
         int f32 = t == t_f32;
         switch (e->op) {
@@ -2298,6 +2354,17 @@ static void gen(CExpr *e, VL *dst) {
         break;
     }
     case CE_FIELD: case CE_TUPLE_GET: case CE_ENUM_GET: case CE_INDEX: {
+        if (e->kind == CE_INDEX && vc(t) != VC_AGG && is_quiet_path(e->a) && !has_effects(e->b)) {
+            // as borrow_all does it: the index first, then a look at the list in place
+            ev(e->b);
+            x_mov_rr(RCX, RAX);
+            VL l = peek(e->a);
+            load_int(RAX, l, e->a->type);
+            Mem m = index_mem(e, t, e->a->type == t_string);
+            if (vc(t) == VC_INT) { x_load(RAX, m, L(t)->size, L(t)->sign); if (managed(t)) retain_rax(); }
+            else x_movf_rm(0, m, vc(t) == VC_F32);
+            break;
+        }
         if (e->kind == CE_INDEX) {
             VL c[2];
             CExpr *ops[2] = { e->a, e->b };
@@ -2526,9 +2593,13 @@ static void st_assign(CStmt *s) {
         if (rd && !effects) {
             Post q = { 0 };
             VL l = lv(target, &q);
-            VL slot = tmp8();
-            lea_loc(RAX, l);
-            x_store(mb(RBP, slot.off), RAX, 8);
+            VL slot;
+            if (l.k == L_IND && l.disp == 0) slot = lframe(l.off);
+            else {
+                slot = tmp8();
+                lea_loc(RAX, l);
+                x_store(mb(RBP, slot.off), RAX, 8);
+            }
             CVar fake = { 0 };
             fake.name = "<place>";
             fake.type = t;
@@ -3033,6 +3104,13 @@ static void bind_args(Func *f, bool in_frame_vars) {
         InArg *a = &ia.data[i];
         int slot;
         bool x = a->cls != VC_INT;
+        VL rv;
+        if (a->what == IN_PARAM && !a->v->is_ref && vc(a->v->type) != VC_AGG && (x ? nx < 8 : ng < 6) && var_reg(a->v, &rv)) {
+            if (x) x_movf_rr(rv.reg, nx++);
+            else x_mov_rr(rv.reg, gpr_args[ng++]);
+            set_var(a->v, rv);
+            continue;
+        }
         if (x ? nx < 8 : ng < 6) {
             slot = tmp(8, 8);
             if (x) x_movf_mr(mb(RBP, slot), nx++, 0);
