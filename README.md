@@ -76,7 +76,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | 17 of 18 parts are in assembly (about 70,000 lines) and verified: both compilers give the same messages, proof reports, generated C and native executables, byte for byte, on all 328 programs. The prover is the part still being written; see `asm/README.md` |
+| 8 | The compiler again in assembly | Done: all 18 parts (19,690 lines of C) are also written by hand in x86-64 assembly (78,148 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 328 test and benchmark programs; see `asm/README.md` |
 
 ### The prover
 

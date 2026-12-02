@@ -4,11 +4,12 @@ The specification asks for the compiler to be written twice: once in C (`src/`),
 once by hand in x86-64 assembly (this directory). Both must give byte-for-byte the same
 output for the same input.
 
-The assembly version is built up one part at a time. Each file `asm/NAME.asm` replaces
+The assembly version was built up one part at a time. Each file `asm/NAME.asm` replaces
 `src/NAME.c` as a whole: it defines the same global functions and variables, with the
-same behaviour, following the System V calling convention so that the parts still in C
-and the parts in assembly work together. `make asm` builds `build/csafe-asm` from every
-assembly part that exists, plus the C version of the parts that do not exist yet.
+same behaviour, following the System V calling convention, so that a part in assembly and
+a part in C can be linked together and tested at every step. `make asm` builds
+`build/csafe-asm` from the assembly parts (and would take the C version of any part that
+had no assembly file).
 `make compare` (or `tests/compare_compilers.sh`) then runs both compilers over every
 program in `tests/` and `bench/` and compares messages, exit status, proof reports and
 generated C.
@@ -40,13 +41,16 @@ Rules for the assembly sources:
 | `check_pat` | Checker: `case` and patterns | 1,006 | 4,505 |
 | `check_par` | Checker: parallel code, effects, collisions | 1,241 | 4,983 |
 | `check_foreign` | Checker: C, C++ and Python imports | 318 | 1,422 |
-| `prove` | The prover | 1,946 | being written |
+| `prove` | The prover | 1,946 | 8,530 |
 | `emit_c` | Code generator: C | 2,613 | 8,827 |
 | `x64_enc` | Native generator: instruction encoding | 226 | 1,536 |
 | `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
 | `x64_gen` | Native generator: functions and expressions | 3,746 | 12,682 |
 | `x64_elf` | Native generator: writing the executable | 124 | 513 |
 | `main` | The command line | 232 | 985 |
+
+All 19,690 lines of C have a counterpart: 78,148 lines of assembly, plus 3,022 lines of shared
+definitions and macros. `build/csafe-asm` is linked from the assembly parts and the C library only.
 
 ## Checking
 
