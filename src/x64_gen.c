@@ -1708,6 +1708,29 @@ static void alu_with(int op, VL b, Type *bt) {
 // Work out two whole-number or float operands for an operation that only looks at
 // them: the first ends up in rax / xmm0, the second is described by *b (a simple
 // location, or rcx / xmm1). Same order of work as borrow_all.
+static bool is_scalar(Type *t);
+// Can e be worked out without calling anything (so caller-saved registers survive)?
+static bool no_calls(CExpr *e) {
+    if (!e) return true;
+    if (managed(e->type) || vc(e->type) == VC_AGG) return false;
+    if (is_path(e)) return true;
+    switch (e->kind) {
+    case CE_BINOP: return !(type_is_float(e->type) && e->op == OP_MOD) && no_calls(e->a) && no_calls(e->b);
+    case CE_UNOP: case CE_NOT: return no_calls(e->a);
+    case CE_CMP: return is_scalar(e->a->type) && no_calls(e->a) && no_calls(e->b);
+    case CE_AND: case CE_OR: return no_calls(e->a) && no_calls(e->b);
+    case CE_COND: return no_calls(e->a) && no_calls(e->b) && no_calls(e->c);
+    case CE_CONV: return !(type_is_float(e->a->type) && !type_is_float(e->type)) && no_calls(e->a);
+    case CE_INTR:
+        if (e->op == I_CMATH && e->nargs == 1 && (strcmp(e->sval, "sqrt") == 0 || strcmp(e->sval, "fabs") == 0)) return no_calls(e->args[0]);
+        return false;
+    default: return false;
+    }
+}
+// registers that hold a first operand while the second is worked out, when that needs no call
+static const int int_scratch[4] = { RSI, RDI, R8, R9 };
+static int int_depth, flt_depth;
+
 static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
     VL a;
     bool fl = type_is_float(ea->type);
@@ -1737,12 +1760,33 @@ static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
         return;
     }
     ev(ea);
+    if (no_calls(eb) && (fl ? flt_depth < 6 : int_depth < 4)) {
+        if (fl) {
+            int r = 2 + flt_depth++;
+            x_movf_rr(r, 0);
+            ev(eb);
+            flt_depth--;
+            x_movf_rr(1, 0);
+            x_movf_rr(0, r);
+            *b = lxreg(1);
+        } else {
+            int r = int_scratch[int_depth++];
+            x_mov_rr(r, RAX);
+            ev(eb);
+            int_depth--;
+            x_mov_rr(RCX, RAX);
+            x_mov_rr(RAX, r);
+            *b = lreg(RCX);
+        }
+        return;
+    }
     VL t = save_v(ea->type);
     ev(eb);
     if (fl) { x_movf_rr(1, 0); load_flt(0, t, ea->type); *b = lxreg(1); }
     else { x_mov_rr(RCX, RAX); load_int(RAX, t, ea->type); *b = lreg(RCX); }
 }
 static void two_operands(CExpr *ea, CExpr *eb, VL *b) { two_operands_c(ea, eb, b, false); }
+
 
 // ---- comparison
 
@@ -2639,17 +2683,18 @@ static void st_assign(CStmt *s) {
         if (rd && !effects) {
             Post q = { 0 };
             VL l = lv(target, &q);
-            VL slot;
-            if (l.k == L_IND && l.disp == 0) slot = lframe(l.off);
+            VL place;
+            if (l.k == L_IND || l.k == L_FRAME || l.k == L_ABS) place = l;
             else {
-                slot = tmp8();
+                VL slot = tmp8();
                 lea_loc(RAX, l);
                 x_store(mb(RBP, slot.off), RAX, 8);
+                place = lind(slot.off, 0);
             }
             CVar fake = { 0 };
             fake.name = "<place>";
             fake.type = t;
-            set_var(&fake, lind(slot.off, 0));
+            set_var(&fake, place);
             CExpr fakev = { 0 };
             fakev.kind = CE_VAR;
             fakev.type = t;
@@ -2660,14 +2705,14 @@ static void st_assign(CStmt *s) {
             if (!managed(t) && vc(t) != VC_AGG) {
                 ev(s->e);
                 *rd = saved;
-                store_v(lind(slot.off, 0), t);
+                store_v(place, t);
                 run_post(&q, NULL);
                 return;
             }
             VL n = ev_tmp(s->e);
             *rd = saved;
-            release_at(lind(slot.off, 0), t);
-            copy_loc(lind(slot.off, 0), n, t);
+            release_at(place, t);
+            copy_loc(place, n, t);
             run_post(&q, NULL);
             return;
         }
