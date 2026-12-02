@@ -168,6 +168,8 @@ i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 
 `from`, `python`, `c`, `cpp`, `link`, `old` and `result` are special only in the places this document says so, and are ordinary names elsewhere.
 
+A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
+
 ### 3.5 Literals
 
 | Kind | Examples | Notes |
@@ -231,6 +233,8 @@ Sized number types exist for raw data and foreign code: `i8`, `i16`, `i32`, `i64
 **Overflow.** A whole-number result that does not fit its type is an obligation ([11](#11-safety)): proved impossible, or checked and stopped. It never silently wraps around. When wrapping is what you want, for example in a hash function, use `+%`, `-%` and `*%`.
 
 **Decimal numbers** follow the IEEE 754 standard. They never stop the program: dividing by zero gives infinity or "not a number".
+
+**Mixing sizes.** Both sides of an operator must have the same type after the automatic conversions below. A literal takes the type of the other side when it fits, so `b + 10` works for a `byte` `b`.
 
 **Conversions that happen by themselves** are only the ones that cannot go wrong:
 
@@ -308,7 +312,7 @@ A tuple groups a fixed number of values. It is mainly for returning several valu
 var (q, r) = div_mod(17, 5);   // q is 3, r is 2
 ```
 
-`t.0`, `t.1` and so on give the parts by position.
+`t.0`, `t.1` and so on give the parts by position, and they chain: `t.1.0` is part 0 of part 1.
 
 ### 4.7 Maybe-nothing types
 
@@ -774,6 +778,8 @@ i++;                    // also i--
 a, b = b, a;            // right side is worked out first, then assigned
 ```
 
+In every assignment the right side is worked out before any index or key on the left.
+
 Assignment, `++` and `--` are statements. They are not expressions and give no value, so `if (x = 5)` and `y = i++` are errors.
 
 ### 8.2 `if`
@@ -814,7 +820,8 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for ref x in xs { }` | The elements of a list, changeable in place |
 | `for (int i = 0; i < n; i++) { }` | C's classic form |
 
-- With two names, the first is always the position or key and the second the element or value. To take tuples apart, use a pattern in parentheses: `for (a, b) in zip(xs, ys)`.
+- With two names, the first is always the position or key and the second the element or value. To take tuples apart, use a pattern in parentheses: `for (a, b) in zip(xs, ys)`. Two names work on lists, maps and strings (where the first is the byte position), not on sets or ranges.
+- With one name, a map gives its keys.
 - The loop variables are fixed, except with `ref`, where assigning to `x` changes the element.
 - The collection being gone through cannot be changed inside the loop.
 
@@ -887,8 +894,12 @@ From tightest binding to loosest. Operators on the same row bind equally and gro
 Differences from C:
 
 - Bit operators bind tighter than comparisons, so `a & mask == 0` means `(a & mask) == 0`.
-- Comparisons chain: `0 <= i < n` means `0 <= i && i < n`, with `i` worked out once.
+- Comparisons chain: `0 <= i < n` means `0 <= i && i < n`, with `i` worked out once. Later operands are not worked out once an earlier comparison is false.
 - There is no comma operator and no assignment inside expressions.
+- `try` ([5.6](#56-errors-as-values)) binds like the other prefix operators on level 2.
+- `>>` on a signed number keeps the sign.
+- `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
+- `c ? a : b` works out only the side it picks.
 
 ### 9.2 Order of evaluation
 
@@ -931,7 +942,7 @@ Inside a text literal, `{expression}` is replaced by the text form of the expres
 print("{name} is {age} years old, {price * qty:.2} due");
 ```
 
-A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width (numbers are pushed right, text left), `:x` for hexadecimal. Write `\{` for a literal brace.
+A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width (numbers are pushed right, text left), `:x` for lowercase hexadecimal. Width and decimal places combine, as in `:8.2`. Write `\{` for a literal brace.
 
 **Text forms.** `print`, `string(x)` and `{x}` all use the same text form:
 
@@ -1402,17 +1413,41 @@ The standard library is written in CSafe and shared by both compilers. This list
 
 **List methods**
 
-`push`, `pop`, `insert(i, v)`, `remove_at(i)`, `clear`, `index_of(v)`, `first`, `last`, `sort`, `reverse`, `map(f)`, `filter(f)`, `reduce(f, start)`, `sum`, `min`, `max`, `join(sep)`.
+| Method | Gives | Notes |
+|---|---|---|
+| `push(v)`, `insert(i, v)`, `clear()` | nothing | Change the list |
+| `pop()`, `remove_at(i)` | the removed element | Change the list |
+| `sort()`, `reverse()` | nothing | Change the list in place. `sort` needs elements with an order and keeps equal elements in their original order. |
+| `contains(v)` | `bool` | Same as `v in xs` |
+| `index_of(v)` | `int?` | `none` if absent |
+| `first()`, `last()`, `min()`, `max()` | `T?` | `none` for an empty list |
+| `map(f)`, `filter(f)` | a new list | |
+| `reduce(f, start)` | the folded value | `f` takes the value so far and an element |
+| `sum()` | `T` | For lists of numbers |
+| `join(sep)` | `string` | For lists of strings; `sep` defaults to `""` |
 
 **String methods**
 
-`split(sep)`, `trim`, `find(part)`, `starts_with`, `ends_with`, `replace(a, b)`, `upper`, `lower`, `chars`, `bytes`.
+| Method | Gives | Notes |
+|---|---|---|
+| `split(sep)` | `string[]` | An empty `sep` splits into characters |
+| `trim()` | `string` | Removes spaces, tabs and line ends from both ends |
+| `find(part)` | `int?` | Byte position of the first occurrence |
+| `contains(part)`, `starts_with(p)`, `ends_with(p)` | `bool` | |
+| `replace(a, b)` | `string` | Every occurrence |
+| `upper()`, `lower()` | `string` | Change the letters a to z only |
+| `chars()` | `char[]` | |
+| `bytes()` | `byte[]` | |
+
+**Map and set methods**
+
+`get(k)`, `remove(k)`, `contains(k)`, `clear()`, `keys()`, `values()` on maps; `add(v)`, `remove(v)`, `contains(v)`, `clear()`, `items()` on sets.
 
 **Modules**
 
 | Module | Holds |
 |---|---|
-| `math` | `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`, `pi`, ... |
+| `math` | `sqrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc` (all take and give `float`), and the constants `pi` and `e`. |
 | `fs` | Read and write files, list directories. Functions give a `Result`. |
 | `os` | Arguments, environment variables, exit. |
 | `time` | Clock and sleeping. |

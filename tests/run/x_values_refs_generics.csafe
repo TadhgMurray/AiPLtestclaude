@@ -1,0 +1,100 @@
+struct Vec {
+    float x;
+    float y;
+
+    void scale(float k) {
+        x = x * k;
+        y = y * k;
+    }
+
+    float dot(Vec o) {
+        return x * o.x + y * o.y;
+    }
+}
+
+class Body {
+    Vec pos;
+    Vec[] trail = [];
+    map<string, int[]> tags = {};
+
+    void move(float dx) {
+        trail.push(pos);
+        pos.x += dx;
+    }
+}
+
+struct Stack<T> {
+    T[] items = [];
+
+    void push(T v) { items.push(v); }
+    T pop() requires len(items) > 0 { return items.pop(); }
+    int size() { return len(items); }
+}
+
+class Counter<T> {
+    map<T, int> counts = {};
+
+    void add(T v) {
+        if (v in counts) { counts[v] += 1; } else { counts[v] = 1; }
+    }
+
+    int get(T v) { return counts.get(v) ?? 0; }
+}
+
+void bump(ref int n, int by = 1) {
+    n += by;
+}
+
+void grow(ref int[] xs) {
+    xs.push(len(xs));
+}
+
+int main() {
+    fixed v = Vec{x: 1.0, y: 2.0};
+    Vec w = v;
+    w.scale(3.0);
+    print("{v} {w} {v.dot(w)}");
+
+    fixed b = Body{pos: v};
+    b.move(1.5);
+    b.move(1.5);
+    b.pos.scale(2.0);
+    print(b.pos);
+    print(b.trail);
+    b.trail[0].scale(10.0);
+    print(b.trail[0]);
+    b.tags["a"] = [1];
+    b.tags["a"].push(2);
+    b.tags["a"][0] = 7;
+    print(b.tags);
+
+    Stack<string> st = Stack<string>{};
+    st.push("x");
+    st.push("y");
+    print("{st.pop()} {st.size()}");
+
+    fixed c = Counter<string>{};
+    for word in "a b a c b a".split(" ") {
+        c.add(word);
+    }
+    print("{c.get("a")} {c.get("b")} {c.get("z")}");
+    print(c.counts);
+
+    int n = 5;
+    bump(ref n);
+    bump(ref n, 10);
+    int[] xs = [];
+    grow(ref xs);
+    grow(ref xs);
+    bump(ref xs[1], 100);
+    grow(ref b.tags["a"]);
+    b.pos.x += 1.0;
+    print("{n} {xs} {b.tags} {b.pos.x}");
+
+    int[][] grid = [[0] * 3] * 2;
+    grid[1][2] = 9;
+    fixed copy = grid;
+    grid[0][0] = 1;
+    print("{grid} {copy}");
+    return 0;
+}

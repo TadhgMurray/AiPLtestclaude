@@ -1,0 +1,11 @@
+int checked_div(int a, int b)
+    requires b != 0 // STOP
+{
+    return a / b;
+}
+
+int main() {
+    print(checked_div(7, 2));
+    print(checked_div(7, 0));
+    return 0;
+}

@@ -52,8 +52,10 @@ static Token *expect(Parser *p, Tok k, const char *where) {
             if (prev->kind == T_STRING) l.col += 2;
             perr(p, l, "expected `;` %s", where);
         }
-        perr(p, t->loc, "expected `%s` %s, but found `%s`", tok_name(k), where,
-             t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind));
+        const char *found = t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind);
+        bool kw = t->kind >= K_AS && t->kind <= K_F64;
+        if (k < K_AS) perr(p, t->loc, "expected %s %s, but found `%s`%s", tok_name(k), where, found, kw ? ", which is a reserved word" : "");
+        perr(p, t->loc, "expected `%s` %s, but found `%s`", tok_name(k), where, found);
     }
     return &p->toks[p->pos++];
 }
@@ -902,6 +904,17 @@ static Expr *parse_postfix(Parser *p) {
                 f->a = e;
                 f->ival = n->ival;
                 e = f;
+            } else if (n->kind == T_FLOAT && memchr(n->text, '.', (size_t)n->len) && !memchr(n->text, 'e', (size_t)n->len) && !memchr(n->text, 'E', (size_t)n->len)) {
+                // `t.0.1` reaches the lexer as `t` `.` `0.1`: it is two tuple parts
+                p->pos++;
+                const char *dot = memchr(n->text, '.', (size_t)n->len);
+                Expr *f1 = mk_expr(E_TUPLE_FIELD, loc);
+                f1->a = e;
+                f1->ival = strtoull(xstrndup(n->text, (size_t)(dot - n->text)), NULL, 10);
+                Expr *f2 = mk_expr(E_TUPLE_FIELD, loc);
+                f2->a = f1;
+                f2->ival = strtoull(xstrndup(dot + 1, (size_t)(n->len - (dot + 1 - n->text))), NULL, 10);
+                e = f2;
             } else if (n->kind == T_IDENT || n->kind == T_TYPENAME || (n->kind >= K_AS && n->kind <= K_F64)) {
                 p->pos++;
                 Expr *f = mk_expr(E_FIELD, n->loc);

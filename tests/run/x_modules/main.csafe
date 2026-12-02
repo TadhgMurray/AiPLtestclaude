@@ -1,0 +1,99 @@
+import geometry;
+import geometry as geo;
+import dist, Point, Shape from geometry;
+
+interface Animal {
+    string name();
+    string speak(int times);
+}
+
+class Dog : Animal {
+    fixed string id;
+    Dog(string who) { id = who; }
+    string name() { return id; }
+    string speak(int times) { return repeat("woof", times); }
+    string describe() { return "{name()} says {speak(2)}"; }
+}
+
+class Puppy : Dog {
+    int age = 1;
+    Puppy(string who, int months) {
+        super(who);
+        age = months;
+    }
+    override string speak(int times) { return repeat("yip", times); }
+}
+
+string repeat(string s, int n) {
+    string out = "";
+    for _ in 0..n { out = out + s; }
+    return out;
+}
+
+enum List {
+    Nil,
+    Cons(int head, List rest)
+}
+
+List build(int n, List acc) {
+    if (n == 0) { return acc; }
+    tail return build(n - 1, Cons(n, acc));
+}
+
+int total(List l, int acc) {
+    | (Nil, _) => return acc;
+    | (Cons(h, t), _) => tail return total(t, acc + h);
+}
+
+(int => int) adder(int k) {
+    return x => x + k;
+}
+
+int apply_all((int => int)[] fs, int start) {
+    int v = start;
+    for f in fs { v = f(v); }
+    return v;
+}
+
+int checked_div(int a, int b)
+    requires b != 0
+    ensures result * b <= a
+{
+    return a / b;
+}
+
+int main() {
+    fixed p = Point{x: 0.0, y: 0.0};
+    print(dist(p, geometry.Point{x: 3.0, y: 4.0}));
+    print(geo.area(Shape.Circle(1.0)) > 3.14);
+    print(geometry.area(geometry.Square(2.0)));
+    print(geometry.sides);
+    fixed t = geometry.Tracker{};
+    t.hit();
+    t.hit();
+    print(t.hits);
+
+    Animal[] zoo = [Dog("rex"), Puppy("bit", 3)];
+    for a in zoo { print("{a.name()}: {a.speak(2)}"); }
+    fixed Dog d = Puppy("zed", 5);
+    print(d.describe());
+    case (d) {
+        | Puppy pp => print("puppy aged {pp.age}");
+        | _ => print("dog");
+    }
+
+    fixed big = build(200000, Nil);
+    print(total(big, 0));
+
+    int base = 10;
+    fixed fs = [adder(1), adder(base), x => x * base];
+    base = 99;
+    print(apply_all(fs, 1));
+
+    fixed words = ["pear", "fig", "apple", "kiwi"];
+    print(words.map(w => len(w)).filter(n => n > 3).reduce((a, b) => a + b, 0));
+    print(sorted(words));
+    print(sorted([(2, "b"), (1, "z"), (2, "a")]));
+    print(checked_div(7, 2));
+    return 0;
+}

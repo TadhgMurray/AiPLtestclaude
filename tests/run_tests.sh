@@ -12,13 +12,16 @@ FILTER="${1:-}"
 trap 'rm -rf "$TMP"' EXIT
 
 one() {
-    f="$1"; kind=$(basename "$(dirname "$f")"); name=$(basename "$f" .csafe); dir=$(dirname "$f")
+    f="$1"; kind=$(basename "$(dirname "$f")"); name=$(basename "$f" .csafe); dir=$(dirname "$f"); expected="$dir/$name.out"
+    if [ "$name" = main ] && [ "$kind" != run ]; then      # a test made of several files: DIR/main.csafe + DIR/expected.out
+        name="$kind"; kind=$(basename "$(dirname "$dir")"); expected="$dir/expected.out"
+    fi
     exe="$TMP/$kind-$name"
     case "$kind" in
     run)
         if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
         timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
-        if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output)"; return; fi
+        if ! cmp -s "$exe.out" "$expected"; then echo "FAIL $kind/$name (wrong output)"; return; fi
         if [ $rc -ge 70 ] || { [ -n "$CSAFE_TEST_STRICT" ] && [ $rc -ne 0 ]; }; then echo "FAIL $kind/$name (exit status $rc: $(grep -m1 -E "ERROR|SUMMARY|runtime error" "$exe.err2" || head -1 "$exe.err2"))"; return; fi
         echo "PASS $kind/$name";;
     reject)
@@ -45,7 +48,8 @@ one() {
 }
 export -f one
 
-find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" -name '*.csafe' 2>/dev/null | grep -- "$FILTER" | sort |
+{ find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" -maxdepth 1 -name '*.csafe' 2>/dev/null
+  find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true
 p=$(grep -c '^PASS' "$TMP/results"); n=$(wc -l <"$TMP/results")

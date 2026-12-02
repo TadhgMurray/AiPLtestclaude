@@ -1,0 +1,30 @@
+import math;
+
+struct Point {
+    float x;
+    float y;
+}
+
+fixed int sides = 4;
+private int secret = 7;
+
+float dist(Point a, Point b) {
+    fixed dx = a.x - b.x;
+    fixed dy = a.y - b.y;
+    return math.sqrt(dx * dx + dy * dy);
+}
+
+enum Shape {
+    Circle(float r),
+    Square(float side)
+}
+
+float area(Shape s) {
+    | Circle(r) => return math.pi * r * r;
+    | Square(side) => return side * side;
+}
+
+class Tracker {
+    int hits = 0;
+    void hit() { hits++; }
+}
