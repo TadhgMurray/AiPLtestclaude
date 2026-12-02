@@ -334,7 +334,7 @@ static int fields_table(int n, int *off, Type **ft, const char **names) {
 static void class_info(Type *t, int td) {
     TL *l = tl(t);
     TypeInfo *ti = type_info(t);
-    int drop = thunk(td, 1, "csn_rec_drop");
+    int drop = thunk(td, 1, "csn_obj_drop");
     int show = thunk(td, 2, "csn_obj_show");
     Bytes *d = &segs[SEG_RO];
     // method table

@@ -390,6 +390,19 @@ CSN void csn_g_show(const csn_type *t, cs_buf *b, const void *a, bool q) { g_sho
 CSN int csn_g_cmp(const csn_type *t, const void *a, const void *b) { return g_cmp(t, a, b); }
 // a record's fields, at their offsets from `p` (class objects, closures, boxes)
 CSN void csn_rec_drop(const csn_type *t, void *p) { fields_release(t->fields, t->nfields, p); }
+// A class object's fields. The last field that holds another object is left in
+// cs_obj_tail for cs_obj_release's loop, as the C code generator's drop functions do,
+// so that a long chain of objects is not released by a call per link.
+CSN void csn_obj_drop(const csn_type *t, void *p) {
+    int64_t tail = -1;
+    for (int64_t i = 0; i < t->nfields; i++) {
+        const csn_type *ft = t->fields[i].t;
+        if (ft->kind == CSN_CLASS || (ft->kind == CSN_OPTP && ft->elem->kind == CSN_CLASS)) tail = i;
+    }
+    for (int64_t i = 0; i < t->nfields; i++)
+        if (i != tail && t->fields[i].t->td.release) g_release(t->fields[i].t, (char *)p + t->fields[i].off);
+    if (tail >= 0) cs_obj_tail = *(cs_obj **)((char *)p + t->fields[tail].off);
+}
 CSN void csn_obj_show(const csn_type *t, cs_buf *b, void *o) {
     cs_buf_puts(b, t->name);
     cs_buf_putc(b, '{');
