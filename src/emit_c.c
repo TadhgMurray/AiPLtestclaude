@@ -4,6 +4,16 @@
 // (the caller must release it or hand it on). Function arguments are handed to the
 // callee, which releases its parameters when it returns. Run-time library functions
 // only borrow what they are given.
+//
+// Order of evaluation. C does not say in which order the arguments of a call (or the
+// two operands of `+`) are worked out, and compilers differ. Many of the calls below
+// have arguments with effects that show in the output: they number temporaries (tmpn),
+// register types whose helpers are written later (need, through ctype, td, hname, ...),
+// or write lines. So arguments with effects are worked out in separate statements,
+// never inside one call, so the output does not depend on the C compiler. Where there
+// are several, they are worked out from the last argument to the first: that is the
+// order GCC uses, and the output stays what GCC has always produced (the assembly
+// version of this file works in that order too).
 #include "core.h"
 
 extern Func *init_func;
@@ -130,7 +140,9 @@ static const char *hname(Type *t, const char *what) { need(t); return xfmt("%s_%
 static const char *td(Type *t) { need(t); return xfmt("&td_%d", t->id); }
 static const char *map_tds(Type *mt) {
     if (mt->kind == TY_SET) return xfmt("%s, NULL", td(mt->elem));
-    return xfmt("%s, %s", td(mt->elem), td(mt->val));
+    const char *v = td(mt->val);
+    const char *k = td(mt->elem);
+    return xfmt("%s, %s", k, v);
 }
 
 static char *retain_x(Type *t, const char *v) { return managed(t) ? xfmt("%s(%s)", hname(t, "ret"), v) : (char *)v; }
@@ -454,7 +466,9 @@ static void gen_helpers(Type *t) {
         sb_puts(&show, "((cs_obj *)v)->cls->show(b, v);");
         if (cmp) {
             Func *cf = compare_method(t);
-            sb_printf(&cm, "int64_t r = %s(%s, %s); return (r > 0) - (r < 0);", cf->cname, retain_x(t, "a"), retain_x(t, "b"));
+            char *rb = retain_x(t, "b");
+            char *ra = retain_x(t, "a");
+            sb_printf(&cm, "int64_t r = %s(%s, %s); return (r > 0) - (r < 0);", cf->cname, ra, rb);
         }
         // the class's own description: how to drop and show an instance, its method table, its interfaces
         sb_printf(p, "static const cs_class cls_%d;\n", N);
@@ -705,8 +719,10 @@ static char *peek(CExpr *e) {
         return type_opt_is_pointer(e->a->type) ? peek(e->a) : xfmt("%s.v", peek(e->a));
     case CE_ENUM_GET:
         return xfmt("%s->u.c%d.f%d", peek(e->a), e->index, e->index2);
-    case CE_UPCAST: case CE_DOWNCAST:
-        return xfmt("((%s)%s)", ctype(e->type), peek(e->a));
+    case CE_UPCAST: case CE_DOWNCAST: {
+        char *a = peek(e->a);
+        return xfmt("((%s)%s)", ctype(e->type), a);
+    }
     case CE_INDEX: {
         char *l = peek(e->a);
         bool is_str = e->a->type == t_string;
@@ -815,7 +831,8 @@ static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
         // nothing worked out later can change this, and reading it cannot stop: look at it in place
         if (i > last_eff && managed(e->type) && is_quiet_path(e)) { codes[i] = peek(e); continue; }
         char *t = tmpn();
-        sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, ex(e));
+        char *x = ex(e);
+        sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
         if (managed(e->type)) { sb_printf(&q->post, "%s ", release_s(e->type, t)); seq_own(q, t, e->type); }
         scope_add(t, e->type);
         codes[i] = t;
@@ -832,9 +849,12 @@ static char *borrow1(CExpr *e, Seq *q) {
 // An addressable copy of a borrowed operand (for run-time functions that take pointers).
 static char *addr_of(CExpr *e, Seq *q) {
     char *t = tmpn();
-    if (is_path(e)) sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, peek(e));
-    else {
-        sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, ex(e));
+    if (is_path(e)) {
+        char *x = peek(e);
+        sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
+    } else {
+        char *x = ex(e);
+        sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
         if (managed(e->type)) { sb_printf(&q->post, "%s ", release_s(e->type, t)); seq_own(q, t, e->type); }
     }
     return xfmt("&%s", t);
@@ -904,11 +924,14 @@ static char *lv(CExpr *p, Seq *q) {
         char *k = tmpn(), *slot = tmpn();
         push_escope(0, 0);
         scope_add_seq(q, qm);           // released if the key leaves early
-        char *bx = ex(p->b);
+        char *kx = ex(p->b);
         pop_escope(false);
-        sb_printf(&q->pre, "%s %s = %s; ", ctype(mt->elem), k, bx);
+        sb_printf(&q->pre, "%s %s = %s; ", ctype(mt->elem), k, kx);
         sb_printf(&q->pre, "cs_map_unique(&%s, %s); ", m, map_tds(mt));
-        sb_printf(&q->pre, "%s *%s = cs_map_get(%s, &%s, %s, %d); %s ", ctype(mt->val), slot, m, k, map_tds(mt), locid(p->loc), release_s(mt->elem, k));
+        char *rel = release_s(mt->elem, k);
+        int lid = locid(p->loc);
+        const char *tds = map_tds(mt);
+        sb_printf(&q->pre, "%s *%s = cs_map_get(%s, &%s, %s, %d); %s ", ctype(mt->val), slot, m, k, tds, lid, rel);
         return xfmt("(*%s)", slot);
     }
     default:
@@ -970,7 +993,8 @@ static char *call_x(CExpr *e) {
                     a[0] = pt;
                 } else {
                     char *t = tmpn();
-                    sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, ex(arg));
+                    char *x = ex(arg);
+                    sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, x);
                     scope_add(t, arg->type);        // released if a later argument leaves early
                     a[0] = xfmt("&%s", t);
                     if (e->by_copy && is_place(arg)) {
@@ -997,7 +1021,8 @@ static char *call_x(CExpr *e) {
             } else {
                 // copy in, copy out
                 char *t = tmpn();
-                sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, ex(arg));
+                char *x = ex(arg);
+                sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, x);
                 scope_add(t, arg->type);        // released if a later argument leaves early
                 a[i] = xfmt("&%s", t);
                 Seq wq = {0};
@@ -1008,7 +1033,8 @@ static char *call_x(CExpr *e) {
         }
         if (seq && !is_lit(arg)) {
             char *t = tmpn();
-            sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, ex(arg));
+            char *x = ex(arg);
+            sb_printf(&q.pre, "%s %s = %s; ", ctype(arg->type), t, x);
             scope_add(t, arg->type);
             a[i] = t;
         } else a[i] = ex(arg);
@@ -1042,12 +1068,18 @@ static char *map_put_x(char *m, Type *mt, CExpr *key, char *val) {
     // m: lvalue of the map; val: C name holding the owned value (NULL for a set)
     char *k = tmpn(), *ex_ = tmpn(), *slot = tmpn();
     SB b = {0};
-    sb_printf(&b, "%s %s = %s; bool %s; ", ctype(mt->elem), k, ex(key), ex_);
+    char *kx = ex(key);
+    sb_printf(&b, "%s %s = %s; bool %s; ", ctype(mt->elem), k, kx, ex_);
     if (mt->kind == TY_SET) {
-        sb_printf(&b, "cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s } ", m, k, map_tds(mt), ex_, ex_, release_s(mt->elem, k));
+        char *rel = release_s(mt->elem, k);
+        const char *tds = map_tds(mt);
+        sb_printf(&b, "cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s } ", m, k, tds, ex_, ex_, rel);
     } else {
-        sb_printf(&b, "%s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; ", ctype(mt->val), slot, m, k, map_tds(mt), ex_, ex_,
-                  release_s(mt->elem, k), release_s(mt->val, xfmt("(*%s)", slot)), slot, val);
+        char *rel_v = release_s(mt->val, xfmt("(*%s)", slot));
+        char *rel_k = release_s(mt->elem, k);
+        const char *tds = map_tds(mt);
+        sb_printf(&b, "%s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; ", ctype(mt->val), slot, m, k, tds, ex_, ex_,
+                  rel_k, rel_v, slot, val);
     }
     return xstrndup(b.data, b.len);
 }
@@ -1102,8 +1134,11 @@ static char *foreign_call_c(CExpr *e) {
         Type *t = p->type;
         const char *n = p->cname;
         if (t->kind == TY_LIST) {
-            if (p->is_ref) args[i] = xfmt("(cs_list_unique(%s, %s), (%s *)(*%s)->data)", n, td(t->elem), ctype(t->elem), n);
-            else args[i] = xfmt("((%s *)%s->data)", ctype(t->elem), n);
+            if (p->is_ref) {
+                const char *ce = ctype(t->elem);
+                const char *te = td(t->elem);
+                args[i] = xfmt("(cs_list_unique(%s, %s), (%s *)(*%s)->data)", n, te, ce, n);
+            } else args[i] = xfmt("((%s *)%s->data)", ctype(t->elem), n);
         }
         else if (p->is_ref) args[i] = (char *)n;
         else if (t == t_string) args[i] = xfmt("cs_c_str(%s, loc_)", n);
@@ -1117,7 +1152,12 @@ static char *foreign_call_c(CExpr *e) {
     if (rt == t_bool) return xfmt("((%s) != 0)", call);
     if (rt == t_string) return xfmt("cs_str_from_c(%s, loc_)", call);
     if (rt->kind == TY_OPT && rt->elem == t_string) return xfmt("cs_str_from_c_opt(%s)", call);
-    if (rt->kind == TY_OPT) { char *r = tmpn(); return xfmt("({ %s %s = %s; (%s){ %s != NULL, %s }; })", ctype(rt->elem), r, call, ctype(rt), r, r); }
+    if (rt->kind == TY_OPT) {
+        char *r = tmpn();
+        const char *ct = ctype(rt);
+        const char *ce = ctype(rt->elem);
+        return xfmt("({ %s %s = %s; (%s){ %s != NULL, %s }; })", ce, r, call, ct, r, r);
+    }
     if (rt->kind == TY_FOREIGN) return call;
     return xfmt("((%s)(%s))", ctype(rt), call);
 }
@@ -1164,10 +1204,12 @@ static char *foreign_call_cpp(CExpr *e) {
     if (rt == t_void) sb_printf(&cdef, "%s; return;", call);
     else if (rt == t_string)
         sb_printf(&cdef, "std::string r_ = %s; char *b_ = (char *)malloc(r_.size() + 1); memcpy(b_, r_.data(), r_.size()); *len_ = (int64_t)r_.size(); return b_;", call);
-    else if (rt->kind == TY_LIST)
+    else if (rt->kind == TY_LIST) {
+        const char *ce = cpp_elem(rt->elem);      // the same type five times: worked out once
         sb_printf(&cdef, "auto &&c_ = %s; std::vector<%s> r_(c_.begin(), c_.end()); %s *b_ = (%s *)malloc(r_.size() * sizeof(%s) + 1); "
                          "if (!r_.empty()) memcpy(b_, r_.data(), r_.size() * sizeof(%s)); *len_ = (int64_t)r_.size(); return b_;",
-                  call, cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem), cpp_elem(rt->elem));
+                  call, ce, ce, ce, ce, ce);
+    }
     else if (rt->kind == TY_FOREIGN) { cpp_type(rt->decl); sb_printf(&cdef, "return new csw_T_%s(%s);", rt->decl->name, call); }
     else sb_printf(&cdef, "return (%s)(%s);", cret, call);
     sb_printf(&cdef, " CSW_CATCH %s}\n", rt == t_void ? "" : "return 0; ");
@@ -1175,9 +1217,12 @@ static char *foreign_call_cpp(CExpr *e) {
     char *r = tmpn(), *n = tmpn(), *v = tmpn();
     if (rt == t_string)
         return xfmt("({ int64_t %s; char *%s = csw_%d(%s&%s, loc_); cs_str *%s = cs_str_new(%s, %s); free(%s); %s; })", n, r, f->id, sb_str(&cargs), n, v, r, n, r, v);
-    if (rt->kind == TY_LIST)
+    if (rt->kind == TY_LIST) {
+        const char *ce = ctype(rt->elem);         // the same type twice: worked out once
+        const char *te = td(rt->elem);
         return xfmt("({ int64_t %s; %s *%s = csw_%d(%s&%s, loc_); cs_list *%s = cs_list_new(%s, %s); if (%s) memcpy(%s->data, %s, (size_t)%s * sizeof(%s)); %s->len = %s; free(%s); %s; })",
-                    n, ctype(rt->elem), r, f->id, sb_str(&cargs), n, v, td(rt->elem), n, n, v, r, n, ctype(rt->elem), v, n, r, v);
+                    n, ce, r, f->id, sb_str(&cargs), n, v, te, n, n, v, r, n, ce, v, n, r, v);
+    }
     if (rt->kind == TY_FOREIGN) return xfmt("cs_foreign_new(csw_%d(%sloc_), csw_del_%s)", f->id, sb_str(&cargs), rt->decl->name);
     return xfmt("csw_%d(%sloc_)", f->id, sb_str(&cargs));
 }
@@ -1229,9 +1274,11 @@ static void py_helpers(Type *t) {
         Type *et = t->elem;
         py_helpers(et);
         sb_printf(&to, "PyObject *l = cs_py_check(PyList_New((Py_ssize_t)v->len), loc); for (int64_t i = 0; i < v->len; i++) PyList_SET_ITEM(l, i, topy_%d(((%s *)v->data)[i], loc)); return l;", et->id, ctype(et));
+        const char *cet = ctype(et);
+        const char *tet = td(et);
         sb_printf(&from, "PyObject *f = cs_py_items(o, \"a list\", loc); int64_t n = (int64_t)PySequence_Fast_GET_SIZE(f); cs_list *l = cs_list_new(%s, n); "
                          "for (int64_t i = 0; i < n; i++) { ((%s *)l->data)[i] = frompy_%d(PySequence_Fast_GET_ITEM(f, i), loc); l->len = i + 1; } Py_DECREF(f); return l;",
-                  td(et), ctype(et), et->id);
+                  tet, cet, et->id);
         break;
     }
     case TY_TUPLE:
@@ -1262,14 +1309,20 @@ static void py_helpers(Type *t) {
         Type *kt = t->elem, *vt = t->val;
         py_helpers(kt);
         py_helpers(vt);
+        // map_tds(t) three times, ctype(vt), ctype(kt): the first call registers both types, the others change nothing
+        const char *d = map_tds(t);
+        const char *cvt = ctype(vt);
+        const char *ckt = ctype(kt);
         sb_printf(&to, "PyObject *d = cs_py_check(PyDict_New(), loc); int64_t n = cs_map_cap(v); for (int64_t i = 0; i < n; i++) { if (!cs_map_live(v, i, %s)) continue; "
                        "PyObject *k = topy_%d(*(%s *)cs_map_key_at(v, i, %s), loc), *x = topy_%d(*(%s *)cs_map_val_at(v, i, %s), loc); "
                        "if (PyDict_SetItem(d, k, x) != 0) cs_py_fail(loc); Py_DECREF(k); Py_DECREF(x); } return d;",
-                  map_tds(t), kt->id, ctype(kt), map_tds(t), vt->id, ctype(vt), map_tds(t));
+                  d, kt->id, ckt, d, vt->id, cvt, d);
+        char *rel_v = release_s(vt, "(*slot)");
+        char *rel_k = release_s(kt, "kk");
         sb_printf(&from, "if (!PyDict_Check(o)) cs_py_wrong(o, \"a map\", loc); cs_map *m = cs_map_new(); PyObject *k, *x; Py_ssize_t pos = 0; "
                          "while (PyDict_Next(o, &pos, &k, &x)) { %s kk = frompy_%d(k, loc); bool ex; %s *slot = cs_map_put(&m, &kk, %s, &ex); "
                          "if (ex) { %s %s } *slot = frompy_%d(x, loc); } return m;",
-                  ctype(kt), kt->id, ctype(vt), map_tds(t), release_s(kt, "kk"), release_s(vt, "(*slot)"), vt->id);
+                  ckt, kt->id, cvt, d, rel_k, rel_v, vt->id);
         break;
     }
     default:
@@ -1316,15 +1369,17 @@ static char *intr_x(CExpr *e) {
         char *l = lv(a[0], &q), *v = tmpn();
         push_escope(0, 0);
         scope_add_seq(&q, 0);           // what the place needed is released if the value leaves early
-        char *vx = ex(a[1]);
+        char *x = ex(a[1]);
         pop_escope(false);
-        sb_printf(&q.pre, "%s %s = %s; ", ctype(et), v, vx);
-        return wrap(t_void, &q, xfmt("*(%s *)cs_list_push_slot(&%s, %s) = %s", ctype(et), l, td(et), v));
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(et), v, x);
+        const char *te = td(et);
+        return wrap(t_void, &q, xfmt("*(%s *)cs_list_push_slot(&%s, %s) = %s", ctype(et), l, te, v));
     }
     case I_LIST_POP: {
         Type *et = a[0]->type->elem;
         char *l = lv(a[0], &q), *r = tmpn();
-        sb_printf(&q.pre, "%s %s; cs_list_pop(&%s, %s, &%s, %d); ", ctype(et), r, l, td(et), r, loc);
+        const char *te = td(et);
+        sb_printf(&q.pre, "%s %s; cs_list_pop(&%s, %s, &%s, %d); ", ctype(et), r, l, te, r, loc);
         return wrap(et, &q, r);
     }
     case I_LIST_INSERT: {
@@ -1332,23 +1387,24 @@ static char *intr_x(CExpr *e) {
         char *l = lv(a[0], &q), *i = tmpn(), *v = tmpn();
         push_escope(0, 0);
         scope_add_seq(&q, 0);
-        char *vx = ex(a[2]);
-        const char *ct = ctype(et);
-        char *ix = ex(a[1]);
+        char *x2 = ex(a[2]);
+        const char *cet = ctype(et);
+        char *x1 = ex(a[1]);
         pop_escope(false);
-        sb_printf(&q.pre, "int64_t %s = %s; %s %s = %s; ", i, ix, ct, v, vx);
-        return wrap(t_void, &q, xfmt("*(%s *)cs_list_insert_slot(&%s, %s, %s, %d) = %s", ctype(et), l, td(et), i, loc, v));
+        sb_printf(&q.pre, "int64_t %s = %s; %s %s = %s; ", i, x1, cet, v, x2);
+        const char *te = td(et);
+        return wrap(t_void, &q, xfmt("*(%s *)cs_list_insert_slot(&%s, %s, %s, %d) = %s", ctype(et), l, te, i, loc, v));
     }
     case I_LIST_REMOVE_AT: {
         Type *et = a[0]->type->elem;
         char *l = lv(a[0], &q), *r = tmpn(), *i = tmpn();
-        const char *etd = td(et);
-        const char *ct = ctype(et);
+        const char *te = td(et);
+        const char *cet = ctype(et);
         push_escope(0, 0);
         scope_add_seq(&q, 0);
-        char *ix = ex(a[1]);
+        char *x1 = ex(a[1]);
         pop_escope(false);
-        sb_printf(&q.pre, "int64_t %s = %s; %s %s; cs_list_remove_at(&%s, %s, %s, &%s, %d); ", i, ix, ct, r, l, etd, i, r, loc);
+        sb_printf(&q.pre, "int64_t %s = %s; %s %s; cs_list_remove_at(&%s, %s, %s, &%s, %d); ", i, x1, cet, r, l, te, i, r, loc);
         return wrap(et, &q, r);
     }
     case I_LIST_CLEAR: {
@@ -1410,15 +1466,18 @@ static char *intr_x(CExpr *e) {
         char *k = addr_of(a[1], &q);
         pop_escope(false);
         char *p = tmpn();
-        sb_printf(&q.pre, "%s *%s = cs_map_find(%s, %s, %s); ", ctype(vt), p, m, k, map_tds(mt));
+        const char *tds = map_tds(mt);
+        sb_printf(&q.pre, "%s *%s = cs_map_find(%s, %s, %s); ", ctype(vt), p, m, k, tds);
         char *got = retain_x(vt, xfmt("(*%s)", p));
         if (type_opt_is_pointer(e->type)) return wrap(e->type, &q, xfmt("(%s ? %s : NULL)", p, got));
-        return wrap(e->type, &q, xfmt("(%s ? (%s){ true, %s } : (%s){0})", p, ctype(e->type), got, ctype(e->type)));
+        const char *ct = ctype(e->type);       // twice the same type: worked out once
+        return wrap(e->type, &q, xfmt("(%s ? (%s){ true, %s } : (%s){0})", p, ct, got, ct));
     }
     case I_MAP_SET: {
         Type *mt = a[0]->type;
         char *m = lv(a[0], &q), *v = tmpn();
-        // the key is worked out before the value, as written
+        // the key is worked out before the value, as written (in the C that is written; this compiler,
+        // like GCC always did, takes the value's expression first)
         char *kt = tmpn();
         push_escope(0, 0);
         scope_add_seq(&q, 0);           // released if the key or the value leaves early
@@ -1431,8 +1490,11 @@ static char *intr_x(CExpr *e) {
         pop_escope(false);
         sb_printf(&q.pre, "%s %s = %s; %s %s = %s; ", ctype(mt->elem), kt, kx, cvt, v, vx);
         char *ex_ = tmpn(), *slot = tmpn();
-        sb_printf(&q.pre, "bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } ", ex_, ctype(mt->val), slot, m, kt, map_tds(mt), ex_, ex_,
-                  release_s(mt->elem, kt), release_s(mt->val, xfmt("(*%s)", slot)));
+        char *rel_v = release_s(mt->val, xfmt("(*%s)", slot));
+        char *rel_k = release_s(mt->elem, kt);
+        const char *tds = map_tds(mt);
+        sb_printf(&q.pre, "bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } ", ex_, ctype(mt->val), slot, m, kt, tds, ex_, ex_,
+                  rel_k, rel_v);
         return wrap(t_void, &q, xfmt("*%s = %s", slot, v));
     }
     case I_MAP_REMOVE: {
@@ -1459,7 +1521,8 @@ static char *intr_x(CExpr *e) {
         Type *mt = a[0]->type;
         bool key = e->op == I_MAP_KEY_AT;
         Type *rt = key ? mt->elem : mt->val;
-        return wrap(rt, &q, retain_x(rt, xfmt("(*(%s *)cs_map_%s_at(%s, %s, %s))", ctype(rt), key ? "key" : "val", c[0], c[1], map_tds(mt))));
+        const char *tds = map_tds(mt);
+        return wrap(rt, &q, retain_x(rt, xfmt("(*(%s *)cs_map_%s_at(%s, %s, %s))", ctype(rt), key ? "key" : "val", c[0], c[1], tds)));
     }
     case I_SET_ADD: {
         Type *mt = a[0]->type;
@@ -1614,7 +1677,8 @@ static char *intr_x(CExpr *e) {
     }
     case I_MUTEX_NEW: {
         char *v = tmpn();
-        sb_printf(&q.pre, "%s %s = %s; ", ctype(a[0]->type), v, ex(a[0]));
+        char *x = ex(a[0]);
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(a[0]->type), v, x);
         return wrap(e->type, &q, xfmt("cs_mutex_new(%s, &%s)", td(a[0]->type), v));
     }
     case I_ATOMIC_NEW:
@@ -1633,11 +1697,14 @@ static char *intr_x(CExpr *e) {
         // the stream is held for the length of the call: the generator's body is free to drop other holders
         Type *ot = e->type;
         char *g = tmpn(), *r = tmpn();
+        int lid = locid(e->loc);
+        const char *cot = ctype(ot);
+        char *gx = ex(a[0]);
         if (type_opt_is_pointer(ot))
             return xfmt("({ cs_gen *%s = %s; %s %s = NULL; if (!cs_gen_next(%s, &%s, %d)) %s = NULL; cs_gen_release(%s); %s; })",
-                        g, ex(a[0]), ctype(ot), r, g, r, locid(e->loc), r, g, r);
+                        g, gx, cot, r, g, r, lid, r, g, r);
         return xfmt("({ cs_gen *%s = %s; %s %s = {0}; %s.has = cs_gen_next(%s, &%s.v, %d); cs_gen_release(%s); %s; })",
-                    g, ex(a[0]), ctype(ot), r, r, g, r, locid(e->loc), g, r);
+                    g, gx, cot, r, r, g, r, lid, g, r);
     }
     case I_ENV:
         borrow_all(a, 1, c, &q);
@@ -1754,7 +1821,8 @@ static char *block_x(CExpr *e) {
     char *r = NULL;
     if (e->a && e->type != t_void) {
         r = tmpn();
-        line("%s %s = %s;", ctype(e->type), r, ex(e->a));
+        char *x = ex(e->a);
+        line("%s %s = %s;", ctype(e->type), r, x);
     } else if (e->a) {
         line("%s;", ex(e->a));
     }
@@ -1782,7 +1850,8 @@ static char *ex(CExpr *e) {
         scope_add_seq(&q, 0);           // the map is released if the key leaves early
         char *k = addr_of(e->b, &q);
         pop_escope(false);
-        return wrap(t, &q, retain_x(t, xfmt("(*(%s *)cs_map_get(%s, %s, %s, %d))", ctype(t), m, k, map_tds(mt), loc)));
+        const char *tds = map_tds(mt);
+        return wrap(t, &q, retain_x(t, xfmt("(*(%s *)cs_map_get(%s, %s, %s, %d))", ctype(t), m, k, tds, loc)));
     }
     case CE_FIELD: case CE_TUPLE_GET: case CE_ENUM_GET: case CE_INDEX: {
         // the base is a temporary: take the part out, then let the rest go
@@ -1798,7 +1867,8 @@ static char *ex(CExpr *e) {
             if (is_str) return wrap(t, &q, xfmt("%s->d[%s]", c[0], idx));
             return wrap(t, &q, retain_x(t, xfmt("((%s *)%s->data)[%s]", ctype(t), c[0], idx)));
         }
-        sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), b, ex(e->a));
+        char *bx = ex(e->a);
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), b, bx);
         if (managed(e->a->type)) sb_printf(&q.post, "%s ", release_s(e->a->type, b));
         fake.cname = b;
         fake.type = e->a->type;
@@ -1809,12 +1879,16 @@ static char *ex(CExpr *e) {
     case CE_OPT_GET:
         if (type_opt_is_pointer(e->a->type)) return ex(e->a);
         return xfmt("(%s).v", ex(e->a));
-    case CE_UPCAST: case CE_DOWNCAST:
-        return xfmt("((%s)%s)", ctype(t), ex(e->a));
-    case CE_UNOP:
-        if (e->op == OP_BITNOT) return xfmt("((%s)~(%s))", ctype(t), ex(e->a));
-        if (chk(e) && type_is_int(t)) return xfmt("CS_NEG(%s, %s, %s, %d)", ctype(t), int_min(t), ex(e->a), loc);
-        return xfmt("(-(%s))", ex(e->a));
+    case CE_UPCAST: case CE_DOWNCAST: {
+        char *x = ex(e->a);
+        return xfmt("((%s)%s)", ctype(t), x);
+    }
+    case CE_UNOP: {
+        char *x = ex(e->a);
+        if (e->op == OP_BITNOT) return xfmt("((%s)~(%s))", ctype(t), x);
+        if (chk(e) && type_is_int(t)) return xfmt("CS_NEG(%s, %s, %s, %d)", ctype(t), int_min(t), x, loc);
+        return xfmt("(-(%s))", x);
+    }
     case CE_BINOP: {
         CExpr *ops[2] = { e->a, e->b };
         borrow_all(ops, 2, c, &q);
@@ -1865,10 +1939,23 @@ static char *ex(CExpr *e) {
         if (e->op == OP_NE) return wrap(t_bool, &q, xfmt("(!%s(%s, %s))", hname(ot, "eq"), c[0], c[1]));
         return wrap(t_bool, &q, xfmt("(%s(%s, %s) %s 0)", hname(ot, "cmp"), c[0], c[1], op));
     }
-    case CE_AND: return xfmt("(%s && %s)", ex(e->a), ex(e->b));
-    case CE_OR: return xfmt("(%s || %s)", ex(e->a), ex(e->b));
+    case CE_AND: {
+        char *xb = ex(e->b);
+        char *xa = ex(e->a);
+        return xfmt("(%s && %s)", xa, xb);
+    }
+    case CE_OR: {
+        char *xb = ex(e->b);
+        char *xa = ex(e->a);
+        return xfmt("(%s || %s)", xa, xb);
+    }
     case CE_NOT: return xfmt("(!%s)", ex(e->a));
-    case CE_COND: return xfmt("(%s ? %s : %s)", ex(e->a), ex(e->b), ex(e->c));
+    case CE_COND: {
+        char *xc = ex(e->c);
+        char *xb = ex(e->b);
+        char *xa = ex(e->a);
+        return xfmt("(%s ? %s : %s)", xa, xb, xc);
+    }
     case CE_CALL: case CE_CALL_VIRT: return call_x(e);
     case CE_CALL_IFACE: {
         char *r = tmpn();
@@ -1884,7 +1971,8 @@ static char *ex(CExpr *e) {
                 char *l = lv(e->args[i], &q);
                 sb_printf(&q.pre, "%s *%s = &%s; ", ctype(e->args[i]->type), tn, l);
             } else {
-                sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, ex(e->args[i]));
+                char *x = ex(e->args[i]);
+                sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, x);
                 scope_add(tn, e->args[i]->type);
             }
             sb_printf(&args, ", %s", tn);
@@ -1906,7 +1994,8 @@ static char *ex(CExpr *e) {
         scope_add_seq(&q, 0);           // a function value worked out here
         for (int i = 0; i < e->nargs; i++) {
             char *tn = tmpn();
-            sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, ex(e->args[i]));
+            char *x = ex(e->args[i]);
+            sb_printf(&q.pre, "%s %s = %s; ", ctype(e->args[i]->type), tn, x);
             scope_add(tn, e->args[i]->type);
             sb_printf(&args, ", %s", tn);
         }
@@ -1921,8 +2010,10 @@ static char *ex(CExpr *e) {
         sb_printf(&s, "({ cs_list *%s = cs_list_new(%s, %d); ", l, td(et), e->nargs);
         push_escope(0, 0);
         scope_add(l, t);
-        for (int i = 0; i < e->nargs; i++)
-            sb_printf(&s, "((%s *)%s->data)[%d] = %s; %s->len = %d; ", ctype(et), l, i, ex(e->args[i]), l, i + 1);
+        for (int i = 0; i < e->nargs; i++) {
+            char *x = ex(e->args[i]);
+            sb_printf(&s, "((%s *)%s->data)[%d] = %s; %s->len = %d; ", ctype(et), l, i, x, l, i + 1);
+        }
         pop_escope(false);
         sb_printf(&s, "%s; })", l);
         return xstrndup(s.data, s.len);
@@ -1943,9 +2034,13 @@ static char *ex(CExpr *e) {
                 scope_add(kt, t->elem);             // the key is released if the value leaves early
                 char *vx = ex(e->args[i + 1]);
                 pop_escope(false);
+                char *rel_v = release_s(t->val, xfmt("(*%s)", slot));
+                char *rel_k = release_s(t->elem, kt);
+                const char *tds = map_tds(t);
+                const char *cvt = ctype(t->val);        // twice the same type: worked out once
                 sb_printf(&s, "{ %s %s = %s; %s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; } ",
-                          ctype(t->elem), kt, kx, ctype(t->val), v, vx, ex_, ctype(t->val), slot, m, kt, map_tds(t), ex_, ex_,
-                          release_s(t->elem, kt), release_s(t->val, xfmt("(*%s)", slot)), slot, v);
+                          ctype(t->elem), kt, kx, cvt, v, vx, ex_, cvt, slot, m, kt, tds, ex_, ex_,
+                          rel_k, rel_v, slot, v);
             }
         }
         pop_escope(false);
@@ -2005,9 +2100,11 @@ static char *ex(CExpr *e) {
         need_thunk(e->fn);
         return xfmt("(&clo_%d)", e->fn->id);
     case CE_CONV: return conv_x(e);
-    case CE_OPT_WRAP:
+    case CE_OPT_WRAP: {
         if (type_opt_is_pointer(t)) return ex(e->a);
-        return xfmt("((%s){ true, %s })", ctype(t), ex(e->a));
+        char *x = ex(e->a);
+        return xfmt("((%s){ true, %s })", ctype(t), x);
+    }
     case CE_OPT_HAS: {
         char *v = borrow1(e->a, &q);
         if (type_opt_is_pointer(e->a->type)) return wrap(t_bool, &q, xfmt("(%s != NULL)", v));
@@ -2038,24 +2135,27 @@ static char *ex(CExpr *e) {
             return xfmt("({ struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
                         sid, v, sid, v, v, sid, sid, v, ex(e->a), v, sid, t->id);
         }
-        sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), v, ex(e->a));
+        char *x = ex(e->a);
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), v, x);
         return wrap(t, &q, xfmt("((cs_iface){ (cs_obj *)%s, cs_find_itab(((cs_obj *)%s)->cls, %d) })", v, v, t->id));
     }
     case CE_BLOCK: return block_x(e);
     case CE_STRBUILD: return strbuild_x(e);
     case CE_RANGE: {
         char *r = tmpn();
-        return xfmt("({ cs_range %s; %s.lo = %s; %s.hi = %s; %s; })", r, r, ex(e->a), r, ex(e->b), r);
+        char *xb = ex(e->b);
+        char *xa = ex(e->a);
+        return xfmt("({ cs_range %s; %s.lo = %s; %s.hi = %s; %s; })", r, r, xa, r, xb, r);
     }
     case CE_SLICE: {
         char *b = borrow1(e->a, &q);
         char *base = tmpn(), *lo = tmpn(), *hi = tmpn();
         push_escope(0, 0);
         scope_add_seq(&q, 0);           // released if a bound leaves early
-        char *cx = e->c ? ex(e->c) : xfmt("%s->len", base);
-        char *bx = e->b ? ex(e->b) : "0";
+        char *hx = e->c ? ex(e->c) : xfmt("%s->len", base);
+        char *lx = e->b ? ex(e->b) : "0";
         pop_escope(false);
-        sb_printf(&q.pre, "%s %s = %s; int64_t %s = %s; int64_t %s = %s; ", ctype(e->a->type), base, b, lo, bx, hi, cx);
+        sb_printf(&q.pre, "%s %s = %s; int64_t %s = %s; int64_t %s = %s; ", ctype(e->a->type), base, b, lo, lx, hi, hx);
         if (e->a->type == t_string) return wrap(t, &q, xfmt("cs_str_slice(%s, %s, %s, %d, %s)", base, lo, hi, loc, chk(e) ? "true" : "false"));
         return wrap(t, &q, xfmt("cs_list_slice(%s, %s, %s, %s, %d, %s)", base, lo, hi, td(t->elem), loc, chk(e) ? "true" : "false"));
     }
@@ -2137,8 +2237,11 @@ static void st_assign(CStmt *s) {
             CExpr *saved = *rd;
             *rd = &fakev;
             char *n = tmpn();
-            line("{ %s %s *%s = &%s; %s %s = %s; %s *%s = %s; %s }", sb_str(&q.pre), ctype(t), slot, l, ctype(t), n, ex(s->e),
-                 release_s(t, xfmt("(*%s)", slot)), slot, n, sb_str(&q.post));
+            char *rel = release_s(t, xfmt("(*%s)", slot));
+            char *x = ex(s->e);
+            const char *ct = ctype(t);          // twice the same type: worked out once
+            line("{ %s %s *%s = &%s; %s %s = %s; %s *%s = %s; %s }", sb_str(&q.pre), ct, slot, l, ct, n, x,
+                 rel, slot, n, sb_str(&q.post));
             *rd = saved;
             return;
         }
@@ -2147,7 +2250,8 @@ static void st_assign(CStmt *s) {
         Type *mt = target->a->type;
         Seq q = {0};
         char *v = tmpn();
-        line("{ %s %s = %s;", ctype(t), v, ex(s->e));
+        char *x = ex(s->e);
+        line("{ %s %s = %s;", ctype(t), v, x);
         push_escope(0, 0);
         scope_add(v, t);                // the value is released if the place or the key leaves early
         char *m = lv(target->a, &q);
@@ -2159,7 +2263,9 @@ static void st_assign(CStmt *s) {
         char *kx = ex(target->b);
         pop_escope(false);
         line("%s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s);", ctype(mt->elem), kt, kx, ex_, cvt, slot, m, kt, tds, ex_);
-        line("if (%s) { %s %s } *%s = %s; %s }", ex_, release_s(mt->elem, kt), release_s(mt->val, xfmt("(*%s)", slot)), slot, v, sb_str(&q.post));
+        char *rel_v = release_s(mt->val, xfmt("(*%s)", slot));
+        char *rel_k = release_s(mt->elem, kt);
+        line("if (%s) { %s %s } *%s = %s; %s }", ex_, rel_k, rel_v, slot, v, sb_str(&q.post));
         return;
     }
     char *val = ex(s->e);
@@ -2167,7 +2273,8 @@ static void st_assign(CStmt *s) {
         const char *v = cv(target->var);
         if (!managed(t)) { line("%s = %s;", v, val); return; }
         char *n = tmpn();
-        line("{ %s %s = %s; %s %s = %s; }", ctype(t), n, val, release_s(t, v), v, n);
+        char *rel = release_s(t, v);
+        line("{ %s %s = %s; %s %s = %s; }", ctype(t), n, val, rel, v, n);
         if (target->var->unique && t->kind == TY_LIST && !uq_is_fresh(s->e)) line("cs_list_unique(&%s, %s);", v, td(t->elem));
         return;
     }
@@ -2199,7 +2306,10 @@ static void st(CStmt *s) {
             if (s->e) line("%s = %s;", v->cname, ex(s->e));
             else line("memset(&%s, 0, sizeof %s);", v->cname, v->cname);
         }
-        else if (s->e) line("%s %s = %s;", ctype(t), v->cname, ex(s->e));
+        else if (s->e) {
+            char *x = ex(s->e);
+            line("%s %s = %s;", ctype(t), v->cname, x);
+        }
         else line("%s %s = %s;", ctype(t), v->cname, zero(t));
         scope_add(v->cname, t);
         if (v->unique && t->kind == TY_LIST && s->e && !uq_is_fresh(s->e)) line("cs_list_unique(&%s, %s);", v->cname, td(t->elem));
@@ -2213,7 +2323,11 @@ static void st(CStmt *s) {
         if (e->kind == CE_BLOCK && !e->a) { st_block(e->stmts, e->nstmts); return; }
         char *c = ex(e);
         if (e->type == t_void) line("%s;", c);
-        else if (managed(e->type)) { char *n = tmpn(); line("{ %s %s = %s; %s }", ctype(e->type), n, c, release_s(e->type, n)); }
+        else if (managed(e->type)) {
+            char *n = tmpn();
+            char *rel = release_s(e->type, n);
+            line("{ %s %s = %s; %s }", ctype(e->type), n, c, rel);
+        }
         else line("(void)%s;", c);
         return;
     }
@@ -2259,7 +2373,9 @@ static void st(CStmt *s) {
         // hand back the value, remember where to continue, and come back in at the label
         int k = ++gen_nyields;
         char *n = tmpn();
-        line("{ %s %s = %s; *(%s *)out_ = %s; g_->hdr.state = %d; return true; cs_y%d: ; }", ctype(fn->yield_type), n, ex(s->e), ctype(fn->yield_type), n, k, k);
+        const char *cy = ctype(fn->yield_type);         // twice the same type: worked out once, before the value
+        char *x = ex(s->e);
+        line("{ %s %s = %s; *(%s *)out_ = %s; g_->hdr.state = %d; return true; cs_y%d: ; }", cy, n, x, cy, n, k, k);
         sb_printf(&gen_drop, "    case %d:", k);
         for (EScope *sc = scope; sc; sc = sc->parent)
             for (int i = sc->vars.len - 1; i >= 0; i--) sb_printf(&gen_drop, " %s", evar_release(&sc->vars.data[i]));
@@ -2276,7 +2392,8 @@ static void st(CStmt *s) {
         line("{");
         if (s->e && !fn->is_ctor && fn->ret != t_void) {
             char *n = tmpn();
-            line("%s %s = %s;", ctype(fn->ret), n, ex(s->e));
+            char *x = ex(s->e);
+            line("%s %s = %s;", ctype(fn->ret), n, x);
             release_to_function();
             line("return %s; }", n);
         } else {
@@ -2294,7 +2411,8 @@ static void st(CStmt *s) {
         for (int i = off; i < c->nargs; i++) {
             if (c->refs && c->refs[i]) { a[i] = (char *)c->args[i]->var->cname; continue; }
             a[i] = tmpn();
-            line("%s %s = %s;", ctype(c->args[i]->type), a[i], ex(c->args[i]));
+            char *x = ex(c->args[i]);
+            line("%s %s = %s;", ctype(c->args[i]->type), a[i], x);
         }
         if (g == fn) {
             release_locals_only();
@@ -2309,7 +2427,11 @@ static void st(CStmt *s) {
             char *recv = NULL;
             if (off) {
                 if (g->owner->kind == TY_STRUCT) recv = "v_this";
-                else { recv = tmpn(); line("%s %s = %s;", ctype(c->args[0]->type), recv, ex(c->args[0])); }
+                else {
+                    recv = tmpn();
+                    char *x = ex(c->args[0]);
+                    line("%s %s = %s;", ctype(c->args[0]->type), recv, x);
+                }
                 sb_puts(&args, recv);
             }
             for (int i = off; i < c->nargs; i++) sb_printf(&args, "%s%s", args.len ? ", " : "", a[i]);
@@ -2338,8 +2460,11 @@ static void st(CStmt *s) {
     case CS_LOCK: {
         char *m = tmpn();
         Type *vt = s->var->type;
-        line("{ cs_mutex *%s = %s; cs_mutex_lock(%s, %d);", m, ex(s->e), m, locid(s->loc));
-        line("%s *%s = (%s *)%s->val;", ctype(vt), s->var->cname, ctype(vt), m);
+        int lid = locid(s->loc);
+        char *x = ex(s->e);
+        line("{ cs_mutex *%s = %s; cs_mutex_lock(%s, %d);", m, x, m, lid);
+        const char *cvt = ctype(vt);            // twice the same type: worked out once
+        line("%s *%s = (%s *)%s->val;", cvt, s->var->cname, cvt, m);
         push_escope(0, 0);
         scope_add_action(xfmt("cs_mutex_unlock(%s); cs_mutex_release(%s);", m, m));
         st_list(s->body, s->nbody);

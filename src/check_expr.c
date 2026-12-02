@@ -962,7 +962,9 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
             Type *u = unify_types(lt, rt);
             if (!u) { error_at(loc, "cannot join a `%s` and a `%s`", type_str(lt), type_str(rt)); return ce_error(loc); }
             if (u->kind == TY_EMPTY_LIST) return l;
-            return ce_intr(I_LIST_CONCAT, u, loc, 2, coerce(ctx, l, u, loc, NULL), coerce(ctx, r, u, loc, NULL));
+            CExpr *cr = coerce(ctx, r, u, loc, NULL);
+            CExpr *cl = coerce(ctx, l, u, loc, NULL);
+            return ce_intr(I_LIST_CONCAT, u, loc, 2, cl, cr);
         }
     }
     if (tok == T_STAR && lt->kind == TY_LIST && type_is_int(rt))
