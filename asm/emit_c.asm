@@ -6659,3 +6659,2132 @@ ex_cases:
     %error "ex_cases does not cover every CEKind"
 %endif
 section .text
+
+; ======================================================================== statements
+
+; Generators. A generator's variables live in a block of saved state (`g_`), its body
+; becomes a function that continues from where the last `yield` left off, and dropping
+; an unfinished generator releases whatever was alive at that `yield`.
+
+; static bool in_frame(CVar *v): a generator's variable, kept in its saved state
+in_frame:
+    mov rax, [fn]
+    cmp byte [rax + Func.is_generator], 0
+    je .no
+    sub rsp, 8
+    mov rdi, [rdi + CVar.cname]
+    lea rsi, [s_g_arrow]
+    mov edx, 4
+    call strncmp
+    add rsp, 8
+    test eax, eax
+    sete al
+    ret
+.no:
+    xor eax, eax
+    ret
+
+section .rodata
+s_g_arrow:      db "g_->", 0
+section .text
+
+; static void gen_collect(CStmt **ss, int n, VarVec *out): every variable a generator declares
+;   rbx = ss, r12d = n, r13 = out, r14d = i, r15 = s
+gen_collect:
+    FRAME 8
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13, rdx
+    xor r14d, r14d
+.stmt:
+    cmp r14d, r12d
+    jge .done
+    mov r15, [rbx + r14 * 8]
+    cmp dword [r15 + CStmt.kind], CS_LET
+    jne .not_let
+    mov rax, [r15 + CStmt.var]
+    mov rax, [rax + CVar.type]
+    test rax, rax
+    jz .not_let
+    cmp dword [rax + Type.kind], TY_ERROR
+    je .not_let
+    cmp rax, [t_void]
+    je .not_let
+    mov rdi, r13
+    mov rsi, [r15 + CStmt.var]
+    call vpush8
+.not_let:
+    cmp dword [r15 + CStmt.kind], CS_EXPR
+    jne .nested
+    mov rax, [r15 + CStmt.e]
+    cmp dword [rax + CExpr.kind], CE_BLOCK
+    jne .nested
+    cmp qword [rax + CExpr.a], 0
+    jne .nested
+    mov rdi, [rax + CExpr.stmts]
+    mov esi, [rax + CExpr.nstmts]
+    mov rdx, r13
+    call gen_collect
+.nested:
+    mov rdi, [r15 + CStmt.body]
+    mov esi, [r15 + CStmt.nbody]
+    mov rdx, r13
+    call gen_collect
+    mov rdi, [r15 + CStmt.els]
+    mov esi, [r15 + CStmt.nels]
+    mov rdx, r13
+    call gen_collect
+    mov rdi, [r15 + CStmt.step]
+    mov esi, [r15 + CStmt.nstep]
+    mov rdx, r13
+    call gen_collect
+    inc r14d
+    jmp .stmt
+.done:
+    UNFRAME
+
+; static void st_list(CStmt **ss, int n)        rbx = ss, r12d = n, r13d = i
+st_list:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, esi
+    xor r13d, r13d
+.loop:
+    cmp r13d, r12d
+    jge .done
+    mov rdi, [rbx + r13 * 8]
+    call st
+    inc r13d
+    jmp .loop
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; static void st_block(CStmt **ss, int n): the statements in a C block with their own scope
+st_block:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12d, esi
+    LINE "{"
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, rbx
+    mov esi, r12d
+    call st_list
+    mov edi, 1
+    call pop_escope
+    LINE "}"
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; static CExpr **find_place_read(CExpr **pe, bool *others_have_effects)
+;   In `target op= value`: the node that reads the target, and whether anything else in
+;   the expression could change what the target lives in.
+;   rbx = e, r12 = others, r13 = found, r14d = i, r15 = the child's slot
+%if CExpr.b != CExpr.a + 8 || CExpr.c != CExpr.a + 16
+    %error "find_place_read expects CExpr.a, .b and .c next to each other"
+%endif
+find_place_read:
+    FRAME 8
+    mov rbx, [rdi]
+    mov r12, rsi
+    xor r13d, r13d
+    test rbx, rbx
+    jz .done
+    cmp byte [rbx + CExpr.place_read], 0
+    je .kids
+    mov r13, rdi
+    jmp .done
+.kids:
+    xor r14d, r14d
+.kid:
+    cmp r14d, 3
+    jge .args
+    lea r15, [rbx + CExpr.a + r14 * 8]   ; &e->a, &e->b, &e->c
+    cmp qword [r15], 0
+    je .kid_next
+    call .look
+.kid_next:
+    inc r14d
+    jmp .kid
+.args:
+    xor r14d, r14d
+.arg:
+    cmp r14d, [rbx + CExpr.nargs]
+    jge .kind
+    mov r15, [rbx + CExpr.args]
+    lea r15, [r15 + r14 * 8]
+    call .look
+    inc r14d
+    jmp .arg
+.kind:
+    mov ecx, [rbx + CExpr.kind]
+    cmp ecx, CE_BLOCK
+    je .effects
+    cmp ecx, CE_CALL
+    je .effects
+    cmp ecx, CE_CALL_VIRT
+    je .effects
+    cmp ecx, CE_CALL_CLOSURE
+    je .effects
+    cmp ecx, CE_CALL_IFACE
+    jne .done
+.effects:
+    mov byte [r12], 1
+.done:
+    mov rax, r13
+    UNFRAME
+; .look: f = find_place_read(r15, others); if (f) found = f; else if has_effects(*r15) *others = true
+.look:
+    sub rsp, 8
+    mov rdi, r15
+    mov rsi, r12
+    call find_place_read
+    test rax, rax
+    jz .look_effects
+    mov r13, rax
+    add rsp, 8
+    ret
+.look_effects:
+    mov rdi, [r15]
+    call has_effects
+    test al, al
+    jz .look_done
+    mov byte [r12], 1
+.look_done:
+    add rsp, 8
+    ret
+
+; static void st_assign(CStmt *s)
+;   rbx = s, r12 = target, r13 = t, r14 / r15 = scratch, [rbp+.q] = Seq q
+st_assign:
+    FRAME 448
+.q      equ -88           ; Seq
+.fake   equ -200          ; CVar (112 bytes)
+.fakev  equ -376          ; CExpr (176 bytes)
+.eff    equ -384          ; bool effects
+.rd     equ -392
+.saved  equ -400
+.slot   equ -408
+.l      equ -416
+.n      equ -424
+.x      equ -432
+.y      equ -440
+.z      equ -448
+.w      equ -456
+.v      equ -464
+.u      equ -472
+.t      equ -480
+.p      equ -488
+    mov rbx, rdi
+    mov r12, [rbx + CStmt.target]
+    mov r13, [r12 + CExpr.type]
+    cmp dword [r13 + Type.kind], TY_ERROR
+    je .out
+    ZERO .q, Seq_size
+    cmp byte [rbx + CStmt.compound], 0
+    je .not_compound
+    cmp dword [r12 + CExpr.kind], CE_VAR
+    je .not_compound
+    ; find the target once, then read and write through that
+    mov qword [rbp + .eff], 0
+    lea rdi, [rbx + CStmt.e]
+    lea rsi, [rbp + .eff]
+    call find_place_read
+    test rax, rax
+    jz .not_compound
+    cmp byte [rbp + .eff], 0
+    jne .not_compound
+    mov [rbp + .rd], rax
+    mov rdi, r12
+    lea rsi, [rbp + .q]
+    call lv
+    mov [rbp + .l], rax
+    call tmpn
+    mov [rbp + .slot], rax
+    ZERO .fake, CVar_size
+    XFMT "(*%s)", [rbp + .slot]
+    mov [rbp + .fake + CVar.cname], rax
+    mov [rbp + .fake + CVar.type], r13
+    ZERO .fakev, CExpr_size
+    mov dword [rbp + .fakev + CExpr.kind], CE_VAR
+    mov [rbp + .fakev + CExpr.type], r13
+    lea rax, [rbp + .fake]
+    mov [rbp + .fakev + CExpr.var], rax
+    mov rax, [r12 + CExpr.loc]
+    mov [rbp + .fakev + CExpr.loc], rax
+    mov eax, [r12 + CExpr.loc + 8]
+    mov [rbp + .fakev + CExpr.loc + 8], eax
+    mov rcx, [rbp + .rd]
+    mov rax, [rcx]
+    mov [rbp + .saved], rax
+    lea rax, [rbp + .fakev]
+    mov [rcx], rax
+    call tmpn
+    mov [rbp + .n], rax
+    ; arguments right to left
+    LSBSTR .q + Seq.post
+    mov [rbp + .x], rax
+    XFMT "(*%s)", [rbp + .slot]
+    mov rdi, r13
+    mov rsi, rax
+    call release_s
+    mov [rbp + .y], rax
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    mov [rbp + .z], rax
+    mov rdi, r13
+    call ctype
+    mov [rbp + .w], rax
+    mov rdi, r13
+    call ctype
+    mov [rbp + .v], rax
+    LSBSTR .q + Seq.pre
+    LINE "{ %s %s *%s = &%s; %s %s = %s; %s *%s = %s; %s }", rax, [rbp + .v], [rbp + .slot], [rbp + .l], [rbp + .w], [rbp + .n], [rbp + .z], [rbp + .y], [rbp + .slot], [rbp + .n], [rbp + .x]
+    mov rcx, [rbp + .rd]
+    mov rax, [rbp + .saved]
+    mov [rcx], rax
+    jmp .out
+.not_compound:
+    cmp dword [r12 + CExpr.kind], CE_MAP_GET
+    jne .not_map
+    mov r14, [r12 + CExpr.a]
+    mov r14, [r14 + CExpr.type]       ; mt
+    call tmpn
+    mov [rbp + .v], rax
+    mov rdi, [rbx + CStmt.e]          ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, r13
+    call ctype
+    LINE "{ %s %s = %s;", rax, [rbp + .v], [rbp + .x]
+    mov rdi, [r12 + CExpr.a]
+    lea rsi, [rbp + .q]
+    call lv
+    mov [rbp + .l], rax               ; m
+    LSBSTR .q + Seq.pre
+    LINE "%s", rax
+    call tmpn
+    mov [rbp + .t], rax               ; kt
+    call tmpn
+    mov [rbp + .u], rax               ; ex_
+    call tmpn
+    mov [rbp + .slot], rax
+    mov rdi, r14                      ; arguments right to left
+    call map_tds
+    mov [rbp + .x], rax
+    mov rdi, [r14 + Type.val]
+    call ctype
+    mov [rbp + .y], rax
+    mov rdi, [r12 + CExpr.b]
+    call ex
+    mov [rbp + .z], rax
+    mov rdi, [r14 + Type.elem]
+    call ctype
+    LINE "%s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s);", rax, [rbp + .t], [rbp + .z], [rbp + .u], [rbp + .y], [rbp + .slot], [rbp + .l], [rbp + .t], [rbp + .x], [rbp + .u]
+    LSBSTR .q + Seq.post              ; arguments right to left
+    mov [rbp + .x], rax
+    XFMT "(*%s)", [rbp + .slot]
+    mov rsi, rax
+    mov rdi, [r14 + Type.val]
+    call release_s
+    mov [rbp + .y], rax
+    mov rdi, [r14 + Type.elem]
+    mov rsi, [rbp + .t]
+    call release_s
+    LINE "if (%s) { %s %s } *%s = %s; %s }", [rbp + .u], rax, [rbp + .y], [rbp + .slot], [rbp + .v], [rbp + .x]
+    jmp .out
+.not_map:
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    mov r14, rax                      ; val
+    cmp dword [r12 + CExpr.kind], CE_VAR
+    jne .place
+    mov rdi, [r12 + CExpr.var]
+    call cv
+    mov r15, rax                      ; v
+    mov rdi, r13
+    call counted
+    test al, al
+    jnz .var_counted
+    LINE "%s = %s;", r15, r14
+    jmp .out
+.var_counted:
+    call tmpn
+    mov [rbp + .n], rax
+    mov rdi, r13                      ; arguments right to left
+    mov rsi, r15
+    call release_s
+    mov [rbp + .x], rax
+    mov rdi, r13
+    call ctype
+    LINE "{ %s %s = %s; %s %s = %s; }", rax, [rbp + .n], r14, [rbp + .x], r15, [rbp + .n]
+    mov rax, [r12 + CExpr.var]
+    cmp byte [rax + CVar.unique], 0
+    je .out
+    cmp dword [r13 + Type.kind], TY_LIST
+    jne .out
+    mov rdi, [rbx + CStmt.e]
+    call uq_is_fresh
+    test al, al
+    jnz .out
+    mov rdi, [r13 + Type.elem]
+    call td
+    LINE "cs_list_unique(&%s, %s);", r15, rax
+    jmp .out
+.place:
+    call tmpn
+    mov [rbp + .n], rax
+    mov rdi, r13
+    call ctype
+    LINE "{ %s %s = %s;", rax, [rbp + .n], r14
+    mov rdi, r12
+    lea rsi, [rbp + .q]
+    call lv
+    mov [rbp + .l], rax
+    LSBSTR .q + Seq.pre
+    LINE "%s", rax
+    LSBSTR .q + Seq.post              ; arguments right to left
+    mov [rbp + .x], rax
+    mov rdi, r13
+    mov rsi, [rbp + .l]
+    call release_s
+    LINE "%s %s = %s; %s }", rax, [rbp + .l], [rbp + .n], [rbp + .x]
+.out:
+    UNFRAME
+
+; static bool sig_compatible(Func *a, Func *b): can a call b as a tail call?
+sig_compatible:
+    xor eax, eax
+    mov ecx, [rdi + Func.nparams]
+    cmp ecx, [rsi + Func.nparams]
+    jne .done
+    mov rdx, [rdi + Func.ret]
+    cmp rdx, [rsi + Func.ret]
+    jne .done
+    mov dl, [rdi + Func.is_method]
+    cmp dl, [rsi + Func.is_method]
+    jne .done
+    mov r8, [rdi + Func.params]
+    mov r9, [rsi + Func.params]
+    xor ecx, ecx
+.param:
+    cmp ecx, [rdi + Func.nparams]
+    jge .yes
+    mov rdx, [r8 + rcx * 8]
+    mov rdx, [rdx + CVar.type]
+    mov r10, [r9 + rcx * 8]
+    cmp rdx, [r10 + CVar.type]
+    jne .done
+    inc ecx
+    jmp .param
+.yes:
+    mov eax, 1
+.done:
+    ret
+
+; static void st(CStmt *s): one statement, as lines of *o
+;   rbx = s, r12 / r13 / r14 / r15 = scratch
+st:
+    FRAME 72
+.args   equ -64           ; SB
+.x      equ -72
+.y      equ -80
+.z      equ -88
+.a      equ -96
+.off    equ -104
+.id     equ -112
+    mov rbx, rdi
+    mov eax, [rbx + CStmt.kind]
+    cmp eax, CS_LOCK
+    ja .out
+    lea rcx, [st_cases]
+    jmp [rcx + rax * 8]
+.out:
+    UNFRAME
+
+.let:
+    mov r12, [rbx + CStmt.var]        ; v
+    mov r13, [r12 + CVar.type]        ; t
+    test r13, r13
+    jz .out
+    cmp dword [r13 + Type.kind], TY_ERROR
+    je .out
+    cmp r13, [t_void]
+    je .out
+    mov rdi, r12
+    call in_frame
+    test al, al
+    jz .let_local
+    ; a generator's variable lives in its saved state, not on the stack
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    jz .let_frame_zero
+    call ex
+    LINE "%s = %s;", [r12 + CVar.cname], rax
+    jmp .let_added
+.let_frame_zero:
+    mov rax, [r12 + CVar.cname]
+    LINE "memset(&%s, 0, sizeof %s);", rax, rax
+    jmp .let_added
+.let_local:
+    mov rdi, [rbx + CStmt.e]          ; arguments right to left
+    test rdi, rdi
+    jz .let_zero
+    call ex
+    jmp .let_value
+.let_zero:
+    mov rdi, r13
+    call zero
+.let_value:
+    mov r14, rax
+    mov rdi, r13
+    call ctype
+    LINE "%s %s = %s;", rax, [r12 + CVar.cname], r14
+.let_added:
+    mov rdi, [r12 + CVar.cname]
+    mov rsi, r13
+    call scope_add
+    cmp byte [r12 + CVar.unique], 0
+    je .out
+    cmp dword [r13 + Type.kind], TY_LIST
+    jne .out
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    jz .out
+    call uq_is_fresh
+    test al, al
+    jnz .out
+    mov rdi, [r13 + Type.elem]
+    call td
+    LINE "cs_list_unique(&%s, %s);", [r12 + CVar.cname], rax
+    jmp .out
+
+.assign:
+    mov rdi, rbx
+    call st_assign
+    jmp .out
+
+.expr:
+    mov r12, [rbx + CStmt.e]
+    cmp dword [r12 + CExpr.kind], CE_BLOCK
+    jne .expr_value
+    cmp qword [r12 + CExpr.a], 0
+    jne .expr_value
+    mov rdi, [r12 + CExpr.stmts]
+    mov esi, [r12 + CExpr.nstmts]
+    call st_block
+    jmp .out
+.expr_value:
+    mov rdi, r12
+    call ex
+    mov r13, rax                      ; c
+    mov r14, [r12 + CExpr.type]
+    cmp r14, [t_void]
+    jne .expr_not_void
+    LINE "%s;", r13
+    jmp .out
+.expr_not_void:
+    mov rdi, r14
+    call counted
+    test al, al
+    jnz .expr_counted
+    LINE "(void)%s;", r13
+    jmp .out
+.expr_counted:
+    call tmpn
+    mov r15, rax                      ; n
+    mov rdi, r14                      ; arguments right to left
+    mov rsi, r15
+    call release_s
+    mov [rbp + .x], rax
+    mov rdi, r14
+    call ctype
+    LINE "{ %s %s = %s; %s }", rax, r15, r13, [rbp + .x]
+    jmp .out
+
+; .scoped (rdi = statements, esi = count): push_escope(0, 0); st_list; pop_escope(true)
+.scoped:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13d, esi
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, r12
+    mov esi, r13d
+    call st_list
+    mov edi, 1
+    call pop_escope
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+
+.if:
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    LINE "if (%s) {", rax
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call .scoped
+    cmp dword [rbx + CStmt.nels], 0
+    je .if_end
+    LINE "} else {"
+    mov rdi, [rbx + CStmt.els]
+    mov esi, [rbx + CStmt.nels]
+    call .scoped
+.if_end:
+    LINE "}"
+    jmp .out
+
+.loop:
+    inc dword [loop_counter]
+    mov r12d, [loop_counter]          ; id
+    LINE "for (;;) {"
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    jz .loop_body
+    call ex
+    LINE "if (!%s) break;", rax
+.loop_body:
+    LINE "{"
+    mov edi, 1
+    mov esi, r12d
+    call push_escope
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_list
+    mov edi, 1
+    call pop_escope
+    LINE "}"
+    LINE "cs_cont_%d: ;", r12
+    cmp dword [rbx + CStmt.nstep], 0
+    je .loop_end
+    mov rdi, [rbx + CStmt.step]
+    mov esi, [rbx + CStmt.nstep]
+    call st_block
+.loop_end:
+    LINE "}"
+    jmp .out
+
+.break:
+    LINE "{"
+    call release_to_loop
+    LINE "break; }"
+    jmp .out
+
+.continue:
+    LINE "{"
+    call release_to_loop
+    LINE "goto cs_cont_%d; }", rax
+    jmp .out
+
+.yield:
+    ; hand back the value, remember where to continue, and come back in at the label
+    inc dword [gen_nyields]
+    mov r12d, [gen_nyields]           ; k
+    call tmpn
+    mov r13, rax                      ; n
+    mov rax, [fn]                     ; arguments right to left
+    mov rdi, [rax + Func.yield_type]
+    call ctype
+    mov r14, rax
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    mov r15, rax
+    mov rax, [fn]
+    mov rdi, [rax + Func.yield_type]
+    call ctype
+    LINE "{ %s %s = %s; *(%s *)out_ = %s; g_->hdr.state = %d; return true; cs_y%d: ; }", rax, r13, r15, r14, r13, r12, r12
+    SBPF gen_drop, "    case %d:", r12
+    mov r13, [scope]
+.yield_scope:
+    test r13, r13
+    jz .yield_done
+    mov r14d, [r13 + EScope.vars + VEC_LEN]
+.yield_var:
+    dec r14d
+    js .yield_next_scope
+    movsxd rdi, r14d
+    shl rdi, 4                        ; * EVar_size
+    add rdi, [r13 + EScope.vars + VEC_DATA]
+    call evar_release
+    SBPF gen_drop, " %s", rax
+    jmp .yield_var
+.yield_next_scope:
+    mov r13, [r13 + EScope.parent]
+    jmp .yield_scope
+.yield_done:
+    SBPUTS gen_drop, ` break;\n`
+    jmp .out
+
+.return:
+    mov r12, [fn]
+    cmp byte [r12 + Func.is_generator], 0
+    je .return_plain
+    LINE "{"
+    call release_to_function
+    LINE "g_->hdr.state = -1; return false; }"
+    jmp .out
+.return_plain:
+    LINE "{"
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    jz .return_nothing
+    cmp byte [r12 + Func.is_ctor], 0
+    jne .return_effect
+    mov rax, [r12 + Func.ret]
+    cmp rax, [t_void]
+    je .return_effect
+    call tmpn
+    mov r13, rax                      ; n
+    mov rdi, [rbx + CStmt.e]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, [r12 + Func.ret]
+    call ctype
+    LINE "%s %s = %s;", rax, r13, r14
+    call release_to_function
+    LINE "return %s; }", r13
+    jmp .out
+.return_effect:
+    call ex
+    LINE "%s;", rax
+.return_nothing:
+    call release_to_function
+    LINE "return; }"
+    jmp .out
+
+.tailcall:
+    mov r12, [rbx + CStmt.e]          ; c
+    mov r13, [r12 + CExpr.fn]         ; g
+    movzx eax, byte [r13 + Func.is_method]
+    mov [rbp + .off], rax
+    LINE "{"
+    movsxd rdi, dword [r12 + CExpr.nargs]
+    lea rdi, [rdi * 8 + 8]
+    call xalloc
+    mov [rbp + .a], rax
+    mov r14d, [rbp + .off]            ; i
+.tc_arg:
+    cmp r14d, [r12 + CExpr.nargs]
+    jge .tc_args_done
+    mov rax, [r12 + CExpr.refs]
+    test rax, rax
+    jz .tc_value
+    cmp byte [rax + r14], 0
+    je .tc_value
+    mov rax, [r12 + CExpr.args]
+    mov rax, [rax + r14 * 8]
+    mov rax, [rax + CExpr.var]
+    mov rax, [rax + CVar.cname]
+    mov rcx, [rbp + .a]
+    mov [rcx + r14 * 8], rax
+    jmp .tc_arg_next
+.tc_value:
+    call tmpn
+    mov rcx, [rbp + .a]
+    mov [rcx + r14 * 8], rax
+    mov r15, rax
+    mov rdi, [r12 + CExpr.args]       ; arguments right to left
+    mov rdi, [rdi + r14 * 8]
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, [r12 + CExpr.args]
+    mov rdi, [rdi + r14 * 8]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LINE "%s %s = %s;", rax, r15, [rbp + .x]
+.tc_arg_next:
+    inc r14d
+    jmp .tc_arg
+.tc_args_done:
+    cmp r13, [fn]
+    jne .tc_other
+    call release_locals_only
+    mov r14d, [rbp + .off]
+.tc_param:
+    cmp r14d, [r12 + CExpr.nargs]
+    jge .tc_top
+    mov rax, [fn]
+    mov rax, [rax + Func.params]
+    mov ecx, r14d
+    sub ecx, [rbp + .off]
+    mov r15, [rax + rcx * 8]          ; p = fn->params[i - off]
+    cmp byte [r15 + CVar.is_ref], 0
+    jne .tc_param_next
+    mov rdi, [r15 + CVar.type]
+    mov rsi, [r15 + CVar.cname]
+    call release_s
+    mov rcx, [rbp + .a]
+    LINE "%s %s = %s;", rax, [r15 + CVar.cname], [rcx + r14 * 8]
+.tc_param_next:
+    inc r14d
+    jmp .tc_param
+.tc_top:
+    LINE "goto cs_top; }"
+    jmp .out
+.tc_other:
+    SB_ZERO .args
+    cmp byte [rbp + .off], 0
+    je .tc_join
+    mov rax, [r13 + Func.owner]
+    lea r15, [s_v_this]
+    cmp dword [rax + Type.kind], TY_STRUCT
+    je .tc_recv
+    call tmpn
+    mov r15, rax                      ; recv
+    mov rdi, [r12 + CExpr.args]       ; arguments right to left
+    mov rdi, [rdi]
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, [r12 + CExpr.args]
+    mov rdi, [rdi]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LINE "%s %s = %s;", rax, r15, [rbp + .x]
+.tc_recv:
+    LSBPUTS .args, r15
+.tc_join:
+    mov r14d, [rbp + .off]
+.tc_join_arg:
+    cmp r14d, [r12 + CExpr.nargs]
+    jge .tc_joined
+    lea rax, [s_empty]
+    lea rcx, [s_comma]
+    cmp qword [rbp + .args + SB.len], 0
+    cmovne rax, rcx
+    mov rcx, [rbp + .a]
+    LSBPF .args, "%s%s", rax, [rcx + r14 * 8]
+    inc r14d
+    jmp .tc_join_arg
+.tc_joined:
+    call release_to_function
+    mov rdi, [fn]
+    mov rsi, r13
+    call sig_compatible
+    lea r15, [s_empty]
+    test al, al
+    jz .tc_cannot
+    cmp dword [r12 + CExpr.kind], CE_CALL_VIRT
+    jne .tc_can
+    cmp byte [r13 + Func.has_overrides], 0
+    jne .tc_cannot
+.tc_can:
+    lea r15, [s_musttail]
+.tc_cannot:
+    LSBSTR .args
+    LINE "%sreturn %s(%s); }", r15, [r13 + Func.cname], rax
+    jmp .out
+
+.block:
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_block
+    jmp .out
+
+.check:
+    cmp byte [rbx + CStmt.proved], 0
+    je .check_run
+    cmp byte [opt_checked], 0
+    je .out
+.check_run:
+    LOCID rbx + CStmt.loc
+    mov r12d, eax                     ; loc
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    mov r13, rax                      ; c
+    cmp qword [rbx + CStmt.msg], 0
+    je .check_plain
+    call tmpn
+    mov r14, rax                      ; m
+    mov rdi, [rbx + CStmt.msg]
+    call ex
+    LINE `if (__builtin_expect(!%s, 0)) { cs_str *%s = %s; cs_stopf(%d, \"%%.*s\", (int)%s->len, (const char *)%s->d); }`, r13, r14, rax, r12, r14, r14
+    jmp .out
+.check_plain:
+    LINE "if (__builtin_expect(!%s, 0)) cs_stop_check(%d, %d);", r13, r12, [rbx + CStmt.stop]
+    jmp .out
+
+.unreachable:
+    LOCID rbx + CStmt.loc
+    LINE "cs_unreachable(%d);", rax
+    jmp .out
+
+.lock:
+    call tmpn
+    mov r12, rax                      ; m
+    mov r13, [rbx + CStmt.var]
+    mov r13, [r13 + CVar.type]        ; vt
+    LOCID rbx + CStmt.loc             ; arguments right to left
+    mov r14d, eax
+    mov rdi, [rbx + CStmt.e]
+    call ex
+    LINE "{ cs_mutex *%s = %s; cs_mutex_lock(%s, %d);", r12, rax, r12, r14
+    mov rdi, r13                      ; arguments right to left
+    call ctype
+    mov r14, rax
+    mov rdi, r13
+    call ctype
+    mov rcx, [rbx + CStmt.var]
+    LINE "%s *%s = (%s *)%s->val;", rax, [rcx + CVar.cname], r14, r12
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    XFMT "cs_mutex_unlock(%s); cs_mutex_release(%s);", r12, r12
+    mov rdi, rax
+    call scope_add_action
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_list
+    mov edi, 1
+    call pop_escope
+    LINE "}"
+    jmp .out
+
+section .rodata
+s_v_this:       db "v_this", 0
+s_musttail:     db "__attribute__((musttail)) ", 0
+align 8
+; st's case for each statement kind
+st_cases:
+    dq st.expr              ; CS_EXPR
+    dq st.let               ; CS_LET
+    dq st.assign            ; CS_ASSIGN
+    dq st.if                ; CS_IF
+    dq st.loop              ; CS_LOOP
+    dq st.break             ; CS_BREAK
+    dq st.continue          ; CS_CONTINUE
+    dq st.return            ; CS_RETURN
+    dq st.tailcall          ; CS_TAILCALL
+    dq st.block             ; CS_BLOCK
+    dq st.check             ; CS_CHECK
+    dq st.unreachable       ; CS_UNREACHABLE
+    dq st.yield             ; CS_YIELD
+    dq st.lock              ; CS_LOCK
+%if ($ - st_cases) != (CS_LOCK + 1) * 8
+    %error "st_cases does not cover every CSKind"
+%endif
+section .text
+
+; ======================================================================== locals that are never shared
+
+; A local list, map or set that always holds freshly made storage, and is only ever
+; looked at in place, cannot be sharing that storage with anything. Changing it then
+; needs no "is this shared?" test, which matters in inner loops.
+
+; static bool uq_type(Type *t)
+uq_type:
+    xor eax, eax
+    test rdi, rdi
+    jz .done
+    mov ecx, [rdi + Type.kind]
+    cmp ecx, TY_LIST
+    je .yes
+    cmp ecx, TY_MAP
+    je .yes
+    cmp ecx, TY_SET
+    jne .done
+.yes:
+    mov eax, 1
+.done:
+    ret
+
+; static void uq_disqualify(CVar *v)        rbx = v
+uq_disqualify:
+    push rbx
+    mov rbx, rdi
+    test rdi, rdi
+    jz .done
+    mov rdi, [rbx + CVar.type]
+    call uq_type
+    test al, al
+    jz .done
+    lea rdi, [uq_bad]
+    mov rsi, rbx
+    call vpush8
+.done:
+    pop rbx
+    ret
+
+; static bool uq_fresh(CExpr *e, CVar **dep)
+;   Does e always produce storage nothing else holds? *dep receives a variable it depends on.
+uq_fresh:
+    mov qword [rsi], 0
+    mov eax, [rdi + CExpr.kind]
+    cmp eax, CE_LIST
+    je .yes
+    cmp eax, CE_MAP
+    je .yes
+    cmp eax, CE_SET
+    je .yes
+    cmp eax, CE_SLICE
+    je .slice
+    cmp eax, CE_INTR
+    je .intr
+    cmp eax, CE_BLOCK
+    je .block
+.no:
+    xor eax, eax
+    ret
+.yes:
+    mov eax, 1
+    ret
+.slice:
+    mov rax, [rdi + CExpr.type]
+    cmp dword [rax + Type.kind], TY_LIST
+    sete al
+    ret
+.intr:
+    mov eax, [rdi + CExpr.op]
+    cmp eax, I_LIST_REPEAT
+    je .yes
+    cmp eax, I_LIST_CONCAT
+    je .yes
+    cmp eax, I_STR_BYTES
+    je .yes
+    jmp .no
+.block:
+    mov rax, [rdi + CExpr.a]
+    test rax, rax
+    jz .no
+    cmp dword [rax + CExpr.kind], CE_VAR
+    jne .no
+    mov rdx, [rax + CExpr.var]        ; the variable handed back
+    xor ecx, ecx
+.stmt:
+    cmp ecx, [rdi + CExpr.nstmts]
+    jge .no
+    mov rax, [rdi + CExpr.stmts]
+    mov rax, [rax + rcx * 8]
+    cmp dword [rax + CStmt.kind], CS_LET
+    jne .next
+    cmp [rax + CStmt.var], rdx
+    jne .next
+    mov [rsi], rdx
+    jmp .yes
+.next:
+    inc ecx
+    jmp .stmt
+
+; the intrinsics that only borrow all their operands, and those that borrow the first
+%define UQ_BORROW_ALL (BIT(I_LEN) | BIT(I_LIST_POP) | BIT(I_LIST_CLEAR) | BIT(I_LIST_CONCAT) | BIT(I_LIST_REPEAT) | BIT(I_LIST_CONTAINS) | \
+    BIT(I_STR_CONCAT) | BIT(I_STR_CONTAINS) | BIT(I_STR_DECODE) | BIT(I_STR_CHARLEN) | BIT(I_STR_FROM_BYTES) | BIT(I_STR_BYTES) | \
+    BIT(I_MAP_HAS) | BIT(I_MAP_GETOPT) | BIT(I_MAP_REMOVE) | BIT(I_MAP_CLEAR) | BIT(I_MAP_CAP) | BIT(I_MAP_LIVE) | \
+    BIT(I_MAP_KEY_AT) | BIT(I_MAP_VAL_AT) | BIT(I_RANGE_HAS) | BIT(I_PRINT) | BIT(I_WRITE) | BIT(I_LIST_REMOVE_AT))
+%define UQ_BORROW_FIRST (BIT(I_LIST_PUSH) | BIT(I_LIST_INSERT) | BIT(I_MAP_SET) | BIT(I_SET_ADD) | BIT(I_LIST_EXTEND) | BIT(I_LIST_UNIQUE))
+
+; static void uq_expr(CExpr *e, bool borrowed)
+;   rbx = e, r12d = borrowed, r13d = i, r14d = first index for the default
+uq_expr:
+    FRAME 8
+    mov rbx, rdi
+    movzx r12d, sil
+    test rdi, rdi
+    jz .out
+    mov eax, [rbx + CExpr.kind]
+    cmp eax, CE_VAR
+    je .var
+    cmp eax, CE_INDEX
+    je .index
+    cmp eax, CE_SLICE
+    je .index
+    cmp eax, CE_MAP_GET
+    je .index
+    KIND_IN rax, WRAP_KINDS | BIT(CE_OPT_HAS) | BIT(CE_ENUM_TAG) | BIT(CE_IS)
+    jc .look_a
+    cmp eax, CE_CMP
+    je .cmp
+    cmp eax, CE_STRBUILD
+    je .all_borrowed
+    cmp eax, CE_INTR
+    je .intr
+    cmp eax, CE_BLOCK
+    je .block
+    cmp eax, CE_CALL
+    je .call
+    cmp eax, CE_CALL_VIRT
+    je .call
+    cmp eax, CE_CALL_IFACE
+    je .call
+    ; anything else: every part is used up
+    mov rdi, [rbx + CExpr.a]
+    xor esi, esi
+    call uq_expr
+    mov rdi, [rbx + CExpr.b]
+    xor esi, esi
+    call uq_expr
+    mov rdi, [rbx + CExpr.c]
+    xor esi, esi
+    call uq_expr
+    xor r13d, r13d
+    jmp .args_owned
+.var:
+    test r12b, r12b
+    jnz .out
+    mov rdi, [rbx + CExpr.var]
+    call uq_disqualify
+    jmp .out
+.index:
+    mov rdi, [rbx + CExpr.a]
+    mov esi, 1
+    call uq_expr
+    xor esi, esi
+    cmp dword [rbx + CExpr.kind], CE_MAP_GET
+    sete sil
+    mov rdi, [rbx + CExpr.b]
+    call uq_expr
+    mov rdi, [rbx + CExpr.c]
+    xor esi, esi
+    call uq_expr
+    jmp .out
+.look_a:
+    mov rdi, [rbx + CExpr.a]
+    mov esi, 1
+    call uq_expr
+    jmp .out
+.cmp:
+    mov rdi, [rbx + CExpr.a]
+    mov esi, 1
+    call uq_expr
+    mov rdi, [rbx + CExpr.b]
+    mov esi, 1
+    call uq_expr
+    jmp .out
+.intr:
+    mov eax, [rbx + CExpr.op]
+    cmp eax, 64
+    jae .intr_owned
+    mov r11, UQ_BORROW_ALL
+    bt r11, rax
+    jc .all_borrowed
+    mov r11, UQ_BORROW_FIRST
+    bt r11, rax
+    jnc .intr_owned
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax]
+    mov esi, 1
+    call uq_expr
+    mov r13d, 1
+    jmp .args_owned
+.intr_owned:
+    xor r13d, r13d
+    jmp .args_owned
+.all_borrowed:
+    xor r13d, r13d
+.borrowed_arg:
+    cmp r13d, [rbx + CExpr.nargs]
+    jge .out
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r13 * 8]
+    mov esi, 1
+    call uq_expr
+    inc r13d
+    jmp .borrowed_arg
+; uq_expr(args[i], false) for i from r13d on
+.args_owned:
+    cmp r13d, [rbx + CExpr.nargs]
+    jge .out
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r13 * 8]
+    xor esi, esi
+    call uq_expr
+    inc r13d
+    jmp .args_owned
+.block:
+    mov rdi, [rbx + CExpr.stmts]
+    mov esi, [rbx + CExpr.nstmts]
+    call uq_stmts
+    mov rax, [rbx + CExpr.a]
+    test rax, rax
+    jz .out
+    cmp dword [rax + CExpr.kind], CE_VAR
+    jne .block_value
+    ; handing back a variable the block itself declared is its last use
+    mov rdx, [rax + CExpr.var]
+    xor ecx, ecx
+.block_stmt:
+    cmp ecx, [rbx + CExpr.nstmts]
+    jge .block_value
+    mov rax, [rbx + CExpr.stmts]
+    mov rax, [rax + rcx * 8]
+    cmp dword [rax + CStmt.kind], CS_LET
+    jne .block_next
+    cmp [rax + CStmt.var], rdx
+    je .out
+.block_next:
+    inc ecx
+    jmp .block_stmt
+.block_value:
+    mov rdi, [rbx + CExpr.a]
+    xor esi, esi
+    call uq_expr
+    jmp .out
+.call:
+    xor r13d, r13d
+.call_arg:
+    cmp r13d, [rbx + CExpr.nargs]
+    jge .out
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r13 * 8]
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    jz .call_value
+    cmp byte [rax + r13], 0
+    je .call_value
+    ; passed by ref: it is made private again after the call
+    cmp dword [rdi + CExpr.kind], CE_VAR
+    je .call_next
+    call uq_place
+    jmp .call_next
+.call_value:
+    xor esi, esi
+    call uq_expr
+.call_next:
+    inc r13d
+    jmp .call_arg
+.out:
+    UNFRAME
+
+; static void uq_place(CExpr *p): a place that is written   rbx = p
+uq_place:
+    push rbx
+    mov rbx, rdi
+    mov eax, [rbx + CExpr.kind]
+    cmp eax, CE_VAR
+    je .done
+    cmp eax, CE_INDEX
+    je .index
+    cmp eax, CE_MAP_GET
+    je .map_get
+    cmp eax, CE_FIELD
+    je .part
+    cmp eax, CE_TUPLE_GET
+    je .part
+    cmp eax, CE_OPT_GET
+    je .part
+    xor esi, esi
+    call uq_expr
+    jmp .done
+.index:
+    mov rax, [rbx + CExpr.a]
+    cmp dword [rax + CExpr.kind], CE_VAR
+    jne .map_get
+    lea rdi, [uq_written]
+    mov rsi, [rax + CExpr.var]
+    call vpush8
+.map_get:
+    mov rdi, [rbx + CExpr.a]
+    call uq_place
+    mov rdi, [rbx + CExpr.b]
+    xor esi, esi
+    call uq_expr
+    jmp .done
+.part:
+    mov rdi, [rbx + CExpr.a]
+    mov rax, [rdi + CExpr.type]
+    cmp dword [rax + Type.kind], TY_CLASS
+    jne .part_place
+    mov esi, 1
+    call uq_expr
+    jmp .done
+.part_place:
+    call uq_place
+.done:
+    pop rbx
+    ret
+
+; static void uq_assigned(CVar *v, CExpr *e)        rbx = v, r12 = e
+uq_assigned:
+    push rbx
+    push r12
+    sub rsp, 24
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, [rbx + CVar.type]
+    call uq_type
+    test al, al
+    jz .done
+    cmp byte [rbx + CVar.is_global], 0
+    jne .bad
+    cmp byte [rbx + CVar.is_param], 0
+    je .candidate
+    cmp byte [rbx + CVar.is_ref], 0
+    jne .candidate
+.bad:
+    mov rdi, rbx
+    call uq_disqualify
+    jmp .done
+.candidate:
+    lea rdi, [uq_cands]
+    mov rsi, rbx
+    call vpush8
+    ; a value that might be shared is made private right after the assignment (see st_assign)
+    mov rdi, r12
+    mov rsi, rsp                      ; dep
+    call uq_fresh
+    test al, al
+    jz .done
+    cmp qword [rsp], 0
+    je .done
+    lea rdi, [uq_deps]
+    mov esi, UqDep_size
+    call vslot
+    mov [rax + UqDep.outer], rbx
+    mov rcx, [rsp]
+    mov [rax + UqDep.inner], rcx
+.done:
+    add rsp, 24
+    pop r12
+    pop rbx
+    ret
+
+; bool uq_is_fresh(CExpr *e): also used by the native code generator
+uq_is_fresh:
+    sub rsp, 24
+    mov rsi, rsp
+    call uq_fresh
+    add rsp, 24
+    ret
+
+; static void uq_stmts(CStmt **ss, int n)        rbx = ss, r12d = n, r13d = i, r14 = s
+uq_stmts:
+    FRAME 8
+    mov rbx, rdi
+    mov r12d, esi
+    xor r13d, r13d
+.stmt:
+    cmp r13d, r12d
+    jge .done
+    mov r14, [rbx + r13 * 8]
+    mov eax, [r14 + CStmt.kind]
+    cmp eax, CS_LET
+    je .let
+    cmp eax, CS_ASSIGN
+    je .assign
+    cmp eax, CS_RETURN
+    je .return
+    mov rdi, [r14 + CStmt.e]
+    xor esi, esi
+    call uq_expr
+    mov rdi, [r14 + CStmt.msg]
+    xor esi, esi
+    call uq_expr
+    jmp .nested
+.let:
+    mov rdi, [r14 + CStmt.e]
+    test rdi, rdi
+    jnz .let_value
+    mov rdi, [r14 + CStmt.var]
+    call uq_disqualify
+    jmp .nested
+.let_value:
+    mov rax, [r14 + CStmt.var]        ; a loop looking at the variable: no lasting share
+    cmp byte [rax + CVar.is_snapshot], 0
+    je .let_use
+    cmp dword [rdi + CExpr.kind], CE_VAR
+    je .nested
+.let_use:
+    xor esi, esi
+    call uq_expr
+    mov rdi, [r14 + CStmt.var]
+    mov rsi, [r14 + CStmt.e]
+    call uq_assigned
+    jmp .nested
+.assign:
+    mov rdi, [r14 + CStmt.e]
+    xor esi, esi
+    call uq_expr
+    mov rdi, [r14 + CStmt.target]
+    cmp dword [rdi + CExpr.kind], CE_VAR
+    jne .assign_place
+    mov rdi, [rdi + CExpr.var]
+    mov rsi, [r14 + CStmt.e]
+    call uq_assigned
+    jmp .nested
+.assign_place:
+    call uq_place
+    jmp .nested
+.return:
+    mov rdi, [r14 + CStmt.e]          ; the variable's last use
+    test rdi, rdi
+    jz .return_use
+    cmp dword [rdi + CExpr.kind], CE_VAR
+    je .nested
+.return_use:
+    xor esi, esi
+    call uq_expr
+.nested:
+    mov rdi, [r14 + CStmt.body]
+    mov esi, [r14 + CStmt.nbody]
+    call uq_stmts
+    mov rdi, [r14 + CStmt.els]
+    mov esi, [r14 + CStmt.nels]
+    call uq_stmts
+    mov rdi, [r14 + CStmt.step]
+    mov esi, [r14 + CStmt.nstep]
+    call uq_stmts
+    inc r13d
+    jmp .stmt
+.done:
+    UNFRAME
+
+; void find_unique_locals(Func *f): sets CVar.unique for f's locals (and ref parameters)
+;   whose storage is never shared.   rbx = f, r12d = i, r13 = v, r14d = k
+find_unique_locals:
+    FRAME 8
+    mov rbx, rdi
+    xor eax, eax
+    mov [uq_cands + VEC_LEN], eax
+    mov [uq_bad + VEC_LEN], eax
+    mov [uq_deps + VEC_LEN], eax
+    mov [uq_written + VEC_LEN], eax
+    xor r12d, r12d
+.param:
+    cmp r12d, [rbx + Func.nparams]
+    jge .params_done
+    mov rax, [rbx + Func.params]
+    mov r13, [rax + r12 * 8]
+    cmp byte [r13 + CVar.is_ref], 0
+    je .param_next
+    mov rax, [r13 + CVar.type]
+    cmp dword [rax + Type.kind], TY_LIST
+    jne .param_next
+    lea rdi, [uq_cands]
+    mov rsi, r13
+    call vpush8
+.param_next:
+    inc r12d
+    jmp .param
+.params_done:
+    mov rdi, [rbx + Func.body]
+    mov esi, [rbx + Func.nbody]
+    call uq_stmts
+    ; only worth keeping private if it is actually written in place
+    xor r12d, r12d
+.cand:
+    cmp r12d, [uq_cands + VEC_LEN]
+    jge .cands_done
+    mov rax, [uq_cands + VEC_DATA]
+    mov r13, [rax + r12 * 8]
+    mov byte [r13 + CVar.unique], 0
+    mov rax, [r13 + CVar.type]
+    cmp dword [rax + Type.kind], TY_LIST
+    je .written
+    mov byte [r13 + CVar.unique], 1
+    jmp .cand_next
+.written:
+    xor r14d, r14d
+.written_look:
+    cmp r14d, [uq_written + VEC_LEN]
+    jge .cand_next
+    mov rax, [uq_written + VEC_DATA]
+    cmp [rax + r14 * 8], r13
+    jne .written_next
+    mov byte [r13 + CVar.unique], 1
+.written_next:
+    inc r14d
+    jmp .written_look
+.cand_next:
+    inc r12d
+    jmp .cand
+.cands_done:
+    xor r12d, r12d
+.bad:
+    cmp r12d, [uq_bad + VEC_LEN]
+    jge .bad_done
+    mov rax, [uq_bad + VEC_DATA]
+    mov rax, [rax + r12 * 8]
+    mov byte [rax + CVar.unique], 0
+    inc r12d
+    jmp .bad
+.bad_done:
+.again:                               ; until nothing changes
+    xor r14d, r14d                    ; changed
+    xor r12d, r12d
+.dep:
+    cmp r12d, [uq_deps + VEC_LEN]
+    jge .deps_done
+    movsxd rax, r12d
+    shl rax, 4                        ; * UqDep_size
+    add rax, [uq_deps + VEC_DATA]
+    mov rcx, [rax + UqDep.outer]
+    cmp byte [rcx + CVar.unique], 0
+    je .dep_next
+    mov rdx, [rax + UqDep.inner]
+    cmp byte [rdx + CVar.unique], 0
+    jne .dep_next
+    mov byte [rcx + CVar.unique], 0
+    mov r14d, 1
+.dep_next:
+    inc r12d
+    jmp .dep
+.deps_done:
+    test r14d, r14d
+    jnz .again
+    UNFRAME
+
+; ======================================================================== functions
+
+; static char *signature(Func *f): "static R name(params)"
+;   rbx = f, r12d = first (no parameter written yet), r13d = i, r14 = the parameter,
+;   [rbp+.b] = SB b
+signature:
+    FRAME 32
+.b      equ -64
+.x      equ -72
+    mov rbx, rdi
+    SB_ZERO .b
+    mov r12d, 1
+    lea rax, [s_void]
+    cmp byte [rbx + Func.is_ctor], 0
+    jne .have_ret
+    mov rdi, [rbx + Func.ret]
+    call ctype
+.have_ret:
+    LSBPF .b, "static %s %s(", rax, [rbx + Func.cname]
+    cmp byte [rbx + Func.is_lambda], 0
+    je .no_self
+    LSBPUTS .b, "cs_closure *self_"
+    xor r12d, r12d
+.no_self:
+    cmp qword [rbx + Func.this_var], 0
+    je .no_this
+    mov r14, [rbx + Func.owner]       ; ot
+    cmp dword [r14 + Type.kind], TY_STRUCT
+    jne .this_ctype
+    XFMT "T%d *", [r14 + Type.id]
+    jmp .this_have
+.this_ctype:
+    mov rdi, r14
+    call ctype
+.this_have:
+    LSBPF .b, "%s%sv_this", rax, s_empty
+    mov rdi, r14
+    call ctype
+    xor r12d, r12d
+.no_this:
+    xor r13d, r13d
+.param:
+    cmp r13d, [rbx + Func.nparams]
+    jge .params_done
+    mov rax, [rbx + Func.params]
+    mov r14, [rax + r13 * 8]
+    lea rax, [s_empty]
+    lea rcx, [s_star]
+    cmp byte [r14 + CVar.is_ref], 0
+    cmovne rax, rcx
+    mov [rbp + .x], rax
+    mov rdi, [r14 + CVar.type]
+    call ctype
+    lea rcx, [s_empty]
+    lea rdx, [s_comma]
+    test r12d, r12d
+    cmovz rcx, rdx
+    LSBPF .b, "%s%s %s%s", rcx, rax, [rbp + .x], [r14 + CVar.cname]
+    xor r12d, r12d
+    inc r13d
+    jmp .param
+.params_done:
+    mov rax, [rbx + Func.decl]
+    test rax, rax
+    jz .not_foreign
+    cmp dword [rax + FuncDecl.foreign], 0
+    je .not_foreign
+    lea rcx, [s_empty]
+    lea rdx, [s_comma]
+    test r12d, r12d
+    cmovz rcx, rdx
+    LSBPF .b, "%sint loc_", rcx
+    xor r12d, r12d
+.not_foreign:
+    test r12d, r12d
+    jz .close
+    LSBPUTS .b, "void"
+.close:
+    LSBPUTS .b, ")"
+    mov rdi, [rbp + .b + SB.data]
+    mov rsi, [rbp + .b + SB.len]
+    call xstrndup
+    UNFRAME
+
+; static void emit_generator(Func *f)
+;   rbx = f, r12 = sig, r13d = id, r14 / r15 = scratch,
+;   [rbp+.body], [rbp+.frame], [rbp+.make], [rbp+.entry] = SBs, [rbp+.locals] = VarVec
+emit_generator:
+    FRAME 128
+.body   equ -64
+.frame  equ -88
+.make   equ -112
+.entry  equ -136
+.locals equ -152
+.x      equ -160
+.y      equ -168
+    mov rbx, rdi
+    SB_ZERO .body
+    SB_ZERO .frame
+    SB_ZERO .make
+    SB_ZERO .entry
+    ZERO .locals, VEC_SIZE
+    lea rax, [rbp + .body]
+    mov [o], rax
+    mov qword [scope], 0
+    mov rdi, rbx
+    call find_unique_locals
+    mov edi, 2
+    xor esi, esi
+    call push_escope
+    mov rdi, rbx
+    call signature
+    mov r12, rax
+    mov r13d, [rbx + Func.id]
+    mov dword [gen_nyields], 0
+    mov qword [gen_drop + SB.len], 0
+    LSBPF .frame, "struct Gen_%d { cs_gen hdr;", r13
+    LSBPF .make, `%s {\n    struct Gen_%d *g_ = (struct Gen_%d *)cs_gen_new(sizeof(struct Gen_%d), gen_%d, gendrop_%d);\n`, r12, r13, r13, r13, r13, r13
+    LINE "struct Gen_%d *g_ = (struct Gen_%d *)gb_;", r13, r13
+    cmp qword [rbx + Func.this_var], 0
+    je .no_this
+    mov r14, [rbx + Func.owner]       ; ot
+    cmp dword [r14 + Type.kind], TY_STRUCT
+    jne .this_object
+    ; works on its own copy of the struct
+    LSBPF .frame, " T%d v_this;", [r14 + Type.id]
+    mov rdi, r14
+    lea rsi, [s_deref_this]
+    call retain_x
+    LSBPF .make, `    g_->v_this = %s;\n`, rax
+    LINE "T%d *v_this = &g_->v_this; (void)v_this;", [r14 + Type.id]
+    jmp .this_added
+.this_object:
+    mov rdi, r14
+    call ctype
+    LSBPF .frame, " %s v_this;", rax
+    LSBPUTS .make, `    g_->v_this = v_this;\n`
+    mov rdi, r14
+    call ctype
+    LINE "%s v_this = g_->v_this; (void)v_this;", rax
+.this_added:
+    lea rdi, [s_g_this]
+    mov rsi, r14
+    call scope_add
+.no_this:
+    xor r15d, r15d
+.param:
+    cmp r15d, [rbx + Func.nparams]
+    jge .params_done
+    mov rax, [rbx + Func.params]
+    mov r14, [rax + r15 * 8]
+    mov rdi, [r14 + CVar.type]
+    call ctype
+    LSBPF .frame, " %s l%d;", rax, [r14 + CVar.id]
+    LSBPF .make, `    g_->l%d = %s;\n`, [r14 + CVar.id], [r14 + CVar.cname]
+    XFMT "g_->l%d", [r14 + CVar.id]
+    mov [r14 + CVar.cname], rax
+    mov rdi, rax
+    mov rsi, [r14 + CVar.type]
+    call scope_add
+    inc r15d
+    jmp .param
+.params_done:
+    mov rdi, [rbx + Func.body]
+    mov esi, [rbx + Func.nbody]
+    lea rdx, [rbp + .locals]
+    call gen_collect
+    xor r15d, r15d
+.local:
+    cmp r15d, [rbp + .locals + VEC_LEN]
+    jge .locals_done
+    mov rax, [rbp + .locals + VEC_DATA]
+    mov r14, [rax + r15 * 8]
+    mov rdi, [r14 + CVar.type]
+    call ctype
+    LSBPF .frame, " %s l%d;", rax, [r14 + CVar.id]
+    XFMT "g_->l%d", [r14 + CVar.id]
+    mov [r14 + CVar.cname], rax
+    inc r15d
+    jmp .local
+.locals_done:
+    LSBPUTS .frame, ` };\n`
+    LSBPUTS .make, `    return &g_->hdr;\n}\n\n`
+    ; not started yet: only the arguments are alive
+    SBPUTS gen_drop, "    case 0:"
+    mov r14, [scope]
+    mov r15d, [r14 + EScope.vars + VEC_LEN]
+.drop0:
+    dec r15d
+    js .drop0_done
+    movsxd rax, r15d
+    shl rax, 4                        ; * EVar_size
+    add rax, [r14 + EScope.vars + VEC_DATA]
+    mov rdi, [rax + EVar.type]
+    mov rsi, [rax + EVar.cname]
+    call release_s
+    SBPF gen_drop, " %s", rax
+    jmp .drop0
+.drop0_done:
+    SBPUTS gen_drop, ` break;\n`
+    lea rax, [rbp + .entry]
+    mov [o], rax
+    mov rdi, [rbx + Func.body]
+    mov esi, [rbx + Func.nbody]
+    call st_list
+    mov rdi, [scope]
+    call release_scope
+    LINE "g_->hdr.state = -1; return false;"
+    lea rax, [rbp + .body]
+    mov [o], rax
+    LINE "int st_ = g_->hdr.state; g_->hdr.state = -2;"
+    LINE "switch (st_) {"
+    LINE "case 0: break;"
+    mov r15d, 1
+.resume:
+    cmp r15d, [gen_nyields]
+    jg .resume_done
+    LINE "case %d: goto cs_y%d;", r15, r15
+    inc r15d
+    jmp .resume
+.resume_done:
+    LINE "default: g_->hdr.state = st_; return false;"
+    LINE "}"
+    LSBSTR .entry
+    LSBPUTS .body, rax
+    mov qword [scope], 0
+    SBPF s_fprotos, `%s;\nstatic bool gen_%d(cs_gen *gb_, void *out_);\nstatic void gendrop_%d(cs_gen *gb_);\n`, r12, r13, r13
+    LSBSTR .frame
+    SBPUTS s_statics, rax
+    LSBSTR .body
+    SBPF s_funcs, `static bool gen_%d(cs_gen *gb_, void *out_) {\n%s}\n\n`, r13, rax
+    lea rdi, [gen_drop]
+    call sb_str
+    SBPF s_funcs, `static void gendrop_%d(cs_gen *gb_) {\n    struct Gen_%d *g_ = (struct Gen_%d *)gb_; (void)g_;\n    switch (g_->hdr.state) {\n%s    default: break;\n    }\n}\n\n`, r13, r13, r13, rax
+    LSBSTR .make
+    SBPUTS s_funcs, rax
+    UNFRAME
+
+section .rodata
+s_deref_this:   db "(*v_this)", 0
+s_g_this:       db "g_->v_this", 0
+section .text
+
+; static void emit_func(Func *f): the function's prototype, body and closure parts
+;   rbx = f, r12d = i, r13 = the capture / parameter, [rbp+.body] / [rbp+.st] = SBs
+emit_func:
+    FRAME 56
+.body   equ -64
+.st     equ -88
+.x      equ -96
+    mov rbx, rdi
+    mov [fn], rdi
+    cmp byte [rbx + Func.is_generator], 0
+    je .plain
+    call emit_generator
+    UNFRAME
+.plain:
+    SB_ZERO .body
+    lea rax, [rbp + .body]
+    mov [o], rax
+    mov qword [scope], 0
+    mov rdi, rbx
+    call find_unique_locals
+    mov edi, 2
+    xor esi, esi
+    call push_escope
+    cmp byte [rbx + Func.is_lambda], 0
+    je .no_env
+    xor r12d, r12d
+.capture_name:
+    cmp r12d, [rbx + Func.ncaptures]
+    jge .capture_names_done
+    mov rax, [rbx + Func.captures]
+    mov r13, [rax + r12 * 8]
+    XFMT "env_->c%d", [r13 + CVar.id]
+    mov [r13 + CVar.cname], rax
+    inc r12d
+    jmp .capture_name
+.capture_names_done:
+    cmp dword [rbx + Func.ncaptures], 0
+    je .no_env
+    mov eax, [rbx + Func.id]
+    LINE "struct Clo_%d *env_ = (struct Clo_%d *)self_;", rax, rax
+.no_env:
+    cmp qword [rbx + Func.this_var], 0
+    je .no_this
+    mov rsi, [rbx + Func.owner]
+    cmp dword [rsi + Type.kind], TY_CLASS
+    jne .no_this
+    cmp byte [rbx + Func.is_ctor], 0
+    jne .no_this
+    lea rdi, [s_v_this]
+    call scope_add
+.no_this:
+    xor r12d, r12d
+.param_scope:
+    cmp r12d, [rbx + Func.nparams]
+    jge .param_scope_done
+    mov rax, [rbx + Func.params]
+    mov r13, [rax + r12 * 8]
+    cmp byte [r13 + CVar.is_ref], 0
+    jne .param_scope_next
+    mov rdi, [r13 + CVar.cname]
+    mov rsi, [r13 + CVar.type]
+    call scope_add
+.param_scope_next:
+    inc r12d
+    jmp .param_scope
+.param_scope_done:
+    xor r12d, r12d
+.param_unique:
+    cmp r12d, [rbx + Func.nparams]
+    jge .param_unique_done
+    mov rax, [rbx + Func.params]
+    mov r13, [rax + r12 * 8]
+    cmp byte [r13 + CVar.is_ref], 0
+    je .param_unique_next
+    cmp byte [r13 + CVar.unique], 0
+    je .param_unique_next
+    mov rax, [r13 + CVar.type]
+    cmp dword [rax + Type.kind], TY_LIST
+    jne .param_unique_next
+    mov rdi, [rax + Type.elem]
+    call td
+    LINE "cs_list_unique(%s, %s);", [r13 + CVar.cname], rax
+.param_unique_next:
+    inc r12d
+    jmp .param_unique
+.param_unique_done:
+    cmp byte [rbx + Func.has_self_tail], 0
+    je .no_top
+    LINE "cs_top: ;"
+.no_top:
+    mov rdi, [rbx + Func.body]
+    mov esi, [rbx + Func.nbody]
+    call st_list
+    cmp byte [rbx + Func.is_ctor], 0
+    jne .release
+    mov rax, [rbx + Func.ret]
+    cmp rax, [t_void]
+    je .release
+    LINE "cs_unreachable(-1);"
+    jmp .ended
+.release:
+    mov rdi, [scope]
+    call release_scope
+.ended:
+    mov qword [scope], 0
+    mov rdi, rbx
+    call signature
+    SBPF s_fprotos, `%s;\n`, rax
+    LSBSTR .body                      ; arguments right to left
+    mov [rbp + .x], rax
+    mov rdi, rbx
+    call signature
+    SBPF s_funcs, `%s {\n%s}\n\n`, rax, [rbp + .x]
+    cmp byte [rbx + Func.is_lambda], 0
+    je .out
+    cmp dword [rbx + Func.ncaptures], 0
+    jne .closure_struct
+    SBPF s_statics, `static cs_closure clo_%d = { -1, (void *)%s, NULL, 0 };\n`, [rbx + Func.id], [rbx + Func.cname]
+    jmp .out
+.closure_struct:
+    SB_ZERO .st
+    LSBPF .st, "struct Clo_%d { cs_closure hdr;", [rbx + Func.id]
+    xor r12d, r12d
+.field:
+    cmp r12d, [rbx + Func.ncaptures]
+    jge .fields_done
+    mov rax, [rbx + Func.captures]
+    mov r13, [rax + r12 * 8]
+    lea rax, [s_empty]
+    lea rcx, [s_star]
+    cmp byte [r13 + CVar.is_ref], 0
+    cmovne rax, rcx
+    mov [rbp + .x], rax
+    mov rdi, [r13 + CVar.type]
+    call ctype
+    LSBPF .st, " %s %sc%d;", rax, [rbp + .x], [r13 + CVar.id]
+    inc r12d
+    jmp .field
+.fields_done:
+    mov eax, [rbx + Func.id]
+    LSBPF .st, ` };\nstatic void dropclo_%d(cs_closure *c_) { struct Clo_%d *c = (struct Clo_%d *)c_; (void)c;`, rax, rax, rax
+    xor r12d, r12d
+.drop:
+    cmp r12d, [rbx + Func.ncaptures]
+    jge .drops_done
+    mov rax, [rbx + Func.captures]
+    mov r13, [rax + r12 * 8]
+    cmp byte [r13 + CVar.is_ref], 0
+    jne .drop_next
+    XFMT "c->c%d", [r13 + CVar.id]
+    mov rsi, rax
+    mov rdi, [r13 + CVar.type]
+    call release_s
+    LSBPF .st, " %s", rax
+.drop_next:
+    inc r12d
+    jmp .drop
+.drops_done:
+    LSBPUTS .st, ` }\n`
+    LSBSTR .st
+    SBPUTS s_statics, rax
+.out:
+    UNFRAME
+
+; ======================================================================== the whole program
+
+; char *emit_c_program(void): the C file for the checked program
+;   rbx = loop index / item, r12 = the main function / import, r13 / r14 = scratch,
+;   [rbp+.mainb], [rbp+.globals], [rbp+.out], [rbp+.cpp], [rbp+.w] = SBs
+emit_c_program:
+    FRAME 152
+.mainb   equ -64
+.globals equ -88
+.out     equ -112
+.cpp     equ -136
+.w       equ -160
+.arg     equ -168
+.fin     equ -176
+.k       equ -184
+.x       equ -192
+    SB_ZERO .mainb
+    SB_ZERO .globals
+    SB_ZERO .out
+    SB_ZERO .cpp
+    SB_ZERO .w
+    xor ebx, ebx
+.func:
+    cmp ebx, [all_funcs + VEC_LEN]
+    jge .funcs_done
+    mov rax, [all_funcs + VEC_DATA]
+    mov rdi, [rax + rbx * 8]
+    cmp dword [rdi + Func.state], 2
+    jne .func_next
+    call emit_func
+.func_next:
+    inc ebx
+    jmp .func
+.funcs_done:
+    mov rdi, [init_func]
+    call emit_func
+
+    ; main
+    LSBPUTS .mainb, `int main(int argc, char **argv) {\n    cs_rt_init(argc, argv);\n    cs_locp = cs_locs_data;\n`
+    cmp byte [program_uses_python], 0
+    je .no_py_start
+    LSBPUTS .mainb, `    cs_py_start();\n`
+.no_py_start:
+    LSBPUTS .mainb, `    cs_init_globals();\n`
+    mov r12, [main_func]
+    test r12, r12
+    jz .main_done
+    lea rax, [s_empty]
+    cmp dword [r12 + Func.nparams], 0
+    je .have_arg
+    mov rdi, [t_string]
+    call td
+    XFMT "cs_args(%s)", rax
+.have_arg:
+    mov [rbp + .arg], rax
+    lea rax, [s_empty]
+    cmp byte [program_uses_python], 0
+    je .have_fin
+    lea rax, [s_py_finish]
+.have_fin:
+    cmp byte [opt_leak_check], 0
+    je .fin_done
+    XFMT `    cs_release_globals();\n    cs_leak_report(cs_leak_tab, (int)(sizeof cs_leak_tab / sizeof cs_leak_tab[0]) - 1);\n%s`, rax
+.fin_done:
+    mov [rbp + .fin], rax
+    mov rax, [r12 + Func.ret]
+    cmp rax, [t_void]
+    jne .main_int
+    LSBPF .mainb, `    %s(%s);\n    fflush(stdout);\n%s    return 0;\n`, [r12 + Func.cname], [rbp + .arg], [rbp + .fin]
+    jmp .main_done
+.main_int:
+    LSBPF .mainb, `    int64_t r = %s(%s);\n    fflush(stdout);\n%s    return (int)r;\n`, [r12 + Func.cname], [rbp + .arg], [rbp + .fin]
+.main_done:
+    LSBPUTS .mainb, `}\n`
+
+    xor ebx, ebx
+.global:
+    cmp ebx, [all_globals + VEC_LEN]
+    jge .globals_done
+    mov rax, [all_globals + VEC_DATA]
+    mov r12, [rax + rbx * 8]
+    mov rdi, [r12 + CVar.type]
+    cmp dword [rdi + Type.kind], TY_ERROR
+    je .global_next
+    call ctype
+    LSBPF .globals, `static %s %s;\n`, rax, [r12 + CVar.cname]
+.global_next:
+    inc ebx
+    jmp .global
+.globals_done:
+
+    ; helper functions for every type that came up; generating them can bring in more types
+    xor ebx, ebx
+.helper:
+    cmp ebx, [needed + VEC_LEN]
+    jge .helpers_done
+    mov rax, [needed + VEC_DATA]
+    mov rdi, [rax + rbx * 8]
+    call gen_helpers
+    inc ebx
+    jmp .helper
+.helpers_done:
+
+    LSBPUTS .out, `// Generated by the CSafe compiler. Do not edit.\n`
+    cmp byte [program_uses_threads], 0
+    je .no_threads
+    LSBPUTS .out, `#define CS_PARALLEL 1\n`
+.no_threads:
+    cmp byte [program_uses_python], 0
+    je .no_python
+    LSBPUTS .out, `#define CS_PYTHON 1\n`
+.no_python:
+    cmp byte [program_uses_weak], 0
+    je .no_weak
+    LSBPUTS .out, `#define CS_WEAK 1\n`
+.no_weak:
+    cmp byte [opt_leak_check], 0
+    je .no_leak
+    LSBPUTS .out, `#define CS_LEAK_CHECK 1\n`
+.no_leak:
+    cmp dword [foreign_imports + VEC_LEN], 0
+    je .no_foreign
+    LSBPUTS .out, `#define CS_FOREIGN 1\n`
+.no_foreign:
+    LSBPUTS .out, `#include \"csafe_rt.h\"\n`
+    xor ebx, ebx
+.import:
+    cmp ebx, [foreign_imports + VEC_LEN]
+    jge .imports_done
+    mov rax, [foreign_imports + VEC_DATA]
+    mov r12, [rax + rbx * 8]
+    cmp dword [r12 + ImportDecl.foreign], FOREIGN_PYTHON
+    je .import_next
+    mov qword [rbp + .k], 0
+.header:
+    mov eax, [rbp + .k]
+    cmp eax, [r12 + ImportDecl.nheaders]
+    jge .import_next
+    mov rcx, [r12 + ImportDecl.headers]
+    mov rcx, [rcx + rax * 8]          ; h
+    cmp byte [rcx], '<'
+    jne .header_quoted
+    XFMT `#include %s\n`, rcx
+    jmp .header_have
+.header_quoted:
+    XFMT `#include \"%s\"\n`, rcx
+.header_have:
+    lea rdi, [rbp + .out]
+    lea rcx, [rbp + .cpp]
+    cmp dword [r12 + ImportDecl.foreign], FOREIGN_C
+    cmovne rdi, rcx
+    mov rsi, rax
+    call sb_puts
+    inc qword [rbp + .k]
+    jmp .header
+.import_next:
+    inc ebx
+    jmp .import
+.imports_done:
+    LSBPUTS .out, `\n`
+    cmp qword [s_cpp + SB.len], 0
+    je .no_cpp
+    LSBPUTS .w, `// Generated by the CSafe compiler: the way into the C++ code this program imports. Do not edit.\n#include <cstdint>\n#include <cstdlib>\n#include <cstring>\n#include <exception>\n#include <string>\n#include <vector>\n`
+    LSBSTR .cpp
+    LSBPUTS .w, rax
+    LSBPUTS .w, `extern \"C\" void cs_foreign_fail(const char *what, int loc);\n#define CSW_TRY try {\n#define CSW_CATCH } catch (const std::exception &e_) { cs_foreign_fail(e_.what(), loc_); } catch (...) { cs_foreign_fail(\"an exception that is not a std::exception\", loc_); }\n`
+    lea rdi, [s_cpp]
+    call sb_str
+    LSBPUTS .w, rax
+    LSBSTR .w
+    mov [foreign_cpp_source], rax
+.no_cpp:
+%macro OUT_SB 1
+    lea rdi, [%1]
+    call sb_str
+    LSBPUTS .out, rax
+%endmacro
+    OUT_SB s_fwd
+    OUT_SB s_defs
+    LSBPUTS .out, `\n`
+    OUT_SB s_lits
+    OUT_SB s_protos
+    OUT_SB s_fprotos
+    OUT_SB rbp + .globals
+    OUT_SB s_statics
+    LSBPUTS .out, `\n`
+    OUT_SB s_helpers
+    LSBPUTS .out, `\n`
+    OUT_SB s_funcs
+    cmp byte [opt_leak_check], 0
+    je .no_leak_end
+    ; at the end of the program: let go of the globals, then say what is still alive
+    LSBPUTS .out, `static void cs_release_globals(void) {\n`
+    mov ebx, [all_globals + VEC_LEN]
+.release_global:
+    dec ebx
+    js .released_globals
+    mov rax, [all_globals + VEC_DATA]
+    mov r12, [rax + rbx * 8]
+    mov rdi, [r12 + CVar.type]
+    cmp dword [rdi + Type.kind], TY_ERROR
+    je .release_global
+    call counted
+    test al, al
+    jz .release_global
+    mov rdi, [r12 + CVar.type]
+    mov rsi, [r12 + CVar.cname]
+    call release_s
+    LSBPF .out, `    %s\n`, rax
+    jmp .release_global
+.released_globals:
+    lea rdi, [s_leaks]
+    call sb_str
+    LSBPF .out, `}\nstatic const cs_leak_ent cs_leak_tab[] = {\n%s    { NULL, NULL }\n};\n\n`, rax
+.no_leak_end:
+    LSBPUTS .out, `static const cs_loc cs_locs_data[] = {\n`
+    xor ebx, ebx
+.loc:
+    cmp ebx, [locs + VEC_LEN]
+    jge .locs_done
+    imul r12, rbx, Loc_size
+    add r12, [locs + VEC_DATA]
+    mov edi, [r12 + Loc.file]         ; arguments right to left
+    call src_path
+    mov rdi, rax
+    call strlen
+    mov [rbp + .x], rax
+    mov edi, [r12 + Loc.file]
+    call src_path
+    mov rdi, rax
+    mov esi, [rbp + .x]
+    call c_escape
+    LSBPF .out, `    { \"%s\", %d, %d },\n`, rax, [r12 + Loc.line], [r12 + Loc.col]
+    inc ebx
+    jmp .loc
+.locs_done:
+    LSBPUTS .out, `    { \"\", 0, 0 }\n};\n\n`
+    LSBSTR .mainb
+    LSBPUTS .out, rax
+    LSBSTR .out
+    UNFRAME
+
+section .rodata
+s_py_finish:    db "    cs_py_finish();", 10, 0
+section .text
