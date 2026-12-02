@@ -5316,3 +5316,1346 @@ intr_cases:
     %error "intr_cases does not cover every intrinsic"
 %endif
 section .text
+
+; ======================================================================== conversions, text building, blocks
+
+; Bounds for conversions: rows of dd kind, dd 0, dq lo, dq hi; a row with kind -1
+; ends a table and gives the bounds for every other kind.
+%macro BOUNDS 3
+    [section .rodata]
+    %%lo: db %2, 0
+    %%hi: db %3, 0
+    [section .data]
+    dd %1, 0
+    dq %%lo, %%hi
+    __SECT__
+%endmacro
+
+section .data
+align 8
+f2i_bounds:                           ; a float made whole, to each integer type
+section .text
+    BOUNDS TY_I8,  "-128.0", "127.0"
+    BOUNDS TY_I16, "-32768.0", "32767.0"
+    BOUNDS TY_I32, "-2147483648.0", "2147483647.0"
+    BOUNDS TY_U8,  "0.0", "255.0"
+    BOUNDS TY_U16, "0.0", "65535.0"
+    BOUNDS TY_U32, "0.0", "4294967295.0"
+    BOUNDS TY_U64, "0.0", "18446744073709549568.0"
+    BOUNDS -1,     "-9223372036854775808.0", "9223372036854774784.0"
+section .data
+align 8
+int_bounds:                           ; a whole number, to each integer type
+section .text
+    BOUNDS TY_I8,  "INT8_MIN", "INT8_MAX"
+    BOUNDS TY_I16, "INT16_MIN", "INT16_MAX"
+    BOUNDS TY_I32, "INT32_MIN", "INT32_MAX"
+    BOUNDS TY_U8,  "0", "UINT8_MAX"
+    BOUNDS TY_U16, "0", "UINT16_MAX"
+    BOUNDS TY_U32, "0", "UINT32_MAX"
+    BOUNDS TY_U64, "0", "UINT64_MAX"
+    BOUNDS TY_CHAR, "0", "0x10FFFF"
+    BOUNDS -1,     "INT64_MIN", "INT64_MAX"
+
+; find_bounds(rdi = table, esi = kind): rax = the row for that kind (or the last one)
+find_bounds:
+    mov rax, rdi
+.look:
+    mov ecx, [rax]
+    cmp ecx, -1
+    je .done
+    cmp ecx, esi
+    je .done
+    add rax, 24
+    jmp .look
+.done:
+    ret
+
+; static char *conv_x(CExpr *e): a conversion between number types
+;   rbx = e, r12 = to, r13 = v, r14d = loc, r15 = CT
+conv_x:
+    FRAME 8
+    mov rbx, rdi
+    mov r12, [rbx + CExpr.type]
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    mov r13, rax
+    LOCID rbx + CExpr.loc
+    mov r14d, eax
+    mov rdi, r12
+    call ctype
+    mov r15, rax
+    mov rdi, r12
+    call type_is_float
+    test al, al
+    jnz .plain
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call type_is_float
+    test al, al
+    jz .from_int
+    lea rdi, [f2i_bounds]
+    mov esi, [r12 + Type.kind]
+    call find_bounds
+    push rax
+    push rax
+    mov rdi, r12
+    call type_str
+    pop rcx
+    pop rcx
+    XFMT `((%s)cs_f2i_check(trunc((double)(%s)), %s, %s, \"%s\", %d))`, r15, r13, [rcx + 8], [rcx + 16], rax, r14
+    UNFRAME
+.from_int:
+    mov rdi, rbx
+    call chk
+    test al, al
+    jz .plain
+    lea rdi, [int_bounds]
+    mov esi, [r12 + Type.kind]
+    call find_bounds
+    push rax
+    push rax
+    mov rdi, r12
+    call type_str
+    pop rcx
+    pop rcx
+    XFMT `CS_CONV(%s, %s, %s, %s, \"%s\", %d)`, r15, [rcx + 8], [rcx + 16], r13, rax, r14
+    UNFRAME
+.plain:
+    XFMT "((%s)(%s))", r15, r13
+    UNFRAME
+
+; static char *strbuild_x(CExpr *e): a text built from pieces ("...{x}...")
+;   rbx = e, r12 = b (the buffer's name), r13d = i, r14 = the piece, r15 = fmt / v,
+;   [rbp+.s] = SB s, [rbp+.q] = Seq q
+strbuild_x:
+    FRAME 120
+.s      equ -64
+.q      equ -112
+.v      equ -120
+.width  equ -128
+.prec   equ -136
+.st     equ -144
+.hex    equ -152
+.x      equ -160
+    mov rbx, rdi
+    SB_ZERO .s
+    call tmpn
+    mov r12, rax
+    LSBPF .s, "({ cs_buf %s; %s.p = NULL; %s.len = %s.cap = 0; ", r12, r12, r12, r12
+    xor r13d, r13d
+.piece:
+    cmp r13d, [rbx + CExpr.nargs]
+    jge .done
+    mov rax, [rbx + CExpr.args]
+    mov r14, [rax + r13 * 8]
+    xor r15d, r15d                    ; fmt = e->fmts ? e->fmts[i] : NULL
+    mov rax, [rbx + CExpr.fmts]
+    test rax, rax
+    jz .have_fmt
+    mov r15, [rax + r13 * 8]
+.have_fmt:
+    cmp dword [r14 + CExpr.kind], CE_STR
+    jne .value
+    test r15, r15
+    jnz .value
+    cmp dword [r14 + CExpr.slen], 0
+    je .next
+    mov rdi, [r14 + CExpr.sval]
+    mov esi, [r14 + CExpr.slen]
+    call c_escape
+    LSBPF .s, `cs_buf_put(&%s, \"%s\", %d); `, r12, rax, [r14 + CExpr.slen]
+    jmp .next
+.value:
+    ZERO .q, Seq_size
+    mov rdi, r14
+    lea rsi, [rbp + .q]
+    call borrow1
+    mov [rbp + .v], rax
+    LSBSTR .q + Seq.pre
+    LSBPF .s, "{ %s", rax
+    test r15, r15
+    jz .show
+    ; the format: [width][.prec][x]
+    xor eax, eax
+.width_digit:
+    movzx ecx, byte [r15]
+    sub ecx, '0'
+    cmp ecx, 9
+    ja .width_done
+    imul eax, eax, 10
+    add eax, ecx
+    inc r15
+    jmp .width_digit
+.width_done:
+    mov [rbp + .width], rax
+    mov qword [rbp + .prec], -1
+    cmp byte [r15], '.'
+    jne .prec_done
+    inc r15
+    xor eax, eax
+.prec_digit:
+    movzx ecx, byte [r15]
+    sub ecx, '0'
+    cmp ecx, 9
+    ja .prec_set
+    imul eax, eax, 10
+    add eax, ecx
+    inc r15
+    jmp .prec_digit
+.prec_set:
+    mov [rbp + .prec], rax
+.prec_done:
+    xor eax, eax
+    cmp byte [r15], 'x'
+    sete al
+    mov [rbp + .hex], rax
+    call tmpn
+    mov [rbp + .st], rax
+    LSBPF .s, "int64_t %s = %s.len; ", rax, r12
+    cmp byte [rbp + .hex], 0
+    je .not_hex
+    LSBPF .s, "cs_show_hex(&%s, (uint64_t)%s); ", r12, [rbp + .v]
+    jmp .pad
+.not_hex:
+    cmp dword [rbp + .prec], 0
+    jl .not_fixed
+    LSBPF .s, "cs_show_fixed(&%s, (double)%s, %d); ", r12, [rbp + .v], [rbp + .prec]
+    jmp .pad
+.not_fixed:
+    HNAME [r14 + CExpr.type], s_show
+    LSBPF .s, "%s(&%s, %s, false); ", rax, r12, [rbp + .v]
+.pad:
+    cmp dword [rbp + .width], 0
+    je .post
+    mov rdi, [r14 + CExpr.type]
+    call type_is_number
+    lea rcx, [s_true]
+    lea rdx, [s_false]
+    test al, al
+    cmovnz rcx, rdx
+    LSBPF .s, "cs_pad(&%s, %s, %d, %s); ", r12, [rbp + .st], [rbp + .width], rcx
+    jmp .post
+.show:
+    HNAME [r14 + CExpr.type], s_show
+    LSBPF .s, "%s(&%s, %s, false); ", rax, r12, [rbp + .v]
+.post:
+    LSBSTR .q + Seq.post
+    LSBPF .s, "%s } ", rax
+.next:
+    inc r13d
+    jmp .piece
+.done:
+    LSBPF .s, "cs_buf_take(&%s); })", r12
+    mov rdi, [rbp + .s + SB.data]
+    mov rsi, [rbp + .s + SB.len]
+    call xstrndup
+    UNFRAME
+
+; static char *block_x(CExpr *e): a block with a value, as a statement expression
+;   rbx = e, r12 = the saved o, r13 = r (the result's name, or NULL), [rbp+.sb] = SB sb
+block_x:
+    FRAME 24
+.sb     equ -64
+    mov rbx, rdi
+    SB_ZERO .sb
+    mov r12, [o]
+    lea rax, [rbp + .sb]
+    mov [o], rax
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, [rbx + CExpr.stmts]
+    mov esi, [rbx + CExpr.nstmts]
+    call st_list
+    xor r13d, r13d
+    mov rdi, [rbx + CExpr.a]
+    test rdi, rdi
+    jz .released
+    mov rax, [rbx + CExpr.type]
+    cmp rax, [t_void]
+    je .no_value
+    call tmpn
+    mov r13, rax
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, [rbx + CExpr.type]
+    call ctype
+    LINE "%s %s = %s;", rax, r13, r14
+    jmp .released
+.no_value:
+    call ex
+    LINE "%s;", rax
+.released:
+    mov edi, 1
+    call pop_escope
+    mov [o], r12
+    LSBSTR .sb
+    test r13, r13
+    jz .plain
+    XFMT "({ %s %s; })", rax, r13
+    UNFRAME
+.plain:
+    XFMT "({ %s })", rax
+    UNFRAME
+
+; ======================================================================== ex
+
+; static char *ex(CExpr *e)
+;   Evaluating an expression gives an owned value.
+;   rbx = e, r12 = t (e->type), r13d = loc, r14 / r15 = scratch,
+;   [rbp+.q] = Seq q, [rbp+.c] = char *c[4]
+ex:
+    FRAME 680
+.q      equ -88           ; Seq (48 bytes)
+.c      equ -120          ; char *c[4]
+.s      equ -144          ; SB
+.args   equ -168          ; SB
+.tmpv   equ -344          ; CExpr tmpv (176 bytes)
+.base   equ -520          ; CExpr base (176 bytes)
+.fake   equ -632          ; CVar fake (112 bytes)
+.x      equ -640
+.y      equ -648
+.z      equ -656
+.w      equ -664
+.v      equ -672
+.u      equ -680
+.r      equ -688
+.i      equ -696
+.ops    equ -720          ; CExpr *ops[2] (16 bytes)
+    mov rbx, rdi
+    mov r12, [rbx + CExpr.type]
+    cmp dword [r12 + Type.kind], TY_ERROR
+    je .zero
+    call is_path
+    test al, al
+    jz .not_path
+    mov rdi, rbx
+    call peek
+    mov ecx, [rbx + CExpr.kind]
+    cmp ecx, CE_STR
+    je .done
+    cmp ecx, CE_NONE
+    je .done
+    mov rdi, r12
+    mov rsi, rax
+    call retain_x
+    UNFRAME
+.not_path:
+    LOCID rbx + CExpr.loc
+    mov r13d, eax
+    ZERO .q, Seq_size
+    ZERO .c, 32
+    mov eax, [rbx + CExpr.kind]
+    cmp eax, CE_SLICE
+    ja .zero
+    lea rcx, [ex_cases]
+    jmp [rcx + rax * 8]
+.zero:
+    lea rax, [s_zero]
+.done:
+    UNFRAME
+
+; ways out: wrap(type, &q, rdx = value)
+.wrap_t:
+    mov rdi, r12
+    jmp .wrap_rdi
+.wrap_bool:
+    mov rdi, [t_bool]
+    jmp .wrap_rdi
+.wrap_int:
+    mov rdi, [t_int]
+.wrap_rdi:
+    lea rsi, [rbp + .q]
+    call wrap
+    UNFRAME
+; wrap(t, &q, retain_x(t, rax))
+.wrap_retained:
+    mov rdi, r12
+    mov rsi, rax
+    call retain_x
+    mov rdx, rax
+    jmp .wrap_t
+
+; borrow_all({ e->a, e->b }, 2, c, &q)
+.borrow_ab:
+    sub rsp, 8
+    mov rax, [rbx + CExpr.a]
+    mov [rbp + .ops], rax
+    mov rax, [rbx + CExpr.b]
+    mov [rbp + .ops + 8], rax
+    lea rdi, [rbp + .ops]
+    mov esi, 2
+    lea rdx, [rbp + .c]
+    lea rcx, [rbp + .q]
+    call borrow_all
+    add rsp, 8
+    ret
+
+; rax = borrow1(e->a, &q)
+.borrow_a:
+    sub rsp, 8
+    mov rdi, [rbx + CExpr.a]
+    lea rsi, [rbp + .q]
+    call borrow1
+    add rsp, 8
+    ret
+
+.map_get:
+    call .borrow_a
+    mov r14, rax                      ; m
+    mov rdi, [rbx + CExpr.b]
+    lea rsi, [rbp + .q]
+    call addr_of
+    mov r15, rax                      ; k
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    mov rdi, [rdi + CExpr.type]
+    call map_tds
+    mov [rbp + .x], rax
+    mov rdi, r12
+    call ctype
+    XFMT "(*(%s *)cs_map_get(%s, %s, %s, %d))", rax, r14, r15, [rbp + .x], r13
+    jmp .wrap_retained
+
+.part:                                ; CE_FIELD, CE_TUPLE_GET, CE_ENUM_GET, CE_INDEX
+    ; the base is a temporary: take the part out, then let the rest go
+    lea rdi, [rbp + .tmpv]            ; tmpv = *e
+    mov rsi, rbx
+    mov ecx, CExpr_size / 8
+    rep movsq
+    ZERO .fake, CVar_size
+    call tmpn
+    mov r14, rax                      ; b
+    cmp dword [rbx + CExpr.kind], CE_INDEX
+    jne .part_base
+    call .borrow_ab
+    mov rdi, rbx
+    call chk
+    mov r15d, eax
+    mov rax, [rbx + CExpr.a]
+    mov rax, [rax + CExpr.type]
+    cmp rax, [t_string]
+    sete byte [rbp + .x]              ; is_str
+    cmp dword [rbx + CExpr.index2], 0
+    je .idx_start
+    test r15b, r15b
+    jz .idx_end_plain
+    XFMT "cs_idx_end(%s, %s->len, %d)", [rbp + .c + 8], [rbp + .c], r13
+    jmp .idx_have
+.idx_end_plain:
+    XFMT "(%s->len - %s)", [rbp + .c], [rbp + .c + 8]
+    jmp .idx_have
+.idx_start:
+    mov rax, [rbp + .c + 8]
+    test r15b, r15b
+    jz .idx_have
+    lea rcx, [s_false]
+    lea rdx, [s_true]
+    cmp byte [rbp + .x], 0
+    cmovne rcx, rdx
+    XFMT "cs_idx(%s, %s->len, %d, %s)", [rbp + .c + 8], [rbp + .c], r13, rcx
+.idx_have:
+    mov r15, rax                      ; idx
+    cmp byte [rbp + .x], 0
+    je .idx_list
+    XFMT "%s->d[%s]", [rbp + .c], r15
+    mov rdx, rax
+    jmp .wrap_t
+.idx_list:
+    mov rdi, r12
+    call ctype
+    XFMT "((%s *)%s->data)[%s]", rax, [rbp + .c], r15
+    jmp .wrap_retained
+.part_base:
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov r15, rax
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, r14, r15
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call counted
+    test al, al
+    jz .part_peek
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    mov rsi, r14
+    call release_s
+    LSBPF .q + Seq.post, "%s ", rax
+.part_peek:
+    mov [rbp + .fake + CVar.cname], r14
+    mov rax, [rbx + CExpr.a]
+    mov rax, [rax + CExpr.type]
+    mov [rbp + .fake + CVar.type], rax
+    ZERO .base, CExpr_size
+    mov dword [rbp + .base + CExpr.kind], CE_VAR
+    mov [rbp + .base + CExpr.type], rax
+    lea rax, [rbp + .fake]
+    mov [rbp + .base + CExpr.var], rax
+    lea rax, [rbp + .base]
+    mov [rbp + .tmpv + CExpr.a], rax
+    lea rdi, [rbp + .tmpv]
+    call peek
+    jmp .wrap_retained
+
+.opt_get:
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call type_opt_is_pointer
+    mov r14d, eax
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    test r14b, r14b
+    jnz .done
+    XFMT "(%s).v", rax
+    UNFRAME
+
+.cast:
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, r12
+    call ctype
+    XFMT "((%s)%s)", rax, r14
+    UNFRAME
+
+.unop:
+    cmp dword [rbx + CExpr.op], OP_BITNOT
+    jne .neg
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    mov r14, rax
+    mov rdi, r12
+    call ctype
+    XFMT "((%s)~(%s))", rax, r14
+    UNFRAME
+.neg:
+    mov rdi, rbx
+    call chk
+    test al, al
+    jz .neg_plain
+    mov rdi, r12
+    call type_is_int
+    test al, al
+    jz .neg_plain
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, r12
+    call int_min
+    mov r15, rax
+    mov rdi, r12
+    call ctype
+    XFMT "CS_NEG(%s, %s, %s, %d)", rax, r15, r14, r13
+    UNFRAME
+.neg_plain:
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    XFMT "(-(%s))", rax
+    UNFRAME
+
+.binop:
+    call .borrow_ab
+    mov rdi, r12
+    call ctype
+    mov r14, rax                      ; CT
+    mov rdi, r12
+    call type_is_float
+    test al, al
+    jz .bin_int
+    mov eax, [rbx + CExpr.op]
+    cmp eax, OP_MOD
+    jne .bin_float_op
+    XFMT "fmod(%s, %s)", [rbp + .c], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_float_op:
+    lea rcx, [s_div]
+    cmp eax, OP_ADD
+    lea rdx, [s_add]
+    cmove rcx, rdx
+    cmp eax, OP_SUB
+    lea rdx, [s_sub]
+    cmove rcx, rdx
+    cmp eax, OP_MUL
+    lea rdx, [s_mul]
+    cmove rcx, rdx
+    XFMT "(%s %s %s)", [rbp + .c], rcx, [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_int:
+    mov rdi, r12
+    call type_is_signed
+    mov [rbp + .y], rax               ; sg
+    mov rdi, rbx
+    call chk
+    mov [rbp + .z], rax               ; chk(e)
+    mov eax, [rbx + CExpr.op]
+    cmp eax, OP_ADD
+    je .bin_add
+    cmp eax, OP_SUB
+    je .bin_sub
+    cmp eax, OP_MUL
+    je .bin_mul
+    cmp eax, OP_DIV
+    je .bin_div
+    cmp eax, OP_MOD
+    je .bin_mod
+    cmp eax, OP_SHL
+    je .bin_shl
+    cmp eax, OP_SHR
+    je .bin_shr
+    cmp eax, OP_BAND
+    je .bin_band
+    cmp eax, OP_BOR
+    je .bin_bor
+    XFMT "((%s)(%s ^ %s))", r14, [rbp + .c], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_band:
+    XFMT "((%s)(%s & %s))", r14, [rbp + .c], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_bor:
+    XFMT "((%s)(%s | %s))", r14, [rbp + .c], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_add:
+    lea r15, [s_ADD]
+    lea rax, [s_add]
+    jmp .bin_arith
+.bin_sub:
+    lea r15, [s_SUB]
+    lea rax, [s_sub]
+    jmp .bin_arith
+.bin_mul:
+    lea r15, [s_MUL]
+    lea rax, [s_mul]
+.bin_arith:                           ; r15 = nm, rax = op
+    mov [rbp + .w], rax
+    cmp byte [rbx + CExpr.wrapping], 0
+    je .bin_not_wrapping
+    mov rdi, r12
+    call uint_of
+    XFMT "CS_WRAP(%s, %s, %s, %s, %s)", r14, rax, [rbp + .c], [rbp + .w], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_not_wrapping:
+    cmp byte [rbp + .z], 0
+    je .bin_arith_plain
+    XFMT "CS_%s(%s, %s, %s, %d)", r15, r14, [rbp + .c], [rbp + .c + 8], r13
+    jmp .bin_wrap
+.bin_arith_plain:
+    XFMT "(%s %s %s)", [rbp + .c], [rbp + .w], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_div:
+    lea r15, [s_DIV]
+    lea rax, [s_div]
+    jmp .bin_divmod
+.bin_mod:
+    lea r15, [s_MOD]
+    lea rax, [s_mod]
+.bin_divmod:                          ; r15 = nm, rax = op
+    cmp byte [rbp + .z], 0
+    jne .bin_divmod_checked
+    XFMT "((%s)(%s %s %s))", r14, [rbp + .c], rax, [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_divmod_checked:
+    cmp byte [rbp + .y], 0
+    je .bin_divmod_unsigned
+    mov rdi, r12
+    call int_min
+    XFMT "CS_%sS(%s, %s, %s, %s, %d)", r15, r14, rax, [rbp + .c], [rbp + .c + 8], r13
+    jmp .bin_wrap
+.bin_divmod_unsigned:
+    XFMT "CS_%sU(%s, %s, %s, %d)", r15, r14, [rbp + .c], [rbp + .c + 8], r13
+    jmp .bin_wrap
+.bin_shl:
+    cmp byte [rbp + .z], 0
+    je .bin_shl_plain
+    mov rdi, r12                      ; arguments right to left
+    call type_bits
+    mov [rbp + .w], rax
+    mov rdi, r12
+    call uint_of
+    XFMT "CS_SHL(%s, %s, %d, %s, %s, %d)", r14, rax, [rbp + .w], [rbp + .c], [rbp + .c + 8], r13
+    jmp .bin_wrap
+.bin_shl_plain:
+    mov rdi, r12
+    call uint_of
+    XFMT "((%s)((%s)%s << %s))", r14, rax, [rbp + .c], [rbp + .c + 8]
+    jmp .bin_wrap
+.bin_shr:
+    cmp byte [rbp + .z], 0
+    je .bin_shr_plain
+    mov rdi, r12
+    call type_bits
+    XFMT "CS_SHR(%s, %d, %s, %s, %d)", r14, rax, [rbp + .c], [rbp + .c + 8], r13
+    jmp .bin_wrap
+.bin_shr_plain:
+    XFMT "((%s)(%s >> %s))", r14, [rbp + .c], [rbp + .c + 8]
+.bin_wrap:
+    mov rdx, rax
+    jmp .wrap_t
+
+.cmp:
+    call .borrow_ab
+    mov r14, [rbx + CExpr.a]
+    mov r14, [r14 + CExpr.type]       ; ot
+    mov eax, [rbx + CExpr.op]
+    lea r15, [s_ge]
+    cmp eax, OP_EQ
+    lea rcx, [s_eqeq]
+    cmove r15, rcx
+    cmp eax, OP_NE
+    lea rcx, [s_ne]
+    cmove r15, rcx
+    cmp eax, OP_LT
+    lea rcx, [s_lt]
+    cmove r15, rcx
+    cmp eax, OP_LE
+    lea rcx, [s_le]
+    cmove r15, rcx
+    cmp eax, OP_GT
+    lea rcx, [s_gt]
+    cmove r15, rcx
+    mov rdi, r14
+    call is_scalar
+    test al, al
+    jz .cmp_helper
+    XFMT "(%s %s %s)", [rbp + .c], r15, [rbp + .c + 8]
+    jmp .cmp_wrap
+.cmp_helper:
+    cmp dword [rbx + CExpr.op], OP_EQ
+    jne .cmp_ne
+    HNAME r14, s_eq
+    XFMT "%s(%s, %s)", rax, [rbp + .c], [rbp + .c + 8]
+    jmp .cmp_wrap
+.cmp_ne:
+    cmp dword [rbx + CExpr.op], OP_NE
+    jne .cmp_order
+    HNAME r14, s_eq
+    XFMT "(!%s(%s, %s))", rax, [rbp + .c], [rbp + .c + 8]
+    jmp .cmp_wrap
+.cmp_order:
+    HNAME r14, s_cmp
+    XFMT "(%s(%s, %s) %s 0)", rax, [rbp + .c], [rbp + .c + 8], r15
+.cmp_wrap:
+    mov rdx, rax
+    jmp .wrap_bool
+
+.and:
+    lea r15, [fmt_and]
+    jmp .two
+.or:
+    lea r15, [fmt_or]
+.two:                                 ; arguments right to left: b, then a
+    mov rdi, [rbx + CExpr.b]
+    call ex
+    mov r14, rax
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    XFMT r15, rax, r14
+    UNFRAME
+.not:
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    XFMT "(!%s)", rax
+    UNFRAME
+.cond:
+    mov rdi, [rbx + CExpr.c]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, [rbx + CExpr.b]
+    call ex
+    mov r15, rax
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    XFMT "(%s ? %s : %s)", rax, r15, r14
+    UNFRAME
+
+.call:
+    mov rdi, rbx
+    call call_x
+    UNFRAME
+
+.call_iface:
+    call tmpn
+    mov r14, rax                      ; r
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi]
+    call ex
+    LSBPF .q + Seq.pre, "cs_iface %s = %s; ", r14, rax
+    SB_ZERO .args
+    LSBPF .args, "%s.obj", r14
+    mov r15d, 1
+.iface_arg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .iface_args_done
+    call tmpn
+    mov [rbp + .x], rax               ; tn
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    jz .iface_value
+    cmp byte [rax + r15], 0
+    je .iface_value
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + r15 * 8]
+    lea rsi, [rbp + .q]
+    call lv
+    mov [rbp + .y], rax
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + r15 * 8]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s *%s = &%s; ", rax, [rbp + .x], [rbp + .y]
+    jmp .iface_arg_done
+.iface_value:
+    mov rdi, [rbx + CExpr.args]       ; arguments right to left
+    mov rdi, [rdi + r15 * 8]
+    call ex
+    mov [rbp + .y], rax
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + r15 * 8]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .x], [rbp + .y]
+.iface_arg_done:
+    LSBPF .args, ", %s", [rbp + .x]
+    inc r15d
+    jmp .iface_arg
+.iface_args_done:
+    LSBSTR .args                      ; arguments right to left
+    mov [rbp + .y], rax
+    lea rsi, [s_void_p]
+    INVOKE fnptr_cast, r12, rsi, [rbx + CExpr.args], 1, [rbx + CExpr.nargs], [rbx + CExpr.refs]
+    XFMT "(%s%s.tab[%d])(%s)", rax, r14, [rbx + CExpr.index], [rbp + .y]
+    mov rdx, rax
+    jmp .wrap_t
+
+.call_closure:
+    call .borrow_a
+    mov r14, rax                      ; f
+    mov rdi, [rbx + CExpr.a]
+    call is_path
+    test al, al
+    jz .clo_args
+    cmp dword [rbx + CExpr.nargs], 0
+    je .clo_args
+    ; the function value is read before its arguments are worked out
+    call tmpn
+    mov r15, rax
+    LSBPF .q + Seq.pre, "cs_closure *%s = %s; ", r15, r14
+    mov r14, r15
+.clo_args:
+    SB_ZERO .args
+    LSBPUTS .args, r14
+    xor r15d, r15d
+.clo_arg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .clo_args_done
+    call tmpn
+    mov [rbp + .x], rax
+    mov rdi, [rbx + CExpr.args]       ; arguments right to left
+    mov rdi, [rdi + r15 * 8]
+    call ex
+    mov [rbp + .y], rax
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + r15 * 8]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, [rbp + .x], [rbp + .y]
+    LSBPF .args, ", %s", [rbp + .x]
+    inc r15d
+    jmp .clo_arg
+.clo_args_done:
+    LSBSTR .args                      ; arguments right to left
+    mov [rbp + .y], rax
+    lea rsi, [s_cs_closure_p]
+    INVOKE fnptr_cast, r12, rsi, [rbx + CExpr.args], 0, [rbx + CExpr.nargs], 0
+    XFMT "(%s%s->fn)(%s)", rax, r14, [rbp + .y]
+    mov rdx, rax
+    jmp .wrap_t
+
+.intr:
+    mov rdi, rbx
+    call intr_x
+    UNFRAME
+
+; ---- making values: the new value is released if a later part stops the program
+.list:
+    mov r15, [r12 + Type.elem]        ; et
+    call tmpn
+    mov r14, rax                      ; l
+    SB_ZERO .s
+    mov rdi, r15
+    call td
+    LSBPF .s, "({ cs_list *%s = cs_list_new(%s, %d); ", r14, rax, [rbx + CExpr.nargs]
+    call .scope_value
+    mov qword [rbp + .i], 0
+.list_item:
+    mov eax, [rbp + .i]
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    mov rdi, [rbx + CExpr.args]       ; arguments right to left
+    mov rdi, [rdi + rax * 8]
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    mov ecx, [rbp + .i]
+    lea edx, [rcx + 1]
+    LSBPF .s, "((%s *)%s->data)[%d] = %s; %s->len = %d; ", rax, r14, rcx, [rbp + .x], r14, rdx
+    inc qword [rbp + .i]
+    jmp .list_item
+
+; .scope_value: push_escope(0, 0); scope_add(r14, t)
+.scope_value:
+    sub rsp, 8
+    xor edi, edi
+    xor esi, esi
+    call push_escope
+    mov rdi, r14
+    mov rsi, r12
+    call scope_add
+    add rsp, 8
+    ret
+
+; the end of every value made: pop_escope(false); s += "<name>; })"
+.made:
+    xor edi, edi
+    call pop_escope
+    LSBPF .s, "%s; })", r14
+    mov rdi, [rbp + .s + SB.data]
+    mov rsi, [rbp + .s + SB.len]
+    call xstrndup
+    UNFRAME
+
+.map:
+    call tmpn
+    mov r14, rax                      ; m
+    SB_ZERO .s
+    LSBPF .s, "({ cs_map *%s = cs_map_new(); ", r14
+    call .scope_value
+    mov qword [rbp + .i], 0
+    cmp dword [rbx + CExpr.kind], CE_SET
+    jne .map_pair
+.set_item:
+    mov eax, [rbp + .i]
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    mov rdx, [rbx + CExpr.args]
+    mov rdx, [rdx + rax * 8]
+    mov rdi, r14
+    mov rsi, r12
+    xor ecx, ecx
+    call map_put_x
+    LSBPF .s, "{ %s } ", rax
+    inc qword [rbp + .i]
+    jmp .set_item
+.map_pair:
+    mov eax, [rbp + .i]
+    inc eax
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    call tmpn
+    mov [rbp + .v], rax               ; kt
+    call tmpn
+    mov [rbp + .u], rax               ; v
+    call tmpn
+    mov [rbp + .r], rax               ; ex_
+    call tmpn
+    mov r15, rax                      ; slot
+    ; arguments right to left
+    XFMT "(*%s)", r15
+    mov rsi, rax
+    mov rdi, [r12 + Type.val]
+    call release_s
+    mov [rbp + .x], rax
+    mov rdi, [r12 + Type.elem]
+    mov rsi, [rbp + .v]
+    call release_s
+    mov [rbp + .y], rax
+    mov rdi, r12
+    call map_tds
+    mov [rbp + .z], rax
+    mov rdi, [r12 + Type.val]
+    call ctype
+    mov [rbp + .w], rax
+    mov eax, [rbp + .i]
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8 + 8]
+    call ex
+    mov [rbp + .tmpv], rax            ; (tmpv's room is free here)
+    mov rdi, [r12 + Type.val]
+    call ctype
+    mov [rbp + .tmpv + 8], rax
+    mov eax, [rbp + .i]
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    mov [rbp + .tmpv + 16], rax
+    mov rdi, [r12 + Type.elem]
+    call ctype
+    LSBPF .s, "{ %s %s = %s; %s %s = %s; bool %s; %s *%s = cs_map_put(&%s, &%s, %s, &%s); if (%s) { %s %s } *%s = %s; } ", rax, [rbp + .v], [rbp + .tmpv + 16], [rbp + .tmpv + 8], [rbp + .u], [rbp + .tmpv], [rbp + .r], [rbp + .w], r15, r14, [rbp + .v], [rbp + .z], [rbp + .r], [rbp + .r], [rbp + .y], [rbp + .x], r15, [rbp + .u]
+    add qword [rbp + .i], 2
+    jmp .map_pair
+
+.tuple:
+    call tmpn
+    mov r14, rax                      ; r
+    SB_ZERO .s
+    mov rdi, r12
+    call ctype
+    LSBPF .s, "({ %s %s = {0}; ", rax, r14
+    call .scope_value
+    mov qword [rbp + .i], 0
+.tuple_item:
+    mov eax, [rbp + .i]
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    LSBPF .s, "%s.f%d = %s; ", r14, [rbp + .i], rax
+    inc qword [rbp + .i]
+    jmp .tuple_item
+
+.enum:
+    mov rdi, r12
+    call type_is_boxed_enum
+    test al, al
+    jnz .enum_boxed
+    XFMT "((int32_t)%d)", [rbx + CExpr.index]
+    UNFRAME
+.enum_boxed:
+    cmp dword [rbx + CExpr.nargs], 0
+    jne .enum_alloc
+    mov rdi, r12
+    call need
+    XFMT "(&T%d_c%d)", [r12 + Type.id], [rbx + CExpr.index]
+    UNFRAME
+.enum_alloc:
+    call tmpn
+    mov r14, rax                      ; r
+    SB_ZERO .s
+    mov rdi, r12
+    call ctype
+    LSBPF .s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); %s->rc = 1; %s->tag = %d; ", rax, r14, [r12 + Type.id], r14, r14, [rbx + CExpr.index]
+    call .scope_value
+    mov qword [rbp + .i], 0
+.enum_item:
+    mov eax, [rbp + .i]
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    LSBPF .s, "%s->u.c%d.f%d = %s; ", r14, [rbx + CExpr.index], [rbp + .i], rax
+    inc qword [rbp + .i]
+    jmp .enum_item
+
+.new:
+    call tmpn
+    mov r14, rax                      ; r
+    SB_ZERO .s
+    mov rdi, r12
+    call ctype
+    mov ecx, [r12 + Type.id]
+    LSBPF .s, "({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); ", rax, r14, rcx, r14, r14, rcx, rcx
+    call .scope_value
+    mov qword [rbp + .i], 0
+.new_item:
+    mov eax, [rbp + .i]
+    cmp eax, [rbx + CExpr.nargs]
+    jge .made
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    LSBPF .s, "%s->f%d = %s; ", r14, [rbp + .i], rax
+    inc qword [rbp + .i]
+    jmp .new_item
+
+.closure:
+    mov r15, [rbx + CExpr.fn]         ; f
+    cmp dword [r15 + Func.ncaptures], 0
+    jne .closure_alloc
+    XFMT "(&clo_%d)", [r15 + Func.id]
+    UNFRAME
+.closure_alloc:
+    call tmpn
+    mov r14, rax                      ; r
+    SB_ZERO .s
+    mov eax, [r15 + Func.id]
+    LSBPF .s, "({ struct Clo_%d *%s = cs_small_alloc0(sizeof(struct Clo_%d)); %s->hdr.rc = 1; %s->hdr.fn = (void *)%s; %s->hdr.drop = dropclo_%d; %s->hdr.size = sizeof(struct Clo_%d); ", rax, r14, rax, r14, r14, [r15 + Func.cname], r14, rax, r14, rax
+    mov qword [rbp + .i], 0
+.capture:
+    mov eax, [rbp + .i]
+    cmp eax, [r15 + Func.ncaptures]
+    jge .captures_done
+    mov rcx, [r15 + Func.captures]
+    mov rcx, [rcx + rax * 8]
+    mov ecx, [rcx + CVar.id]
+    mov [rbp + .x], rcx
+    mov rdx, [rbx + CExpr.refs]
+    test rdx, rdx
+    jz .capture_value
+    cmp byte [rdx + rax], 0
+    je .capture_value
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    mov rdi, [rdi + CExpr.var]
+    call cv
+    LSBPF .s, "%s->c%d = &%s; ", r14, [rbp + .x], rax
+    jmp .capture_next
+.capture_value:
+    mov rdi, [rbx + CExpr.args]
+    mov rdi, [rdi + rax * 8]
+    call ex
+    LSBPF .s, "%s->c%d = %s; ", r14, [rbp + .x], rax
+.capture_next:
+    inc qword [rbp + .i]
+    jmp .capture
+.captures_done:
+    LSBPF .s, "(cs_closure *)%s; })", r14
+    mov rdi, [rbp + .s + SB.data]
+    mov rsi, [rbp + .s + SB.len]
+    call xstrndup
+    UNFRAME
+
+.funcref:
+    mov rdi, [rbx + CExpr.fn]
+    call need_thunk
+    mov rax, [rbx + CExpr.fn]
+    XFMT "(&clo_%d)", [rax + Func.id]
+    UNFRAME
+
+.conv:
+    mov rdi, rbx
+    call conv_x
+    UNFRAME
+
+.opt_wrap:
+    mov rdi, r12
+    call type_opt_is_pointer
+    test al, al
+    jz .opt_wrap_struct
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    UNFRAME
+.opt_wrap_struct:
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov r14, rax
+    mov rdi, r12
+    call ctype
+    XFMT "((%s){ true, %s })", rax, r14
+    UNFRAME
+
+.opt_has:
+    call .borrow_a
+    mov r14, rax
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call type_opt_is_pointer
+    test al, al
+    jz .has_struct
+    XFMT "(%s != NULL)", r14
+    jmp .has_wrap
+.has_struct:
+    XFMT "%s.has", r14
+.has_wrap:
+    mov rdx, rax
+    jmp .wrap_bool
+
+.enum_tag:
+    call .borrow_a
+    mov r14, rax
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call type_is_boxed_enum
+    test al, al
+    jz .tag_plain
+    XFMT "((int64_t)%s->tag)", r14
+    jmp .tag_wrap
+.tag_plain:
+    XFMT "((int64_t)%s)", r14
+.tag_wrap:
+    mov rdx, rax
+    jmp .wrap_int
+
+.is:
+    call .borrow_a
+    mov r14, rax
+    mov rdi, [rbx + CExpr.type2]
+    call need
+    mov rax, [rbx + CExpr.type2]
+    XFMT "cs_obj_is((cs_obj *)%s, &cls_%d)", r14, [rax + Type.id]
+    mov rdx, rax
+    jmp .wrap_bool
+
+.to_iface:
+    call tmpn
+    mov r14, rax                      ; v
+    mov r15, [rbx + CExpr.a]
+    mov r15, [r15 + CExpr.type]
+    cmp dword [r15 + Type.kind], TY_STRUCT
+    jne .to_iface_obj
+    mov rdi, r15
+    call need
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    mov ecx, [r15 + Type.id]          ; sid
+    XFMT "({ struct B%d *%s = cs_small_alloc0(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })", rcx, r14, rcx, r14, r14, rcx, rcx, r14, rax, r14, rcx, [r12 + Type.id]
+    UNFRAME
+.to_iface_obj:
+    mov rdi, [rbx + CExpr.a]          ; arguments right to left
+    call ex
+    mov [rbp + .x], rax
+    mov rdi, r15
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; ", rax, r14, [rbp + .x]
+    XFMT "((cs_iface){ (cs_obj *)%s, cs_find_itab(((cs_obj *)%s)->cls, %d) })", r14, r14, [r12 + Type.id]
+    mov rdx, rax
+    jmp .wrap_t
+
+.block:
+    mov rdi, rbx
+    call block_x
+    UNFRAME
+
+.strbuild:
+    mov rdi, rbx
+    call strbuild_x
+    UNFRAME
+
+.range:
+    call tmpn
+    mov r14, rax                      ; r
+    mov rdi, [rbx + CExpr.b]          ; arguments right to left
+    call ex
+    mov r15, rax
+    mov rdi, [rbx + CExpr.a]
+    call ex
+    XFMT "({ cs_range %s; %s.lo = %s; %s.hi = %s; %s; })", r14, r14, rax, r14, r15, r14
+    UNFRAME
+
+.slice:
+    call .borrow_a
+    mov [rbp + .x], rax               ; b
+    call tmpn
+    mov r14, rax                      ; base
+    call tmpn
+    mov r15, rax                      ; lo
+    call tmpn
+    mov [rbp + .y], rax               ; hi
+    ; arguments right to left: the end, the start, the C type
+    mov rdi, [rbx + CExpr.c]
+    test rdi, rdi
+    jz .slice_to_len
+    call ex
+    jmp .slice_end
+.slice_to_len:
+    XFMT "%s->len", r14
+.slice_end:
+    mov [rbp + .z], rax
+    lea rax, [s_zero]
+    mov rdi, [rbx + CExpr.b]
+    test rdi, rdi
+    jz .slice_start
+    call ex
+.slice_start:
+    mov [rbp + .w], rax
+    mov rdi, [rbx + CExpr.a]
+    mov rdi, [rdi + CExpr.type]
+    call ctype
+    LSBPF .q + Seq.pre, "%s %s = %s; int64_t %s = %s; int64_t %s = %s; ", rax, r14, [rbp + .x], r15, [rbp + .w], [rbp + .y], [rbp + .z]
+    mov rdi, rbx
+    call chk
+    lea rcx, [s_false]
+    lea rdx, [s_true]
+    test al, al
+    cmovnz rcx, rdx
+    mov [rbp + .v], rcx
+    mov rax, [rbx + CExpr.a]
+    mov rax, [rax + CExpr.type]
+    cmp rax, [t_string]
+    jne .slice_list
+    XFMT "cs_str_slice(%s, %s, %s, %d, %s)", r14, r15, [rbp + .y], r13, [rbp + .v]
+    mov rdx, rax
+    jmp .wrap_t
+.slice_list:
+    mov rdi, [r12 + Type.elem]
+    call td
+    XFMT "cs_list_slice(%s, %s, %s, %s, %d, %s)", r14, r15, [rbp + .y], rax, r13, [rbp + .v]
+    mov rdx, rax
+    jmp .wrap_t
+
+section .rodata
+fmt_and:        db "(%s && %s)", 0
+fmt_or:         db "(%s || %s)", 0
+s_add:          db "+", 0
+s_sub:          db "-", 0
+s_mul:          db "*", 0
+s_div:          db "/", 0
+s_mod:          db "%", 0
+s_ADD:          db "ADD", 0
+s_SUB:          db "SUB", 0
+s_MUL:          db "MUL", 0
+s_DIV:          db "DIV", 0
+s_MOD:          db "MOD", 0
+s_eqeq:         db "==", 0
+s_ne:           db "!=", 0
+s_lt:           db "<", 0
+s_le:           db "<=", 0
+s_gt:           db ">", 0
+s_ge:           db ">=", 0
+align 8
+; ex's case for each expression kind (paths never get here)
+ex_cases:
+    dq ex.zero              ; CE_INT
+    dq ex.zero              ; CE_FLOAT
+    dq ex.zero              ; CE_BOOL
+    dq ex.zero              ; CE_STR
+    dq ex.zero              ; CE_NONE
+    dq ex.zero              ; CE_VAR
+    dq ex.part              ; CE_FIELD
+    dq ex.part              ; CE_TUPLE_GET
+    dq ex.part              ; CE_INDEX
+    dq ex.map_get           ; CE_MAP_GET
+    dq ex.opt_get           ; CE_OPT_GET
+    dq ex.part              ; CE_ENUM_GET
+    dq ex.unop              ; CE_UNOP
+    dq ex.binop             ; CE_BINOP
+    dq ex.cmp               ; CE_CMP
+    dq ex.and               ; CE_AND
+    dq ex.or                ; CE_OR
+    dq ex.not               ; CE_NOT
+    dq ex.cond              ; CE_COND
+    dq ex.call              ; CE_CALL
+    dq ex.call              ; CE_CALL_VIRT
+    dq ex.call_iface        ; CE_CALL_IFACE
+    dq ex.call_closure      ; CE_CALL_CLOSURE
+    dq ex.intr              ; CE_INTR
+    dq ex.list              ; CE_LIST
+    dq ex.map               ; CE_MAP
+    dq ex.map               ; CE_SET
+    dq ex.tuple             ; CE_TUPLE
+    dq ex.tuple             ; CE_STRUCT
+    dq ex.enum              ; CE_ENUM
+    dq ex.new               ; CE_NEW
+    dq ex.closure           ; CE_CLOSURE
+    dq ex.funcref           ; CE_FUNCREF
+    dq ex.conv              ; CE_CONV
+    dq ex.opt_wrap          ; CE_OPT_WRAP
+    dq ex.opt_has           ; CE_OPT_HAS
+    dq ex.enum_tag          ; CE_ENUM_TAG
+    dq ex.is                ; CE_IS
+    dq ex.cast              ; CE_DOWNCAST
+    dq ex.cast              ; CE_UPCAST
+    dq ex.to_iface          ; CE_TO_IFACE
+    dq ex.block             ; CE_BLOCK
+    dq ex.strbuild          ; CE_STRBUILD
+    dq ex.range             ; CE_RANGE
+    dq ex.slice             ; CE_SLICE
+%if ($ - ex_cases) != (CE_SLICE + 1) * 8
+    %error "ex_cases does not cover every CEKind"
+%endif
+section .text
