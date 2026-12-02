@@ -1,0 +1,1630 @@
+# CSafe Language Specification
+
+**Draft 0.1.** Nothing in this document is implemented yet. It describes what the compilers will be built to do. Sections marked *provisional* are designed in outline and will be completed before the stage that builds them.
+
+## Contents
+
+1. [What CSafe is](#1-what-csafe-is)
+2. [A first look](#2-a-first-look)
+3. [Source text](#3-source-text)
+4. [Types](#4-types)
+5. [Your own types](#5-your-own-types)
+6. [Variables and scope](#6-variables-and-scope)
+7. [Functions](#7-functions)
+8. [Statements](#8-statements)
+9. [Expressions](#9-expressions)
+10. [Patterns](#10-patterns)
+11. [Safety](#11-safety)
+12. [Memory](#12-memory)
+13. [Parallel code](#13-parallel-code)
+14. [Modules](#14-modules)
+15. [Foreign code](#15-foreign-code-provisional)
+16. [Standard library](#16-standard-library-provisional)
+17. [The compilers](#17-the-compilers)
+18. [Grammar](#18-grammar)
+19. [Build stages](#19-build-stages)
+20. [Decisions to review](#20-decisions-to-review)
+21. [Not in version 1](#21-not-in-version-1)
+
+---
+
+## 1. What CSafe is
+
+CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++.
+
+Its goals, in priority order:
+
+1. **Safe.** No CSafe code can corrupt memory or contain a data race.
+2. **Does not get in the way.** Whatever the compiler cannot prove safe is tested while the program runs. It is not rejected, unless you ask for that with `strict`.
+3. **Fast.** Whatever the compiler does prove safe costs nothing at run time.
+4. **Looks like C**, without the parts of C that exist for historical reasons.
+
+### 1.1 The guarantee
+
+A CSafe program that imports no foreign code can only ever do one of three things:
+
+- run as this document describes,
+- stop cleanly with a message (see [11.8](#118-stops)), or
+- keep running forever.
+
+It can never:
+
+- read or write outside a list, string or other block of memory,
+- use memory after it has been released, or release it twice,
+- read a variable or field that has not been given a value,
+- use "nothing" as if it were a value,
+- have two parallel tasks write the same place, or one write what another reads,
+- do anything whose result this document does not define.
+
+### 1.2 What is not guaranteed
+
+- **Doing what you meant.** The compiler proves the absence of the failures above, and any contracts you write. It cannot know your intent beyond that.
+- **Finishing.** Loops and recursion may run forever unless you ask for a termination proof ([11.3](#113-contracts)).
+- **Not stopping.** A failed run-time check, running out of memory, or running out of stack all stop the program cleanly.
+- **No leaks.** Objects that refer to each other in a cycle are not released unless one link is `weak` ([12.3](#123-cycles)).
+- **No deadlocks.** Two tasks can wait on each other's locks forever.
+- **Foreign code.** Python, C++ and C libraries cannot be checked. A program that imports them is only as safe as they are.
+- **A correct compiler.** The compiler itself can have bugs. Section [11.10](#1110-checking-the-prover) describes how it is cross-checked.
+
+### 1.3 Words used in this document
+
+| Word | Meaning |
+|---|---|
+| error | The compiler refuses to build the program. |
+| warning | The compiler builds the program and reports something that looks wrong. |
+| stop | The running program prints where and why, then exits. Memory is never damaged first. |
+| obligation | A condition that must be true for an operation to be safe, such as "this index is inside the list". |
+| proved | The compiler has shown an obligation is always true, so nothing is tested at run time. |
+| checked | The compiler could not prove an obligation, so the program tests it while running and stops if it is false. |
+| foreign code | Code not written in CSafe: Python packages, C++ libraries, C libraries. |
+| stage N | The build stage in which a feature arrives ([19](#19-build-stages)). |
+
+---
+
+## 2. A first look
+
+```
+struct Point {
+    int x;
+    int y;
+}
+
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+float area(Shape s) {
+    | Circle(r)  => return 3.14159 * r * r;
+    | Rect(w, h) => return w * h;
+}
+
+int add_up(int[] xs, int total) {
+    | ([], _)          => return total;
+    | ([x, ..rest], _) => tail return add_up(rest, total + x);
+}
+
+int main() {
+    fixed Shape[] shapes = [Circle(1.0), Rect(2.0, 3.0)];
+    float total = 0.0;
+
+    for s in shapes {
+        total += area(s);
+    }
+
+    fixed big = [area(s) for s in shapes if area(s) > 4.0];
+
+    fixed string label;
+    case (len(big)) {
+        | 0 => label = "none";
+        | 1 => label = "one";
+        | _ => label = "several";
+    }
+
+    print("{label}, total {total}, sum {add_up([1, 2, 3], 0)}");
+    return 0;
+}
+```
+
+---
+
+## 3. Source text
+
+### 3.1 Files
+
+Source files are UTF-8 text with the extension `.csafe`. Each file is one module ([14](#14-modules)).
+
+### 3.2 Comments
+
+```
+// to the end of the line
+
+/* between the markers,
+   /* and these can nest */
+   across lines */
+```
+
+### 3.3 Names
+
+- A name is made of letters, digits and `_`, and does not start with a digit.
+- Names of types, enum cases and type placeholders start with a capital letter: `Point`, `Circle`, `T`.
+- Every other name starts with a lowercase letter or `_`: `total`, `add_up`, `_tmp`.
+- The compiler enforces this. It is how a pattern tells `Circle` (a case to match) from `r` (a new variable), and how the compiler tells a declaration from an expression.
+- The built-in type names (`int`, `string`, `map`, and so on) are lowercase reserved words.
+
+### 3.4 Reserved words
+
+```
+as        assert    bool      break     byte      case      char
+check     class     continue  decreases else      ensures   enum
+exists    false     fixed     float     for       forall    if
+import    in        int       interface invariant lock      map
+none      override  parallel  private   ptr       reduce    ref
+requires  return    set       stream    strict    string    struct
+super     tail      this      true      try       var       void
+weak      while     yield
+i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
+```
+
+`from`, `python`, `c`, `cpp`, `link`, `old` and `result` are special only in the places this document says so, and are ordinary names elsewhere.
+
+### 3.5 Literals
+
+| Kind | Examples | Notes |
+|---|---|---|
+| Whole number | `42`, `1_000_000`, `0xFF`, `0b1010` | `_` may separate digits. Type `int`, or a sized type when one is expected and the value fits. |
+| Decimal number | `3.14`, `1e9`, `2.5e-3` | Type `float`. |
+| Truth value | `true`, `false` | |
+| Character | `'a'`, `'\n'`, `'é'` | Type `char`. |
+| Text | `"hello"`, `"total: {n}"` | `{expression}` inserts a value ([9.6](#96-text-with-values-in-it)). |
+| Nothing | `none` | Only for `T?` types. |
+| List | `[1, 2, 3]`, `[]` | |
+| Map | `{"ada": 36, "alan": 41}` | |
+| Set | `{1, 2, 3}` | |
+| Tuple | `(1, "a")` | |
+
+Escapes inside text and characters: `\n`, `\t`, `\\`, `\"`, `\'`, `\{`, `\0`, `\xNN`, `\u{NNNN}`.
+
+`[]` and `{}` take their type from where they are used. If nothing says what type they are, it is an error.
+
+### 3.6 Semicolons and braces
+
+- Every simple statement and every field declaration ends with `;`.
+- A closing `}` never needs a `;`. One is accepted after a `struct`, `class` or `enum`, for people with the C habit.
+- The bodies of functions, `if`, `else`, `while`, `for` and `case` are always in `{ }`, even when they hold one statement.
+
+---
+
+## 4. Types
+
+Every expression has one type, known when the program is compiled. In this document `T`, `K`, `V`, `A` and `B` stand for "any type".
+
+### 4.1 Built-in types
+
+| Type | Holds | Example |
+|---|---|---|
+| `int` | Whole number, 64-bit, signed | `42` |
+| `float` | Decimal number, 64-bit | `3.14` |
+| `bool` | `true` or `false` | `true` |
+| `string` | Text. Cannot be modified in place. | `"hello"` |
+| `char` | One character (a Unicode code point) | `'a'` |
+| `byte` | Whole number from 0 to 255: the unit raw file and network data is made of | |
+| `T[]` | List of `T`, which can grow | `[1, 2, 3]` |
+| `map<K, V>` | Lookup table from keys to values | `{"ada": 36}` |
+| `set<T>` | Collection with no duplicates | `{1, 2, 3}` |
+| `(A, B)` | Tuple: a fixed group of values, possibly of different types | `(1, "a")` |
+| `T?` | Either a `T` or `none` | |
+| `A => B` | Function value taking an `A` and giving a `B` | `x => x * 2` |
+| `stream<T>` | Values produced one at a time ([7.6](#76-generators)) | |
+| `void` | No value. Only allowed as a return type. | |
+
+Sized number types exist for raw data and foreign code: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` (signed and unsigned whole numbers of that many bits) and `f32`, `f64`. `int` is another name for `i64`, `float` for `f64`, and `byte` for `u8`.
+
+### 4.2 Numbers
+
+**Arithmetic.** `+ - * / %` work on two numbers of the same type and give that type.
+
+- `7 / 2` is `3`: dividing whole numbers drops the fraction, rounding toward zero, as in C.
+- `7 % 2` is `1`. The sign of the result follows the left side, as in C.
+- When one side is a whole number and the other a `float`, the whole number is converted and the result is a `float`: `7 / 2.0` is `3.5`.
+
+**Overflow.** A whole-number result that does not fit its type is an obligation ([11](#11-safety)): proved impossible, or checked and stopped. It never silently wraps around. When wrapping is what you want, for example in a hash function, use `+%`, `-%` and `*%`.
+
+**Decimal numbers** follow the IEEE 754 standard. They never stop the program: dividing by zero gives infinity or "not a number".
+
+**Conversions that happen by themselves** are only the ones that cannot go wrong:
+
+- a smaller whole-number type to a larger one that holds all its values (`i32` to `int`, `byte` to `int`),
+- `f32` to `float`,
+- any whole number to `float`. As in C, an `int` beyond 2^53 loses its lowest digits.
+
+**Conversions you write** look like function calls. Each has an obligation that the value fits.
+
+| Call | Does |
+|---|---|
+| `int(f)` | Drops the fraction of a `float`. Obligation: finite and in range. |
+| `i32(n)`, `byte(n)`, and the other sized types | Obligation: `n` fits in the target. |
+| `float(n)` | Whole number to `float`. |
+| `char(n)`, `int(c)` | Between a character and its code number. Obligation for `char(n)`: `n` is a valid code. |
+| `string(x)` | The text form of any printable value. |
+| `parse_int(s)`, `parse_float(s)` | Text to number. Gives `int?` or `float?`: `none` if the text is not a number. |
+
+### 4.3 Text
+
+A `string` is text stored as UTF-8. A string cannot be modified in place; operations give new strings.
+
+- `len(s)` is the number of **bytes**. For plain English text this equals the number of characters.
+- `s[i]` is the `byte` at position `i`.
+- `s[a..b]` is the part from byte `a` up to but not including byte `b`. Obligation: both ends are in range and fall between characters, never inside one.
+- `for c in s` goes through the **characters**, each a `char`.
+- `a + b` joins two strings. `==` and `<` compare them.
+- `"ab" in s` tests whether `s` contains `"ab"`.
+
+### 4.4 Lists
+
+A `T[]` is an ordered, growable list. Positions start at 0.
+
+| Operation | Does | Obligation |
+|---|---|---|
+| `len(xs)` | Number of elements | |
+| `xs[i]` | Element at position `i` | `0 <= i < len(xs)` |
+| `xs[-1]`, `xs[-2]` | Last element, second to last. Only with a literal number. | List is long enough |
+| `xs[a..b]`, `xs[a..]`, `xs[..b]` | The elements from `a` up to but not including `b` | `0 <= a <= b <= len(xs)` |
+| `xs[i] = v;` | Replace an element | `0 <= i < len(xs)` |
+| `xs.push(v);` | Add to the end | |
+| `xs.pop()` | Remove and give the last element | List is not empty |
+| `xs + ys` | A new list: `xs` followed by `ys` | |
+| `xs * n` | A new list: `xs` repeated `n` times. `[0] * 5` is five zeros. | `n >= 0` |
+| `v in xs` | Whether `v` is an element | |
+| `xs == ys` | Same length and equal elements | |
+
+More operations are in the standard library ([16](#16-standard-library-provisional)).
+
+### 4.5 Maps and sets
+
+A `map<K, V>` looks values up by key. A `set<T>` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs or enums built from those.
+
+| Operation | Does | Obligation |
+|---|---|---|
+| `m[k]` | The value for `k` | `k in m` |
+| `m.get(k)` | The value for `k` as a `V?`: `none` if absent | |
+| `m[k] = v;` | Add or replace | |
+| `m.remove(k);` | Remove if present | |
+| `k in m`, `v in s` | Whether present | |
+| `len(m)`, `len(s)` | Number of entries | |
+| `s.add(v);`, `s.remove(v);` | Add or remove a set element | |
+
+Going through a map or set with `for` visits entries in the order they were first added. The order is the same on every run.
+
+### 4.6 Tuples
+
+A tuple groups a fixed number of values. It is mainly for returning several values from a function.
+
+```
+(int, int) div_mod(int a, int b) requires b != 0 {
+    return (a / b, a % b);
+}
+
+var (q, r) = div_mod(17, 5);   // q is 3, r is 2
+```
+
+`t.0`, `t.1` and so on give the parts by position.
+
+### 4.7 Maybe-nothing types
+
+`T?` holds either a `T` or `none`. There is no null in CSafe: a plain `T` always holds a real value.
+
+A `T?` cannot be used where a `T` is needed. Inside code where the compiler knows it is not `none`, its type becomes `T`:
+
+```
+int? found = ages.get("ada");
+
+if (found != none) {
+    print(found + 1);          // found is an int here
+}
+
+int age = found ?? 0;          // the value, or 0 if it is none
+
+check (found != none);         // stops here if it is none
+print(found + 1);              // found is an int from here on
+```
+
+This narrowing happens after `if`, `while`, `case`, `check`, `assert` and `requires`.
+
+### 4.8 Ranges
+
+`a..b` is the whole numbers from `a` up to **but not including** `b`. This is the same everywhere: in `for`, in slices, in patterns and in `in` tests.
+
+```
+for i in 0..len(xs) { ... }
+if (i in 0..len(xs)) { ... }
+```
+
+### 4.9 Function values
+
+Functions are values. The type of a function value is written with `=>`:
+
+| Type | Meaning |
+|---|---|
+| `int => int` | Takes an `int`, gives an `int` |
+| `(int, int) => bool` | Takes two `int`s, gives a `bool` |
+| `() => void` | Takes nothing, gives nothing |
+
+In a declaration, a function type goes in parentheses: `(int => int) next`.
+
+### 4.10 Values and shared objects
+
+This rule decides what assignment and passing to a function mean.
+
+- **Everything except a class instance is a value.** Assigning it or passing it gives the receiver its own independent copy. That covers numbers, text, lists, maps, sets, tuples, structs and enums.
+- **A class instance is a shared object.** Assigning it or passing it gives the receiver another reference to the same object.
+
+```
+int[] a = [1, 2, 3];
+int[] b = a;            // b is its own list
+b.push(4);              // a is still [1, 2, 3]
+
+Account p = Account{owner: "ada"};
+Account q = p;          // p and q are the same account
+q.deposit(5);           // p.balance is now 5
+```
+
+Copies are cheap. The storage is shared behind the scenes and only really copied if one side changes it ([12](#12-memory)).
+
+This rule is what makes proofs and parallel code tractable: a list can only change through its own name.
+
+---
+
+## 5. Your own types
+
+### 5.1 Structs
+
+A struct groups named fields into one value.
+
+```
+struct Point {
+    int x;
+    int y = 0;                     // default value
+
+    float distance_to(Point other) {
+        fixed dx = float(x - other.x);
+        fixed dy = float(y - other.y);
+        return math.sqrt(dx * dx + dy * dy);
+    }
+}
+
+Point p = Point{x: 3, y: 4};
+Point q = Point{x: 1};             // y takes its default
+p.x = 10;
+```
+
+- A struct is a value ([4.10](#410-values-and-shared-objects)).
+- Creating one names every field that has no default.
+- `==` compares field by field.
+- A struct can contain functions (methods). Inside them the fields are used by name.
+- A method that changes a field can only be called on a variable that is allowed to change.
+- A struct cannot contain itself directly, since it would have infinite size. Use a list, a `T?` of a class, or an enum.
+
+### 5.2 Enums
+
+An enum is a type whose value is one of several named cases. A case can carry data.
+
+```
+enum Color { Red, Green, Blue }
+
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+enum Expr {
+    Num(int value),
+    Add(Expr left, Expr right),    // an enum may contain itself
+    Neg(Expr inner)
+}
+
+Shape s = Circle(2.0);
+Color c = Red;
+```
+
+- An enum is a value.
+- The data in a case is only reachable through a pattern ([10](#10-patterns)), so it is impossible to read the radius of a `Rect`.
+- If two enums in scope have a case with the same name, write `Shape.Circle`.
+
+### 5.3 Classes
+
+A class describes shared objects with fields and methods.
+
+```
+class Account {
+    fixed string owner;
+    int balance = 0;
+    private int[] history = [];
+
+    void deposit(int amount) requires amount > 0 {
+        balance += amount;
+        history.push(amount);
+    }
+}
+
+class Savings : Account {
+    float rate = 0.02;
+
+    override void deposit(int amount) requires amount > 0 {
+        super.deposit(amount);
+        print("saved {amount}");
+    }
+}
+
+Account a = Account{owner: "ada"};
+a.deposit(50);
+```
+
+- A class instance is a shared object ([4.10](#410-values-and-shared-objects)).
+- **Creating.** A class with no constructor is created like a struct, by naming its fields. A class may instead define constructors, written as the class name with parameters: `Account(string name) { owner = name; }`. Every field must have a value by the end of the constructor. The object is then created with `Account("ada")`.
+- **`private`** fields and methods are usable only inside the class.
+- **`fixed`** fields are set when the object is created and never change.
+- **Inheritance.** `class Savings : Account` gets all of `Account`'s fields and methods. A class has at most one parent class.
+- **`override`** is required on a method that replaces a parent's method, and is an error on one that does not.
+- **`super.method(...)`** calls the parent's version.
+- **Equality.** `a == b` on class instances asks whether they are the same object.
+- **No null.** A variable of type `Account` always refers to an object. Use `Account?` for "maybe no account".
+- **`weak`** fields are described in [12.3](#123-cycles).
+- **Class invariants** are described in [11.3](#113-contracts).
+- A parameter or local variable cannot have the same name as a field of its class ([6.5](#65-no-reuse-of-names)).
+
+### 5.4 Interfaces
+
+An interface lists methods a type must have.
+
+```
+interface HasArea {
+    float area();
+}
+
+class Square : HasArea {
+    float side;
+    float area() { return side * side; }
+}
+
+float total_area(HasArea[] things) {
+    float total = 0.0;
+    for t in things { total += t.area(); }
+    return total;
+}
+```
+
+A class or struct lists the interfaces it provides after `:`. A variable whose type is an interface can hold any type that provides it.
+
+Built-in interfaces: `Equal` (has `==`), `Ordered` (has `<`), `Hashable` (can be a map key), `Printable` (has a text form). Built-in value types provide all that make sense for them. Structs and enums provide `Equal`, `Hashable` and `Printable` automatically when their parts do.
+
+### 5.5 Generics
+
+A function or type can be written once for any type, using a placeholder in `< >`.
+
+```
+T first<T>(T[] xs) requires len(xs) > 0 {
+    return xs[0];
+}
+
+T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs {
+        if (x > best) { best = x; }
+    }
+    return best;
+}
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T> left, T value, Tree<T> right)
+}
+```
+
+- `T: Ordered` means "any type `T` that provides `Ordered`".
+- At a call the placeholder is worked out from the arguments: `first([1, 2])`. It can be written out: `first<int>([1, 2])`.
+- The compiler builds a separate, fully specialized copy for each type actually used, so generic code runs as fast as code written for one type.
+
+### 5.6 Errors as values
+
+Failures that a program is expected to handle, such as a missing file, are ordinary values of the built-in type:
+
+```
+enum Result<T, E> {
+    Ok(T value),
+    Err(E error)
+}
+```
+
+`try` is the shortcut for passing a failure up to the caller:
+
+```
+Result<int, string> read_number(string path) {
+    string text = try fs.read(path);      // on Err, return that Err from read_number
+    int? n = parse_int(text.trim());
+    if (n == none) { return Err("not a number: {text}"); }
+    return Ok(n);
+}
+```
+
+`try e` requires `e` to be a `Result`. If it is `Ok(v)` the value is `v`. If it is `Err(x)` the enclosing function returns `Err(x)` at once, so that function must itself return a `Result` with the same error type.
+
+A stop ([11.8](#118-stops)) is different: it means a bug or an exhausted resource, and it cannot be caught.
+
+---
+
+## 6. Variables and scope
+
+### 6.1 Declaring
+
+```
+int count = 0;              // type, name, value: as in C
+string name;                // no value yet: see 6.6
+var total = price * qty;    // type worked out from the value
+fixed int limit = 100;      // cannot change
+fixed ratio = 0.5;          // cannot change, type worked out
+```
+
+### 6.2 `var`
+
+`var` means "work out the type from the value". The type is decided once, on that line, and enforced from then on:
+
+```
+var x = 5;
+x = "five";     // error: x is an int
+```
+
+`var` is allowed only for local variables. Parameters, return types, fields and global variables always have their type written out.
+
+### 6.3 `fixed`
+
+A `fixed` variable is given a value once and never changes. The compiler enforces it.
+
+- Assigning to a `fixed` variable a second time is an error.
+- For values, `fixed` goes all the way down: a `fixed int[] xs` cannot have elements replaced, added or removed.
+- For a class instance, `fixed` fixes which object the variable refers to. The object's own non-fixed fields can still change.
+- A local variable that is never changed but is not marked `fixed` gets a warning, so the markings stay true in both directions.
+- Function parameters and `for` loop variables are always fixed ([7.2](#72-parameters)).
+
+### 6.4 Scope
+
+A scope is a region of the program in which a name can be used.
+
+- **Global scope.** Functions, types and variables declared outside any function. They are visible in the whole file, in any order: there is no need to declare something before using it.
+- **Local scopes.** Each call of a function creates a fresh local scope holding its parameters. Each `{ }` block inside adds a nested scope. A name declared in a block is visible from its declaration to that block's closing `}`.
+- **Lookup.** A name refers to the declaration in the innermost enclosing scope that has it, then outward to the globals.
+- When a block ends, its names are gone and the surrounding scope is back exactly as it was.
+
+Global variables are created before `main` starts, in the order written. A global's starting value may use only literals, operators and earlier globals.
+
+### 6.5 No reuse of names
+
+Declaring a name that is already visible is an error.
+
+```
+int limit = 10;
+
+void f(int n) {
+    int limit = 5;      // error: limit is already visible
+    if (n > 0) {
+        int n = 2;      // error: n is already visible
+    }
+}
+```
+
+Two blocks that are side by side, not nested, may each declare the same name.
+
+This removes a classic C bug, and it is also what makes patterns unambiguous: writing a lowercase name in a pattern always creates a new variable, and can never accidentally mean an existing one.
+
+### 6.6 Assigned before use
+
+A variable declared without a value cannot be read until it has been given one on **every** path that reaches the read. The compiler checks this by following the branches; if it cannot see that every path assigns, it is an error.
+
+```
+string label;
+if (n == 0) { label = "none"; }
+print(label);           // error: label has no value when n != 0
+```
+
+A `fixed` variable declared without a value must be assigned exactly once on every path.
+
+---
+
+## 7. Functions
+
+### 7.1 Declaring
+
+```
+int add(int a, int b) {
+    return a + b;
+}
+```
+
+The parts in order: return type, name, parameters, optional contracts ([11.3](#113-contracts)), body. A function that gives nothing back has return type `void`.
+
+There is one function per name. CSafe does not have overloading (several functions with the same name and different parameters).
+
+### 7.2 Parameters
+
+**Parameters are fixed.** A parameter cannot be assigned to or modified inside the function. Since arguments are values ([4.10](#410-values-and-shared-objects)), changing one could never affect the caller anyway, and making it an error prevents that false impression. To work on a changing copy, declare a local.
+
+**`ref` parameters** let a function change the caller's variable. The word is written in the declaration and again at every call, so the change is visible where it happens.
+
+```
+void add_twice(ref int[] xs, int v) {
+    xs.push(v);
+    xs.push(v);
+}
+
+int[] nums = [1];
+add_twice(ref nums, 7);     // nums is now [1, 7, 7]
+```
+
+- The argument for a `ref` parameter must be a variable that is allowed to change, or a field or element of one.
+- A variable passed with `ref` cannot appear anywhere else in the same call.
+- A global variable cannot be passed with `ref`.
+- Class instances are shared already and do not need `ref` to be changed.
+
+**Default values.** Trailing parameters may have defaults: `string join(string[] parts, string sep = ", ")`.
+
+### 7.3 Returning
+
+- `return value;` ends the function and gives back the value. Every path through a non-`void` function must end in a `return`.
+- Several values are returned as a tuple ([4.6](#46-tuples)).
+- **Tail calls.** A call is a *tail call* when it is the last thing a function does: `return f(x);`. Tail calls always reuse the current function's stack space, so a function that calls itself this way runs like a loop and cannot run out of stack. This is a guarantee, not an optimization that may or may not happen.
+- **`tail return f(x);`** states that you are relying on this. It is an error if the call is not actually a tail call, for example `tail return 1 + f(x);`.
+
+### 7.4 Bodies by cases
+
+A function body may consist only of `|` arms. The arms are matched against the function's argument.
+
+```
+int length(int[] xs) {
+    | []          => return 0;
+    | [_, ..rest] => return 1 + length(rest);
+}
+```
+
+With more than one parameter, the arms match all the arguments together as a tuple. The parameter names stay usable, so a pattern only needs to describe the arguments it takes apart and can use `_` for the others:
+
+```
+int add_up(int[] xs, int total) {
+    | ([], _)          => return total;
+    | ([x, ..rest], _) => tail return add_up(rest, total + x);
+}
+```
+
+The arms follow the same rules as a `case` statement ([8.6](#86-case)).
+
+### 7.5 Lambdas and closures
+
+A lambda is a function written inline as a value.
+
+```
+x => x * 2
+(a, b) => a + b
+() => print("hi")
+x => {
+    fixed y = x * x;
+    return y + 1;
+}
+```
+
+Parameter types are taken from where the lambda is used. Where nothing determines them, write them: `(int x) => x * 2`.
+
+A lambda can read the variables around it. It receives its own copy of each at the moment it is created, and cannot assign to them. Class instances it uses are shared as always.
+
+A named function can be used as a value by its name: `xs.map(twice)`.
+
+### 7.6 Generators
+
+A function whose return type is `stream<T>` produces values one at a time with `yield`.
+
+```
+stream<int> countdown(int from) {
+    int n = from;
+    while (n > 0) {
+        yield n;            // hand back n, pause here, resume on the next request
+        n--;
+    }
+}
+
+for n in countdown(3) { print(n); }     // 3, 2, 1
+```
+
+- The function body runs only as far as each value is asked for.
+- A stream can be gone through once.
+- A generator is compiled into an ordinary loop with saved state. It does not use a separate stack.
+
+CSafe does not have `callcc` or any other way to capture "the rest of the program" as a value.
+
+### 7.7 Recursion and the stack
+
+Functions may call themselves and each other. Each call that is not a tail call uses stack space. A program that runs out of stack stops cleanly ([11.8](#118-stops)); it never overwrites other memory.
+
+### 7.8 `main`
+
+A program starts at `main`, declared as one of:
+
+```
+int main() { ... }
+int main(string[] args) { ... }
+void main() { ... }
+```
+
+The `int` returned is the program's exit status. `void main` exits with 0.
+
+---
+
+## 8. Statements
+
+### 8.1 Assignment
+
+```
+x = 5;
+x += 2;                 // also -= *= /= %= &= |= ^= <<= >>=
+i++;                    // also i--
+a, b = b, a;            // right side is worked out first, then assigned
+```
+
+Assignment, `++` and `--` are statements. They are not expressions and give no value, so `if (x = 5)` and `y = i++` are errors.
+
+### 8.2 `if`
+
+```
+if (n < 0) {
+    ...
+} else if (n == 0) {
+    ...
+} else {
+    ...
+}
+```
+
+The condition must be a `bool`. A number is not a truth value: write `n != 0`.
+
+### 8.3 `while`
+
+```
+while (lo < hi) {
+    ...
+}
+```
+
+A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](#113-contracts)).
+
+### 8.4 `for`
+
+| Form | Goes through |
+|---|---|
+| `for x in xs { }` | The elements of a list or set |
+| `for i, x in xs { }` | Position and element of a list |
+| `for k, v in m { }` | Key and value of a map |
+| `for i in a..b { }` | The whole numbers from `a` up to but not including `b` |
+| `for c in text { }` | The characters of a string |
+| `for x in stream { }` | The values of a stream |
+| `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
+| `for ref x in xs { }` | The elements of a list, changeable in place |
+| `for (int i = 0; i < n; i++) { }` | C's classic form |
+
+- With two names, the first is always the position or key and the second the element or value. To take tuples apart, use a pattern in parentheses: `for (a, b) in zip(xs, ys)`.
+- The loop variables are fixed, except with `ref`, where assigning to `x` changes the element.
+- The collection being gone through cannot be changed inside the loop.
+
+### 8.5 `break` and `continue`
+
+`break;` leaves the nearest enclosing loop. `continue;` skips to its next pass.
+
+### 8.6 `case`
+
+`case` picks one arm by matching a value against patterns ([10](#10-patterns)).
+
+```
+case (shape) {
+    | Circle(r) if (r > 100.0) => print("big circle");
+    | Circle(_)                => print("circle");
+    | Rect(w, h)               => {
+        fixed a = w * h;
+        print("rect of area {a}");
+    }
+}
+```
+
+- Arms are tried top to bottom. The first whose pattern matches, and whose `if` condition (if any) is true, runs. Then the `case` is finished: there is no falling through.
+- After `=>` comes one statement or a `{ }` block.
+- Every possible value must be matched by some arm. A missing case is an error that lists what is missing.
+- An arm that can never be reached is an error.
+- `case` is a statement. It does not produce a value.
+
+### 8.7 `assert` and `check`
+
+```
+assert (lo <= hi);                          // must be proved when compiling
+check (index < len(xs));                    // tested when running
+check (age >= 0) else "age was {age}";      // with a message
+```
+
+- `assert (c);` asks the compiler to prove `c`. If it cannot, that is an error. Nothing happens at run time.
+- `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program.
+
+### 8.8 Blocks
+
+`{ ... }` groups statements and opens a scope ([6.4](#64-scope)).
+
+---
+
+## 9. Expressions
+
+### 9.1 Operators
+
+From tightest binding to loosest. Operators on the same row bind equally and group left to right.
+
+| Level | Operators | Meaning |
+|---|---|---|
+| 1 | `f(x)`  `xs[i]`  `xs[a..b]`  `p.x`  `t.0` | Call, index, slice, field |
+| 2 | `-x`  `!x`  `~x` | Negate, not, flip bits |
+| 3 | `*`  `/`  `%`  `*%` | Multiply, divide, remainder |
+| 4 | `+`  `-`  `+%`  `-%` | Add, subtract |
+| 5 | `<<`  `>>` | Shift bits |
+| 6 | `&` | Bitwise and |
+| 7 | `^` | Bitwise exclusive or |
+| 8 | `\|` | Bitwise or |
+| 9 | `..` | Range |
+| 10 | `==`  `!=`  `<`  `<=`  `>`  `>=`  `in` | Compare, membership |
+| 11 | `&&` | And |
+| 12 | `\|\|` | Or |
+| 13 | `??` | Value, or a fallback if `none` |
+| 14 | `c ? a : b` | `a` if `c` is true, otherwise `b` |
+| 15 | `x => ...` | Lambda |
+
+Differences from C:
+
+- Bit operators bind tighter than comparisons, so `a & mask == 0` means `(a & mask) == 0`.
+- Comparisons chain: `0 <= i < n` means `0 <= i && i < n`, with `i` worked out once.
+- There is no comma operator and no assignment inside expressions.
+
+### 9.2 Order of evaluation
+
+Operands and arguments are always worked out left to right. `&&` and `||` skip their right side when the left side already decides the answer.
+
+### 9.3 Calls
+
+```
+add(1, 2)
+account.deposit(50)
+add_twice(ref nums, 7)
+Circle(2.0)                    // enum case
+Point{x: 1, y: 2}              // struct or class, by field name
+Account("ada")                 // class constructor
+```
+
+### 9.4 Indexing and slices
+
+See [4.3](#43-text), [4.4](#44-lists) and [4.5](#45-maps-and-sets). A slice is a value like any other: changing it does not change the list it came from.
+
+### 9.5 Comprehensions
+
+A comprehension builds a collection from a loop written inside the brackets.
+
+```
+[x * x for x in xs]                         // list
+[x * x for x in xs if x > 0]                // only where the condition holds
+[a + b for a in xs for b in ys]             // nested loops
+{name: len(name) for name in names}         // map
+{x % 10 for x in xs}                        // set
+```
+
+The loop part accepts every `for ... in` form in [8.4](#84-for). Its variables exist only inside the comprehension.
+
+### 9.6 Text with values in it
+
+Inside a text literal, `{expression}` is replaced by the text form of the expression's value.
+
+```
+print("{name} is {age} years old, {price * qty:.2} due");
+```
+
+A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width, `:x` for hexadecimal. Write `\{` for a literal brace.
+
+### 9.7 Choosing between two values
+
+`cond ? a : b` is `a` when `cond` is true and `b` otherwise. Both sides must have the same type.
+
+### 9.8 `try`
+
+See [5.6](#56-errors-as-values).
+
+---
+
+## 10. Patterns
+
+A pattern describes a shape a value might have, and names the parts to pull out.
+
+### 10.1 Kinds of pattern
+
+| Pattern | Matches | Example |
+|---|---|---|
+| `_` | Anything | `_` |
+| a lowercase name | Anything, and names it | `n` |
+| a literal | That exact value | `0`, `"yes"`, `'a'`, `true`, `none` |
+| `a..b` | A whole number or character in the range | `1..10`, `'a'..'{'` |
+| an enum case | That case; inner patterns match its data | `Circle(r)`, `Red`, `Add(Num(0), x)` |
+| `Type{fields}` | A struct or class with matching fields; fields not mentioned are ignored | `Point{x: 0, y}` |
+| `Type name` | A class instance of that class or a class derived from it | `Savings s` |
+| `(p, q)` | A tuple, part by part | `(0, y)` |
+| `[]` | The empty list | `[]` |
+| `[p, q]` | A list of exactly that length | `[a, b]` |
+| `[p, ..rest]` | A list with at least these leading elements; `rest` names the remainder | `[first, ..rest]` |
+| `[..init, p]` | The same from the end | `[.., last]` |
+| `p as name` | What `p` matches, and also names the whole value | `[_, ..] as whole` |
+
+In a field pattern, `y` alone is short for `y: y`: it names the field's value `y`.
+
+### 10.2 Rules
+
+- **Alternatives.** Inside one arm, `|` separates patterns that share the arm: `| 0 | 1 => ...`. All alternatives must name the same variables with the same types.
+- **Conditions.** An arm may add `if (condition)` after its pattern. The names from the pattern can be used in it.
+- **Complete.** The arms of a `case` or function body must together match every possible value. An arm with an `if` condition does not count toward completeness, because the condition might be false.
+- **Reachable.** An arm that earlier arms always pre-empt is an error.
+- **New names only.** A lowercase name in a pattern always creates a new variable. If the name is already visible, that is the error in [6.5](#65-no-reuse-of-names). To compare against an existing variable, use a condition: `| n if (n == limit) => ...`.
+- **Facts.** Inside an arm the compiler knows the pattern matched. Inside `[first, ..rest]` it knows the list is not empty; inside `1..10` it knows the number is in that range.
+
+### 10.3 Where patterns appear
+
+- In `case` arms ([8.6](#86-case)).
+- In function bodies written by cases ([7.4](#74-bodies-by-cases)).
+- In `for` loops and declarations, where the pattern must be one that always matches: `for (a, b) in pairs`, `var (q, r) = div_mod(17, 5);`, `for Point{x, y} in points`.
+
+---
+
+## 11. Safety
+
+### 11.1 Obligations
+
+Each operation in this table carries an obligation: a condition that must hold for the operation to be safe.
+
+| Operation | Obligation |
+|---|---|
+| `xs[i]`, `s[i]` | `0 <= i < len(xs)` |
+| `xs[a..b]` | `0 <= a <= b <= len(xs)`; for text, both ends fall between characters |
+| `xs[-k]`, `xs.pop()` | The list has at least `k` elements; is not empty |
+| `m[k]` when reading | `k in m` |
+| `a / b`, `a % b` on whole numbers | `b != 0`, and the result fits the type |
+| `+`, `-`, `*`, unary `-` on whole numbers | The result fits the type |
+| `a << n`, `a >> n` | `0 <= n` and `n` is less than the number of bits |
+| `int(f)`, `i32(n)`, `byte(n)`, `char(n)` | The value fits the target type |
+| `xs * n` | `n >= 0` |
+| Calling `f(...)` | `f`'s `requires` |
+| `return` | The function's `ensures` |
+| A loop with `invariant` | True before the loop and after every pass |
+| `decreases` | The amount shrinks on every pass or call and never goes below zero |
+| A class `invariant` | True after construction and after every non-private method |
+| `assert (c)` | `c` |
+| Writes inside `parallel` code | No two tasks write the same place, and none reads what another writes |
+| Using a `ptr<T>` | It points at live memory of the right type and size |
+
+The following are not obligations. They are always decided when compiling, and a failure is always an error: types, `fixed`, assigned-before-use ([6.6](#66-assigned-before-use)), complete patterns ([10.2](#102-rules)), the `ref` rules ([7.2](#72-parameters)), and using a `T?` as a `T` ([4.7](#47-maybe-nothing-types)).
+
+### 11.2 Proved, checked or rejected
+
+For each obligation the compiler first tries to prove it. What happens next depends on the kind of obligation and on whether the code is `strict` ([11.4](#114-strict)).
+
+| Obligation | Proved | Not proved, ordinary code | Not proved, `strict` code |
+|---|---|---|---|
+| Built into an operation (index, divide, overflow, key, conversion, pointer) | No test at run time | Checked at run time | Error |
+| `requires`, `ensures`, `invariant`, `decreases`, class `invariant` | No test at run time | Checked at run time | Error |
+| `assert` | No test at run time | Error | Error |
+| Parallel writes do not collide | Allowed | Error | Error |
+
+So in ordinary code a program is never rejected for want of a proof, except where you asked for one with `assert`, and for parallel writes, which cannot be tested cheaply while running.
+
+The prover must never claim a proof it does not have. If it runs out of time or cannot decide, the obligation counts as not proved.
+
+### 11.3 Contracts
+
+Contracts are optional. They state facts for the compiler to prove and then rely on.
+
+```
+int find(int[] xs, int target)
+    requires len(xs) > 0
+    ensures  result == -1 || 0 <= result < len(xs)
+{
+    for i, x in xs {
+        if (x == target) { return i; }
+    }
+    return -1;
+}
+
+int gcd(int a, int b)
+    requires a >= 0 && b >= 0
+    decreases b
+{
+    | (_, 0) => return a;
+    | (_, _) => tail return gcd(b, a % b);
+}
+
+int[] sorted_copy(int[] xs)
+    ensures len(result) == len(xs)
+    ensures forall (i in 0..len(result) - 1) result[i] <= result[i + 1]
+{ ... }
+```
+
+| Clause | Goes on | States |
+|---|---|---|
+| `requires c` | A function | What callers must make true before calling. Inside the function it is known. |
+| `ensures c` | A function | What is true when the function returns. `result` is the returned value. `old(e)` is the value `e` had on entry. Callers then know it. |
+| `invariant c` | A `while` or `for` loop, or a class | For a loop: true before it and after every pass. For a class: true whenever no method of the object is running. |
+| `decreases e` | A loop or a recursive function | A whole number that shrinks on every pass or call and never goes below zero, which proves the loop or recursion finishes. |
+
+- Conditions in contracts may only use expressions without side effects. The compiler works out which functions qualify; calling any other in a contract is an error.
+- `forall (i in a..b) c` is true when `c` holds for every `i` in the range. `exists (i in a..b) c` is true when it holds for at least one. They are allowed only in contracts, `assert` and `check`.
+- A contract that is not proved is tested while running ([11.2](#112-proved-checked-or-rejected)). For a `forall` this means running the loop it describes, which can be slow; the compiler warns when it does this.
+- A method that overrides another must work for everything the parent's `requires` allows, and must deliver everything the parent's `ensures` promises.
+
+**Most code needs no contracts.** The compiler works out by itself:
+
+- facts about loops, such as "`i` stays between 0 and `len(xs)`",
+- what each function needs from its callers, by looking at the obligations in its body,
+- what each function's result is known to satisfy.
+
+Written contracts are for three purposes: demanding proof in `strict` code, stating what "correct" means beyond "does not stop", and describing foreign functions.
+
+### 11.4 `strict`
+
+`strict` before a function means every obligation inside it must be proved. The function then contains no run-time checks at all, apart from any `check` statements you wrote yourself.
+
+```
+strict int sum(int[] xs) {
+    int total = 0;
+    for x in xs { total +%= x; }
+    return total;
+}
+```
+
+The build option `--strict` applies this to the whole program.
+
+### 11.5 What the compiler knows
+
+At each point in the program the compiler holds a set of facts known to be true there. Facts come from:
+
+- the conditions of the enclosing `if`, `while` and `case` arms, and the negation of earlier ones,
+- `check`, `assert`, and the function's own `requires`,
+- the `ensures` of functions that were called,
+- loop invariants, written or worked out,
+- the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
+- the values of `fixed` variables and literals,
+- the limits of types: a `byte` is between 0 and 255, a length is never negative,
+- how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on.
+
+### 11.6 When facts are dropped
+
+A fact about a variable is dropped when the variable, or any part of it, is assigned or passed with `ref`.
+
+Because lists, maps, structs and the other values can change only through their own name ([4.10](#410-values-and-shared-objects)), nothing else can invalidate a fact about them.
+
+Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what.
+
+### 11.7 Reach of the prover
+
+| Stage | The prover handles |
+|---|---|
+| 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
+| 6 | Facts about list contents (`forall`, `exists`). Multiplication of variables and bit operations, in limited form. Termination. Class invariants. Pointers. Completeness of `case` arms with conditions. |
+| 6, optional | If the Z3 solver is installed, obligations the built-in prover cannot settle are handed to it. |
+
+No prover can settle every question; that is a mathematical limit. Whatever is not proved is handled as in [11.2](#112-proved-checked-or-rejected).
+
+### 11.8 Stops
+
+A stop happens when a run-time check fails, memory runs out, or the stack runs out.
+
+```
+shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
+```
+
+- The message goes to the error output, with file, line and column.
+- Output already printed is flushed. The exit status is 70.
+- A stop cannot be caught or resumed. In parallel code it stops the whole program.
+
+### 11.9 The proof report
+
+`--explain` prints what happened to every obligation.
+
+```
+shop.csafe
+  sum       4 obligations   4 proved
+  last      1 obligation    0 proved   1 checked   line 14: index
+  main      6 obligations   5 proved   1 checked   line 30: overflow
+foreign code: none
+total: 11 obligations, 9 proved, 2 checked at run time
+```
+
+A failed proof that is an error is reported with a concrete example of how it fails, when the compiler can find one:
+
+```
+shop.csafe:14:15: error: index may be out of range
+    return xs[len(xs) - 1];
+              ^~~~~~~~~~~
+  fails when: len(xs) = 0, which makes the index -1
+  the function `last` is strict, so this must be proved
+  to fix: add `requires len(xs) > 0`, or test `len(xs) > 0` first
+```
+
+### 11.10 Checking the prover
+
+The build option `--checked` puts a run-time test back on every obligation the compiler claims to have proved. If one of those tests ever fails, the compiler has a bug, and the message says so. The test suite runs every program this way.
+
+The two compilers ([17](#17-the-compilers)) must also agree exactly, which cross-checks each against the other.
+
+---
+
+## 12. Memory
+
+### 12.1 Automatic management
+
+Memory is obtained and released automatically. There is no `malloc`, `free`, `new` or `delete`, and no garbage collector that pauses the program.
+
+- A value that does not outlive the function that made it lives on the stack.
+- Storage that is shared or outlives its function (list contents, text, map tables, class instances, closures) carries a count of how many places use it, and is released the moment the count reaches zero.
+- The compiler removes count updates it can show are unnecessary, which is most of them.
+- Running out of memory is a stop.
+
+### 12.2 Cheap copies
+
+Copying a list, map, set or string ([4.10](#410-values-and-shared-objects)) only adds a user to the shared storage. The storage is actually copied when one user changes it while others remain. Where the compiler can show there is only one user, as with a local list that was never copied, a change costs nothing extra.
+
+### 12.3 Cycles
+
+If shared objects refer to each other in a loop, their counts never reach zero and they are never released. This is a leak, not a safety problem.
+
+Mark one direction of the loop `weak`. A `weak` field does not keep its target alive, and reading it gives a `T?` that is `none` once the target is gone.
+
+```
+class Node {
+    Node[] children = [];
+    weak Node? parent;
+}
+```
+
+The build option `--leak-check` reports objects still alive when the program exits.
+
+### 12.4 Pointers *(provisional, stage 6)*
+
+A `ptr<T>` is the address of a `T`, or of a run of them. It exists for foreign code and for hand-built data structures.
+
+- Every use of a pointer has the obligation that it points at live memory of the right type and size.
+- Like any obligation it is proved, or else checked: an unproved pointer carries its bounds and a liveness tag, and is tested when used.
+- There is no unchecked way to use a pointer in CSafe code.
+
+---
+
+## 13. Parallel code
+
+*Stage 4.*
+
+### 13.1 Forms
+
+```
+parallel for i, x in xs {              // passes of the loop run as separate tasks
+    out[i] = slow(x);
+}
+
+parallel for x in xs reduce (total: +) {
+    total += weight(x);
+}
+
+fixed squares = parallel [x * x for x in xs];
+
+parallel {                             // each statement is a task
+    left  = sort(lower);
+    right = sort(upper);
+}
+```
+
+Every form finishes all of its tasks before the program continues past it.
+
+### 13.2 Rules
+
+Inside a parallel body, a task may:
+
+1. read anything that no task writes,
+2. write variables declared inside the body,
+3. write a variable declared outside, or an element or field of one, **if the compiler proves no other task touches the same place**, as with `out[i]` where `i` is the loop position, or `left` and `right` above,
+4. update a `reduce` variable,
+5. use a `Mutex` or `Atomic` value.
+
+Anything else is an error. This is decided entirely when compiling ([11.2](#112-proved-checked-or-rejected)); there is no run-time race detection.
+
+The compiler works out what each called function reads and writes, and applies these rules to the calls too.
+
+### 13.3 `reduce`
+
+`reduce (name: op)` gives each task a private copy of the variable, starting from the operator's neutral value, and combines the copies at the end. Operators: `+`, `*`, `min`, `max`, `&&`, `||`, and `+` on lists, which keeps the order of the loop.
+
+The combining order depends only on the input, never on how many processor cores ran the loop, so the result is the same on every run.
+
+### 13.4 Locks
+
+```
+Mutex<int[]> results = Mutex([]);
+
+parallel for x in xs {
+    fixed r = slow(x);
+    lock (results) as list {
+        list.push(r);
+    }
+}
+```
+
+A `Mutex<T>` holds a value that only one task at a time can reach, through `lock`. An `Atomic<int>` is a counter with `add`, `get` and `set` that are safe to call from any task.
+
+Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever.
+
+### 13.5 Workers
+
+Tasks run on a pool of worker threads, one per processor core by default. The environment variable `CSAFE_THREADS` overrides the number.
+
+---
+
+## 14. Modules
+
+Each file is a module, named after the file.
+
+```
+import geometry;                        // then: geometry.area(s)
+import geometry as geo;                 // then: geo.area(s)
+import area, Shape from geometry;       // then: area(s)
+import net.http;                        // the file net/http.csafe
+```
+
+- Everything declared at the top of a file is visible to files that import it, unless marked `private`.
+- Modules are looked for next to the importing file, then in the standard library.
+- Modules may import each other in a cycle.
+- A name brought in with `from` that clashes with another visible name is an error.
+
+---
+
+## 15. Foreign code *(provisional)*
+
+*Stage 5. The principles here are settled; the exact syntax will be fixed before stage 5 starts.*
+
+### 15.1 Principles
+
+- Foreign code cannot be proved. Whatever is declared about it is **trusted**, not checked.
+- Values crossing the boundary are converted, and each conversion is checked at run time.
+- A program with foreign imports no longer has the unconditional guarantee of [1.1](#11-the-guarantee). The guarantee then holds as long as the foreign code behaves as declared and does not itself corrupt memory.
+- Every foreign import and every trusted declaration is listed in the proof report.
+- Programs that use foreign code are linked with the system's libraries. Programs that do not are fully self-contained.
+
+### 15.2 Python
+
+```
+import python numpy as np;
+
+float[] areas = [3.1, 12.5, 6.0];
+float mean = np.mean(areas);
+```
+
+- Any package installed with pip in the active Python environment can be imported.
+- A value from Python has the type `py`. Calling it, or reading an attribute of it, gives another `py`.
+- Assigning a `py` to a CSafe type converts it and checks it: numbers, `bool`, `string`, lists, maps, tuples, and `none` for `T?`. A value of the wrong kind is a stop.
+- CSafe values passed to Python are converted the other way. In version 1 lists are copied in both directions.
+- A Python exception is a stop that shows the Python error. To handle it instead, `py.attempt(() => ...)` gives a `Result`.
+- Calls into Python from parallel code run one at a time, because Python itself allows only one.
+
+### 15.3 C
+
+```
+import c "sqlite3.h" link "sqlite3" {
+    i32 sqlite3_libversion_number();
+    float cos(float x);
+}
+```
+
+The block lists the C functions to use, written with CSafe types. `i32` matches C's `int`, `int` matches `long`, `float` matches `double`, and `string` is converted to and from C's zero-terminated text. Memory is passed as `ptr<T>`.
+
+A foreign declaration may carry `requires` and `ensures`. Calls must meet the `requires` like any other; the `ensures` is trusted.
+
+### 15.4 C++
+
+```
+import cpp "<vector>" {
+    type IntVec = std::vector<int64_t>;
+    void IntVec.push_back(int value);
+    int  IntVec.size();
+}
+```
+
+The block names the C++ types, functions and methods to use, written with CSafe types. The compiler writes a small C++ wrapper for exactly those, and builds it with the system C++ compiler. Ready-made declarations for the common containers and algorithms come with the standard library.
+
+Only concrete uses of templates can be named, such as `std::vector<int64_t>`. Arbitrary template code cannot be called.
+
+---
+
+## 16. Standard library *(provisional)*
+
+The standard library is written in CSafe and shared by both compilers. This list is the planned starting point.
+
+**Always available**
+
+| Name | Does |
+|---|---|
+| `print(x)`, `write(x)` | Print the text form of `x`, with or without a line end |
+| `len(x)` | Length of a list, string, map, set or range |
+| `min(a, b)`, `max(a, b)`, `abs(x)` | |
+| `zip(xs, ys)` | Stream of pairs |
+| `reversed(xs)`, `sorted(xs)` | New list |
+| `parse_int(s)`, `parse_float(s)` | [4.2](#42-numbers) |
+| `read_line()` | One line of input as a `string?` |
+
+**List methods**
+
+`push`, `pop`, `insert(i, v)`, `remove_at(i)`, `clear`, `index_of(v)`, `first`, `last`, `sort`, `reverse`, `map(f)`, `filter(f)`, `reduce(f, start)`, `sum`, `min`, `max`, `join(sep)`.
+
+**String methods**
+
+`split(sep)`, `trim`, `find(part)`, `starts_with`, `ends_with`, `replace(a, b)`, `upper`, `lower`, `chars`, `bytes`.
+
+**Modules**
+
+| Module | Holds |
+|---|---|
+| `math` | `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`, `pi`, ... |
+| `fs` | Read and write files, list directories. Functions give a `Result`. |
+| `os` | Arguments, environment variables, exit. |
+| `time` | Clock and sleeping. |
+| `random` | Random numbers. |
+| `sync` | `Mutex`, `Atomic`. |
+
+---
+
+## 17. The compilers
+
+### 17.1 Commands
+
+```
+csafe build main.csafe -o app      build an executable
+csafe run main.csafe               build and run
+csafe check main.csafe             check and prove, build nothing
+```
+
+| Option | Effect |
+|---|---|
+| `--backend c` | Generate C and build it with clang at full optimization. The default. |
+| `--backend native` | Write an x86-64 Linux executable directly, with no other tools. |
+| `--strict` | Treat the whole program as `strict` ([11.4](#114-strict)). |
+| `--explain` | Print the proof report ([11.9](#119-the-proof-report)). |
+| `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
+| `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
+
+### 17.2 Messages
+
+Every error and warning has the form `file:line:column: kind: message`, followed by the source line with a marker under the problem, and where useful a note on how to fix it.
+
+### 17.3 Whole-program building
+
+The compiler reads all of a program's CSafe source at once. Build time is not a goal; the speed and safety of the result are.
+
+### 17.4 Two code generators
+
+- **Through C.** The compiler writes one C file and has clang optimize it. Facts the prover established, such as ranges and the absence of overlap, are passed along so the optimizer can use them. This is the path for best speed, and the one that foreign code uses.
+- **Native.** The compiler writes x86-64 machine code and the executable file itself. It needs no other tool. It exists for independence and for comparison.
+
+A benchmark suite holds the same programs in CSafe and C++, and reports both generators against C++.
+
+### 17.5 Two implementations
+
+The compiler is written twice: once in C, and once in hand-written x86-64 assembly.
+
+- Both accept exactly the language in this document.
+- For the same input, both must produce byte-for-byte identical output: the generated C, the native executable, and every message.
+- The C implementation is written first and is the reference while the language is still changing.
+
+### 17.6 Tests
+
+| Kind | Holds | Passes when |
+|---|---|---|
+| run | A program and its expected output | The output matches, under both code generators and with `--checked` |
+| reject | A program and its expected error | The compiler gives that error |
+| stop | A program and its expected stop | It stops with that message |
+| prove | A program and its expected proof report | The report matches |
+
+### 17.7 Platform
+
+Version 1 targets x86-64 Linux.
+
+---
+
+## 18. Grammar
+
+This grammar covers the core language. `{ x }` means zero or more, `[ x ]` means optional, `|` separates choices, and text in quotes is written literally. `Name` is a capitalized name and `name` a lowercase one ([3.3](#33-names)).
+
+```
+program     = { import | declaration } ;
+
+import      = "import" modpath [ "as" name ] ";"
+            | "import" anyname { "," anyname } "from" modpath ";" ;
+modpath     = name { "." name } ;
+
+declaration = [ "private" ] ( function | struct | class | enum | interface | global ) ;
+global      = [ "fixed" ] type name "=" expr ";" ;
+
+function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" { contract } body ;
+params      = param { "," param } ;
+param       = [ "ref" ] type name [ "=" expr ] ;
+contract    = ( "requires" | "ensures" | "decreases" ) expr ;
+body        = block | "{" arm { arm } "}" ;
+generics    = "<" Name [ ":" Name ] { "," Name [ ":" Name ] } ">" ;
+
+struct      = "struct" Name [ generics ] [ ":" typelist ] "{" { field | function } "}" [ ";" ] ;
+class       = "class" Name [ generics ] [ ":" typelist ]
+              "{" { field | function | constructor | "invariant" expr ";" } "}" [ ";" ] ;
+field       = [ "private" ] [ "fixed" | "weak" ] type name [ "=" expr ] ";" ;
+constructor = Name "(" [ params ] ")" { contract } block ;
+interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" ";" } "}" ;
+enum        = "enum" Name [ generics ] "{" enumcase { "," enumcase } [ "," ] "}" [ ";" ] ;
+enumcase    = Name [ "(" type name { "," type name } ")" ] ;
+typelist    = type { "," type } ;
+
+type        = simpletype { "[]" | "?" }
+            | "(" functype ")" ;
+functype    = ( simpletype | "(" [ typelist ] ")" ) "=>" type ;
+simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
+            | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64"
+            | "map" "<" type "," type ">"
+            | "set" "<" type ">"
+            | "stream" "<" type ">"
+            | Name [ "<" typelist ">" ]
+            | "(" type "," typelist ")" ;
+
+block       = "{" { statement } "}" ;
+statement   = vardecl | assignment | if | while | for | case | return
+            | "break" ";" | "continue" ";"
+            | "assert" "(" expr ")" ";"
+            | "check" "(" expr ")" [ "else" expr ] ";"
+            | "yield" expr ";"
+            | "parallel" ( for | block )
+            | "lock" "(" expr ")" "as" name block
+            | block
+            | expr ";" ;
+
+vardecl     = [ "fixed" ] type name [ "=" expr ] ";"
+            | ( "var" | "fixed" ) ( name | pattern ) "=" expr ";" ;
+assignment  = target { "," target } assignop expr { "," expr } ";"
+            | target ( "++" | "--" ) ";" ;
+assignop    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%="
+            | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+target      = name { "." name | "[" expr "]" } ;
+
+if          = "if" "(" expr ")" block [ "else" ( if | block ) ] ;
+while       = "while" "(" expr ")" { loopclause } block ;
+for         = "for" [ "ref" ] forvars "in" expr [ reduce ] { loopclause } block
+            | "for" "(" [ fordecl ] ";" [ expr ] ";" [ forstep ] ")" { loopclause } block ;
+forvars     = name [ "," name ] | pattern ;
+reduce      = "reduce" "(" name ":" reduceop ")" ;
+loopclause  = ( "invariant" | "decreases" ) expr ;
+
+case        = "case" "(" expr ")" "{" arm { arm } "}" ;
+arm         = "|" pattern { "|" pattern } [ "if" "(" expr ")" ] "=>" armbody ;
+armbody     = block | statement ;
+return      = [ "tail" ] "return" [ expr ] ";" ;
+
+pattern     = primarypat [ "as" name ] ;
+primarypat  = "_" | name | literal | "none"
+            | rangeend ".." rangeend
+            | Name [ "(" [ pattern { "," pattern } ] ")" ]
+            | Name "{" [ fieldpat { "," fieldpat } ] "}"
+            | Name name
+            | "(" pattern "," pattern { "," pattern } ")"
+            | "[" [ listpat { "," listpat } ] "]" ;
+fieldpat    = name [ ":" pattern ] ;
+listpat     = pattern | ".." [ name ] ;
+
+expr        = lambda | conditional ;
+lambda      = lambdaparams "=>" ( expr | block ) ;
+lambdaparams = name | "(" [ [ type ] name { "," [ type ] name } ] ")" ;
+conditional = fallback [ "?" expr ":" expr ] ;
+fallback    = or { "??" or } ;
+or          = and { "||" and } ;
+and         = compare { "&&" compare } ;
+compare     = range { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) range } ;
+range       = bitor [ ".." bitor ] ;
+bitor       = bitxor { "|" bitxor } ;
+bitxor      = bitand { "^" bitand } ;
+bitand      = shift { "&" shift } ;
+shift       = sum { ( "<<" | ">>" ) sum } ;
+sum         = product { ( "+" | "-" | "+%" | "-%" ) product } ;
+product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
+unary       = ( "-" | "!" | "~" | "try" ) unary | postfix ;
+postfix     = primary { "(" [ args ] ")" | "[" index "]" | "." name | "." digits } ;
+args        = arg { "," arg } ;
+arg         = [ "ref" ] expr ;
+index       = expr | [ expr ] ".." [ expr ] ;
+primary     = literal | name | "this" | "none"
+            | "(" expr ")"
+            | "(" expr "," expr { "," expr } ")"
+            | "[" [ expr { "," expr } ] "]"
+            | "[" expr comp { comp } "]"
+            | "{" [ entry { "," entry } ] "}"
+            | "{" entry comp { comp } "}"
+            | Name [ "<" typelist ">" ] "{" [ name ":" expr { "," name ":" expr } ] "}"
+            | Name [ "<" typelist ">" ] [ "(" [ args ] ")" ]
+            | "parallel" "[" expr comp { comp } "]"
+            | ( "forall" | "exists" ) "(" name "in" expr ")" expr ;
+entry       = expr [ ":" expr ] ;
+comp        = "for" forvars "in" expr [ "if" expr ] ;
+
+anyname     = name | Name ;
+fordecl     = type name "=" expr | "var" name "=" expr ;
+forstep     = target assignop expr | target ( "++" | "--" ) ;
+reduceop    = "+" | "*" | "min" | "max" | "&&" | "||" ;
+rangeend    = [ "-" ] wholenumber | character ;
+literal     = wholenumber | decimalnumber | character | text | "true" | "false" ;
+digits      = wholenumber ;
+```
+
+The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals).
+
+Three rules settle what the grammar alone leaves open:
+
+1. A statement that can be read as a declaration is a declaration.
+2. A function body or `case` whose first token is `|` consists of arms.
+3. Inside an arm, a `|` before the `=>` separates alternative patterns; the first `|` after the arm's statement starts the next arm.
+
+---
+
+## 19. Build stages
+
+| Stage | Delivers | Sections |
+|---|---|---|
+| 1 | Compiler in C for the core language, building through C and clang. Every obligation is checked at run time. | 3 to 10, 11.1, 11.8, 14, 17.1 to 17.3, 18 |
+| 2 | Memory management as specified, the standard library, generators. | 7.6, 12.1 to 12.3, 16 |
+| 3 | The prover: facts, proofs, removal of proved checks, contracts, `strict`, the report. | 11.2 to 11.7 (stage 3 row), 11.9, 11.10 |
+| 4 | Parallel code and collision checking. | 13 |
+| 5 | Foreign code: C, then Python, then C++. | 15 |
+| 6 | Extended prover reach: list contents, termination, class invariants, pointers, optional Z3. | 11.7 (stage 6 rows), 12.4 |
+| 7 | The native x86-64 code generator, and benchmarks against C++. | 17.4 |
+| 8 | The compiler written again in assembly, until its output is identical. | 17.5 |
+
+Each stage ends with its tests passing.
+
+---
+
+## 20. Decisions to review
+
+Writing this document required choices that had not been discussed. Each can be changed; the ones nearer the top affect the most code.
+
+1. **Values and shared objects ([4.10](#410-values-and-shared-objects)).** Lists, maps, structs and everything except class instances are copied on assignment, unlike Python, where lists are shared.
+2. **Parameters are fixed, and `ref` is written at the call ([7.2](#72-parameters)).** `add_twice(ref nums, 7)`.
+3. **Capital letters are enforced ([3.3](#33-names)).** Types and enum cases start with a capital; everything else does not.
+4. **Function bodies by cases keep the parameter names ([7.4](#74-bodies-by-cases)).** Patterns use `_` for arguments they do not take apart. Earlier examples re-named them in the pattern, which the no-reuse rule forbids.
+5. **`for a, b in c` means position and element ([8.4](#84-for)).** Taking tuples apart needs parentheses: `for (a, b) in pairs`.
+6. **Text ([4.3](#43-text)).** `len` and indexing count bytes; `for` goes through characters.
+7. **Assignment and `++` are statements, and conditions must be `bool` ([8.1](#81-assignment), [8.2](#82-if)).**
+8. **Whole numbers convert to `float` by themselves; nothing else lossy does ([4.2](#42-numbers)).**
+9. **Lambdas copy what they capture and cannot assign to it ([7.5](#75-lambdas-and-closures)).**
+10. **Errors are `Result` values with `try`; stops cannot be caught ([5.6](#56-errors-as-values)).**
+11. **A generator's return type is `stream<T>` ([7.6](#76-generators)).**
+12. **Bit operators bind tighter than comparisons, and comparisons chain ([9.1](#91-operators)).**
+13. **No function overloading ([7.1](#71-declaring)).**
+14. **Ranges never include their end ([4.8](#48-ranges)).**
+15. **A parameter or local cannot share a name with a field of its class ([5.3](#53-classes)).**
+
+---
+
+## 21. Not in version 1
+
+- `callcc` and other first-class continuations. Decided against.
+- Function overloading and operator overloading.
+- `do ... while`, `goto`, and labelled `break`.
+- User-written code that runs when an object is released.
+- Catching a stop.
+- Named arguments at calls.
+- Building a CSafe library as a package that Python can import.
+- Sharing memory with Python without copying.
+- Platforms other than x86-64 Linux.
