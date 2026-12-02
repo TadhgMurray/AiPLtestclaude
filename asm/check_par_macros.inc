@@ -110,9 +110,6 @@
 ; FUNC name: the label of a function of this file. Nothing here is exported, except by
 ; the `global` line at the top of check_par.asm.
 %macro FUNC 1
-%ifdef DEV
-global %1
-%endif
 %1:
 %endmacro
 

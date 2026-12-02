@@ -40,10 +40,6 @@ global program_uses_threads, effects_known
 global check_parallel_for, check_parallel_block, check_parallel_comp, check_lock
 global py_attempt, note_contract_cond, check_parallel_regions
 
-%ifdef DEV
-global regions, edges, accs, conds, cond_locals, cond_kind, cond_bad, cur, reg, cur_task
-%endif
-
 section .bss
 align 8
 regions:        resq 2              ; VEC(Region): the parallel regions found so far
@@ -4302,7 +4298,7 @@ FUNC check_contract_conditions
     cmp r12d, [conds + VEC_len]
     jge .done
     movsxd rbx, r12d
-    shl rbx, 4                      ; sizeof(Cond) = 16
+    imul rbx, rbx, Cond_size
     add rbx, [conds + VEC_data]
     mov dword [cond_locals + VEC_len], 0
     mov rdi, [rbx + Cond.c]
