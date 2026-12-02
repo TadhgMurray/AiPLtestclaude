@@ -15,43 +15,6 @@
 ; without the brackets (for the Loc macros below). A slot that holds a C `int` is read
 ; and written with 32-bit instructions; a `bool` with byte instructions.
 
-%ifndef FnCtx_size
-; FnCtx and Scope are declared in src/check.h (not in layouts.inc).
-%define FnCtx_size 320
-%define FnCtx.outer 0
-%define FnCtx.fn 8
-%define FnCtx.mod 16
-%define FnCtx.scope 24
-%define FnCtx.tbinds 32
-%define FnCtx.this_type 40
-%define FnCtx.this_var 48
-%define FnCtx.ret_type 56
-%define FnCtx.ret_unknown 64
-%define FnCtx.out 72
-%define FnCtx.flow 80
-%define FnCtx.nda 152
-%define FnCtx.narrows 160
-%define FnCtx.loop_depth 176
-%define FnCtx.break_seen 180
-%define FnCtx.in_ctor 181
-%define FnCtx.in_contract 182
-%define FnCtx.in_global_init 183
-%define FnCtx.result_var 184
-%define FnCtx.cap_outer 192
-%define FnCtx.cap_inner 208
-%define FnCtx.cap_init 224
-%define FnCtx.old_exprs 272
-%define FnCtx.old_vars 280
-%define FnCtx.nold 288
-%define FnCtx.dec0 296
-%endif
-%ifndef Scope_size
-%define Scope_size 32
-%define Scope.parent 0
-%define Scope.vars 8
-%define Scope.narrow_mark 24
-%endif
-
 ; VEC(T) { T *data; int len; int cap; }
 %define VEC_data 0
 %define VEC_len  8

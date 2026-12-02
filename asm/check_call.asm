@@ -30,7 +30,7 @@ extern new_lambda_func, ensure_checked, find_method, find_field, prelude_func, f
 extern nominal_template, func_template, type_is_hashable, check_constraint, next_id
 extern wrap_decreases, ctx_init, push_scope, pop_scope, check_name_free, new_tmp
 extern lookup_local, emit, cs_new, cs_let, cs_expr, check_stmt, narrow_from_cond, pop_narrows
-extern lower_forin, ctor_after_super
+extern lower_forin, ctor_after_super, ctor_this_used
 extern py_call, py_attr, py_coerce, py_attempt
 extern type_info, type_list, type_set, type_map, type_opt, type_mutex, type_atomic
 extern type_func, type_nominal, type_foreign
@@ -47,6 +47,10 @@ s_empty:        db 0
 s_s:            db "s", 0
 s_was:          db "was", 0
 s_were:         db "were", 0
+
+section .bss
+align 8
+filling:        resq 2              ; TypeVec: the types whose default field values are being worked out
 
 section .text
 
@@ -1000,6 +1004,11 @@ finish_arg:
     LSTR rcx, "pass with `ref`"
     call check_place
     mov V(t), rax
+    cmp dword [rax+CExpr.kind], CE_VAR   ; the call may set a variable to `none`: it is no longer narrowed
+    jne .not_variable
+    mov rdx, [rax+CExpr.var]
+    mov qword [rdx+CVar.narrowed], 0
+.not_variable:
     mov rdx, [rax+CExpr.type]
     cmp rdx, V(pt)
     je .return_t
@@ -3882,8 +3891,49 @@ check_struct_lit:
     mov rsi, [rax+Field.name]
     call sb_puts
     jmp .next_field
-.has_default:                         ; the default is checked in the module of the type that declares the field
-    mov rcx, V(ctx)
+.has_default:                         ; a default that needs itself again would never end
+    mov rcx, [filling+VEC_data]
+    mov edx, [filling+VEC_len]
+.filling:
+    test edx, edx
+    jz .not_again
+    dec edx
+    mov rax, V(T)
+    cmp [rcx+rdx*8], rax
+    jne .filling
+    mov rdi, V(T)
+    call type_str
+    mov V(tmp), rax
+    mov rax, V(f)
+    mov rdi, [rax+Field.type]
+    cmp dword [rdi+Type.kind], TY_OPT
+    jne .field_type
+    mov rdi, [rdi+Type.elem]
+.field_type:
+    call type_str
+    mov r9, rax
+    mov rax, V(tmp)
+    mov [rsp], rax
+    mov r8, rax
+    mov rax, V(f)
+    mov rcx, [rax+Field.name]
+    mov rax, [rax+Field.decl]
+    ERR_AT rax+FieldDecl.loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end; make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made"
+    mov rdi, [VA(loc)]                ; c->args[i] = ce_error(loc); bad = true
+    mov esi, [VA(loc)+8]
+    call ce_error
+    mov ecx, V(i)
+    mov rdx, V(c)
+    mov rdx, [rdx+CExpr.args]
+    mov [rdx+rcx*8], rax
+    mov dword V(bad), 1
+    jmp .next_field
+.not_again:
+    mov rax, V(T)                     ; filling.push(T)
+    lea rdi, [filling]
+    mov rsi, rax
+    call vec_push8
+    mov rcx, V(ctx)                   ; the default is checked in the module of the type that declares the field
     mov rdx, [rcx+FnCtx.mod]
     mov V(tmp), rdx
     mov rdx, [rcx+FnCtx.tbinds]
@@ -3911,6 +3961,7 @@ check_struct_lit:
     mov rsi, [rax+FieldDecl.def]
     mov rdi, V(ctx)
     call check_expr_to
+    dec dword [filling+VEC_len]
     mov ecx, V(i)
     mov rdx, V(c)
     mov rdx, [rdx+CExpr.args]
@@ -4654,6 +4705,9 @@ check_call:
     test rax, rax
     jz .this_field
     mov V(m), rax
+    mov rdi, V(ctx)                   ; (a constructor that uses `this` before its fields are all set)
+    LOC_RSI VA(loc)
+    call ctor_this_used
     mov rax, V(c)                     ; self = read_var(ctx, c->this_var, c, loc)
     mov rdi, V(ctx)
     mov rsi, [rax+FnCtx.this_var]
@@ -5323,6 +5377,9 @@ check_call:
     lea rcx, V(owner)
     call resolve_this
     mov V(self), rax
+    mov rdi, V(ctx)
+    LOC_RSI VA(loc)
+    call ctor_this_used
     mov rcx, V(owner)
     xor eax, eax
     test rcx, rcx
