@@ -695,8 +695,27 @@ static void index_addr(CExpr *e, Type *elem, bool is_str) {
     Mem m = index_mem(e, elem, is_str);
     if (m.index >= 0 || m.disp) x_lea(RAX, m);
 }
-// rcx = the index (a whole number at l)
-static void load_index(VL l, Type *t) { load_int(RCX, l, t); }
+
+
+// An element of a list or string, or a field of a struct element, as a memory operand
+// (in rax / rcx). False for other paths; then nothing was emitted.
+static bool path_mem(CExpr *e, Mem *m) {
+    if (e->kind == CE_INDEX && is_path(e) && (e->a->type->kind == TY_LIST || e->a->type == t_string)) {
+        VL l = peek(e->a);
+        VL i = peek(e->b);
+        load_int(RCX, i, e->b->type);
+        load_int(RAX, l, e->a->type);
+        *m = index_mem(e, e->type, e->a->type == t_string);
+        return true;
+    }
+    if ((e->kind == CE_FIELD || e->kind == CE_TUPLE_GET) && (e->a->type->kind == TY_STRUCT || e->a->type->kind == TY_TUPLE) &&
+        e->a->kind == CE_INDEX && is_path(e)) {
+        if (!path_mem(e->a, m)) return false;
+        m->disp += L(e->a->type)->foff[e->index];
+        return true;
+    }
+    return false;
+}
 
 // A borrowed look at a path: no reference is taken. May emit code (bounds tests,
 // loading the object a field belongs to); the location stays valid while nothing changes.
@@ -883,8 +902,24 @@ static bool later_effects(CExpr *e, int i) {
     return false;
 }
 
+static void intr_x(CExpr *e, VL *dst);
+static bool inline_wrapper(CExpr *e) {
+    Func *f = e->fn;
+    if (f->is_method || f->is_lambda || f->nbody != 1 || f->body[0]->kind != CS_RETURN || !f->body[0]->e) return false;
+    CExpr *r = f->body[0]->e;
+    if (r->kind != CE_INTR || r->op != I_CMATH || r->nargs != e->nargs || r->nargs != f->nparams) return false;
+    for (int i = 0; i < r->nargs; i++)
+        if (r->args[i]->kind != CE_VAR || r->args[i]->var != f->params[i] || f->params[i]->is_ref || f->params[i]->type != t_float) return false;
+    CExpr c = *r;
+    c.args = e->args;
+    c.loc = e->loc;
+    intr_x(&c, NULL);
+    return true;
+}
+
 static void call_x(CExpr *e, VL *dst) {
     Func *f = e->fn;
+    if (e->kind == CE_CALL && inline_wrapper(e)) return;
     int n = e->nargs;
     bool is_new = f->is_ctor && n == f->nparams;
     bool has_recv = f->is_method && !is_new;
@@ -1349,6 +1384,12 @@ static void intr_x(CExpr *e, VL *dst) {
         return;
     }
     case I_CMATH: {
+        if (e->nargs == 1 && (strcmp(e->sval, "sqrt") == 0 || strcmp(e->sval, "fabs") == 0)) {
+            ev(a[0]);
+            if (e->sval[0] == 's') x_fop(0x51, 0, 0, 0);
+            else { x_movf_rm(1, mabs(const_label(0x7fffffffffffffffull, 16), 0), 0); x_andp(0, 1); }
+            return;
+        }
         borrow_all(a, e->nargs, c, &q);
         for (int i = 0; i < e->nargs; i++) arg_f64(&A, c[i].k == L_IMM ? in_mem(c[i], t_float) : c[i]);
         call_rt(xfmt("csn_m_%s", e->sval), &A, NULL);
@@ -1685,6 +1726,14 @@ static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
         ev(eb);
         if (fl) { x_movf_rr(1, 0); load_flt(0, a.k == L_IMM ? in_mem(a, ea->type) : a, ea->type); *b = lxreg(1); }
         else { x_mov_rr(RCX, RAX); load_int(RAX, a, ea->type); *b = lreg(RCX); }
+        return;
+    }
+    if (fl && is_path(eb) && !managed(eb->type)) {
+        Mem m;
+        ev(ea);
+        if (path_mem(eb, &m)) { x_movf_rm(1, m, eb->type == t_f32); *b = lxreg(1); return; }
+        load_flt(1, peek(eb), eb->type);
+        *b = lxreg(1);
         return;
     }
     ev(ea);
@@ -2311,12 +2360,9 @@ static void gen(CExpr *e, VL *dst) {
         fdepth = mark;
         return;
     }
-    if (is_path(e) && e->kind == CE_INDEX && vc(t) != VC_AGG) {
-        VL l = peek(e->a);
-        VL i = peek(e->b);
-        load_index(i, e->b->type);
-        load_int(RAX, l, e->a->type);
-        Mem m = index_mem(e, t, e->a->type == t_string);
+    Mem pm;
+    if (vc(t) != VC_AGG && (e->kind == CE_INDEX || e->kind == CE_FIELD || e->kind == CE_TUPLE_GET) && path_mem(e, &pm)) {
+        Mem m = pm;
         if (vc(t) == VC_INT) { x_load(RAX, m, L(t)->size, L(t)->sign); if (managed(t)) retain_rax(); }
         else x_movf_rm(0, m, vc(t) == VC_F32);
         fdepth = mark;
