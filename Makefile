@@ -51,6 +51,10 @@ build/asm/%.o: asm/%.asm $(wildcard asm/*.inc)
 compare: build/csafe build/csafe-asm
 	./tests/compare_compilers.sh
 
+# the same comparison on random programs (tests/fuzz_compare.sh COUNT FIRST-SEED for more)
+fuzz: build/csafe build/csafe-asm
+	./tests/fuzz_compare.sh
+
 # asm/layouts.inc holds the structure layouts and enumeration values the assembly
 # sources use. It is produced from the C headers; asm-check fails if it is out of date.
 asm-layouts:
@@ -73,4 +77,4 @@ leaks: all build/csafe_rt_debug.bin
 clean:
 	rm -rf build
 
-.PHONY: all test clean asm compare asm-check asm-layouts leaks
+.PHONY: all test clean asm compare asm-check asm-layouts leaks fuzz

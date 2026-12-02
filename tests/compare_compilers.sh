@@ -3,6 +3,8 @@
 # for every test program, the same messages, the same exit status, the same
 # proof report, the same generated C and the same native executable, byte for byte.
 #   tests/compare_compilers.sh [name-filter]
+#   CSAFE_COMPARE_LIST=FILE compares the programs listed in FILE (one path a line)
+#   instead of those in tests/ and bench/.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 A="${CSAFE_A:-$ROOT/build/csafe}"
 B="${CSAFE_B:-$ROOT/build/csafe-asm}"
@@ -37,7 +39,7 @@ one() {
 }
 export -f one
 
-{ find "$ROOT/tests" "$ROOT/bench" -name '*.csafe' 2>/dev/null; } | grep -- "$FILTER" | sort |
+{ if [ -n "$CSAFE_COMPARE_LIST" ]; then cat "$CSAFE_COMPARE_LIST"; else find "$ROOT/tests" "$ROOT/bench" -name '*.csafe' 2>/dev/null; fi; } | grep -- "$FILTER" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 grep '^DIFF' "$TMP/results" | sort || true
 same=$(grep -c '^SAME' "$TMP/results"); n=$(wc -l <"$TMP/results")

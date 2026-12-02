@@ -134,3 +134,4 @@ It was written one file at a time, each a drop-in replacement for its C file, so
 ### Known gaps
 
 - A tail call is guaranteed to reuse the stack only when a function calls itself, or calls a function with the same parameter types. `tail return` reports an error where it cannot be guaranteed.
+- The prover can be slow on a long function whose arithmetic all hangs together: a 200-line function of masks, shifts and wrapping arithmetic on a dozen variables can take several seconds to check. `--no-prove` builds such a program at once, with every obligation tested at run time.

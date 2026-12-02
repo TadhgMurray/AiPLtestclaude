@@ -61,6 +61,11 @@ definitions and macros. `build/csafe-asm` is linked from the assembly parts and 
   generated C, and the executables written by the native code generator, byte for byte.
 - `CSAFE=$PWD/build/csafe-asm ./tests/run_tests.sh` runs the conformance tests with the
   assembly compiler (add `CSAFE_FLAGS="--backend native"` for its native code generator).
+- `make fuzz` (`tests/fuzz_compare.sh COUNT FIRST-SEED`) makes the same comparison on random
+  programs written by `tools/random_programs.py`, which lean on the prover.
+
+A change to a C file has to be made in its assembly file too; `make compare` shows any
+difference between the two.
 
 `x64_gen_extra/` holds three further programs written to exercise the native code generator
 (many arguments, tail calls, number conversions, generators, closures); the comparison was
