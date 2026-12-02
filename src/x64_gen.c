@@ -1938,6 +1938,29 @@ static int log2_exact(int64_t v) {
     return k;
 }
 
+// The multiplier and shift that divide a signed 64-bit number by d (d >= 2), from
+// Hacker's Delight (magic numbers for signed division).
+static void magic_signed(int64_t d, int64_t *M, int *sh) {
+    const uint64_t two63 = 0x8000000000000000ull;
+    uint64_t ad = (uint64_t)d;
+    uint64_t t = two63 + ((uint64_t)d >> 63);
+    uint64_t anc = t - 1 - t % ad;
+    int p = 63;
+    uint64_t q1 = two63 / anc, r1 = two63 - q1 * anc;
+    uint64_t q2 = two63 / ad, r2 = two63 - q2 * ad;
+    uint64_t delta;
+    do {
+        p++;
+        q1 *= 2; r1 *= 2;
+        if (r1 >= anc) { q1++; r1 -= anc; }
+        q2 *= 2; r2 *= 2;
+        if (r2 >= ad) { q2++; r2 -= ad; }
+        delta = ad - r2;
+    } while (q1 < delta || (q1 == delta && r1 == 0));
+    *M = (int64_t)(q2 + 1);
+    *sh = p - 64;
+}
+
 static void binop_x(CExpr *e) {
     Type *t = e->type;
     int loc = locid(e->loc);
@@ -2006,6 +2029,29 @@ static void binop_x(CExpr *e) {
                 else { x_mov_ri(RCX, (1LL << k) - 1); x_alu_rr(ALU_AND, RAX, RCX); }
                 x_alu_rr(ALU_SUB, RAX, RDX);
             }
+            break;
+        }
+        if (cb && b.imm >= 3 && (sg || tt->size <= 4)) {
+            // by another constant: multiply by its reciprocal (the value is a signed 64-bit number here)
+            int64_t M;
+            int sh;
+            magic_signed(b.imm, &M, &sh);
+            x_mov_rr(RCX, RAX);
+            x_mov_ri(RDX, M);
+            x_unary(5, RDX);                      // rdx:rax = n * M
+            if (M < 0) x_alu_rr(ALU_ADD, RDX, RCX);
+            if (sh) x_shift_ri(7, RDX, sh);
+            x_mov_rr(RAX, RDX);
+            x_shift_ri(5, RAX, 63);
+            x_alu_rr(ALU_ADD, RDX, RAX);          // the quotient, rounded toward zero
+            if (e->op == OP_DIV) x_mov_rr(RAX, RDX);
+            else {
+                if (fits32(b.imm)) x_imul_rri(RDX, RDX, (int32_t)b.imm);
+                else { x_mov_ri(RAX, b.imm); x_imul_rr(RDX, RAX); }
+                x_mov_rr(RAX, RCX);
+                x_alu_rr(ALU_SUB, RAX, RDX);
+            }
+            norm(RAX, t);
             break;
         }
         bool c_ = chk(e);
