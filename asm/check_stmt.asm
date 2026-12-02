@@ -1014,9 +1014,113 @@ narrow_from_cond:
     ret
 
 ; ---------------------------------------------------------------------------
+; static void collect_ref_args(Expr *e = rdi, NameVec *out = rsi)
+;   Variables handed to a call with `ref` anywhere inside an expression: the call may
+;   give them a new value.      rbx = e, r12 = out, r13d = index
+; ---------------------------------------------------------------------------
+collect_ref_args:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    test rbx, rbx
+    je .out
+    cmp dword [rbx+Expr.kind], E_CALL
+    jne .walk
+    cmp qword [rbx+Expr.refs], 0
+    je .walk
+    xor r13d, r13d
+.refs:
+    cmp r13d, [rbx+Expr.nitems]
+    jge .walk
+    mov rax, [rbx+Expr.refs]
+    cmp byte [rax+r13], 0
+    je .ref_next
+    mov rax, [rbx+Expr.items]
+    mov rax, [rax+r13*8]
+    cmp dword [rax+Expr.kind], E_IDENT
+    jne .ref_next
+    mov rdi, r12
+    mov rsi, [rax+Expr.name]
+    call vec_push8
+.ref_next:
+    inc r13d
+    jmp .refs
+.walk:
+    mov rdi, [rbx+Expr.a]
+    mov rsi, r12
+    call collect_ref_args
+    mov rdi, [rbx+Expr.b]
+    mov rsi, r12
+    call collect_ref_args
+    mov rdi, [rbx+Expr.c]
+    mov rsi, r12
+    call collect_ref_args
+    xor r13d, r13d
+.items:
+    cmp r13d, [rbx+Expr.nitems]
+    jge .parts_start
+    cmp qword [rbx+Expr.items], 0
+    je .vals
+    mov rax, [rbx+Expr.items]
+    mov rdi, [rax+r13*8]
+    mov rsi, r12
+    call collect_ref_args
+.vals:
+    cmp qword [rbx+Expr.vals], 0
+    je .items_next
+    mov rax, [rbx+Expr.vals]
+    mov rdi, [rax+r13*8]
+    mov rsi, r12
+    call collect_ref_args
+.items_next:
+    inc r13d
+    jmp .items
+.parts_start:
+    xor r13d, r13d
+.parts:
+    cmp r13d, [rbx+Expr.nparts]
+    jge .comps_start
+    imul rax, r13, StrPart_size
+    add rax, [rbx+Expr.parts]
+    inc r13d
+    cmp byte [rax+StrPart.is_expr], 0
+    je .parts
+    mov rdi, [rax+StrPart.e]
+    mov rsi, r12
+    call collect_ref_args
+    jmp .parts
+.comps_start:
+    xor r13d, r13d
+.comps:
+    cmp r13d, [rbx+Expr.ncomps]
+    jge .out
+    imul r14, r13, CompClause_size
+    add r14, [rbx+Expr.comps]
+    inc r13d
+    mov rdi, [r14+CompClause.iter]
+    mov rsi, r12
+    call collect_ref_args
+    mov rdi, [r14+CompClause.cond]
+    mov rsi, r12
+    call collect_ref_args
+    jmp .comps
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
 ; static void collect_assigned(Stmt *s = rdi, NameVec *out = rsi)
-;   The names of variables assigned directly anywhere inside s.
-;   rbx = s, r12 = out, r13d = index
+;   The names of the variables that running a statement may give a new value: those
+;   assigned directly anywhere inside s, and those passed with `ref` in any of its
+;   expressions.      rbx = s, r12 = out, r13d = index
 ; ---------------------------------------------------------------------------
 collect_assigned:
     push rbx
@@ -1028,6 +1132,47 @@ collect_assigned:
     mov r12, rsi
     test rbx, rbx
     je .out
+%assign k 0
+%rep 6
+%if k == 0
+    mov rdi, [rbx+Stmt.init]
+%elif k == 1
+    mov rdi, [rbx+Stmt.cond]
+%elif k == 2
+    mov rdi, [rbx+Stmt.iter]
+%elif k == 3
+    mov rdi, [rbx+Stmt.scrut]
+%elif k == 4
+    mov rdi, [rbx+Stmt.expr]
+%else
+    mov rdi, [rbx+Stmt.msg]
+%endif
+    mov rsi, r12
+    call collect_ref_args
+%assign k k+1
+%endrep
+    xor r13d, r13d
+.val_refs:
+    cmp r13d, [rbx+Stmt.nvalues]
+    jge .target_refs_start
+    mov rax, [rbx+Stmt.values]
+    mov rdi, [rax+r13*8]
+    inc r13d
+    mov rsi, r12
+    call collect_ref_args
+    jmp .val_refs
+.target_refs_start:
+    xor r13d, r13d
+.target_refs:
+    cmp r13d, [rbx+Stmt.ntargets]
+    jge .by_kind
+    mov rax, [rbx+Stmt.targets]
+    mov rdi, [rax+r13*8]
+    inc r13d
+    mov rsi, r12
+    call collect_ref_args
+    jmp .target_refs
+.by_kind:
     mov eax, [rbx+Stmt.kind]
     cmp eax, S_ASSIGN
     je .assign
@@ -1038,6 +1183,10 @@ collect_assigned:
     cmp eax, S_WHILE
     je .body
     cmp eax, S_FORIN
+    je .body
+    cmp eax, S_LOCK
+    je .body
+    cmp eax, S_PARALLEL
     je .body
     cmp eax, S_FORC
     je .forc
@@ -1089,7 +1238,11 @@ collect_assigned:
     imul rax, r13, Arm_size
     add rax, [rbx+Stmt.arms]
     inc r13d
-    mov rdi, [rax+Arm.body]
+    mov r14, rax
+    mov rdi, [r14+Arm.guard]
+    mov rsi, r12
+    call collect_ref_args
+    mov rdi, [r14+Arm.body]
     mov rsi, r12
     call collect_assigned
     jmp .arms

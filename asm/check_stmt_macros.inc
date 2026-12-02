@@ -1,54 +1,6 @@
 ; Macros and layouts private to check_stmt.asm.
 ;
-; layouts.inc has the structures of the C headers, but not (yet) FnCtx and Scope, which
-; check.h declares for the checker's files. They are given here with the offsets the C
-; compiler gives them (taken with offsetof from check.h); they stand behind %ifndef so
-; that this file keeps working once layouts.inc has them.
-
-%ifndef FnCtx_size
-%define FnCtx_size 320
-%define FnCtx.outer 0
-%define FnCtx.fn 8
-%define FnCtx.mod 16
-%define FnCtx.scope 24
-%define FnCtx.tbinds 32
-%define FnCtx.this_type 40
-%define FnCtx.this_var 48
-%define FnCtx.ret_type 56
-%define FnCtx.ret_unknown 64
-%define FnCtx.out 72
-%define FnCtx.flow 80
-%define FnCtx.nda 152
-%define FnCtx.narrows 160
-%define FnCtx.loop_depth 176
-%define FnCtx.break_seen 180
-%define FnCtx.in_ctor 181
-%define FnCtx.in_contract 182
-%define FnCtx.in_global_init 183
-%define FnCtx.result_var 184
-%define FnCtx.cap_outer 192
-%define FnCtx.cap_inner 208
-%define FnCtx.cap_init 224
-%define FnCtx.field_proxy 240
-%define FnCtx.nfield_proxy 248
-%define FnCtx.is_task 252
-%define FnCtx.task_loop_depth 256
-%define FnCtx.lock_depth 260
-%define FnCtx.allow_quant 264
-%define FnCtx.old_exprs 272
-%define FnCtx.old_vars 280
-%define FnCtx.nold 288
-%define FnCtx.dec0 296
-%define FnCtx.class_inv 304
-%define FnCtx.nclass_inv 312
-%endif
-
-%ifndef Scope_size
-%define Scope_size 32
-%define Scope.parent 0
-%define Scope.vars 8
-%define Scope.narrow_mark 24
-%endif
+; The structures of the C headers (FnCtx, Scope, ...) come from layouts.inc.
 
 ; VEC(T) { T *data; int len; int cap; }
 %define Vec.data 0
