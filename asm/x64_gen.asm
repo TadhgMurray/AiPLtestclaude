@@ -3912,6 +3912,10 @@ call_x:
     mov rdi, r14
     mov rsi, [arg_]
     call ev_tmp
+    mov rax, [arg_]                   ; released if a later argument leaves early
+    mov rdi, r14
+    mov rsi, [rax + CExpr.type]
+    call sc_add
     mov r8d, AF_RELEASE
     cmp byte [rbx + CExpr.by_copy], 0
     je .recv_after
@@ -7747,10 +7751,17 @@ map_x:
     lea rdi, [k_]
     mov rsi, [rax + r14*8]
     call ev_tmp
+    xor edi, edi                      ; the key is released if the value leaves early
+    call push_sc
+    lea rdi, [k_]
+    mov rsi, [r12 + Type.elem]
+    call sc_add
     mov rax, [rbx + CExpr.args]
     lea rdi, [v_]
     mov rsi, [rax + r14*8 + 8]
     call ev_tmp
+    xor edi, edi
+    call pop_sc
     lea rdi, [m_]
     mov rsi, r12
     lea rdx, [k_]
@@ -8265,6 +8276,14 @@ call_iface_x:
     lea rdi, [a_]
     lea rsi, [r_]
     call arg_word
+    ; what is already worked out is released if a later argument leaves early (`try`)
+    xor edi, edi
+    call push_sc
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax]
+    lea rdi, [r_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
     mov r13d, 1
 .arg:
     cmp r13d, [rbx + CExpr.nargs]
@@ -8290,6 +8309,11 @@ call_iface_x:
     call ev_tmp
     mov rax, [rbx + CExpr.args]
     mov rax, [rax + r13*8]
+    lea rdi, [t_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax + r13*8]
     lea rdi, [a_]
     mov rsi, [rax + CExpr.type]
     lea rdx, [t_]
@@ -8298,6 +8322,8 @@ call_iface_x:
     inc r13d
     jmp .arg
 .call:
+    xor edi, edi
+    call pop_sc
     lea rdi, [t_]                     ; fp
     call tmp8
     lea rdi, [m_]
@@ -8379,6 +8405,18 @@ call_closure_x:
     lea rdi, [a_]
     lea rsi, [m_]
     call arg_word
+    ; what is already worked out is released if a later argument leaves early (`try`)
+    xor edi, edi
+    call push_sc
+    mov rdi, [rbx + CExpr.a]
+    call is_path
+    test eax, eax
+    jne .args_scoped
+    mov rax, [rbx + CExpr.a]          ; a function value worked out here
+    lea rdi, [f_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
+.args_scoped:
     xor r13d, r13d
 .arg:
     cmp r13d, [rbx + CExpr.nargs]
@@ -8389,6 +8427,11 @@ call_closure_x:
     call ev_tmp
     mov rax, [rbx + CExpr.args]
     mov rax, [rax + r13*8]
+    lea rdi, [t_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax + r13*8]
     lea rdi, [a_]
     mov rsi, [rax + CExpr.type]
     lea rdx, [t_]
@@ -8396,6 +8439,8 @@ call_closure_x:
     inc r13d
     jmp .arg
 .call:
+    xor edi, edi
+    call pop_sc
     lea rdi, [t_]                     ; fp
     call tmp8
     mov eax, [mr_]
