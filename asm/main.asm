@@ -22,7 +22,7 @@ extern rt_load_image, x64_build
 extern lib_dir, quiet_warnings, opt_strict, opt_checked, opt_leak_check, opt_no_prove
 extern program_uses_python, program_uses_threads, foreign_imports, foreign_cpp_source
 extern strcmp, strlen, strrchr, strtok, atoi, getenv, readlink, dirname
-extern fork, execvp, waitpid, _exit, exit, unlink, close
+extern fork, execvp, waitpid, _exit, exit, unlink, close, prctl, signal
 extern mkstemp, mkstemps, fopen, fdopen, fwrite, fclose, fflush, fgets, popen, pclose
 extern fprintf, stderr, stdout
 
@@ -114,6 +114,9 @@ tpl_c:          db "/tmp/csafe_XXXXXX.c", 0, 0, 0, 0, 0
 tpl_cpp:        db "/tmp/csafe_XXXXXX.cpp", 0, 0, 0
 tpl_obj:        db "/tmp/csafe_XXXXXX.o", 0, 0, 0, 0, 0
 
+section .bss
+stop_remove:    resq 2              ; temporary files to remove if a signal stops the compiler
+
 section .text
 
 ; static _Noreturn void usage(void)
@@ -162,6 +165,41 @@ strvec_push:
     pop rbx
     ret
 
+; static void on_stop(int sig)      edi = the signal that is stopping the compiler
+;   Removes the temporary files noted in stop_remove, then leaves with 128 + sig.
+;   ebx = sig
+on_stop:
+    push rbx
+    mov ebx, edi
+    mov rdi, [stop_remove]
+    test rdi, rdi
+    je .second
+    ccall unlink
+.second:
+    mov rdi, [stop_remove+8]
+    test rdi, rdi
+    je .leave
+    ccall unlink
+.leave:
+    lea edi, [rbx+128]
+    ccall _exit
+
+; static void remove_if_stopped(int slot, const char *path)      edi = slot (0 or 1), rsi = path
+;   Notes a temporary file to remove if SIGTERM or SIGINT stops the compiler.
+remove_if_stopped:
+    sub rsp, 8
+    movsxd rdi, edi
+    lea rax, [stop_remove]
+    mov [rax+rdi*8], rsi
+    mov edi, 15                       ; SIGTERM
+    lea rsi, [on_stop]
+    ccall signal
+    mov edi, 2                        ; SIGINT
+    lea rsi, [on_stop]
+    ccall signal
+    add rsp, 8
+    ret
+
 ; static int run_wait(char **argv)      rdi = argv (NULL-terminated)
 ;   Starts argv[0] (searching PATH) with those arguments, waits for it, and returns its
 ;   exit status (128 + the signal number when a signal ended it).
@@ -177,7 +215,11 @@ run_wait:
     test eax, eax
     js .cannot_start
     jne .parent
-    mov rdi, [rbx]                    ; the child
+    mov edi, 1                        ; the child: prctl(PR_SET_PDEATHSIG, SIGTERM), so that
+    mov esi, 15                       ; what the compiler started stops if the compiler is killed
+    xor eax, eax
+    ccall prctl
+    mov rdi, [rbx]
     mov rsi, rbx
     ccall execvp
     mov rdi, [stderr]
@@ -242,6 +284,9 @@ choose_out:
     ccall close
     lea rax, [rbx+O_tmp_exe]
     mov [rbx+O_out], rax
+    mov edi, 1
+    mov rsi, rax
+    call remove_if_stopped
     jmp .done
 .named:
     mov rdi, [rbx+O_file]             ; base = after the last '/'
@@ -482,6 +527,9 @@ build_c:
     ccall close
     lea rax, [rbp-104]
     mov [rbp-160], rax
+    xor edi, edi
+    mov rsi, rax
+    call remove_if_stopped
 .have_cpath:
     mov rdi, [rbp-160]
     lea rsi, [s_wb]
@@ -756,6 +804,7 @@ build_c:
     jne .keep_c
     lea rdi, [rbp-104]
     ccall unlink
+    mov qword [stop_remove], 0
 .keep_c:
     cmp qword [foreign_cpp_source], 0
     je .no_obj
@@ -764,6 +813,11 @@ build_c:
 .no_obj:
     test r13d, r13d
     je .built
+    cmp byte [rbx+O_is_run], 0        ; `run`: the temporary executable is not left behind
+    je .report_failure
+    lea rdi, [rbx+O_tmp_exe]
+    ccall unlink
+.report_failure:
     cmp dword [foreign_imports+Vec_len], 0
     je .generic_failure
     lea rdi, [m_c_refused]

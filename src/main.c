@@ -3,6 +3,8 @@
 #include "x64.h"
 #include <libgen.h>
 #include <limits.h>
+#include <signal.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -25,10 +27,23 @@ static void usage(void) {
     exit(2);
 }
 
+// Temporary files to remove if the compiler is stopped by a signal before it is done.
+static const char *stop_remove[2];
+static void on_stop(int sig) {
+    for (int i = 0; i < 2; i++) if (stop_remove[i]) unlink(stop_remove[i]);
+    _exit(128 + sig);
+}
+static void remove_if_stopped(int slot, const char *path) {
+    stop_remove[slot] = path;
+    signal(SIGTERM, on_stop);
+    signal(SIGINT, on_stop);
+}
+
 static int run_wait(char **argv) {
     pid_t pid = fork();
     if (pid < 0) fatal("cannot start `%s`", argv[0]);
     if (pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);       // if the compiler is killed, what it started stops too
         execvp(argv[0], argv);
         fprintf(stderr, "csafe: cannot run `%s`\n", argv[0]);
         _exit(127);
@@ -99,6 +114,7 @@ int main(int argc, char **argv) {
                 if (fd < 0) fatal("cannot create a temporary file");
                 close(fd);
                 out = tmp_exe;
+                remove_if_stopped(1, tmp_exe);
             } else {
                 const char *base = strrchr(file, '/');
                 base = base ? base + 1 : file;
@@ -124,6 +140,7 @@ int main(int argc, char **argv) {
         if (fd < 0) fatal("cannot create a temporary file");
         close(fd);
         cpath = tmp_c;
+        remove_if_stopped(0, tmp_c);
     }
     FILE *f = fopen(cpath, "wb");
     if (!f) fatal("cannot write `%s`", cpath);
@@ -138,6 +155,7 @@ int main(int argc, char **argv) {
             if (fd < 0) fatal("cannot create a temporary file");
             close(fd);
             out = tmp_exe;
+            remove_if_stopped(1, tmp_exe);
         } else {
             const char *base = strrchr(file, '/');
             base = base ? base + 1 : file;
@@ -216,9 +234,10 @@ int main(int argc, char **argv) {
     if (program_uses_threads) vec_push(cargs, "-pthread");
     vec_push(cargs, NULL);
     int rc = run_wait(cargs.data);
-    if (!emit_path) unlink(tmp_c);
+    if (!emit_path) { unlink(tmp_c); stop_remove[0] = NULL; }
     if (foreign_cpp_source) unlink(tmp_obj);
     if (rc != 0) {
+        if (is_run) unlink(tmp_exe);
         if (foreign_imports.len) fatal("the C compiler refused the program; if its messages above are about the `import c` declarations, they do not match the header");
         fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
     }
