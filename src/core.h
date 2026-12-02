@@ -310,7 +310,7 @@ Type *type_foreign(TypeDecl *d);
 typedef VEC(ImportDecl *) ImportList;
 extern ImportList foreign_imports;   // every C, C++ and Python import of the program
 extern char *foreign_cpp_source;     // code generator: the C++ wrapper file to build, or NULL
-enum { EFF_GLOBAL = 1, EFF_HEAP = 2 };
+enum { EFF_GLOBAL = 1, EFF_HEAP = 2, EFF_IO = 4 };      // changes a global; changes an object; reads or writes the outside world
 extern bool effects_known;           // every function's `effects` has been worked out
 
 // ---- prove.c

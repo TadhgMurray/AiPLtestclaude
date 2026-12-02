@@ -262,6 +262,7 @@ static void emit_contract_checks(FnCtx *ctx, Expr **conds, int n, int stop) {
     if (record_ens) { f->ens = xalloc(sizeof(CExpr *) * (size_t)n); f->nens = n; f->ens_result = ctx->result_var; }
     for (int i = 0; i < n; i++) {
         CExpr *c = check_cond(ctx, conds[i], "a contract");
+        note_contract_cond(c, stop == STOP_REQUIRES ? "requires" : stop == STOP_ENSURES ? "ensures" : "invariant");
         CStmt *s = cs_check(c, stop, NULL, conds[i]->loc);
         emit(ctx, s);
         if (record_req) f->req[i] = s;
@@ -615,6 +616,7 @@ CExpr *wrap_decreases(FnCtx *ctx, CExpr *c, Loc loc) {
     ctx->in_contract = true;
     CExpr *m = check_expr_to(ctx, f->decl->decreases, t_int, "the `decreases` measure");
     ctx->in_contract = save_c;
+    note_contract_cond(m, "decreases");
     pop_scope(ctx);
     CExpr *cond = ce_and(ce_cmp(OP_LT, m, ce_var(ctx->dec0, loc), loc), ce_cmp(OP_GE, ce_var(ctx->dec0, loc), ce_int(0, t_int, loc), loc));
     emit(ctx, cs_check(cond, STOP_DECREASES, NULL, loc));
@@ -638,6 +640,7 @@ static CExpr *loop_measure(FnCtx *ctx, LoopDec *ld) {
     ctx->in_contract = true;
     CExpr *m = check_expr_to(ctx, ld->measure, t_int, "the `decreases` measure");
     ctx->in_contract = save;
+    note_contract_cond(m, "decreases");
     return m;
 }
 static void loop_dec_body(FnCtx *ctx, LoopDec *ld, StmtVec *body) {      // goes first in the body
@@ -967,6 +970,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         ctx->allow_quant = true;
         CExpr *cond = check_cond(ctx, s->cond, s->kind == S_ASSERT ? "`assert`" : "`check`");
         ctx->allow_quant = save_q;
+        if (s->kind == S_ASSERT) note_contract_cond(cond, "assert");
         CExpr *msg = s->msg ? check_expr_to(ctx, s->msg, t_string, "the message after `else`") : NULL;
         emit(ctx, cs_check(cond, s->kind == S_ASSERT ? STOP_ASSERT : STOP_CHECK, msg, loc));
         narrow_from_cond(ctx, s->cond, true);

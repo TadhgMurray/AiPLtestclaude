@@ -502,8 +502,27 @@ static Func *cur;
 
 static void eff_note(Func *f, int bit, Loc loc, const char *what) {
     if (f->effects & bit) return;
-    if (!f->effects) { f->eff_loc = loc; f->eff_what = what; }
+    // the description kept is of a change to a global or an object if there is one, else of the first effect
+    if (!f->effects || (bit != EFF_IO && !(f->effects & (EFF_GLOBAL | EFF_HEAP)))) { f->eff_loc = loc; f->eff_what = what; }
     f->effects |= bit;
+}
+
+static const char *intr_io(int op) {
+    switch (op) {
+    case I_PRINT: case I_WRITE: return "prints";
+    case I_READ_LINE: return "reads input";
+    case I_EXIT: return "ends the program";
+    case I_WRITE_FILE: case I_APPEND_FILE: case I_REMOVE_FILE: return "changes a file";
+    case I_READ_FILE: case I_LIST_DIR: case I_FILE_EXISTS: case I_ENV: case I_ARGS: return NULL;       // only looks
+    case I_SLEEP: return "waits";
+    case I_RANDOM: case I_SEED: return "uses random numbers";
+    case I_CLOCK: case I_NOW: return "reads the clock";
+    case I_FOREIGN: return "calls foreign code";
+    case I_PY_IMPORT: case I_PY_GETATTR: case I_PY_SETATTR: case I_PY_CALL: case I_PY_GETITEM: case I_PY_SETITEM:
+    case I_PY_BINOP: case I_PY_CMP: case I_PY_LEN: case I_PY_ITER: case I_PY_NEXT: case I_PY_ATTEMPT: return "runs Python code";
+    case I_PAR_FOR: case I_PAR_RUN: return NULL;
+    default: return NULL;
+    }
 }
 
 // Changing this place: does it change a global, or an object that others may hold?
@@ -559,6 +578,7 @@ static void eff_expr(CExpr *e) {
         if (intr_writes(e->op) && e->nargs) eff_write(e->args[0]);
         if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream))
             eff_note(cur, EFF_HEAP, e->loc, "takes a value from a stream that other code may share");
+        if (intr_io(e->op)) eff_note(cur, EFF_IO, e->loc, intr_io(e->op));
         break;
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
         for (int i = 0; i < e->nargs; i++) if (call_writes_arg(e, i)) eff_write(e->args[i]);
@@ -931,15 +951,137 @@ static void analyze_region(Region *r) {
 
 bool effects_known;
 
+// ---------------------------------------------------------------- contracts change nothing
+
+// The prover drops a contract's test when it can prove the condition. That is only right
+// if working the condition out has no effect of its own, so a contract may not change a
+// variable or an object, print, or call anything that does.
+typedef struct { CExpr *c; const char *what; } Cond;
+static VEC(Cond) conds;
+static VarVec cond_locals;
+static const char *cond_kind;
+static bool cond_bad;
+
+void note_contract_cond(CExpr *c, const char *what) {
+    Cond k = { c, what };
+    vec_push(conds, k);
+}
+
+static void cond_fail(Loc loc, const char *why) {
+    if (cond_bad) return;
+    cond_bad = true;
+    error_at(loc, "a contract must not change anything, but this %s. The compiler leaves a proved `%s` out of the program, so its condition must have no effect", why, cond_kind);
+}
+
+static void cond_locals_in(CStmt **ss, int n);
+static void cond_locals_expr(CExpr *e) {
+    if (!e) return;
+    if (e->kind == CE_BLOCK) cond_locals_in(e->stmts, e->nstmts);
+    cond_locals_expr(e->a);
+    cond_locals_expr(e->b);
+    for (int i = 0; i < e->nargs; i++) cond_locals_expr(e->args[i]);
+}
+static void cond_locals_in(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_LET) vec_push(cond_locals, s->var);
+        cond_locals_expr(s->e);
+        cond_locals_in(s->body, s->nbody);
+        cond_locals_in(s->els, s->nels);
+        cond_locals_in(s->step, s->nstep);
+    }
+}
+
+// A place that the condition made for itself may be changed; anything else may not.
+static bool cond_own_place(CExpr *p) {
+    for (;;) {
+        switch (p->kind) {
+        case CE_VAR:
+            for (int i = 0; i < cond_locals.len; i++) if (cond_locals.data[i] == p->var) return true;
+            return false;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) return false;
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
+            p = p->a;
+            break;
+        default:
+            return true;        // a temporary value
+        }
+    }
+}
+
+static void cond_stmts(CStmt **ss, int n);
+static void cond_expr(CExpr *e) {
+    if (!e || cond_bad) return;
+    switch (e->kind) {
+    case CE_INTR:
+        if (intr_writes(e->op) && e->nargs && !cond_own_place(e->args[0])) cond_fail(e->loc, "changes a list, map or set");
+        if (intr_io(e->op)) cond_fail(e->loc, intr_io(e->op));
+        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) cond_fail(e->loc, "takes a value from a stream");
+        break;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
+        for (int i = 0; i < e->nargs; i++)
+            if (call_writes_arg(e, i) && !cond_own_place(e->args[i])) cond_fail(e->loc, "calls a function that changes what it is given");
+        int eff = 0;
+        const char *what = NULL;
+        Func *who = NULL;
+        for (int k = 0; k < all_funcs.len; k++) {
+            Func *g = all_funcs.data[k];
+            if (g->state != 2 || !g->effects) continue;
+            bool hit = e->kind == CE_CALL ? g == e->fn
+                     : e->kind == CE_CALL_VIRT ? overrides(g, e->fn)
+                     : e->kind == CE_CALL_IFACE ? (g->is_method && g->decl && g->decl->name == type_info(e->type2)->methods[e->index].name)
+                     : (g->address_taken && g->ftype == e->a->type);
+            if (hit && !eff) { eff = g->effects; what = g->eff_what; who = g; }
+        }
+        if (eff) cond_fail(e->loc, xfmt("calls %s, which %s", who->is_lambda ? "a function value" : xfmt("`%s`", who->name), what));
+        break;
+    }
+    case CE_BLOCK:
+        cond_stmts(e->stmts, e->nstmts);
+        break;
+    default:
+        break;
+    }
+    cond_expr(e->a);
+    cond_expr(e->b);
+    if (e->kind != CE_INDEX) cond_expr(e->c);
+    if (!(e->kind == CE_BLOCK && e->index)) for (int i = 0; i < e->nargs; i++) cond_expr(e->args[i]);
+}
+static void cond_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n && !cond_bad; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN && !cond_own_place(s->target)) cond_fail(s->loc, "assigns to a variable");
+        cond_expr(s->e);
+        cond_expr(s->target);
+        cond_stmts(s->body, s->nbody);
+        cond_stmts(s->els, s->nels);
+        cond_stmts(s->step, s->nstep);
+    }
+}
+
+static void check_contract_conditions(void) {
+    for (int i = 0; i < conds.len; i++) {
+        cond_locals.len = 0;
+        cond_locals_expr(conds.data[i].c);
+        cond_kind = conds.data[i].what;
+        cond_bad = false;
+        cond_expr(conds.data[i].c);
+    }
+}
+
 void check_parallel_regions(void) {
     compute_effects();
     effects_known = true;
+    check_contract_conditions();
     for (int i = 0; i < regions.len; i++) {
         Region *r = &regions.data[i];
         bool bad = false;
         for (int k = 0; k < r->ntasks && !bad; k++) {
             Func *t = r->tasks[k];
-            if (t->effects) {
+            if (t->effects & (EFF_GLOBAL | EFF_HEAP)) {
                 error_at(t->eff_loc, "in parallel code, this %s; two tasks could do that at the same moment", t->eff_what);
                 bad = true;
             }

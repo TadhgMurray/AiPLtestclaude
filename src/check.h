@@ -169,6 +169,7 @@ void check_parallel_block(FnCtx *ctx, Stmt *s);
 CExpr *check_parallel_comp(FnCtx *ctx, Expr *e, Type *expected);
 void check_lock(FnCtx *ctx, Stmt *s);
 CExpr *py_attempt(FnCtx *ctx, Expr *call);
+void note_contract_cond(CExpr *c, const char *what);     // to be tested later: a contract must not change anything
 void check_parallel_regions(void);       // after the whole program is checked: do tasks collide?
 CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc);
 typedef struct { Expr *e; int k; CVar *out; CExpr *init; Type *want_elem, *want_val; bool failed; } CompState;

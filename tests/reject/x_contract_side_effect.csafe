@@ -1,0 +1,16 @@
+// Breaks 11.3: the condition of a contract must have no effect of its own.
+int calls = 0;
+
+bool counted(int x) {
+    calls += 1;
+    return x > 0;
+}
+
+int half(int x) requires counted(x) { // ERROR
+    return x / 2;
+}
+
+void main() {
+    print(half(8));
+    print(calls);
+}
