@@ -1,0 +1,107 @@
+// 9.8, 12.1: when `try` leaves an expression early, what was already worked out is released.
+// Each value below holds a class object, so that `--leak-check` sees anything left behind.
+class Tag {
+    string name;
+    Tag(string n) { name = n; }
+}
+
+struct Holder {
+    Tag tag;
+    int size() { return len(tag.name); }
+}
+
+interface Sized { int size(); }
+struct Boxed : Sized {
+    Tag tag;
+    int extra;
+    int size() { return len(tag.name) + extra; }
+}
+
+class Pair {
+    Tag first;
+    int second;
+    Pair(Tag f, int s) { first = f; second = s; }
+}
+
+Result<int, string> p(int x) {
+    if (x == 1) { return Err("one"); }
+    return Ok(x);
+}
+
+Tag[] tags(int i) { return [Tag("a{i}"), Tag("b{i}"), Tag("c{i}")]; }
+map<int, Tag> table(int i) { return {i: Tag("m{i}"), 7: Tag("seven")}; }
+
+Result<int, string> index_assign(int i) {
+    Tag[] xs = tags(i);
+    xs[try p(i)] = Tag("new{i}");
+    return Ok(len(xs));
+}
+
+Result<int, string> key_assign(int i) {
+    map<int, Tag> m = table(i);
+    m[try p(i)] = Tag("new{i}");
+    return Ok(len(m));
+}
+
+Result<int, string> slice_of_temporary(int i) {
+    return Ok(len(tags(i)[0..try p(i)]));
+}
+
+Result<int, string> index_of_temporary(int i) {
+    return Ok(len(tags(i)[try p(i)].name));
+}
+
+Result<int, string> get_on_temporary(int i) {
+    fixed found = table(i).get(try p(i));
+    if (found != none) { return Ok(len(found.name)); }
+    return Ok(0);
+}
+
+Result<int, string> in_temporary(int i) {
+    if ((try p(i)) in table(i)) { return Ok(1); }
+    return Ok(0);
+}
+
+Result<int, string> constructor(int i) {
+    fixed made = Pair(Tag("first{i}"), try p(i));
+    return Ok(made.second);
+}
+
+Result<int, string> boxed_literal(int i) {
+    fixed Sized s = Boxed { tag: Tag("box{i}"), extra: try p(i) };
+    return Ok(s.size());
+}
+
+Result<string, string> long_text(int i) {
+    return Ok("a text that is long enough not to fit in the small buffer, number {i}: {try p(i)}");
+}
+
+void add(ref Tag t, int n) { t = Tag("{t.name}+{n}"); }
+
+Result<int, string> ref_field(int i) {
+    Holder h = Holder { tag: Tag("held{i}") };
+    add(ref h.tag, try p(i));
+    return Ok(h.size());
+}
+
+(int => int) adder(Tag t) { return (int n) => len(t.name) + n; }
+
+Result<int, string> temporary_function(int i) {
+    return Ok(adder(Tag("fn{i}"))(try p(i)));
+}
+
+void main() {
+    for i in [1, 2] {
+        print(index_assign(i));
+        print(key_assign(i));
+        print(slice_of_temporary(i));
+        print(index_of_temporary(i));
+        print(get_on_temporary(i));
+        print(in_temporary(i));
+        print(constructor(i));
+        print(boxed_literal(i));
+        print(long_text(i));
+        print(ref_field(i));
+        print(temporary_function(i));
+    }
+}

@@ -66,11 +66,11 @@ asm-check:
 	@$(CC) -std=gnu11 -Isrc -o build/check_x64_inc asm/check_x64_inc.c && build/check_x64_inc asm/x64.inc
 	@$(CC) -std=gnu11 -Isrc -o build/check_x64_gen_defs asm/check_x64_gen_defs.c && build/check_x64_gen_defs asm/x64_gen_defs.inc
 
-# every natively built test program must give back all its memory
-native-leaks: all build/csafe_rt_debug.bin
-	./tests/native_leaks.sh
+# every test program must give back all its memory, under both code generators
+leaks: all build/csafe_rt_debug.bin
+	./tests/leaks.sh
 
 clean:
 	rm -rf build
 
-.PHONY: all test clean asm compare asm-check asm-layouts native-leaks
+.PHONY: all test clean asm compare asm-check asm-layouts leaks

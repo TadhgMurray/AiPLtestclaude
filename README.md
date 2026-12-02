@@ -23,8 +23,7 @@ int main() {
 
 ## Building and using it
 
-You need `make`, and `clang` for building the compiler. Building a CSafe program needs `clang` too with the default C back end; with `--backend native` it needs nothing else (see below). Programs that import C++ also need `clang++`, and programs that import Python need Python's development files (`python3-config`).
-
+You need `make` and a C compiler for building the compiler, and `clang` for the run-time image of the native back end. Building a CSafe program needs `clang` with the default C back end; with `--backend native` it needs nothing else (see below). Programs that import C++ also need `clang++`, and programs that import Python need Python's development files (`python3-config`). The assembly version of the compiler needs `nasm`.
 
 ```
 make                                   # builds build/csafe
@@ -32,6 +31,10 @@ build/csafe build hello.csafe -o hello # compile a program
 build/csafe run hello.csafe            # compile and run
 build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
+
+make asm                               # builds build/csafe-asm: the same compiler, written in assembly
+make compare                           # checks that the two compilers give identical output
+make leaks                             # checks that test programs release all their memory, with both back ends
 ```
 
 Options go before the file name:
@@ -119,6 +122,14 @@ The native generator is there for independence and for comparison, not for speed
 - Parallel code runs on one thread natively: `parallel for` and parallel blocks take their chunks in order on the calling thread (the runtime image is built without `CS_PARALLEL`). A loop is cut into the same chunks whatever the number of threads, so the results are the same as with the C back end. `Mutex` and `Atomic` work, with nothing to lock. Stripe tests in parallel tasks are made as usual.
 - The image is built with `CS_WEAK`, so every object has the weak-cell field; `weak` fields work as with the C back end.
 - Foreign code (C, Python, C++) and `--leak-check` need `--backend c`.
+
+### The compiler in assembly
+
+`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 18 files, one for each C file in `src/`, 78,148 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
+
+The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 328 programs agree, and the 321 conformance tests pass with either compiler.
+
+It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way. `asm/README.md` lists the parts and the rules they follow.
 
 ### Known gaps
 
