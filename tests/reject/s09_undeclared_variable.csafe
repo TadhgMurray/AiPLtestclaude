@@ -1,0 +1,5 @@
+// Breaks 6.4: a name must be declared before it can be used.
+int main() {
+    print(nope); // ERROR
+    return 0;
+}

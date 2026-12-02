@@ -1,0 +1,11 @@
+// Breaks 5.1: creating a struct names every field that has no default.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+int main() {
+    fixed Point p = Point{y: 1}; // ERROR
+    print(p);
+    return 0;
+}

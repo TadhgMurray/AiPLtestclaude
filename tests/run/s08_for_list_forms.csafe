@@ -1,0 +1,28 @@
+int main() {
+    fixed int[] xs = [10, 20, 30];
+    for x in xs {
+        print(x);
+    }
+    for i, y in xs {
+        print("{i}: {y}");
+    }
+    fixed string[] names = ["a", "b"];
+    for i, nm in names {
+        print("{i}={nm}");
+    }
+    int total = 0;
+    for z in xs {
+        if (z == 20) {
+            continue;
+        }
+        total += z;
+    }
+    print(total);
+    for w in xs {
+        if (w > 10) {
+            break;
+        }
+        print("first {w}");
+    }
+    return 0;
+}

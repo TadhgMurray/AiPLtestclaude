@@ -1,0 +1,22 @@
+int[] with_extra(int[] xs, int v) {
+    int[] copy = xs;
+    copy.push(v);
+    return copy;
+}
+
+string shout_copy(string s) {
+    string t = s;
+    t = t + "!";
+    return t;
+}
+
+int main() {
+    fixed int[] base_list = [1, 2];
+    fixed int[] more = with_extra(base_list, 3);
+    print(base_list);
+    print(more);
+    fixed string word = "hey";
+    print(shout_copy(word));
+    print(word);
+    return 0;
+}

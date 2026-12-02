@@ -1,0 +1,13 @@
+struct P { int x; };
+enum E { A, B };
+class C { int v = 1; };
+
+int main() {
+    fixed P p = P{x: 1};
+    fixed E e = B;
+    fixed C c = C{};
+    print(p);
+    print(e);
+    print(c);
+    return 0;
+}

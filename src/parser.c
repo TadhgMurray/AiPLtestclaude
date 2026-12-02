@@ -1,0 +1,1659 @@
+// Recursive-descent parser for CSafe. See SPEC.md section 18 for the grammar.
+#include "ast.h"
+#include <setjmp.h>
+
+typedef struct {
+    Token *toks;
+    int ntoks;
+    int pos;
+    int spec;                 // > 0 while trying something that may not parse
+    jmp_buf *spec_jmp;
+    VEC(int) splits;          // positions where ">>" was split into two ">"
+    bool no_struct_lit;       // inside `requires x {` and similar, `Name {` is not a literal
+    Module *mod;
+} Parser;
+
+static Expr *parse_expr(Parser *p);
+static Stmt *parse_stmt(Parser *p);
+static Stmt *parse_block(Parser *p);
+static TypeExpr *parse_type(Parser *p);
+static Pat *parse_pattern(Parser *p);
+static Expr *parse_unary(Parser *p);
+
+static Token *cur(Parser *p) { return &p->toks[p->pos < p->ntoks ? p->pos : p->ntoks - 1]; }
+static Token *peekn(Parser *p, int n) { int i = p->pos + n; return &p->toks[i < p->ntoks ? i : p->ntoks - 1]; }
+static bool at(Parser *p, Tok k) { return cur(p)->kind == k; }
+static Loc loc_here(Parser *p) { return cur(p)->loc; }
+
+static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
+    if (p->spec > 0) longjmp(*p->spec_jmp, 1);
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    error_at(loc, "%s", buf);
+    exit(1);
+}
+
+static bool accept(Parser *p, Tok k) {
+    if (at(p, k)) { p->pos++; return true; }
+    return false;
+}
+
+static Token *expect(Parser *p, Tok k, const char *where) {
+    if (!at(p, k)) {
+        Token *t = cur(p);
+        if (k == T_SEMI && p->pos > 0) {
+            // report a missing semicolon at the end of the previous token
+            Token *prev = &p->toks[p->pos - 1];
+            Loc l = prev->loc;
+            l.col += prev->len > 0 ? prev->len : 1;
+            if (prev->kind == T_STRING) l.col += 2;
+            perr(p, l, "expected `;` %s", where);
+        }
+        perr(p, t->loc, "expected `%s` %s, but found `%s`", tok_name(k), where,
+             t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind));
+    }
+    return &p->toks[p->pos++];
+}
+
+static void rewind_to(Parser *p, int pos, int nsplits) {
+    while (p->splits.len > nsplits) p->toks[p->splits.data[--p->splits.len]].kind = T_SHR;
+    p->pos = pos;
+}
+
+static bool is_ident(Parser *p, const char *word) {
+    return at(p, T_IDENT) && strcmp(cur(p)->text, word) == 0;
+}
+
+// ---------------------------------------------------------------- types
+
+static TypeExpr *mk_te(TEKind k, Loc loc) {
+    TypeExpr *t = xalloc(sizeof *t);
+    t->kind = k;
+    t->loc = loc;
+    return t;
+}
+
+static void expect_gt(Parser *p) {
+    if (at(p, T_GT)) { p->pos++; return; }
+    if (at(p, T_SHR)) {             // ">>" closes two generic lists: use up one ">"
+        p->toks[p->pos].kind = T_GT;
+        vec_push(p->splits, p->pos);
+        return;
+    }
+    perr(p, loc_here(p), "expected `>` to close the type list");
+}
+
+static void parse_type_args(Parser *p, TypeExpr ***out, int *n) {
+    VEC(TypeExpr *) v = {0};
+    expect(p, T_LT, "to start the type list");
+    do { vec_push(v, parse_type(p)); } while (accept(p, T_COMMA));
+    expect_gt(p);
+    *out = v.data;
+    *n = v.len;
+}
+
+static bool is_basic_type_tok(Tok k) {
+    return k == K_INT || k == K_FLOAT || k == K_BOOL || k == K_BYTE || k == K_CHAR || k == K_STRING ||
+           k == K_VOID || (k >= K_I8 && k <= K_F64);
+}
+
+static TypeExpr *parse_type_primary(Parser *p) {
+    Token *t = cur(p);
+    Loc loc = t->loc;
+    if (is_basic_type_tok(t->kind)) {
+        p->pos++;
+        TypeExpr *te = mk_te(TE_NAME, loc);
+        te->tok = t->kind;
+        return te;
+    }
+    if (t->kind == K_MAP || t->kind == K_SET || t->kind == K_STREAM || t->kind == K_PTR) {
+        p->pos++;
+        TypeExpr *te = mk_te(TE_NAME, loc);
+        te->tok = t->kind;
+        parse_type_args(p, &te->args, &te->nargs);
+        int want = t->kind == K_MAP ? 2 : 1;
+        if (te->nargs != want) perr(p, loc, "`%s` takes %d type%s between `<` and `>`", tok_name(t->kind), want, want == 1 ? "" : "s");
+        return te;
+    }
+    if (t->kind == T_TYPENAME || (t->kind == T_IDENT && peekn(p, 1)->kind == T_DOT && peekn(p, 2)->kind == T_TYPENAME)) {
+        TypeExpr *te = mk_te(TE_NAME, loc);
+        if (t->kind == T_IDENT) { te->qual = t->text; p->pos += 2; }
+        te->name = cur(p)->text;
+        p->pos++;
+        if (at(p, T_LT)) parse_type_args(p, &te->args, &te->nargs);
+        return te;
+    }
+    if (t->kind == T_LPAREN) {
+        p->pos++;
+        // "(" ")" "=>" ... is only valid as the parameter list of a function type one level in
+        VEC(TypeExpr *) parts = {0};
+        TypeExpr *first = NULL;
+        bool first_was_list = false;
+        if (at(p, T_LPAREN)) {
+            // a nested list: either parameters of a function type, or a tuple type
+            int save = p->pos;
+            p->pos++;
+            VEC(TypeExpr *) inner = {0};
+            if (!at(p, T_RPAREN)) { do { vec_push(inner, parse_type(p)); } while (accept(p, T_COMMA)); }
+            expect(p, T_RPAREN, "to close the type list");
+            if (at(p, T_ARROW)) {
+                p->pos++;
+                TypeExpr *fn = mk_te(TE_FUNC, loc);
+                fn->args = inner.data;
+                fn->nargs = inner.len;
+                fn->ret = parse_type(p);
+                expect(p, T_RPAREN, "to close the function type");
+                return fn;
+            }
+            p->pos = save;
+            first = parse_type(p);
+            first_was_list = true;
+        } else {
+            first = parse_type(p);
+        }
+        (void)first_was_list;
+        if (at(p, T_ARROW)) {
+            p->pos++;
+            TypeExpr *fn = mk_te(TE_FUNC, loc);
+            fn->args = xalloc(sizeof(TypeExpr *));
+            fn->args[0] = first;
+            fn->nargs = 1;
+            fn->ret = parse_type(p);
+            expect(p, T_RPAREN, "to close the function type");
+            return fn;
+        }
+        vec_push(parts, first);
+        while (accept(p, T_COMMA)) vec_push(parts, parse_type(p));
+        expect(p, T_RPAREN, "to close the type");
+        if (parts.len == 1) return first;
+        TypeExpr *tu = mk_te(TE_TUPLE, loc);
+        tu->args = parts.data;
+        tu->nargs = parts.len;
+        return tu;
+    }
+    perr(p, loc, "expected a type, but found `%s`", t->kind == T_IDENT ? t->text : tok_name(t->kind));
+}
+
+static TypeExpr *parse_type(Parser *p) {
+    TypeExpr *t = parse_type_primary(p);
+    for (;;) {
+        if (at(p, T_LBRACKET) && peekn(p, 1)->kind == T_RBRACKET) {
+            Loc loc = loc_here(p);
+            p->pos += 2;
+            TypeExpr *l = mk_te(TE_LIST, loc);
+            l->elem = t;
+            t = l;
+        } else if (at(p, T_QUESTION)) {
+            Loc loc = loc_here(p);
+            p->pos++;
+            TypeExpr *o = mk_te(TE_OPT, loc);
+            o->elem = t;
+            t = o;
+        } else break;
+    }
+    return t;
+}
+
+static TypeExpr *try_type(Parser *p) {
+    int save = p->pos, slog = p->splits.len;
+    jmp_buf jb;
+    jmp_buf *prev = p->spec_jmp;
+    TypeExpr *volatile t = NULL;
+    p->spec_jmp = &jb;
+    p->spec++;
+    if (setjmp(jb) == 0) t = parse_type(p);
+    else t = NULL;
+    p->spec--;
+    p->spec_jmp = prev;
+    if (!t) rewind_to(p, save, slog);
+    return t;
+}
+
+// `<types>` followed by one of the given tokens; otherwise nothing is consumed.
+static bool try_targs(Parser *p, TypeExpr ***out, int *n, Tok f1, Tok f2, Tok f3) {
+    int save = p->pos, slog = p->splits.len;
+    jmp_buf jb;
+    jmp_buf *prev = p->spec_jmp;
+    volatile bool ok = false;
+    p->spec_jmp = &jb;
+    p->spec++;
+    if (setjmp(jb) == 0) { parse_type_args(p, out, n); ok = true; }
+    p->spec--;
+    p->spec_jmp = prev;
+    if (ok && (at(p, f1) || at(p, f2) || at(p, f3))) return true;
+    rewind_to(p, save, slog);
+    *out = NULL;
+    *n = 0;
+    return false;
+}
+
+// A declaration starts with `type name` followed by `=` or `;`.
+static TypeExpr *try_decl_start(Parser *p) {
+    int save = p->pos, slog = p->splits.len;
+    TypeExpr *t = try_type(p);
+    if (t && at(p, T_IDENT) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI)) return t;
+    rewind_to(p, save, slog);
+    return NULL;
+}
+
+// ---------------------------------------------------------------- patterns
+
+static Pat *mk_pat(PKind k, Loc loc) {
+    Pat *q = xalloc(sizeof *q);
+    q->kind = k;
+    q->loc = loc;
+    q->rest = -1;
+    return q;
+}
+
+static void utf8_put(SB *b, int64_t cp) {
+    if (cp < 0x80) sb_putc(b, (char)cp);
+    else if (cp < 0x800) { sb_putc(b, (char)(0xC0 | (cp >> 6))); sb_putc(b, (char)(0x80 | (cp & 0x3F))); }
+    else if (cp < 0x10000) {
+        sb_putc(b, (char)(0xE0 | (cp >> 12)));
+        sb_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        sb_putc(b, (char)(0x80 | (cp & 0x3F)));
+    } else {
+        sb_putc(b, (char)(0xF0 | (cp >> 18)));
+        sb_putc(b, (char)(0x80 | ((cp >> 12) & 0x3F)));
+        sb_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        sb_putc(b, (char)(0x80 | (cp & 0x3F)));
+    }
+}
+
+// Decode a text literal that must not contain {expressions}.
+static const char *plain_string(Parser *p, Token *t, int *len) {
+    SB b = {0};
+    const char *s = t->text, *end = t->text + t->len;
+    while (s < end) {
+        if (*s == '{') perr(p, t->loc, "`{...}` cannot be used in text here; write `\\{` for a brace");
+        int a = 0;
+        bool is_byte = false;
+        int64_t c = decode_char(s, end, &a, &is_byte);
+        if (c < 0) perr(p, t->loc, "this text contains an escape that is not valid");
+        if (is_byte) sb_putc(&b, (char)c); else utf8_put(&b, c);
+        s += a;
+    }
+    *len = (int)b.len;
+    return xstrndup(b.data ? b.data : "", b.len);
+}
+
+static bool pat_number(Parser *p, int64_t *out, bool *is_char) {
+    bool neg = false;
+    if (at(p, T_CHAR)) { *out = (int64_t)cur(p)->ival; *is_char = true; p->pos++; return true; }
+    if (at(p, T_MINUS) && peekn(p, 1)->kind == T_INT) { neg = true; p->pos++; }
+    if (!at(p, T_INT)) return false;
+    uint64_t v = cur(p)->ival;
+    if (v > (uint64_t)INT64_MAX + (neg ? 1 : 0)) perr(p, loc_here(p), "this number is too large");
+    *out = neg ? (int64_t)(0 - v) : (int64_t)v;
+    *is_char = false;
+    p->pos++;
+    return true;
+}
+
+static Pat *parse_pattern_primary(Parser *p) {
+    Token *t = cur(p);
+    Loc loc = t->loc;
+    switch (t->kind) {
+    case T_IDENT:
+        if (peekn(p, 1)->kind == T_DOT && peekn(p, 2)->kind == T_TYPENAME) {
+            // module.Case(...)
+            Pat *q = mk_pat(P_CASE, loc);
+            q->qual = t->text;
+            p->pos += 2;
+            q->name = cur(p)->text;
+            p->pos++;
+            if (accept(p, T_LPAREN)) {
+                VEC(Pat *) v = {0};
+                if (!at(p, T_RPAREN)) { do { vec_push(v, parse_pattern(p)); } while (accept(p, T_COMMA)); }
+                expect(p, T_RPAREN, "to close the pattern");
+                q->subs = v.data;
+                q->nsubs = v.len;
+            }
+            return q;
+        }
+        p->pos++;
+        if (strcmp(t->text, "_") == 0) return mk_pat(P_WILD, loc);
+        {
+            Pat *q = mk_pat(P_BIND, loc);
+            q->name = t->text;
+            return q;
+        }
+    case T_INT: case T_MINUS: case T_CHAR: {
+        int64_t v;
+        bool is_char;
+        if (!pat_number(p, &v, &is_char)) perr(p, loc, "expected a pattern");
+        if (at(p, T_DOTDOT)) {
+            p->pos++;
+            int64_t hi;
+            bool hc;
+            if (!pat_number(p, &hi, &hc) || hc != is_char) perr(p, loc_here(p), "a range pattern needs a number or character of the same kind on both sides of `..`");
+            Pat *q = mk_pat(P_RANGE, loc);
+            q->lo = v;
+            q->hi = hi;
+            q->is_char = is_char;
+            return q;
+        }
+        Pat *q = mk_pat(is_char ? P_CHAR : P_INT, loc);
+        q->lo = v;
+        q->is_char = is_char;
+        return q;
+    }
+    case T_STRING: {
+        p->pos++;
+        Pat *q = mk_pat(P_STR, loc);
+        q->str = plain_string(p, t, &q->slen);
+        return q;
+    }
+    case K_TRUE: case K_FALSE: {
+        p->pos++;
+        Pat *q = mk_pat(P_BOOL, loc);
+        q->bval = t->kind == K_TRUE;
+        return q;
+    }
+    case K_NONE:
+        p->pos++;
+        return mk_pat(P_NONE, loc);
+    case T_TYPENAME: {
+        p->pos++;
+        const char *name = t->text, *qual = NULL;
+        if (at(p, T_DOT) && peekn(p, 1)->kind == T_TYPENAME) {
+            qual = name;
+            p->pos++;
+            name = cur(p)->text;
+            p->pos++;
+        }
+        if (at(p, T_LBRACE)) {
+            p->pos++;
+            Pat *q = mk_pat(P_STRUCT, loc);
+            q->name = name;
+            q->qual = qual;
+            VEC(Pat *) subs = {0};
+            VEC(const char *) fields = {0};
+            while (!at(p, T_RBRACE)) {
+                Token *f = expect(p, T_IDENT, "as a field name in the pattern");
+                Pat *sub;
+                if (accept(p, T_COLON)) sub = parse_pattern(p);
+                else { sub = mk_pat(P_BIND, f->loc); sub->name = f->text; }
+                vec_push(fields, f->text);
+                vec_push(subs, sub);
+                if (!accept(p, T_COMMA)) break;
+            }
+            expect(p, T_RBRACE, "to close the pattern");
+            q->subs = subs.data;
+            q->nsubs = subs.len;
+            q->fields = fields.data;
+            return q;
+        }
+        if (at(p, T_IDENT) && !qual) {
+            Pat *q = mk_pat(P_CLASS, loc);
+            q->name = name;
+            q->str = cur(p)->text;      // the variable that receives the instance
+            p->pos++;
+            return q;
+        }
+        Pat *q = mk_pat(P_CASE, loc);
+        q->name = name;
+        q->qual = qual;
+        if (accept(p, T_LPAREN)) {
+            VEC(Pat *) v = {0};
+            if (!at(p, T_RPAREN)) { do { vec_push(v, parse_pattern(p)); } while (accept(p, T_COMMA)); }
+            expect(p, T_RPAREN, "to close the pattern");
+            q->subs = v.data;
+            q->nsubs = v.len;
+            q->bval = true;             // written with parentheses
+        }
+        return q;
+    }
+    case T_LPAREN: {
+        p->pos++;
+        VEC(Pat *) v = {0};
+        do { vec_push(v, parse_pattern(p)); } while (accept(p, T_COMMA));
+        expect(p, T_RPAREN, "to close the pattern");
+        if (v.len == 1) return v.data[0];
+        Pat *q = mk_pat(P_TUPLE, loc);
+        q->subs = v.data;
+        q->nsubs = v.len;
+        return q;
+    }
+    case T_LBRACKET: {
+        p->pos++;
+        Pat *q = mk_pat(P_LIST, loc);
+        VEC(Pat *) v = {0};
+        while (!at(p, T_RBRACKET)) {
+            if (at(p, T_DOTDOT)) {
+                if (q->rest >= 0) perr(p, loc_here(p), "a list pattern can contain `..` only once");
+                p->pos++;
+                q->rest = v.len;
+                if (at(p, T_IDENT)) {
+                    if (strcmp(cur(p)->text, "_") != 0) q->rest_name = cur(p)->text;
+                    p->pos++;
+                }
+            } else {
+                vec_push(v, parse_pattern(p));
+            }
+            if (!accept(p, T_COMMA)) break;
+        }
+        expect(p, T_RBRACKET, "to close the list pattern");
+        q->subs = v.data;
+        q->nsubs = v.len;
+        return q;
+    }
+    default:
+        perr(p, loc, "expected a pattern, but found `%s`", tok_name(t->kind));
+    }
+}
+
+static Pat *parse_pattern(Parser *p) {
+    Pat *q = parse_pattern_primary(p);
+    while (at(p, K_AS)) {
+        Loc loc = loc_here(p);
+        p->pos++;
+        Token *n = expect(p, T_IDENT, "after `as`");
+        Pat *a = mk_pat(P_AS, loc);
+        a->inner = q;
+        a->name = n->text;
+        q = a;
+    }
+    return q;
+}
+
+// A parenthesized pattern directly followed by `in`; otherwise nothing is consumed.
+static Pat *try_pattern_in(Parser *p) {
+    int save = p->pos, slog = p->splits.len;
+    jmp_buf jb;
+    jmp_buf *prev = p->spec_jmp;
+    Pat *volatile q = NULL;
+    p->spec_jmp = &jb;
+    p->spec++;
+    if (setjmp(jb) == 0) q = parse_pattern(p);
+    else q = NULL;
+    p->spec--;
+    p->spec_jmp = prev;
+    if (q && at(p, K_IN)) return q;
+    rewind_to(p, save, slog);
+    return NULL;
+}
+
+static ForVars parse_forvars(Parser *p) {
+    ForVars fv = {0};
+    fv.loc = loc_here(p);
+    if (at(p, T_IDENT) && peekn(p, 1)->kind == K_IN) {
+        fv.v1 = cur(p)->text;
+        p->pos++;
+    } else if (at(p, T_IDENT) && peekn(p, 1)->kind == T_COMMA && peekn(p, 2)->kind == T_IDENT && peekn(p, 3)->kind == K_IN) {
+        fv.v1 = cur(p)->text;
+        fv.v2 = peekn(p, 2)->text;
+        p->pos += 3;
+    } else {
+        fv.pat = parse_pattern(p);
+    }
+    return fv;
+}
+
+// ---------------------------------------------------------------- expressions
+
+static Expr *mk_expr(EKind k, Loc loc) {
+    Expr *e = xalloc(sizeof *e);
+    e->kind = k;
+    e->loc = loc;
+    return e;
+}
+
+static Expr *mk_binary(int op, Expr *a, Expr *b, Loc loc) {
+    Expr *e = mk_expr(E_BINARY, loc);
+    e->op = op;
+    e->a = a;
+    e->b = b;
+    return e;
+}
+
+static const char *skip_nested(const char *s, const char *end) {
+    // s is just past '{'; returns pointer to the matching '}'
+    int depth = 1;
+    while (s < end) {
+        char c = *s;
+        if (c == '"') {
+            s++;
+            while (s < end && *s != '"') {
+                if (*s == '\\') s++;
+                else if (*s == '{') { s = skip_nested(s + 1, end); }
+                s++;
+            }
+            s++;
+            continue;
+        }
+        if (c == '\'') {
+            s++;
+            while (s < end && *s != '\'') { if (*s == '\\') s++; s++; }
+            s++;
+            continue;
+        }
+        if (c == '{') depth++;
+        if (c == '}') { depth--; if (depth == 0) return s; }
+        s++;
+    }
+    return end;
+}
+
+static Expr *parse_string(Parser *p, Token *t) {
+    Expr *e = mk_expr(E_STR, t->loc);
+    VEC(StrPart) parts = {0};
+    SB lit = {0};
+    const char *s = t->text, *end = t->text + t->len;
+    int col = t->loc.col + 1;
+    while (s < end) {
+        if (*s == '{') {
+            const char *close = skip_nested(s + 1, end);
+            if (close >= end) perr(p, t->loc, "`{` in text has no matching `}`; write `\\{` for a brace");
+            if (lit.len > 0) {
+                StrPart sp = { false, xstrndup(lit.data, lit.len), (int)lit.len, NULL, NULL };
+                vec_push(parts, sp);
+                lit.len = 0;
+            }
+            TokenList sub = lex(t->loc.file, s + 1, (size_t)(close - s - 1), t->loc.line, col + 1);
+            Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, {0}, false, p->mod };
+            if (sub.len <= 1) perr(p, t->loc, "`{}` in text is empty; write `\\{` for a brace");
+            StrPart part = { true, NULL, 0, NULL, NULL };
+            part.e = parse_expr(&sp_);
+            if (sp_.toks[sp_.pos].kind == T_COLON) {
+                const char *f = sp_.toks[sp_.pos].text + 1;
+                while (f < close && *f == ' ') f++;
+                const char *fe = close;
+                while (fe > f && fe[-1] == ' ') fe--;
+                part.fmt = xstrndup(f, (size_t)(fe - f));
+            } else if (sp_.toks[sp_.pos].kind != T_EOF) {
+                perr(p, sp_.toks[sp_.pos].loc, "unexpected `%s` inside `{...}` in text", tok_name(sp_.toks[sp_.pos].kind));
+            }
+            vec_push(parts, part);
+            for (const char *q = s; q <= close; q++) if (((unsigned char)*q & 0xC0) != 0x80) col++;
+            s = close + 1;
+            continue;
+        }
+        int a = 0;
+        bool is_byte = false;
+        int64_t c = decode_char(s, end, &a, &is_byte);
+        if (c < 0) {
+            Loc l = t->loc;
+            l.col = col;
+            perr(p, l, "this text contains an escape that is not valid");
+        }
+        if (is_byte) sb_putc(&lit, (char)c); else utf8_put(&lit, c);
+        s += a;
+        col += 1 + (*(s - a) == '\\' ? a - 1 : 0);
+    }
+    if (lit.len > 0 || parts.len == 0) {
+        StrPart sp = { false, xstrndup(lit.data ? lit.data : "", lit.len), (int)lit.len, NULL, NULL };
+        vec_push(parts, sp);
+    }
+    e->parts = parts.data;
+    e->nparts = parts.len;
+    return e;
+}
+
+static bool lambda_ahead(Parser *p) {
+    if (at(p, T_IDENT) && peekn(p, 1)->kind == T_ARROW) return true;
+    if (!at(p, T_LPAREN)) return false;
+    int depth = 0;
+    for (int i = p->pos; i < p->ntoks; i++) {
+        Tok k = p->toks[i].kind;
+        if (k == T_LPAREN) depth++;
+        else if (k == T_RPAREN) { if (--depth == 0) return i + 1 < p->ntoks && p->toks[i + 1].kind == T_ARROW; }
+        else if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_EOF) return false;
+    }
+    return false;
+}
+
+static Expr *parse_lambda(Parser *p) {
+    Expr *e = mk_expr(E_LAMBDA, loc_here(p));
+    VEC(Param) params = {0};
+    if (at(p, T_IDENT)) {
+        Param pa = { cur(p)->text, NULL, cur(p)->loc, false, NULL };
+        vec_push(params, pa);
+        p->pos++;
+    } else {
+        expect(p, T_LPAREN, "to start the lambda's parameters");
+        while (!at(p, T_RPAREN)) {
+            Param pa = {0};
+            pa.loc = loc_here(p);
+            if (at(p, T_IDENT) && (peekn(p, 1)->kind == T_COMMA || peekn(p, 1)->kind == T_RPAREN)) {
+                pa.name = cur(p)->text;
+                p->pos++;
+            } else {
+                pa.type = parse_type(p);
+                Token *n = expect(p, T_IDENT, "as the parameter's name");
+                pa.name = n->text;
+                pa.loc = n->loc;
+            }
+            vec_push(params, pa);
+            if (!accept(p, T_COMMA)) break;
+        }
+        expect(p, T_RPAREN, "to close the lambda's parameters");
+    }
+    expect(p, T_ARROW, "in the lambda");
+    e->params = params.data;
+    e->nparams = params.len;
+    bool save = p->no_struct_lit;
+    p->no_struct_lit = false;
+    if (at(p, T_LBRACE)) e->body_block = parse_block(p);
+    else { p->no_struct_lit = save; e->body_expr = parse_expr(p); }
+    p->no_struct_lit = save;
+    return e;
+}
+
+static void parse_args(Parser *p, Expr *call) {
+    VEC(Expr *) args = {0};
+    VEC(bool) refs = {0};
+    bool save = p->no_struct_lit;
+    p->no_struct_lit = false;
+    while (!at(p, T_RPAREN)) {
+        bool r = accept(p, K_REF);
+        vec_push(refs, r);
+        vec_push(args, parse_expr(p));
+        if (!accept(p, T_COMMA)) break;
+    }
+    expect(p, T_RPAREN, "to close the argument list");
+    p->no_struct_lit = save;
+    call->items = args.data;
+    call->nitems = args.len;
+    call->refs = refs.data;
+}
+
+static void parse_comp_clauses(Parser *p, Expr *e) {
+    VEC(CompClause) cs = {0};
+    while (at(p, K_FOR)) {
+        p->pos++;
+        CompClause c = {0};
+        c.vars = parse_forvars(p);
+        expect(p, K_IN, "in the comprehension");
+        // the loop source stops before `if`, `for` or the closing bracket; `?:` is not allowed unparenthesized
+        c.iter = parse_expr(p);
+        if (accept(p, K_IF)) c.cond = parse_expr(p);
+        vec_push(cs, c);
+    }
+    e->comps = cs.data;
+    e->ncomps = cs.len;
+}
+
+static Expr *parse_struct_lit(Parser *p, TypeExpr *te, Loc loc) {
+    Expr *e = mk_expr(E_STRUCT_LIT, loc);
+    e->texpr = te;
+    VEC(Expr *) vals = {0};
+    VEC(const char *) names = {0};
+    expect(p, T_LBRACE, "to start the fields");
+    bool save = p->no_struct_lit;
+    p->no_struct_lit = false;
+    while (!at(p, T_RBRACE)) {
+        Token *n = expect(p, T_IDENT, "as a field name");
+        expect(p, T_COLON, "after the field name");
+        vec_push(names, n->text);
+        vec_push(vals, parse_expr(p));
+        if (!accept(p, T_COMMA)) break;
+    }
+    expect(p, T_RBRACE, "to close the fields");
+    p->no_struct_lit = save;
+    e->names = names.data;
+    e->vals = vals.data;
+    e->nitems = vals.len;
+    return e;
+}
+
+static Expr *parse_primary(Parser *p) {
+    Token *t = cur(p);
+    Loc loc = t->loc;
+    switch (t->kind) {
+    case T_INT: { p->pos++; Expr *e = mk_expr(E_INT, loc); e->ival = t->ival; return e; }
+    case T_FLOAT: { p->pos++; Expr *e = mk_expr(E_FLOAT, loc); e->fval = t->fval; return e; }
+    case T_CHAR: { p->pos++; Expr *e = mk_expr(E_CHAR, loc); e->ival = t->ival; return e; }
+    case T_STRING: p->pos++; return parse_string(p, t);
+    case K_TRUE: case K_FALSE: { p->pos++; Expr *e = mk_expr(E_BOOL, loc); e->ival = t->kind == K_TRUE; return e; }
+    case K_NONE: p->pos++; return mk_expr(E_NONE, loc);
+    case K_THIS: p->pos++; return mk_expr(E_THIS, loc);
+    case K_SUPER: p->pos++; return mk_expr(E_SUPER, loc);
+    case T_IDENT: {
+        p->pos++;
+        Expr *e = mk_expr(E_IDENT, loc);
+        e->name = t->text;
+        if (at(p, T_LT)) try_targs(p, &e->targs, &e->ntargs, T_LPAREN, T_LPAREN, T_LPAREN);
+        return e;
+    }
+    case T_TYPENAME: {
+        p->pos++;
+        TypeExpr **targs = NULL;
+        int ntargs = 0;
+        if (at(p, T_LT)) try_targs(p, &targs, &ntargs, T_LPAREN, T_LBRACE, T_DOT);
+        if (at(p, T_LBRACE) && !p->no_struct_lit) {
+            TypeExpr *te = mk_te(TE_NAME, loc);
+            te->name = t->text;
+            te->args = targs;
+            te->nargs = ntargs;
+            return parse_struct_lit(p, te, loc);
+        }
+        Expr *e = mk_expr(E_TYPENAME, loc);
+        e->name = t->text;
+        e->targs = targs;
+        e->ntargs = ntargs;
+        return e;
+    }
+    case T_LPAREN: {
+        p->pos++;
+        bool save = p->no_struct_lit;
+        p->no_struct_lit = false;
+        Expr *first = parse_expr(p);
+        if (at(p, T_COMMA)) {
+            VEC(Expr *) v = {0};
+            vec_push(v, first);
+            while (accept(p, T_COMMA)) vec_push(v, parse_expr(p));
+            expect(p, T_RPAREN, "to close the tuple");
+            p->no_struct_lit = save;
+            Expr *e = mk_expr(E_TUPLE, loc);
+            e->items = v.data;
+            e->nitems = v.len;
+            return e;
+        }
+        expect(p, T_RPAREN, "to close the parenthesis");
+        p->no_struct_lit = save;
+        return first;
+    }
+    case T_LBRACKET: {
+        p->pos++;
+        bool save = p->no_struct_lit;
+        p->no_struct_lit = false;
+        Expr *e = mk_expr(E_LIST, loc);
+        if (!at(p, T_RBRACKET)) {
+            Expr *first = parse_expr(p);
+            if (at(p, K_FOR)) {
+                e->kind = E_COMP;
+                e->brace_kind = 0;
+                e->a = first;
+                parse_comp_clauses(p, e);
+            } else {
+                VEC(Expr *) v = {0};
+                vec_push(v, first);
+                while (accept(p, T_COMMA)) {
+                    if (at(p, T_RBRACKET)) break;
+                    vec_push(v, parse_expr(p));
+                }
+                e->items = v.data;
+                e->nitems = v.len;
+            }
+        }
+        expect(p, T_RBRACKET, "to close the list");
+        p->no_struct_lit = save;
+        return e;
+    }
+    case T_LBRACE: {
+        p->pos++;
+        bool save = p->no_struct_lit;
+        p->no_struct_lit = false;
+        Expr *e = mk_expr(E_BRACES, loc);
+        if (!at(p, T_RBRACE)) {
+            Expr *k = parse_expr(p);
+            if (accept(p, T_COLON)) {
+                Expr *v = parse_expr(p);
+                if (at(p, K_FOR)) {
+                    e->kind = E_COMP;
+                    e->brace_kind = 1;
+                    e->a = k;
+                    e->b = v;
+                    parse_comp_clauses(p, e);
+                } else {
+                    VEC(Expr *) ks = {0}, vs = {0};
+                    vec_push(ks, k);
+                    vec_push(vs, v);
+                    while (accept(p, T_COMMA)) {
+                        if (at(p, T_RBRACE)) break;
+                        vec_push(ks, parse_expr(p));
+                        expect(p, T_COLON, "between a key and its value");
+                        vec_push(vs, parse_expr(p));
+                    }
+                    e->brace_kind = 1;
+                    e->items = ks.data;
+                    e->vals = vs.data;
+                    e->nitems = ks.len;
+                }
+            } else if (at(p, K_FOR)) {
+                e->kind = E_COMP;
+                e->brace_kind = 2;
+                e->a = k;
+                parse_comp_clauses(p, e);
+            } else {
+                VEC(Expr *) v = {0};
+                vec_push(v, k);
+                while (accept(p, T_COMMA)) {
+                    if (at(p, T_RBRACE)) break;
+                    vec_push(v, parse_expr(p));
+                }
+                e->brace_kind = 2;
+                e->items = v.data;
+                e->nitems = v.len;
+            }
+        }
+        expect(p, T_RBRACE, "to close the braces");
+        p->no_struct_lit = save;
+        return e;
+    }
+    default:
+        if (is_basic_type_tok(t->kind) && t->kind != K_VOID && peekn(p, 1)->kind == T_LPAREN) {
+            p->pos += 2;
+            Expr *e = mk_expr(E_CONVCALL, loc);
+            TypeExpr *te = mk_te(TE_NAME, loc);
+            te->tok = t->kind;
+            e->texpr = te;
+            bool save = p->no_struct_lit;
+            p->no_struct_lit = false;
+            e->a = parse_expr(p);
+            expect(p, T_RPAREN, "to close the conversion");
+            p->no_struct_lit = save;
+            return e;
+        }
+        if (t->kind == K_FORALL || t->kind == K_EXISTS || t->kind == K_PARALLEL)
+            perr(p, loc, "`%s` is not available yet in this version of the compiler", tok_name(t->kind));
+        perr(p, loc, "expected an expression, but found `%s`", tok_name(t->kind));
+    }
+}
+
+static Expr *parse_postfix(Parser *p) {
+    Expr *e = parse_primary(p);
+    for (;;) {
+        Loc loc = loc_here(p);
+        if (at(p, T_LPAREN)) {
+            p->pos++;
+            Expr *c = mk_expr(E_CALL, e->loc);
+            c->a = e;
+            parse_args(p, c);
+            e = c;
+        } else if (at(p, T_LBRACKET)) {
+            p->pos++;
+            bool save = p->no_struct_lit;
+            p->no_struct_lit = false;
+            Expr *lo = NULL, *hi = NULL;
+            bool is_slice = false;
+            if (at(p, T_DOTDOT)) {
+                p->pos++;
+                is_slice = true;
+                if (!at(p, T_RBRACKET)) hi = parse_expr(p);
+            } else {
+                Expr *x = parse_expr(p);
+                if (x->kind == E_RANGE && !x->op) {      // op marks a parenthesized range
+                    is_slice = true;
+                    lo = x->a;
+                    hi = x->b;
+                } else lo = x;
+            }
+            expect(p, T_RBRACKET, "to close the index");
+            p->no_struct_lit = save;
+            Expr *ix = mk_expr(is_slice ? E_SLICE : E_INDEX, loc);
+            ix->a = e;
+            ix->b = lo;
+            ix->c = hi;
+            ix->open_lo = is_slice && !lo;
+            ix->open_hi = is_slice && !hi;
+            e = ix;
+        } else if (at(p, T_DOT)) {
+            p->pos++;
+            Token *n = cur(p);
+            if (n->kind == T_INT) {
+                p->pos++;
+                Expr *f = mk_expr(E_TUPLE_FIELD, loc);
+                f->a = e;
+                f->ival = n->ival;
+                e = f;
+            } else if (n->kind == T_IDENT || n->kind == T_TYPENAME) {
+                p->pos++;
+                Expr *f = mk_expr(E_FIELD, n->loc);
+                f->a = e;
+                f->name = n->text;
+                if (n->kind == T_TYPENAME) {
+                    f->op = 1;       // capitalized member: a type or an enum case
+                    if (at(p, T_LBRACE) && !p->no_struct_lit && e->kind == E_IDENT) {
+                        TypeExpr *te = mk_te(TE_NAME, e->loc);
+                        te->name = n->text;
+                        te->qual = e->name;
+                        e = parse_struct_lit(p, te, e->loc);
+                        continue;
+                    }
+                } else if (at(p, T_LT)) {
+                    try_targs(p, &f->targs, &f->ntargs, T_LPAREN, T_LPAREN, T_LPAREN);
+                }
+                e = f;
+            } else {
+                perr(p, n->loc, "expected a name after `.`");
+            }
+        } else break;
+    }
+    return e;
+}
+
+static Expr *parse_unary(Parser *p) {
+    Token *t = cur(p);
+    if (t->kind == T_MINUS || t->kind == T_BANG || t->kind == T_TILDE) {
+        p->pos++;
+        Expr *e = mk_expr(E_UNARY, t->loc);
+        e->op = t->kind;
+        e->a = parse_unary(p);
+        return e;
+    }
+    if (t->kind == K_TRY) {
+        p->pos++;
+        Expr *e = mk_expr(E_TRY, t->loc);
+        e->a = parse_unary(p);
+        return e;
+    }
+    return parse_postfix(p);
+}
+
+// Binary levels from loosest (index 0) to tightest, for the purely left-associative operators.
+static const Tok bin_levels[6][5] = {
+    { T_PIPE, 0 },
+    { T_CARET, 0 },
+    { T_AMP, 0 },
+    { T_SHL, T_SHR, 0 },
+    { T_PLUS, T_MINUS, T_PLUSW, T_MINUSW, 0 },
+    { T_STAR, T_SLASH, T_PERCENT, T_STARW, 0 },
+};
+
+static Expr *parse_bin(Parser *p, int level) {
+    if (level == 6) return parse_unary(p);
+    Expr *l = parse_bin(p, level + 1);
+    for (;;) {
+        Tok k = cur(p)->kind;
+        bool hit = false;
+        for (int i = 0; i < 5 && bin_levels[level][i]; i++) if (bin_levels[level][i] == k) hit = true;
+        if (!hit) break;
+        Loc loc = loc_here(p);
+        p->pos++;
+        Expr *r = parse_bin(p, level + 1);
+        l = mk_binary(k, l, r, loc);
+    }
+    return l;
+}
+
+static Expr *parse_range(Parser *p) {
+    Expr *l = parse_bin(p, 0);
+    if (at(p, T_DOTDOT)) {
+        Loc loc = loc_here(p);
+        p->pos++;
+        Expr *e = mk_expr(E_RANGE, loc);
+        e->a = l;
+        if (!at(p, T_RBRACKET)) e->b = parse_bin(p, 0);
+        return e;
+    }
+    return l;
+}
+
+static bool is_cmp_tok(Tok k) {
+    return k == T_EQ || k == T_NE || k == T_LT || k == T_LE || k == T_GT || k == T_GE || k == K_IN;
+}
+
+static Expr *parse_compare(Parser *p) {
+    Expr *first = parse_range(p);
+    if (!is_cmp_tok(cur(p)->kind)) return first;
+    VEC(Expr *) operands = {0};
+    VEC(int) ops = {0};
+    Loc loc = loc_here(p);
+    vec_push(operands, first);
+    while (is_cmp_tok(cur(p)->kind)) {
+        vec_push(ops, (int)cur(p)->kind);
+        p->pos++;
+        vec_push(operands, parse_range(p));
+    }
+    if (ops.len == 1) return mk_binary(ops.data[0], operands.data[0], operands.data[1], loc);
+    Expr *e = mk_expr(E_CMPCHAIN, loc);
+    e->items = operands.data;
+    e->nitems = operands.len;
+    e->ops = ops.data;
+    return e;
+}
+
+static Expr *parse_and(Parser *p) {
+    Expr *l = parse_compare(p);
+    while (at(p, T_ANDAND)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_ANDAND, l, parse_compare(p), loc); }
+    return l;
+}
+
+static Expr *parse_or(Parser *p) {
+    Expr *l = parse_and(p);
+    while (at(p, T_OROR)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_OROR, l, parse_and(p), loc); }
+    return l;
+}
+
+static Expr *parse_fallback(Parser *p) {
+    Expr *l = parse_or(p);
+    while (at(p, T_QQ)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_QQ, l, parse_or(p), loc); }
+    return l;
+}
+
+static Expr *parse_expr(Parser *p) {
+    if (lambda_ahead(p)) return parse_lambda(p);
+    Expr *c = parse_fallback(p);
+    if (at(p, T_QUESTION)) {
+        Loc loc = loc_here(p);
+        p->pos++;
+        Expr *e = mk_expr(E_COND, loc);
+        e->a = c;
+        e->b = parse_expr(p);
+        expect(p, T_COLON, "in the `? :` expression");
+        e->c = parse_expr(p);
+        return e;
+    }
+    return c;
+}
+
+// An expression where `Name {` is not read as a struct literal (before a `{` body).
+static Expr *parse_head_expr(Parser *p) {
+    bool save = p->no_struct_lit;
+    p->no_struct_lit = true;
+    Expr *e = parse_expr(p);
+    p->no_struct_lit = save;
+    return e;
+}
+
+// ---------------------------------------------------------------- statements
+
+static Stmt *mk_stmt(SKind k, Loc loc) {
+    Stmt *s = xalloc(sizeof *s);
+    s->kind = k;
+    s->loc = loc;
+    return s;
+}
+
+static bool is_assign_op(Tok k) { return k >= T_ASSIGN && k <= T_SHREQ; }
+
+static bool is_target(Expr *e) {
+    return e->kind == E_IDENT || e->kind == E_FIELD || e->kind == E_INDEX || e->kind == E_TUPLE_FIELD;
+}
+
+static Stmt *parse_vardecl(Parser *p, bool need_semi) {
+    Loc loc = loc_here(p);
+    Stmt *s = mk_stmt(S_VARDECL, loc);
+    if (accept(p, K_VAR)) {
+        s->is_var = true;
+        if (at(p, T_IDENT) && peekn(p, 1)->kind == T_ASSIGN) {
+            s->name = cur(p)->text;
+            s->loc = cur(p)->loc;
+            p->pos++;
+        } else if (at(p, T_IDENT) && peekn(p, 1)->kind == T_SEMI) {
+            perr(p, loc, "`var` works out the type from a value, so `%s` needs one; or write the type instead of `var`", cur(p)->text);
+        } else s->pat = parse_pattern(p);
+        expect(p, T_ASSIGN, "in the declaration");
+        s->init = parse_expr(p);
+    } else {
+        if (accept(p, K_FIXED)) s->is_fixed = true;
+        if (s->is_fixed && at(p, T_IDENT) && peekn(p, 1)->kind == T_ASSIGN) {
+            s->is_var = true;
+            s->name = cur(p)->text;
+            s->loc = cur(p)->loc;
+            p->pos++;
+            expect(p, T_ASSIGN, "in the declaration");
+            s->init = parse_expr(p);
+        } else {
+            TypeExpr *t = try_decl_start(p);
+            if (t) {
+                s->texpr = t;
+                s->name = cur(p)->text;
+                s->loc = cur(p)->loc;
+                p->pos++;
+                if (accept(p, T_ASSIGN)) s->init = parse_expr(p);
+            } else if (s->is_fixed) {
+                s->is_var = true;
+                s->pat = parse_pattern(p);
+                expect(p, T_ASSIGN, "in the declaration");
+                s->init = parse_expr(p);
+            } else {
+                perr(p, loc, "expected a declaration");
+            }
+        }
+    }
+    if (need_semi) expect(p, T_SEMI, "after the declaration");
+    return s;
+}
+
+// Declaration, assignment, `x++`, or an expression used as a statement.
+static Stmt *parse_simple(Parser *p, bool need_semi) {
+    Loc loc = loc_here(p);
+    if (at(p, K_VAR) || at(p, K_FIXED)) return parse_vardecl(p, need_semi);
+    {
+        int save = p->pos, slog = p->splits.len;
+        TypeExpr *t = try_decl_start(p);
+        rewind_to(p, save, slog);
+        if (t) return parse_vardecl(p, need_semi);
+    }
+    Expr *e = parse_expr(p);
+    Stmt *s;
+    if (is_assign_op(cur(p)->kind) || at(p, T_COMMA)) {
+        VEC(Expr *) targets = {0}, values = {0};
+        vec_push(targets, e);
+        while (accept(p, T_COMMA)) vec_push(targets, parse_expr(p));
+        if (!is_assign_op(cur(p)->kind)) perr(p, loc_here(p), "expected `=` after the list of targets");
+        s = mk_stmt(S_ASSIGN, loc_here(p));
+        s->op = cur(p)->kind;
+        p->pos++;
+        do { vec_push(values, parse_expr(p)); } while (accept(p, T_COMMA));
+        for (int i = 0; i < targets.len; i++)
+            if (!is_target(targets.data[i])) perr(p, targets.data[i]->loc, "this cannot be assigned to");
+        if (targets.len != values.len)
+            perr(p, s->loc, "%d target%s on the left but %d value%s on the right", targets.len, targets.len == 1 ? "" : "s", values.len, values.len == 1 ? "" : "s");
+        if (targets.len > 1 && s->op != T_ASSIGN) perr(p, s->loc, "only `=` can assign several targets at once");
+        s->targets = targets.data;
+        s->ntargets = targets.len;
+        s->values = values.data;
+        s->nvalues = values.len;
+    } else if (at(p, T_INC) || at(p, T_DEC)) {
+        if (!is_target(e)) perr(p, e->loc, "this cannot be changed with `%s`", tok_name(cur(p)->kind));
+        s = mk_stmt(S_INCDEC, loc_here(p));
+        s->op = cur(p)->kind;
+        p->pos++;
+        s->targets = xalloc(sizeof(Expr *));
+        s->targets[0] = e;
+        s->ntargets = 1;
+    } else {
+        s = mk_stmt(S_EXPR, loc);
+        s->expr = e;
+    }
+    if (need_semi) expect(p, T_SEMI, "at the end of the statement");
+    return s;
+}
+
+static void parse_loop_clauses(Parser *p, Stmt *s) {
+    VEC(Expr *) inv = {0};
+    for (;;) {
+        if (accept(p, K_INVARIANT)) vec_push(inv, parse_head_expr(p));
+        else if (at(p, K_DECREASES)) {
+            Loc loc = loc_here(p);
+            p->pos++;
+            if (s->decreases) perr(p, loc, "a loop can have only one `decreases`");
+            s->decreases = parse_head_expr(p);
+        } else break;
+    }
+    s->invariants = inv.data;
+    s->ninvariants = inv.len;
+}
+
+static Arm *parse_arms(Parser *p, int *n) {
+    VEC(Arm) arms = {0};
+    while (at(p, T_PIPE)) {
+        Arm a = {0};
+        a.loc = loc_here(p);
+        VEC(Pat *) pats = {0};
+        while (accept(p, T_PIPE)) vec_push(pats, parse_pattern(p));
+        a.pats = pats.data;
+        a.npats = pats.len;
+        if (accept(p, K_IF)) {
+            expect(p, T_LPAREN, "after `if` in the arm");
+            a.guard = parse_expr(p);
+            expect(p, T_RPAREN, "to close the arm's condition");
+        }
+        expect(p, T_ARROW, "after the pattern");
+        a.body = parse_stmt(p);
+        if (a.body->kind == S_VARDECL) perr(p, a.body->loc, "a declaration cannot be the whole arm; put it in `{ }`");
+        vec_push(arms, a);
+    }
+    *n = arms.len;
+    return arms.data;
+}
+
+static Stmt *parse_block(Parser *p) {
+    Loc loc = loc_here(p);
+    expect(p, T_LBRACE, "to start the block");
+    Stmt *b = mk_stmt(S_BLOCK, loc);
+    VEC(Stmt *) v = {0};
+    while (!at(p, T_RBRACE)) {
+        if (at(p, T_EOF)) perr(p, loc, "this `{` is never closed");
+        vec_push(v, parse_stmt(p));
+    }
+    b->end_loc = loc_here(p);
+    p->pos++;
+    b->stmts = v.data;
+    b->nstmts = v.len;
+    return b;
+}
+
+static Stmt *parse_stmt(Parser *p) {
+    Token *t = cur(p);
+    Loc loc = t->loc;
+    switch (t->kind) {
+    case T_LBRACE: return parse_block(p);
+    case T_SEMI: perr(p, loc, "an empty statement; remove the extra `;`");
+    case K_IF: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_IF, loc);
+        expect(p, T_LPAREN, "after `if`");
+        s->cond = parse_expr(p);
+        expect(p, T_RPAREN, "to close the condition");
+        if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `if` must be in `{ }`");
+        s->then_s = parse_block(p);
+        if (accept(p, K_ELSE)) {
+            if (at(p, K_IF)) s->else_s = parse_stmt(p);
+            else {
+                if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `else` must be in `{ }`");
+                s->else_s = parse_block(p);
+            }
+        }
+        return s;
+    }
+    case K_WHILE: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_WHILE, loc);
+        expect(p, T_LPAREN, "after `while`");
+        s->cond = parse_expr(p);
+        expect(p, T_RPAREN, "to close the condition");
+        parse_loop_clauses(p, s);
+        if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `while` must be in `{ }`");
+        s->body = parse_block(p);
+        return s;
+    }
+    case K_FOR: {
+        p->pos++;
+        bool is_ref = accept(p, K_REF);
+        Stmt *s = NULL;
+        if (!is_ref && at(p, T_LPAREN)) {
+            Pat *q = try_pattern_in(p);
+            if (!q) {
+                // C's classic form
+                p->pos++;
+                s = mk_stmt(S_FORC, loc);
+                if (!at(p, T_SEMI)) s->init_s = parse_simple(p, false);
+                expect(p, T_SEMI, "after the first part of `for`");
+                if (!at(p, T_SEMI)) s->cond = parse_expr(p);
+                expect(p, T_SEMI, "after the condition of `for`");
+                if (!at(p, T_RPAREN)) s->step_s = parse_simple(p, false);
+                expect(p, T_RPAREN, "to close `for (...)`");
+                parse_loop_clauses(p, s);
+                if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `for` must be in `{ }`");
+                s->body = parse_block(p);
+                return s;
+            }
+            s = mk_stmt(S_FORIN, loc);
+            s->fv.pat = q;
+            s->fv.loc = q->loc;
+        } else {
+            s = mk_stmt(S_FORIN, loc);
+            s->fv = parse_forvars(p);
+        }
+        s->is_ref = is_ref;
+        expect(p, K_IN, "in the `for` loop");
+        s->iter = parse_head_expr(p);
+        if (at(p, K_REDUCE)) perr(p, loc_here(p), "`reduce` is not available yet in this version of the compiler");
+        parse_loop_clauses(p, s);
+        if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `for` must be in `{ }`");
+        s->body = parse_block(p);
+        return s;
+    }
+    case K_CASE: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_CASE, loc);
+        expect(p, T_LPAREN, "after `case`");
+        s->scrut = parse_expr(p);
+        expect(p, T_RPAREN, "to close `case (...)`");
+        expect(p, T_LBRACE, "to start the arms");
+        if (!at(p, T_PIPE)) perr(p, loc_here(p), "each arm of a `case` starts with `|`");
+        s->arms = parse_arms(p, &s->narms);
+        expect(p, T_RBRACE, "to close the `case`");
+        return s;
+    }
+    case K_TAIL: case K_RETURN: {
+        Stmt *s = mk_stmt(S_RETURN, loc);
+        if (accept(p, K_TAIL)) {
+            s->is_tail = true;
+            if (!at(p, K_RETURN)) perr(p, loc_here(p), "expected `return` after `tail`");
+        }
+        p->pos++;
+        if (!at(p, T_SEMI)) s->expr = parse_expr(p);
+        expect(p, T_SEMI, "after `return`");
+        return s;
+    }
+    case K_BREAK: p->pos++; expect(p, T_SEMI, "after `break`"); return mk_stmt(S_BREAK, loc);
+    case K_CONTINUE: p->pos++; expect(p, T_SEMI, "after `continue`"); return mk_stmt(S_CONTINUE, loc);
+    case K_ASSERT: case K_CHECK: {
+        p->pos++;
+        Stmt *s = mk_stmt(t->kind == K_ASSERT ? S_ASSERT : S_CHECK, loc);
+        expect(p, T_LPAREN, t->kind == K_ASSERT ? "after `assert`" : "after `check`");
+        s->cond = parse_expr(p);
+        expect(p, T_RPAREN, "to close the condition");
+        if (t->kind == K_CHECK && accept(p, K_ELSE)) s->msg = parse_expr(p);
+        expect(p, T_SEMI, "at the end of the statement");
+        return s;
+    }
+    case K_YIELD: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_YIELD, loc);
+        s->expr = parse_expr(p);
+        expect(p, T_SEMI, "after `yield`");
+        return s;
+    }
+    case K_PARALLEL: case K_LOCK:
+        perr(p, loc, "`%s` is not available yet in this version of the compiler", tok_name(t->kind));
+    case K_ELSE:
+        perr(p, loc, "`else` without a matching `if`");
+    default:
+        return parse_simple(p, true);
+    }
+}
+
+// ---------------------------------------------------------------- declarations
+
+static TParam *parse_tparams(Parser *p, int *n) {
+    VEC(TParam) v = {0};
+    expect(p, T_LT, "to start the type placeholders");
+    do {
+        TParam tp = {0};
+        Token *t = cur(p);
+        if (t->kind != T_TYPENAME) perr(p, t->loc, "a type placeholder must start with a capital letter");
+        p->pos++;
+        tp.name = t->text;
+        tp.loc = t->loc;
+        if (accept(p, T_COLON)) {
+            Token *c = cur(p);
+            if (c->kind != T_TYPENAME) perr(p, c->loc, "expected an interface name after `:`");
+            p->pos++;
+            tp.constraint = c->text;
+        }
+        vec_push(v, tp);
+    } while (accept(p, T_COMMA));
+    expect_gt(p);
+    *n = v.len;
+    return v.data;
+}
+
+static Param *parse_params(Parser *p, int *n) {
+    VEC(Param) v = {0};
+    expect(p, T_LPAREN, "to start the parameters");
+    while (!at(p, T_RPAREN)) {
+        Param pa = {0};
+        pa.is_ref = accept(p, K_REF);
+        pa.type = parse_type(p);
+        Token *name = cur(p);
+        if (name->kind == T_TYPENAME) perr(p, name->loc, "the parameter name `%s` must start with a lowercase letter", name->text);
+        expect(p, T_IDENT, "as the parameter's name");
+        pa.name = name->text;
+        pa.loc = name->loc;
+        if (accept(p, T_ASSIGN)) pa.def = parse_expr(p);
+        vec_push(v, pa);
+        if (!accept(p, T_COMMA)) break;
+    }
+    expect(p, T_RPAREN, "to close the parameters");
+    *n = v.len;
+    return v.data;
+}
+
+static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
+    f->params = parse_params(p, &f->nparams);
+    VEC(Expr *) req = {0}, ens = {0};
+    for (;;) {
+        if (accept(p, K_REQUIRES)) vec_push(req, parse_head_expr(p));
+        else if (accept(p, K_ENSURES)) vec_push(ens, parse_head_expr(p));
+        else if (at(p, K_DECREASES)) {
+            Loc loc = loc_here(p);
+            p->pos++;
+            if (f->decreases) perr(p, loc, "a function can have only one `decreases`");
+            f->decreases = parse_head_expr(p);
+        } else break;
+    }
+    f->requires = req.data;
+    f->nrequires = req.len;
+    f->ensures = ens.data;
+    f->nensures = ens.len;
+    if (sig_only) {
+        f->is_sig = true;
+        expect(p, T_SEMI, "after the method's signature");
+        return;
+    }
+    if (!at(p, T_LBRACE)) perr(p, loc_here(p), "expected `{` to start the body of `%s`", f->name);
+    if (peekn(p, 1)->kind == T_PIPE) {
+        p->pos++;
+        f->arms = parse_arms(p, &f->narms);
+        f->end_loc = loc_here(p);
+        expect(p, T_RBRACE, "to close the function");
+    } else {
+        f->body = parse_block(p);
+        f->end_loc = f->body->end_loc;
+    }
+}
+
+static FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner) {
+    FuncDecl *f = xalloc(sizeof *f);
+    f->name = name;
+    f->loc = loc;
+    f->ret = ret;
+    f->owner = owner;
+    f->module = p->mod;
+    f->is_lib = p->mod->is_lib;
+    return f;
+}
+
+static void parse_members(Parser *p, TypeDecl *d) {
+    VEC(FieldDecl) fields = {0};
+    VEC(FuncDecl *) methods = {0}, ctors = {0};
+    VEC(Expr *) invs = {0};
+    expect(p, T_LBRACE, "to start the body");
+    while (!at(p, T_RBRACE)) {
+        if (at(p, T_EOF)) perr(p, d->loc, "`%s` is never closed with `}`", d->name);
+        Loc loc = loc_here(p);
+        if (at(p, K_INVARIANT)) {
+            if (d->kind != D_CLASS) perr(p, loc, "only a class can have an `invariant`");
+            p->pos++;
+            vec_push(invs, parse_expr(p));
+            expect(p, T_SEMI, "after the invariant");
+            continue;
+        }
+        bool is_private = false, is_fixed = false, is_weak = false, is_override = false, is_strict = false;
+        for (;;) {
+            if (accept(p, K_PRIVATE)) is_private = true;
+            else if (accept(p, K_FIXED)) is_fixed = true;
+            else if (accept(p, K_WEAK)) is_weak = true;
+            else if (accept(p, K_OVERRIDE)) is_override = true;
+            else if (accept(p, K_STRICT)) is_strict = true;
+            else break;
+        }
+        if (d->kind == D_CLASS && at(p, T_TYPENAME) && cur(p)->text == d->name && peekn(p, 1)->kind == T_LPAREN) {
+            FuncDecl *f = new_func(p, d->name, loc, NULL, d);
+            p->pos++;
+            f->is_ctor = true;
+            f->is_private = is_private;
+            parse_func_tail(p, f, false);
+            if (f->arms) perr(p, f->loc, "a constructor cannot be written by cases");
+            vec_push(ctors, f);
+            continue;
+        }
+        TypeExpr *t = parse_type(p);
+        Token *name = cur(p);
+        if (name->kind == T_TYPENAME) perr(p, name->loc, "the name `%s` must start with a lowercase letter", name->text);
+        expect(p, T_IDENT, "as the member's name");
+        if (at(p, T_LPAREN) || at(p, T_LT)) {
+            FuncDecl *f = new_func(p, name->text, name->loc, t, d);
+            f->is_private = is_private;
+            f->is_override = is_override;
+            f->is_strict = is_strict;
+            if (is_fixed || is_weak) perr(p, loc, "a method cannot be `%s`", is_fixed ? "fixed" : "weak");
+            if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
+            parse_func_tail(p, f, d->kind == D_INTERFACE);
+            vec_push(methods, f);
+        } else {
+            if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
+            if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
+            FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak };
+            if (accept(p, T_ASSIGN)) fd.def = parse_expr(p);
+            expect(p, T_SEMI, "after the field");
+            vec_push(fields, fd);
+        }
+    }
+    p->pos++;
+    accept(p, T_SEMI);
+    d->fields = fields.data;
+    d->nfields = fields.len;
+    d->methods = methods.data;
+    d->nmethods = methods.len;
+    d->ctors = ctors.data;
+    d->nctors = ctors.len;
+    d->invariants = invs.data;
+    d->ninvariants = invs.len;
+}
+
+static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
+    Token *kw = cur(p);
+    p->pos++;
+    TypeDecl *d = xalloc(sizeof *d);
+    d->kind = kw->kind == K_STRUCT ? D_STRUCT : kw->kind == K_CLASS ? D_CLASS : kw->kind == K_ENUM ? D_ENUM : D_INTERFACE;
+    d->is_private = is_private;
+    d->module = p->mod;
+    Token *name = cur(p);
+    if (name->kind == T_IDENT) perr(p, name->loc, "the type name `%s` must start with a capital letter", name->text);
+    if (name->kind != T_TYPENAME) perr(p, name->loc, "expected a name after `%s`", tok_name(kw->kind));
+    p->pos++;
+    d->name = name->text;
+    d->loc = name->loc;
+    if (at(p, T_LT)) d->tparams = parse_tparams(p, &d->ntparams);
+    if (d->kind != D_ENUM && accept(p, T_COLON)) {
+        VEC(TypeExpr *) v = {0};
+        do { vec_push(v, parse_type(p)); } while (accept(p, T_COMMA));
+        d->supers = v.data;
+        d->nsupers = v.len;
+    }
+    if (d->kind == D_ENUM) {
+        VEC(CaseDecl) cases = {0};
+        expect(p, T_LBRACE, "to start the cases");
+        while (!at(p, T_RBRACE)) {
+            Token *c = cur(p);
+            if (c->kind == T_IDENT) perr(p, c->loc, "the case name `%s` must start with a capital letter", c->text);
+            if (c->kind != T_TYPENAME) perr(p, c->loc, "expected a case name");
+            p->pos++;
+            CaseDecl cd = { c->text, c->loc, NULL, 0 };
+            if (accept(p, T_LPAREN)) {
+                VEC(FieldDecl) fs = {0};
+                while (!at(p, T_RPAREN)) {
+                    FieldDecl fd = {0};
+                    fd.type = parse_type(p);
+                    Token *fn = expect(p, T_IDENT, "as the name of this piece of the case's data");
+                    fd.name = fn->text;
+                    fd.loc = fn->loc;
+                    vec_push(fs, fd);
+                    if (!accept(p, T_COMMA)) break;
+                }
+                expect(p, T_RPAREN, "to close the case's data");
+                cd.fields = fs.data;
+                cd.nfields = fs.len;
+            }
+            vec_push(cases, cd);
+            if (!accept(p, T_COMMA)) break;
+        }
+        expect(p, T_RBRACE, "to close the enum");
+        accept(p, T_SEMI);
+        d->cases = cases.data;
+        d->ncases = cases.len;
+        if (cases.len == 0) perr(p, d->loc, "an enum needs at least one case");
+    } else {
+        parse_members(p, d);
+    }
+    return d;
+}
+
+typedef VEC(ImportDecl) ImportVec;
+static void parse_import(Parser *p, Module *m, ImportVec *out) {
+    (void)m;
+    ImportDecl im = {0};
+    im.loc = loc_here(p);
+    p->pos++;
+    if ((is_ident(p, "python") || is_ident(p, "c") || is_ident(p, "cpp")) &&
+        (peekn(p, 1)->kind == T_IDENT || peekn(p, 1)->kind == T_STRING))
+        perr(p, im.loc, "foreign imports are not available yet in this version of the compiler");
+    bool names_form = (at(p, T_IDENT) || at(p, T_TYPENAME)) &&
+                      (peekn(p, 1)->kind == T_COMMA || (peekn(p, 1)->kind == T_IDENT && strcmp(peekn(p, 1)->text, "from") == 0));
+    if (names_form) {
+        VEC(const char *) names = {0};
+        do {
+            if (!at(p, T_IDENT) && !at(p, T_TYPENAME)) perr(p, loc_here(p), "expected a name to import");
+            vec_push(names, cur(p)->text);
+            p->pos++;
+        } while (accept(p, T_COMMA));
+        if (!is_ident(p, "from")) perr(p, loc_here(p), "expected `from` after the names to import");
+        p->pos++;
+        im.names = names.data;
+        im.nnames = names.len;
+    }
+    VEC(const char *) path = {0};
+    do {
+        Token *t = expect(p, T_IDENT, "as a module name");
+        vec_push(path, t->text);
+    } while (accept(p, T_DOT));
+    im.path = path.data;
+    im.npath = path.len;
+    if (!names_form && accept(p, K_AS)) im.alias = expect(p, T_IDENT, "after `as`")->text;
+    expect(p, T_SEMI, "after the import");
+    vec_push(*out, im);
+}
+
+Module *parse_file(int file, const char *name, bool is_lib) {
+    const char *text = src_text(file);
+    TokenList tl = lex(file, text, strlen(text), 1, 1);
+    Module *m = xalloc(sizeof *m);
+    m->name = intern(name);
+    m->path = src_path(file);
+    m->file = file;
+    m->is_lib = is_lib;
+    Parser P = { tl.data, tl.len, 0, 0, NULL, {0}, false, m };
+    Parser *p = &P;
+    ImportVec imports = {0};
+    VEC(FuncDecl *) funcs = {0};
+    VEC(TypeDecl *) types = {0};
+    VEC(GlobalDecl *) globals = {0};
+    while (!at(p, T_EOF)) {
+        Loc loc = loc_here(p);
+        if (at(p, K_IMPORT)) {
+            if (funcs.len || types.len || globals.len) perr(p, loc, "imports go at the top of the file, before any declaration");
+            parse_import(p, m, &imports);
+            continue;
+        }
+        bool is_private = false, is_strict = false, is_fixed = false;
+        for (;;) {
+            if (accept(p, K_PRIVATE)) is_private = true;
+            else if (accept(p, K_STRICT)) is_strict = true;
+            else if (accept(p, K_FIXED)) is_fixed = true;
+            else break;
+        }
+        if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_ENUM) || at(p, K_INTERFACE)) {
+            if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
+            vec_push(types, parse_typedecl(p, is_private));
+            continue;
+        }
+        if (at(p, K_VAR)) perr(p, loc, "`var` is only for local variables; a global needs its type written out");
+        TypeExpr *t = parse_type(p);
+        Token *name_t = cur(p);
+        if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", name_t->text);
+        expect(p, T_IDENT, "as the name being declared");
+        if (at(p, T_LPAREN) || at(p, T_LT)) {
+            FuncDecl *f = new_func(p, name_t->text, name_t->loc, t, NULL);
+            f->is_private = is_private;
+            f->is_strict = is_strict;
+            if (is_fixed) perr(p, loc, "a function cannot be `fixed`");
+            if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
+            parse_func_tail(p, f, false);
+            vec_push(funcs, f);
+        } else {
+            GlobalDecl *g = xalloc(sizeof *g);
+            g->name = name_t->text;
+            g->loc = name_t->loc;
+            g->type = t;
+            g->is_fixed = is_fixed;
+            g->is_private = is_private;
+            g->module = m;
+            if (is_strict) perr(p, loc, "a variable cannot be `strict`");
+            if (!accept(p, T_ASSIGN)) perr(p, loc_here(p), "a global variable needs a starting value: `%s = ...;`", g->name);
+            g->init = parse_expr(p);
+            expect(p, T_SEMI, "after the global variable");
+            vec_push(globals, g);
+        }
+    }
+    m->imports = imports.data;
+    m->nimports = imports.len;
+    m->funcs = funcs.data;
+    m->nfuncs = funcs.len;
+    m->types = types.data;
+    m->ntypes = types.len;
+    m->globals = globals.data;
+    m->nglobals = globals.len;
+    return m;
+}

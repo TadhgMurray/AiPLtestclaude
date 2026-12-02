@@ -1,0 +1,7 @@
+// Breaks 4.7: an int? cannot be used where an int is needed until it is known not to be none.
+int main() {
+    fixed int? a = 5;
+    fixed int b = a + 1; // ERROR
+    print(b);
+    return 0;
+}

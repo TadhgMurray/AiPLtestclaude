@@ -1,0 +1,7 @@
+// Breaks 4.3 and 4.2: s[i] is a byte, and a byte does not convert to char by itself.
+int main() {
+    fixed string s = "abc";
+    fixed char c = s[0]; // ERROR
+    print(c);
+    return 0;
+}

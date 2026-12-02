@@ -1,0 +1,6 @@
+// Breaks 3.3: enum cases start with a capital letter.
+enum Color { red, Green } // ERROR
+
+int main() {
+    return 0;
+}

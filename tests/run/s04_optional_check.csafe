@@ -1,0 +1,12 @@
+int main() {
+    fixed int? n = parse_int("41");
+    check (n != none);
+    print(n + 1);
+    check (n > 40) else "too small";
+    print("ok");
+    fixed int? missing = parse_int("nope");
+    if (missing == none) {
+        print("missing");
+    }
+    return 0;
+}

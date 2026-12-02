@@ -1,0 +1,10 @@
+// Breaks 5.3: private fields are usable only inside the class.
+class Vault {
+    private int secret = 42;
+}
+
+int main() {
+    fixed Vault v = Vault{};
+    print(v.secret); // ERROR
+    return 0;
+}

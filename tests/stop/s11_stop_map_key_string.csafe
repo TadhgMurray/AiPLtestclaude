@@ -1,0 +1,6 @@
+int main() {
+    fixed map<string, int> m = {"a": 1};
+    print(m["a"]);
+    print(m["x"]); // STOP
+    return 0;
+}

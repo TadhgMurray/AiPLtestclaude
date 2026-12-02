@@ -1,0 +1,26 @@
+enum Color { Red, Green, Blue }
+
+string name_of(Color c) {
+    | Red   => return "red";
+    | Green => return "green";
+    | Blue  => return "blue";
+}
+
+int main() {
+    fixed Color c = Red;
+    print(c);
+    print(c == Red);
+    print(c != Green);
+    print(c == Blue);
+    print(name_of(Blue));
+    fixed Color[] all = [Red, Green, Blue];
+    for col in all {
+        print("{col} is {name_of(col)}");
+    }
+    Color d = c;
+    d = Blue;
+    print(d);
+    print(c);
+    print(all);
+    return 0;
+}

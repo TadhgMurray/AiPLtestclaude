@@ -1,0 +1,7 @@
+// Breaks 8.1: ++ is a statement and gives no value.
+int main() {
+    int i = 0;
+    fixed int y = i++; // ERROR
+    print(y);
+    return 0;
+}

@@ -1,0 +1,7 @@
+// Breaks 6.3: a fixed variable cannot be assigned a second time.
+int main() {
+    fixed int n = 1;
+    n = 2; // ERROR
+    print(n);
+    return 0;
+}

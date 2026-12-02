@@ -1,0 +1,29 @@
+enum Shape {
+    Circle(float r),
+    Dot
+}
+
+string describe(int[] xs) {
+    | [first, ..] as whole => return "{first} in {whole}";
+    | _                    => return "none";
+}
+
+string tup(int a, int b) {
+    | (0, yy) as pair => return "zero-first {pair} {yy}";
+    | _ as other      => return "other {other}";
+}
+
+string shape_str(Shape s) {
+    | Circle(_) as c => return "circle {c}";
+    | Dot as d       => return "dot {d}";
+}
+
+int main() {
+    print(describe([4, 5]));
+    print(describe([]));
+    print(tup(0, 7));
+    print(tup(1, 7));
+    print(shape_str(Circle(1.5)));
+    print(shape_str(Dot));
+    return 0;
+}

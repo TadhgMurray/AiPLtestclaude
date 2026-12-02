@@ -1,0 +1,19 @@
+int main() {
+    print("abc" == "abc");
+    print("abc" != "abd");
+    print("apple" < "banana");
+    print("b" < "a");
+    print("abc" < "abcd");
+    print("Z" < "a");
+    print("" < "a");
+    print("b" >= "a");
+    print("b" > "b");
+    print("ab" in "cabd");
+    print("ba" in "cabd");
+    print("cabd" in "cabd");
+    fixed string full = "foo" + "bar" + "!";
+    print(full);
+    print(len(full));
+    print("a" + "" + "b");
+    return 0;
+}

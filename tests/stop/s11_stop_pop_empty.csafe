@@ -1,0 +1,7 @@
+int main() {
+    int[] xs = [1];
+    print(xs.pop());
+    print(len(xs));
+    print(xs.pop()); // STOP
+    return 0;
+}

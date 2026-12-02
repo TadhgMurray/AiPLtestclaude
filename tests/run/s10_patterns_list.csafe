@@ -1,0 +1,38 @@
+string shape_of(int[] xs) {
+    | []          => return "empty";
+    | [a]         => return "one {a}";
+    | [b, c]      => return "two {b},{c}";
+    | [f, ..rest] => return "many starting {f}, rest {rest}";
+}
+
+int last_of(int[] xs) {
+    | []         => return -1;
+    | [.., lst]  => return lst;
+}
+
+int[] init_of(int[] xs) {
+    | []            => return [];
+    | [..init, _]   => return init;
+}
+
+string greet(string[] words) {
+    | ["hello", ..who] => return "greeting {who}";
+    | [_, ..]          => return "other";
+    | []               => return "silence";
+}
+
+int main() {
+    print(shape_of([]));
+    print(shape_of([7]));
+    print(shape_of([1, 2]));
+    print(shape_of([1, 2, 3, 4]));
+    print(last_of([]));
+    print(last_of([4, 5, 6]));
+    print(init_of([4, 5, 6]));
+    print(init_of([9]));
+    print(greet(["hello", "ada", "bob"]));
+    print(greet(["hello"]));
+    print(greet(["bye", "ada"]));
+    print(greet([]));
+    return 0;
+}

@@ -1,0 +1,9 @@
+string part(string s, int lo, int hi) {
+    return s[lo..hi]; // STOP
+}
+
+int main() {
+    print(part("hello", 1, 3));
+    print(part("hello", 3, 9));
+    return 0;
+}

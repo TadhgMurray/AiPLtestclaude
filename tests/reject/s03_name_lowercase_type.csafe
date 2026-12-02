@@ -1,0 +1,8 @@
+// Breaks 3.3: names of types start with a capital letter.
+struct point { // ERROR
+    int x;
+}
+
+int main() {
+    return 0;
+}

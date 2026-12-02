@@ -1,0 +1,12 @@
+// Breaks 5.3: a fixed field is set when the object is created and never changes.
+class Account {
+    fixed string owner;
+    int balance = 0;
+}
+
+int main() {
+    fixed Account a = Account{owner: "ada"};
+    a.owner = "bob"; // ERROR
+    print(a.owner);
+    return 0;
+}

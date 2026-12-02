@@ -1,0 +1,3 @@
+// Breaks 3.6: every simple statement ends with a semicolon.
+void main() {
+    fixed int x = 5 } // ERROR

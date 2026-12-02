@@ -1,0 +1,6 @@
+// Breaks 4.2: a float never converts to a whole number by itself; write int(f).
+int main() {
+    fixed int n = 3.5; // ERROR
+    print(n);
+    return 0;
+}

@@ -1,0 +1,14 @@
+// Breaks 5.3: a parent instance cannot be assigned to a variable of a child class type.
+class Account {
+    fixed string owner;
+}
+
+class Savings : Account {
+    float rate = 0.02;
+}
+
+int main() {
+    fixed Savings s = Account{owner: "ada"}; // ERROR
+    print(s.rate);
+    return 0;
+}

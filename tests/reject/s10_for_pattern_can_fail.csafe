@@ -1,0 +1,8 @@
+// Breaks 10.3: a pattern in a for loop must be one that always matches; [a, b] only matches lists of length 2.
+int main() {
+    fixed int[][] lists = [[1, 2], [3, 4]];
+    for [a, b] in lists { // ERROR
+        print(a + b);
+    }
+    return 0;
+}

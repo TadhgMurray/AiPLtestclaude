@@ -1,0 +1,23 @@
+int main() {
+    int[] xs = [1, 2, 3];
+    for ref x in xs {
+        x *= 2;
+    }
+    print(xs);
+    for ref y in xs {
+        y = y + 1;
+    }
+    print(xs);
+    string[] words = ["a", "b"];
+    for ref w in words {
+        w = w + "!";
+    }
+    print(words);
+    int[] ys = xs;
+    for ref e in ys {
+        e = 0;
+    }
+    print(xs);
+    print(ys);
+    return 0;
+}

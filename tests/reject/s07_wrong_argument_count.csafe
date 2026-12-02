@@ -1,0 +1,9 @@
+// Breaks 7.1 and 9.3: a call needs one argument for each parameter that has no default.
+int add(int a, int b) {
+    return a + b;
+}
+
+int main() {
+    print(add(1)); // ERROR
+    return 0;
+}

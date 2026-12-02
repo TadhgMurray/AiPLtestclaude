@@ -1,0 +1,16 @@
+int main() {
+    print("tab:\there");
+    print("quote:\"q\"");
+    print("single:\'s\'");
+    print("back:\\slash");
+    print("two\nlines");
+    print("hex:\x41\x42\x43");
+    print("caf\u{e9}");
+    print("smile:\u{1F600}");
+    print(len("\u{e9}"));
+    print(len("\u{1F600}"));
+    print(len("a\0b"));
+    print(len("\x41"));
+    print("literal \u{e9} in source: é");
+    return 0;
+}

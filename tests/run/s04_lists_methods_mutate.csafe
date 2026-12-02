@@ -1,0 +1,23 @@
+int main() {
+    int[] xs = [3, 1, 2];
+    xs.insert(1, 9);
+    print(xs);
+    xs.insert(0, 7);
+    print(xs);
+    xs.remove_at(2);
+    print(xs);
+    xs.sort();
+    print(xs);
+    xs.reverse();
+    print(xs);
+    xs.clear();
+    print(xs);
+    print(len(xs));
+    string[] names = ["pear", "apple", "fig"];
+    names.sort();
+    print(names);
+    float[] fs = [2.5, -1.0, 0.5];
+    fs.sort();
+    print(fs);
+    return 0;
+}

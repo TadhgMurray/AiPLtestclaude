@@ -1,0 +1,31 @@
+struct Point {
+    int x;
+    int y;
+}
+
+string where_is(Point p) {
+    | Point{x: 0, y: 0}             => return "origin";
+    | Point{x: 0}                   => return "on y axis";
+    | Point{y: 0}                   => return "on x axis";
+    | Point{x: a, y: b} if (a == b) => return "diagonal {a}";
+    | _                             => return "elsewhere";
+}
+
+int sum_xy(Point q) {
+    | Point{x, y} => return x + y;
+}
+
+int only_x(Point q) {
+    | Point{x: px} => return px;
+}
+
+int main() {
+    print(where_is(Point{x: 0, y: 0}));
+    print(where_is(Point{x: 0, y: 5}));
+    print(where_is(Point{x: 3, y: 0}));
+    print(where_is(Point{x: 4, y: 4}));
+    print(where_is(Point{x: 1, y: 2}));
+    print(sum_xy(Point{x: 10, y: 5}));
+    print(only_x(Point{x: 8, y: 1}));
+    return 0;
+}

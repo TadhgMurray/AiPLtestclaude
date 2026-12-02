@@ -1,0 +1,11 @@
+Circle(2.0)
+Rect(2.0, 3.5)
+Dot
+12.0
+7.0
+0.0
+true
+false
+true
+false
+[Circle(2.0), Rect(2.0, 3.5), Dot]

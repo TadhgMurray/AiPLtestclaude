@@ -1,0 +1,12 @@
+// Breaks 7.2: a global variable cannot be passed with ref.
+int counter = 0;
+
+void bump(ref int n) {
+    n += 1;
+}
+
+int main() {
+    bump(ref counter); // ERROR
+    print(counter);
+    return 0;
+}

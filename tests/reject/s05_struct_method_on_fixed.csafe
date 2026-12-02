@@ -1,0 +1,15 @@
+// Breaks 5.1: a method that changes a field can only be called on a variable that is allowed to change.
+struct Counter {
+    int n;
+
+    void bump() {
+        n += 1;
+    }
+}
+
+int main() {
+    fixed Counter c = Counter{n: 0};
+    c.bump(); // ERROR
+    print(c.n);
+    return 0;
+}

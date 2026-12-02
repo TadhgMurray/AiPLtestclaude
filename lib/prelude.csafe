@@ -1,0 +1,331 @@
+// The part of the standard library that is always available. Written in CSafe.
+
+enum Result<T, E> {
+    Ok(T value),
+    Err(E error)
+}
+
+T min<T: Ordered>(T a, T b) {
+    if (b < a) { return b; }
+    return a;
+}
+
+T max<T: Ordered>(T a, T b) {
+    if (b > a) { return b; }
+    return a;
+}
+
+(A, B)[] zip<A, B>(A[] xs, B[] ys) {
+    (A, B)[] out = [];
+    fixed n = min(len(xs), len(ys));
+    for i in 0..n {
+        out.push((xs[i], ys[i]));
+    }
+    return out;
+}
+
+T[] reversed<T>(T[] xs) {
+    T[] out = [];
+    int i = len(xs) - 1;
+    while (i >= 0) {
+        out.push(xs[i]);
+        i--;
+    }
+    return out;
+}
+
+T[] sorted<T: Ordered>(T[] xs) {
+    T[] out = xs;
+    list_sort(ref out);
+    return out;
+}
+
+// ---------------------------------------------------------------- list methods
+
+int? list_index_of<T>(T[] xs, T v) {
+    for i, x in xs {
+        if (x == v) { return i; }
+    }
+    return none;
+}
+
+T? list_first<T>(T[] xs) {
+    if (len(xs) == 0) { return none; }
+    return xs[0];
+}
+
+T? list_last<T>(T[] xs) {
+    if (len(xs) == 0) { return none; }
+    return xs[len(xs) - 1];
+}
+
+// A stable merge sort.
+void list_sort<T: Ordered>(ref T[] xs) {
+    fixed n = len(xs);
+    if (n < 2) { return; }
+    T[] src = xs;
+    T[] tmp = xs;
+    int width = 1;
+    while (width < n) {
+        int lo = 0;
+        while (lo < n) {
+            fixed mid = min(lo + width, n);
+            fixed hi = min(lo + 2 * width, n);
+            int i = lo;
+            int j = mid;
+            int k = lo;
+            while (i < mid && j < hi) {
+                if (src[j] < src[i]) {
+                    tmp[k] = src[j];
+                    j++;
+                } else {
+                    tmp[k] = src[i];
+                    i++;
+                }
+                k++;
+            }
+            while (i < mid) {
+                tmp[k] = src[i];
+                i++;
+                k++;
+            }
+            while (j < hi) {
+                tmp[k] = src[j];
+                j++;
+                k++;
+            }
+            lo += 2 * width;
+        }
+        src, tmp = tmp, src;
+        width *= 2;
+    }
+    xs = src;
+}
+
+void list_reverse<T>(ref T[] xs) {
+    int i = 0;
+    int j = len(xs) - 1;
+    while (i < j) {
+        xs[i], xs[j] = xs[j], xs[i];
+        i++;
+        j--;
+    }
+}
+
+U[] list_map<T, U>(T[] xs, (T => U) f) {
+    U[] out = [];
+    for x in xs {
+        out.push(f(x));
+    }
+    return out;
+}
+
+T[] list_filter<T>(T[] xs, (T => bool) f) {
+    T[] out = [];
+    for x in xs {
+        if (f(x)) { out.push(x); }
+    }
+    return out;
+}
+
+U list_reduce<T, U>(T[] xs, ((U, T) => U) f, U start) {
+    U acc = start;
+    for x in xs {
+        acc = f(acc, x);
+    }
+    return acc;
+}
+
+T list_sum<T>(T[] xs) {
+    T total = 0;
+    for x in xs {
+        total += x;
+    }
+    return total;
+}
+
+T? list_min<T: Ordered>(T[] xs) {
+    if (len(xs) == 0) { return none; }
+    T best = xs[0];
+    for x in xs {
+        if (x < best) { best = x; }
+    }
+    return best;
+}
+
+T? list_max<T: Ordered>(T[] xs) {
+    if (len(xs) == 0) { return none; }
+    T best = xs[0];
+    for x in xs {
+        if (x > best) { best = x; }
+    }
+    return best;
+}
+
+string list_join(string[] parts, string sep = "") {
+    string out = "";
+    for i, p in parts {
+        if (i > 0) { out = out + sep; }
+        out = out + p;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- string methods
+
+int? string_find(string s, string part) {
+    fixed n = len(s);
+    fixed m = len(part);
+    if (m == 0) { return 0; }
+    int i = 0;
+    while (i + m <= n) {
+        int k = 0;
+        while (k < m && s[i + k] == part[k]) {
+            k++;
+        }
+        if (k == m) { return i; }
+        i++;
+    }
+    return none;
+}
+
+bool string_starts_with(string s, string prefix) {
+    fixed m = len(prefix);
+    if (m > len(s)) { return false; }
+    for i in 0..m {
+        if (s[i] != prefix[i]) { return false; }
+    }
+    return true;
+}
+
+bool string_ends_with(string s, string suffix) {
+    fixed m = len(suffix);
+    fixed n = len(s);
+    if (m > n) { return false; }
+    for i in 0..m {
+        if (s[n - m + i] != suffix[i]) { return false; }
+    }
+    return true;
+}
+
+string[] string_split(string s, string sep) {
+    string[] out = [];
+    fixed n = len(s);
+    fixed m = len(sep);
+    if (m == 0) {
+        for c in s {
+            out.push(string(c));
+        }
+        return out;
+    }
+    int start = 0;
+    int i = 0;
+    while (i + m <= n) {
+        int k = 0;
+        while (k < m && s[i + k] == sep[k]) {
+            k++;
+        }
+        if (k == m) {
+            out.push(s[start..i]);
+            i += m;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    out.push(s[start..n]);
+    return out;
+}
+
+bool is_space_byte(byte b) {
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+string string_trim(string s) {
+    int lo = 0;
+    int hi = len(s);
+    while (lo < hi && is_space_byte(s[lo])) {
+        lo++;
+    }
+    while (hi > lo && is_space_byte(s[hi - 1])) {
+        hi--;
+    }
+    return s[lo..hi];
+}
+
+string string_replace(string s, string a, string b) {
+    fixed n = len(s);
+    fixed m = len(a);
+    if (m == 0) { return s; }
+    string out = "";
+    int start = 0;
+    int i = 0;
+    while (i + m <= n) {
+        int k = 0;
+        while (k < m && s[i + k] == a[k]) {
+            k++;
+        }
+        if (k == m) {
+            out = out + s[start..i] + b;
+            i += m;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    return out + s[start..n];
+}
+
+string string_upper(string s) {
+    byte[] bytes = __str_bytes(s);
+    for ref b in bytes {
+        if (b >= 97 && b <= 122) { b -= 32; }
+    }
+    return __str_from_bytes(bytes);
+}
+
+string string_lower(string s) {
+    byte[] bytes = __str_bytes(s);
+    for ref b in bytes {
+        if (b >= 65 && b <= 90) { b += 32; }
+    }
+    return __str_from_bytes(bytes);
+}
+
+char[] string_chars(string s) {
+    char[] out = [];
+    for c in s {
+        out.push(c);
+    }
+    return out;
+}
+
+byte[] string_bytes(string s) {
+    return __str_bytes(s);
+}
+
+// ---------------------------------------------------------------- map and set methods
+
+K[] map_keys<K, V>(map<K, V> m) {
+    K[] out = [];
+    for k in m {
+        out.push(k);
+    }
+    return out;
+}
+
+V[] map_values<K, V>(map<K, V> m) {
+    V[] out = [];
+    for _, v in m {
+        out.push(v);
+    }
+    return out;
+}
+
+T[] set_items<T>(set<T> s) {
+    T[] out = [];
+    for x in s {
+        out.push(x);
+    }
+    return out;
+}

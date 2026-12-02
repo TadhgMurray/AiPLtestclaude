@@ -1,0 +1,27 @@
+fixed int base = 10;
+fixed int doubled = base * 2;
+int counter = 0;
+string greeting = "hi";
+int[] history = [];
+
+void bump() {
+    counter += 1;
+    history.push(counter);
+}
+
+int main() {
+    bump();
+    bump();
+    bump();
+    print(counter);
+    print(history);
+    print(doubled);
+    counter = 100;
+    print(counter + base);
+    greeting = greeting + " there";
+    print(greeting);
+    print(late_value);
+    return 0;
+}
+
+fixed int late_value = 5;

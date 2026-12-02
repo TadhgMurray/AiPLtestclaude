@@ -1,0 +1,25 @@
+class Counter {
+    int count = 0;
+    string label = "c";
+
+    void bump() {
+        count += 1;
+    }
+
+    int get() {
+        return count;
+    }
+}
+
+int main() {
+    fixed Counter c = Counter{};
+    c.bump();
+    c.bump();
+    print(c.get());
+    print(c);
+    fixed Counter d = Counter{label: "d", count: 10};
+    print(d);
+    d.bump();
+    print(d.count);
+    return 0;
+}

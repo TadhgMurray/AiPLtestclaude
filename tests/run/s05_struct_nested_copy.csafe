@@ -1,0 +1,23 @@
+struct Point {
+    int x;
+    int y;
+}
+
+struct Line {
+    Point from_pt;
+    Point to_pt;
+}
+
+int main() {
+    fixed Line l1 = Line{from_pt: Point{x: 0, y: 0}, to_pt: Point{x: 1, y: 1}};
+    Line l2 = l1;
+    l2.from_pt.x = 99;
+    l2.to_pt.y += 5;
+    print(l1);
+    print(l2);
+    Point moved = l2.from_pt;
+    moved.y = -1;
+    print(l2.from_pt);
+    print(moved);
+    return 0;
+}

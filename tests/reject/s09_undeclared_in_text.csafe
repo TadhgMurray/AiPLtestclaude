@@ -1,0 +1,5 @@
+// Breaks 6.4 and 9.6: an expression inside {} in a text is checked like any other expression.
+int main() {
+    print("value {nope}"); // ERROR
+    return 0;
+}

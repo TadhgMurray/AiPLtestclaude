@@ -1,0 +1,30 @@
+int main() {
+    int total = 0;
+    {
+        fixed int inner = 5;
+        total += inner;
+    }
+    {
+        fixed int inner = 7;
+        total += inner;
+    }
+    for i in 0..2 {
+        fixed int tmp = i * 10;
+        total += tmp;
+    }
+    for i in 0..2 {
+        fixed int tmp = i * 100;
+        total += tmp;
+    }
+    if (total > 0) {
+        fixed int z = 1;
+        total += z;
+    } else {
+        fixed int z = 2;
+        total += z;
+    }
+    print(total);
+    fixed int inner = 1000;
+    print(inner + total);
+    return 0;
+}

@@ -1,0 +1,37 @@
+int main() {
+    fixed byte bb = 200;
+    fixed i8 neg = -5;
+    fixed int? some = 5;
+    fixed int? nothing = none;
+    fixed int[] empty = [];
+    fixed map<string, int> no_map = {};
+    fixed set<int> no_set = {};
+    fixed int?[] opts = [1, none];
+    fixed string?[] sopts = ["a", none];
+    print(42);
+    print(-7);
+    print(bb);
+    print(neg);
+    print(3.0);
+    print(0.1);
+    print(100.0);
+    print(1e15);
+    print(1e16);
+    print(1e20);
+    print(123456789.0);
+    print(true);
+    print("hello");
+    print('a');
+    print([1, 2, 3]);
+    print(empty);
+    print({"ada": 36, "alan": 41});
+    print(no_map);
+    print({1, 2, 3});
+    print(no_set);
+    print((1, "a"));
+    print(some);
+    print(nothing);
+    print(opts);
+    print(sopts);
+    return 0;
+}

@@ -1,0 +1,20 @@
+class Node {
+    int value;
+    Node? next = none;
+}
+
+int main() {
+    fixed Node c = Node{value: 3};
+    fixed Node b = Node{value: 2, next: c};
+    fixed Node a = Node{value: 1, next: b};
+    Node? cur = a;
+    int total = 0;
+    while (cur != none) {
+        print(cur.value);
+        total += cur.value;
+        cur = cur.next;
+    }
+    print(total);
+    print(cur);
+    return 0;
+}

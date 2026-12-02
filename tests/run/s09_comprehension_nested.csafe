@@ -1,0 +1,12 @@
+int main() {
+    fixed int[] xs = [1, 2];
+    fixed int[] ys = [10, 20];
+    print([a + b for a in xs for b in ys]);
+    print([a * b for a in xs for b in ys if a + b > 11]);
+    print([[i * j for j in 1..4] for i in 1..4]);
+    print([a for a in xs if a > 1 for b in ys if b > 10]);
+    fixed (int, int)[] ps = [(1, 2), (3, 4)];
+    print([a + b for (a, b) in ps]);
+    print({a: b for (a, b) in ps});
+    return 0;
+}

@@ -1,0 +1,7 @@
+// Breaks 4.2: int does not convert to i32 by itself (only smaller to larger).
+int main() {
+    fixed int n = 5;
+    fixed i32 m = n; // ERROR
+    print(m);
+    return 0;
+}

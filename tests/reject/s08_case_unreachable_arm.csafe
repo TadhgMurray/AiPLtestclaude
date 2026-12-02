@@ -1,0 +1,9 @@
+// Breaks 10.2: an arm that earlier arms always pre-empt is an error.
+int main() {
+    fixed int n = 1;
+    case (n) {
+        | _ => print("any");
+        | 0 => print("zero"); // ERROR
+    }
+    return 0;
+}

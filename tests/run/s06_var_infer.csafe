@@ -1,0 +1,32 @@
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    var total = 5;
+    total += 2;
+    var name = "ada";
+    name = name + "!";
+    var xs = [1, 2];
+    xs.push(3);
+    var ratio = 0.5;
+    ratio *= 3;
+    var flag = true;
+    flag = !flag;
+    var pt = Point{x: 1, y: 2};
+    pt.x = 7;
+    var t = (1, "a");
+    t = (2, "b");
+    var m = {"k": 1};
+    m["j"] = 2;
+    print(total);
+    print(name);
+    print(xs);
+    print(ratio);
+    print(flag);
+    print(pt);
+    print(t);
+    print(m);
+    return 0;
+}

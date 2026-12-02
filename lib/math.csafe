@@ -1,0 +1,22 @@
+// Mathematics on decimal numbers.
+
+fixed float pi = 3.141592653589793;
+fixed float e = 2.718281828459045;
+
+float sqrt(float x) { return __sqrt(x); }
+float pow(float x, float y) { return __pow(x, y); }
+float sin(float x) { return __sin(x); }
+float cos(float x) { return __cos(x); }
+float tan(float x) { return __tan(x); }
+float asin(float x) { return __asin(x); }
+float acos(float x) { return __acos(x); }
+float atan(float x) { return __atan(x); }
+float atan2(float y, float x) { return __atan2(y, x); }
+float exp(float x) { return __exp(x); }
+float log(float x) { return __log(x); }
+float log2(float x) { return __log2(x); }
+float log10(float x) { return __log10(x); }
+float floor(float x) { return __floor(x); }
+float ceil(float x) { return __ceil(x); }
+float round(float x) { return __round(x); }
+float trunc(float x) { return __trunc(x); }

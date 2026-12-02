@@ -1,0 +1,11 @@
+// Breaks 5.1 and 9.3: a struct is created by naming its own fields; z is not one.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+int main() {
+    fixed Point p = Point{x: 1, z: 2}; // ERROR
+    print(p);
+    return 0;
+}

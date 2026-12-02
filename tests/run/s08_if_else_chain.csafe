@@ -1,0 +1,37 @@
+string grade(int score) {
+    fixed string g;
+    if (score >= 90) {
+        g = "A";
+    } else if (score >= 80) {
+        g = "B";
+    } else if (score >= 70) {
+        g = "C";
+    } else {
+        g = "F";
+    }
+    return g;
+}
+
+int main() {
+    for sc in [95, 90, 85, 75, 65, 10] {
+        print("{sc}: {grade(sc)}");
+    }
+    fixed int n = 15;
+    if (n > 10 && n < 20) {
+        print("teens");
+    }
+    if (n < 10 || n > 12) {
+        print("outside");
+    }
+    if (!(n == 15)) {
+        print("not fifteen");
+    } else {
+        print("fifteen");
+    }
+    if (n % 3 == 0 && n % 5 == 0) {
+        print("fizzbuzz");
+    } else if (n % 3 == 0) {
+        print("fizz");
+    }
+    return 0;
+}

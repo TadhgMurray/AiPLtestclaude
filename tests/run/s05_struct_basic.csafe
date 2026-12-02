@@ -1,0 +1,28 @@
+struct Point {
+    int x;
+    int y = 0;
+}
+
+struct Person {
+    string name;
+    int age;
+}
+
+int main() {
+    Point p = Point{x: 3, y: 4};
+    fixed Point q = Point{x: 1};
+    fixed Point r = Point{y: 2, x: 1};
+    p.x = 10;
+    print(p);
+    print(q);
+    print(r);
+    print(p.x + p.y);
+    Point s = q;
+    s.y += 5;
+    print(s);
+    print(q);
+    fixed Person who = Person{name: "ada", age: 36};
+    print(who);
+    print(who.name);
+    return 0;
+}

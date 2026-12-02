@@ -1,0 +1,6 @@
+// Breaks 6.5: a comprehension variable cannot reuse a visible name.
+int main() {
+    fixed int x = 1;
+    print([x for x in [1, 2]]); // ERROR
+    return 0;
+}

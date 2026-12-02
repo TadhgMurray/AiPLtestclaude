@@ -1,0 +1,10 @@
+int bump(int n) {
+    return n + 1; // STOP
+}
+
+int main() {
+    print(bump(41));
+    print(bump(9223372036854775806));
+    print(bump(9223372036854775807));
+    return 0;
+}

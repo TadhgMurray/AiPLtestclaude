@@ -1,0 +1,53 @@
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    int n = 10;
+    n += 5;
+    print(n);
+    n -= 3;
+    print(n);
+    n *= 2;
+    print(n);
+    n /= 5;
+    print(n);
+    n %= 3;
+    print(n);
+    n <<= 4;
+    print(n);
+    n >>= 2;
+    print(n);
+    n |= 3;
+    print(n);
+    n &= 6;
+    print(n);
+    n ^= 5;
+    print(n);
+    float f = 1.0;
+    f *= 2.5;
+    f += 0.5;
+    f -= 1.0;
+    f /= 2.0;
+    print(f);
+    string s = "a";
+    s += "b";
+    s += "c";
+    print(s);
+    int[] xs = [1, 2, 3];
+    xs[0] += 10;
+    xs[2] *= 4;
+    print(xs);
+    Point p = Point{x: 5, y: 5};
+    p.x -= 1;
+    p.y *= 3;
+    print(p);
+    int neg = -7;
+    neg /= 2;
+    print(neg);
+    int rem = -7;
+    rem %= 3;
+    print(rem);
+    return 0;
+}

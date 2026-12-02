@@ -1,0 +1,7 @@
+// Breaks 6.5: a lambda parameter cannot reuse the name of a visible variable.
+int main() {
+    fixed int k = 2;
+    fixed f = (int k) => k + 1; // ERROR
+    print(f(1));
+    return 0;
+}

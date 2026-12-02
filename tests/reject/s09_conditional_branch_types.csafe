@@ -1,0 +1,6 @@
+// Breaks 9.7: both sides of c ? a : b must have the same type.
+int main() {
+    fixed int v = true ? 1 : "a"; // ERROR
+    print(v);
+    return 0;
+}

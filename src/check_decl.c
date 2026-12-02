@@ -1,0 +1,917 @@
+// Checker, part 1: modules, names, declared types, and instantiating functions.
+#include "check.h"
+#include <sys/stat.h>
+
+ModuleList modules;
+FuncVec all_funcs;
+VarVec all_globals;
+Func *main_func;
+Func *init_func;
+const char *lib_dir;
+Module *prelude;
+
+static VEC(Func *) worklist;
+static VEC(Module *) init_order;
+static int id_counter = 0;
+
+int next_id(void) { return ++id_counter; }
+
+// ---------------------------------------------------------------- modules
+
+static bool file_exists(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static Module *load_module(const char *path, const char *name, bool is_lib) {
+    path = intern(path);
+    for (int i = 0; i < modules.len; i++)
+        if (modules.data[i]->path == path) return modules.data[i];
+    char *text = read_file(path);
+    if (!text) fatal("cannot read `%s`", path);
+    int file = src_add(path, text);
+    Module *m = parse_file(file, name, is_lib);
+    for (int i = 0; i < modules.len; i++)
+        if (modules.data[i]->name == m->name)
+            fatal("two different files are both the module `%s`: %s and %s", m->name, modules.data[i]->path, path);
+    vec_push(modules, m);
+    const char *slash = strrchr(path, '/');
+    char *dir = slash ? xstrndup(path, (size_t)(slash - path)) : xstrndup(".", 1);
+    for (int i = 0; i < m->nimports; i++) {
+        ImportDecl *im = &m->imports[i];
+        SB rel = {0};
+        for (int k = 0; k < im->npath; k++) { if (k) sb_putc(&rel, '/'); sb_puts(&rel, im->path[k]); }
+        sb_puts(&rel, ".csafe");
+        char *c1 = xfmt("%s/%s", dir, sb_str(&rel));
+        char *c2 = xfmt("%s/%s", lib_dir, sb_str(&rel));
+        const char *last = im->path[im->npath - 1];
+        if (!is_lib && file_exists(c1)) im->target = load_module(c1, last, false);
+        else if (file_exists(c2)) im->target = load_module(c2, last, true);
+        else {
+            error_at(im->loc, "cannot find the module `%s` (looked for %s and in the standard library)", last, c1);
+            exit(1);
+        }
+    }
+    vec_push(init_order, m);
+    return m;
+}
+
+static void declare_sym(Module *m, Sym s, Loc loc) {
+    ModScope *sc = m->scope;
+    for (int i = 0; i < sc->syms.len; i++) {
+        if (sc->syms.data[i].name == s.name) {
+            error_at(loc, "`%s` is already declared in this file", s.name);
+            return;
+        }
+    }
+    vec_push(sc->syms, s);
+}
+
+static void build_scope(Module *m) {
+    m->scope = xalloc(sizeof(ModScope));
+    for (int i = 0; i < m->ntypes; i++) {
+        TypeDecl *d = m->types[i];
+        Sym s = { d->name, SYM_TYPE, NULL, d, NULL, m, false, d->is_private };
+        declare_sym(m, s, d->loc);
+    }
+    for (int i = 0; i < m->nfuncs; i++) {
+        FuncDecl *f = m->funcs[i];
+        Sym s = { f->name, SYM_FUNC, f, NULL, NULL, m, false, f->is_private };
+        declare_sym(m, s, f->loc);
+    }
+    for (int i = 0; i < m->nglobals; i++) {
+        GlobalDecl *g = m->globals[i];
+        CVar *v = xalloc(sizeof *v);
+        v->name = g->name;
+        v->is_global = true;
+        v->gdecl = g;
+        v->module = m;
+        v->is_fixed = g->is_fixed;
+        v->loc = g->loc;
+        v->has_init = true;
+        v->da = -1;
+        v->id = next_id();
+        v->cname = xfmt("g_%s_%s", m->name, g->name);
+        g->var = v;
+        Sym s = { g->name, SYM_GLOBAL, NULL, NULL, v, m, false, g->is_private };
+        declare_sym(m, s, g->loc);
+    }
+}
+
+Sym *mod_lookup_own(Module *m, const char *name) {
+    ModScope *sc = m->scope;
+    for (int i = 0; i < sc->syms.len; i++)
+        if (sc->syms.data[i].name == name) return &sc->syms.data[i];
+    return NULL;
+}
+
+Sym *mod_lookup(Module *m, const char *name) {
+    Sym *s = mod_lookup_own(m, name);
+    if (s) return s;
+    if (prelude && m != prelude) {
+        s = mod_lookup_own(prelude, name);
+        if (s && !s->is_private && s->kind != SYM_MODULE && !s->imported) return s;
+    }
+    return NULL;
+}
+
+static void resolve_imports(Module *m) {
+    for (int i = 0; i < m->nimports; i++) {
+        ImportDecl *im = &m->imports[i];
+        Module *t = im->target;
+        if (im->nnames) {
+            for (int k = 0; k < im->nnames; k++) {
+                Sym *s = mod_lookup_own(t, im->names[k]);
+                if (!s || s->imported || s->kind == SYM_MODULE) {
+                    error_at(im->loc, "the module `%s` has nothing named `%s`", t->name, im->names[k]);
+                    continue;
+                }
+                if (s->is_private) {
+                    error_at(im->loc, "`%s` is private to the module `%s`", im->names[k], t->name);
+                    continue;
+                }
+                Sym c = *s;
+                c.imported = true;
+                declare_sym(m, c, im->loc);
+            }
+        } else {
+            Sym s = { im->alias ? im->alias : im->path[im->npath - 1], SYM_MODULE, NULL, NULL, NULL, t, true, false };
+            declare_sym(m, s, im->loc);
+        }
+    }
+}
+
+FuncDecl *prelude_func(const char *name) {
+    if (!prelude) return NULL;
+    Sym *s = mod_lookup_own(prelude, intern(name));
+    return s && s->kind == SYM_FUNC ? s->func : NULL;
+}
+
+// ---------------------------------------------------------------- types
+
+bool type_is_hashable(Type *t) {
+    switch (t->kind) {
+    case TY_BOOL: case TY_CHAR: case TY_STRING: case TY_ERROR: case TY_PARAM: return true;
+    case TY_TUPLE:
+        for (int i = 0; i < t->nargs; i++) if (!type_is_hashable(t->args[i])) return false;
+        return true;
+    case TY_OPT: return type_is_hashable(t->elem);
+    case TY_STRUCT: {
+        TypeInfo *ti = type_info(t);
+        for (int i = 0; i < ti->nfields; i++) if (!type_is_hashable(ti->fields[i].type)) return false;
+        return true;
+    }
+    case TY_ENUM: {
+        TypeInfo *ti = type_info(t);
+        if (ti->state == 1) return true;
+        for (int i = 0; i < ti->ncases; i++)
+            for (int k = 0; k < ti->cases[i].nfields; k++)
+                if (ti->cases[i].fields[k].type != t && !type_is_hashable(ti->cases[i].fields[k].type)) return false;
+        return true;
+    }
+    default: return type_is_number(t);
+    }
+}
+
+bool type_is_ordered(Type *t) {
+    switch (t->kind) {
+    case TY_CHAR: case TY_STRING: case TY_ERROR: case TY_PARAM: return true;
+    case TY_TUPLE:
+        for (int i = 0; i < t->nargs; i++) if (!type_is_ordered(t->args[i])) return false;
+        return true;
+    case TY_LIST: return type_is_ordered(t->elem);
+    case TY_STRUCT: case TY_CLASS: {
+        Method *m = find_method(t, intern("compare"));
+        if (!m || m->decl->nparams != 1 || m->decl->ntparams) return false;
+        return true;
+    }
+    default: return type_is_number(t);
+    }
+}
+
+bool class_is_subclass(Type *sub, Type *sup) {
+    for (Type *c = sub; c; c = type_info(c)->parent) if (c == sup) return true;
+    return false;
+}
+
+bool type_implements(Type *t, Type *iface) {
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return false;
+    TypeInfo *ti = type_info(t);
+    for (int i = 0; i < ti->nifaces; i++) if (ti->ifaces[i] == iface) return true;
+    return false;
+}
+
+bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what) {
+    if (!constraint || arg->kind == TY_ERROR || type_has_param(arg)) return true;
+    bool ok;
+    if (strcmp(constraint, "Ordered") == 0) ok = type_is_ordered(arg);
+    else if (strcmp(constraint, "Hashable") == 0) ok = type_is_hashable(arg);
+    else if (strcmp(constraint, "Equal") == 0 || strcmp(constraint, "Printable") == 0) ok = true;
+    else {
+        Sym *s = mod_lookup(m, constraint);
+        if (!s || s->kind != SYM_TYPE || s->type->kind != D_INTERFACE) {
+            error_at(loc, "`%s` is not an interface", constraint);
+            return false;
+        }
+        if (s->type->ntparams) { error_at(loc, "a generic interface cannot be used as a requirement here"); return false; }
+        ok = type_implements(arg, type_nominal(s->type, NULL, 0));
+    }
+    if (!ok) error_at(loc, "%s must provide `%s`, but `%s` does not", what, constraint, type_str(arg));
+    return ok;
+}
+
+Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
+    switch (te->kind) {
+    case TE_LIST: {
+        Type *e = resolve_type(m, tb, te->elem);
+        if (e == t_void) { error_at(te->loc, "a list cannot hold `void`"); return t_error; }
+        return e->kind == TY_ERROR ? e : type_list(e);
+    }
+    case TE_OPT: {
+        Type *e = resolve_type(m, tb, te->elem);
+        if (e == t_void) { error_at(te->loc, "`void?` is not a type"); return t_error; }
+        return type_opt(e);
+    }
+    case TE_TUPLE: {
+        Type *parts[64];
+        int n = te->nargs < 64 ? te->nargs : 64;
+        for (int i = 0; i < n; i++) {
+            parts[i] = resolve_type(m, tb, te->args[i]);
+            if (parts[i] == t_void) { error_at(te->args[i]->loc, "a tuple cannot hold `void`"); return t_error; }
+            if (parts[i]->kind == TY_ERROR) return t_error;
+        }
+        return type_tuple(parts, n);
+    }
+    case TE_FUNC: {
+        Type *parts[64];
+        int n = te->nargs < 64 ? te->nargs : 64;
+        for (int i = 0; i < n; i++) {
+            parts[i] = resolve_type(m, tb, te->args[i]);
+            if (parts[i] == t_void) { error_at(te->args[i]->loc, "a parameter cannot be `void`"); return t_error; }
+            if (parts[i]->kind == TY_ERROR) return t_error;
+        }
+        Type *r = resolve_type(m, tb, te->ret);
+        if (r->kind == TY_ERROR) return r;
+        return type_func(parts, n, r);
+    }
+    case TE_NAME:
+        break;
+    }
+    switch (te->tok) {
+    case 0: break;
+    case K_INT: case K_I64: return t_int;
+    case K_FLOAT: case K_F64: return t_float;
+    case K_BOOL: return t_bool;
+    case K_BYTE: case K_U8: return t_byte;
+    case K_CHAR: return t_char;
+    case K_STRING: return t_string;
+    case K_VOID: return t_void;
+    case K_I8: return t_i8;
+    case K_I16: return t_i16;
+    case K_I32: return t_i32;
+    case K_U16: return t_u16;
+    case K_U32: return t_u32;
+    case K_U64: return t_u64;
+    case K_F32: return t_f32;
+    case K_MAP: case K_SET: {
+        Type *k = resolve_type(m, tb, te->args[0]);
+        if (k->kind == TY_ERROR) return k;
+        if (!type_is_hashable(k)) {
+            error_at(te->args[0]->loc, "`%s` cannot be a %s: only numbers, bool, char, string and tuples, structs or enums made of those can",
+                     type_str(k), te->tok == K_MAP ? "map key" : "set element");
+            return t_error;
+        }
+        if (te->tok == K_SET) return type_set(k);
+        Type *v = resolve_type(m, tb, te->args[1]);
+        if (v == t_void) { error_at(te->args[1]->loc, "a map cannot hold `void`"); return t_error; }
+        return v->kind == TY_ERROR ? v : type_map(k, v);
+    }
+    case K_STREAM: {
+        Type *e = resolve_type(m, tb, te->args[0]);
+        return e->kind == TY_ERROR ? e : type_stream(e);
+    }
+    default:
+        error_at(te->loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)te->tok));
+        return t_error;
+    }
+    if (!te->qual) {
+        for (TBind *b = tb; b; b = b->next) {
+            if (b->name == te->name) {
+                if (te->nargs) error_at(te->loc, "the type placeholder `%s` does not take type arguments", te->name);
+                return b->type;
+            }
+        }
+    }
+    Sym *s;
+    if (te->qual) {
+        Sym *ms = mod_lookup(m, te->qual);
+        if (!ms || ms->kind != SYM_MODULE) { error_at(te->loc, "`%s` is not an imported module", te->qual); return t_error; }
+        s = mod_lookup_own(ms->module, te->name);
+        if (s && (s->imported || s->kind == SYM_MODULE)) s = NULL;
+        if (s && s->is_private) { error_at(te->loc, "`%s` is private to the module `%s`", te->name, te->qual); return t_error; }
+    } else {
+        s = mod_lookup(m, te->name);
+    }
+    if (!s || s->kind != SYM_TYPE) {
+        error_at(te->loc, "there is no type named `%s`", te->name);
+        return t_error;
+    }
+    TypeDecl *d = s->type;
+    if (te->nargs != d->ntparams) {
+        if (d->ntparams == 0) error_at(te->loc, "`%s` does not take type arguments", d->name);
+        else error_at(te->loc, "`%s` needs %d type argument%s, as in `%s<...>`", d->name, d->ntparams, d->ntparams == 1 ? "" : "s", d->name);
+        return t_error;
+    }
+    Type *args[64];
+    for (int i = 0; i < te->nargs && i < 64; i++) {
+        args[i] = resolve_type(m, tb, te->args[i]);
+        if (args[i]->kind == TY_ERROR) return t_error;
+        if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
+        check_constraint(args[i], d->tparams[i].constraint, d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
+    }
+    return type_nominal(d, args, te->nargs);
+}
+
+TBind *type_tbinds(Type *t, TBind *next) {
+    if (!t || !t->decl) return next;
+    for (int i = t->decl->ntparams - 1; i >= 0; i--) {
+        TBind *b = xalloc(sizeof *b);
+        b->name = t->decl->tparams[i].name;
+        b->type = t->args[i];
+        b->next = next;
+        next = b;
+    }
+    return next;
+}
+
+TBind *func_tbinds(Func *f) {
+    TBind *tb = NULL;
+    if (f->is_lambda && f->outer) return func_tbinds(f->outer);
+    if (f->owner) tb = type_tbinds(f->owner, NULL);
+    if (f->decl) {
+        for (int i = f->decl->ntparams - 1; i >= 0; i--) {
+            TBind *b = xalloc(sizeof *b);
+            b->name = f->decl->tparams[i].name;
+            b->type = f->targs[i];
+            b->next = tb;
+            tb = b;
+        }
+    }
+    return tb;
+}
+
+Type *nominal_template(TypeDecl *d, Type ***params) {
+    Type **ps = xalloc(sizeof(Type *) * (size_t)(d->ntparams + 1));
+    for (int i = 0; i < d->ntparams; i++) ps[i] = type_param(d->tparams[i].name, d, i);
+    if (params) *params = ps;
+    return type_nominal(d, ps, d->ntparams);
+}
+
+void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Type **ret) {
+    Type **tps = xalloc(sizeof(Type *) * (size_t)(d->ntparams + 1));
+    TBind *tb = type_tbinds(owner, NULL);
+    for (int i = d->ntparams - 1; i >= 0; i--) {
+        tps[i] = type_param(d->tparams[i].name, d, i);
+        TBind *b = xalloc(sizeof *b);
+        b->name = d->tparams[i].name;
+        b->type = tps[i];
+        b->next = tb;
+        tb = b;
+    }
+    Type **ps = xalloc(sizeof(Type *) * (size_t)(d->nparams + 1));
+    for (int i = 0; i < d->nparams; i++) ps[i] = resolve_type(d->module, tb, d->params[i].type);
+    *tparams = tps;
+    *params = ps;
+    *ret = d->is_ctor ? owner : resolve_type(d->module, tb, d->ret);
+}
+
+// ---------------------------------------------------------------- functions
+
+static CVar *make_param(Func *f, Param *p, Type *type) {
+    CVar *v = xalloc(sizeof *v);
+    v->name = p->name;
+    v->type = type;
+    v->id = next_id();
+    v->loc = p->loc;
+    v->fn = f;
+    v->is_param = true;
+    v->is_ref = p->is_ref;
+    v->is_fixed = !p->is_ref;
+    v->has_init = true;
+    v->used = true;
+    v->da = -1;
+    v->cname = xfmt("v_%s", p->name);
+    if (type == t_void) error_at(p->loc, "a parameter cannot be `void`");
+    return v;
+}
+
+static void fill_signature(Func *f) {
+    FuncDecl *d = f->decl;
+    TBind *tb = func_tbinds(f);
+    f->nparams = d->nparams;
+    f->params = xalloc(sizeof(CVar *) * (size_t)(d->nparams + 1));
+    Type **pts = xalloc(sizeof(Type *) * (size_t)(d->nparams + 1));
+    for (int i = 0; i < d->nparams; i++) {
+        pts[i] = resolve_type(d->module, tb, d->params[i].type);
+        f->params[i] = make_param(f, &d->params[i], pts[i]);
+        for (int k = 0; k < i; k++)
+            if (d->params[k].name == d->params[i].name)
+                error_at(d->params[i].loc, "two parameters are both named `%s`", d->params[i].name);
+        if (d->params[i].def && i + 1 < d->nparams && !d->params[i + 1].def)
+            error_at(d->params[i].loc, "parameters with default values must come last");
+    }
+    f->ret = d->is_ctor ? f->owner : resolve_type(d->module, tb, d->ret);
+    f->ftype = type_func(pts, d->nparams, f->ret);
+}
+
+static bool same_targs(Func *f, Type **targs, int n) {
+    if (f->ntargs != n) return false;
+    for (int i = 0; i < n; i++) if (f->targs[i] != targs[i]) return false;
+    return true;
+}
+
+static Func *new_func_obj(FuncDecl *d, Type *owner, Type **targs, int n) {
+    Func *f = xalloc(sizeof *f);
+    f->decl = d;
+    f->name = d->name;
+    f->owner = owner;
+    f->module = d->module;
+    f->id = next_id();
+    f->slot = -1;
+    f->ntargs = n;
+    f->targs = xalloc(sizeof(Type *) * (size_t)(n + 1));
+    for (int i = 0; i < n; i++) f->targs[i] = targs[i];
+    f->next_inst = d->insts;
+    d->insts = f;
+    return f;
+}
+
+Func *func_instance(FuncDecl *d, Type **targs, int n) {
+    for (Func *f = d->insts; f; f = f->next_inst)
+        if (!f->owner && same_targs(f, targs, n)) return f;
+    Func *f = new_func_obj(d, NULL, targs, n);
+    f->cname = n ? xfmt("f_%s_%s_%d", d->module->name, d->name, f->id) : xfmt("f_%s_%s", d->module->name, d->name);
+    fill_signature(f);
+    vec_push(all_funcs, f);
+    vec_push(worklist, f);
+    return f;
+}
+
+Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n) {
+    for (Func *f = d->insts; f; f = f->next_inst)
+        if (f->owner == owner && same_targs(f, targs, n)) return f;
+    Func *f = new_func_obj(d, owner, targs, n);
+    f->is_method = true;
+    f->is_ctor = d->is_ctor;
+    f->cname = xfmt("m_%s_%s_%d", owner->decl->name, d->is_ctor ? "new" : d->name, f->id);
+    CVar *tv = xalloc(sizeof *tv);
+    tv->name = intern("this");
+    tv->type = owner;
+    tv->id = next_id();
+    tv->loc = d->loc;
+    tv->fn = f;
+    tv->is_this = true;
+    tv->is_param = !d->is_ctor;
+    tv->is_ref = owner->kind == TY_STRUCT;
+    tv->has_init = true;
+    tv->used = true;
+    tv->da = -1;
+    tv->cname = "v_this";
+    f->this_var = tv;
+    fill_signature(f);
+    vec_push(all_funcs, f);
+    vec_push(worklist, f);
+    return f;
+}
+
+Func *new_lambda_func(FnCtx *ctx, Expr *lam) {
+    Func *f = xalloc(sizeof *f);
+    f->lambda = lam;
+    f->name = "lambda";
+    f->module = ctx->mod;
+    f->id = next_id();
+    f->slot = -1;
+    f->is_lambda = true;
+    f->outer = ctx->fn;
+    f->owner = NULL;
+    f->cname = xfmt("lam_%d", f->id);
+    f->state = 2;
+    return f;
+}
+
+void ensure_checked(Func *f) {
+    if (f->state == 0) check_func(f);
+}
+
+// ---------------------------------------------------------------- declared types
+
+Method *find_method(Type *t, const char *name) {
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE) return NULL;
+    TypeInfo *ti = type_info(t);
+    for (int i = 0; i < ti->nmethods; i++) if (ti->methods[i].name == name) return &ti->methods[i];
+    return NULL;
+}
+
+Field *find_field(Type *t, const char *name, int *index) {
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return NULL;
+    TypeInfo *ti = type_info(t);
+    for (int i = 0; i < ti->nfields; i++) {
+        if (ti->fields[i].name == name) {
+            if (index) *index = i;
+            return &ti->fields[i];
+        }
+    }
+    return NULL;
+}
+
+static void resolve_fields(Type *t, TypeInfo *ti, Field *inherited, int ninherited) {
+    TypeDecl *d = t->decl;
+    TBind *tb = type_tbinds(t, NULL);
+    ti->fields = xalloc(sizeof(Field) * (size_t)(ninherited + d->nfields + 1));
+    for (int i = 0; i < ninherited; i++) ti->fields[i] = inherited[i];
+    ti->nfields = ninherited;
+    for (int i = 0; i < d->nfields; i++) {
+        FieldDecl *fd = &d->fields[i];
+        for (int k = 0; k < ti->nfields; k++)
+            if (ti->fields[k].name == fd->name)
+                error_at(fd->loc, "`%s` already has a field named `%s`", d->name, fd->name);
+        Field f = { fd->name, resolve_type(d->module, tb, fd->type), fd, t, fd->is_fixed, fd->is_private, fd->is_weak };
+        if (f.type == t_void) { error_at(fd->loc, "a field cannot be `void`"); f.type = t_error; }
+        if (fd->is_weak) {
+            if (d->kind != D_CLASS) error_at(fd->loc, "only a class can have `weak` fields");
+            else error_at(fd->loc, "`weak` is not available yet in this version of the compiler");
+        }
+        ti->fields[ti->nfields++] = f;
+    }
+}
+
+static void check_method_names(Type *t, TypeInfo *ti) {
+    TypeDecl *d = t->decl;
+    for (int i = 0; i < d->nmethods; i++) {
+        FuncDecl *m = d->methods[i];
+        for (int k = 0; k < i; k++)
+            if (d->methods[k]->name == m->name) error_at(m->loc, "`%s` already has a method named `%s`", d->name, m->name);
+        for (int k = 0; k < ti->nfields; k++)
+            if (ti->fields[k].name == m->name) error_at(m->loc, "`%s` has both a field and a method named `%s`", d->name, m->name);
+    }
+}
+
+static bool sig_matches(Func *a, Func *b) {
+    if (a->nparams != b->nparams || a->ret != b->ret) return false;
+    for (int i = 0; i < a->nparams; i++)
+        if (a->params[i]->type != b->params[i]->type || a->params[i]->is_ref != b->params[i]->is_ref) return false;
+    return true;
+}
+
+static void check_value_cycle(Type *root, Type *t, int depth) {
+    if (depth > 40) return;
+    if (t->kind == TY_STRUCT) {
+        TypeInfo *ti = type_info(t);
+        for (int i = 0; i < ti->nfields; i++) {
+            Type *ft = ti->fields[i].type;
+            if (ft == root) {
+                error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space; hold it in a list, or make it a class", root->decl->name);
+                ti->fields[i].type = t_error;
+                return;
+            }
+            check_value_cycle(root, ft, depth + 1);
+        }
+    } else if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->nargs; i++) {
+            if (t->args[i] == root) {
+                error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space", root->decl->name);
+                return;
+            }
+            check_value_cycle(root, t->args[i], depth + 1);
+        }
+    } else if (t->kind == TY_OPT && !type_opt_is_pointer(t)) {
+        if (t->elem == root) {
+            error_at(root->decl->loc, "the struct `%s` contains `%s?` directly, which would need endless space; hold it in a list, or make it a class", root->decl->name, root->decl->name);
+            return;
+        }
+        check_value_cycle(root, t->elem, depth + 1);
+    }
+}
+
+static void check_iface_conformance(Type *t, TypeInfo *ti) {
+    for (int i = 0; i < ti->nifaces; i++) {
+        Type *it = ti->ifaces[i];
+        TypeInfo *ii = type_info(it);
+        TBind *tb = type_tbinds(it, NULL);
+        for (int k = 0; k < ii->nmethods; k++) {
+            FuncDecl *sig = ii->methods[k].decl;
+            Method *m = find_method(t, sig->name);
+            if (!m || !m->impl) {
+                error_at(t->decl->loc, "`%s` says it provides `%s` but has no method `%s`", t->decl->name, type_str(it), sig->name);
+                continue;
+            }
+            bool ok = m->impl->nparams == sig->nparams && m->impl->ret == resolve_type(sig->module, tb, sig->ret);
+            for (int a = 0; ok && a < sig->nparams; a++)
+                if (m->impl->params[a]->type != resolve_type(sig->module, tb, sig->params[a].type) ||
+                    m->impl->params[a]->is_ref != sig->params[a].is_ref) ok = false;
+            if (!ok) error_at(m->decl->loc, "the method `%s` does not match the one listed in the interface `%s`", sig->name, type_str(it));
+        }
+    }
+}
+
+TypeInfo *type_info(Type *t) {
+    if (!t->info) t->info = xalloc(sizeof(TypeInfo));
+    TypeInfo *ti = t->info;
+    if (ti->state != 0 || !t->decl) return ti;
+    ti->state = 1;
+    TypeDecl *d = t->decl;
+    TBind *tb = type_tbinds(t, NULL);
+    bool concrete = !type_has_param(t);
+    switch (t->kind) {
+    case TY_ENUM: {
+        ti->ncases = d->ncases;
+        ti->cases = xalloc(sizeof(Case) * (size_t)(d->ncases + 1));
+        for (int i = 0; i < d->ncases; i++) {
+            CaseDecl *cd = &d->cases[i];
+            for (int k = 0; k < i; k++)
+                if (d->cases[k].name == cd->name) error_at(cd->loc, "the enum `%s` already has a case named `%s`", d->name, cd->name);
+            Case c = { cd->name, i, xalloc(sizeof(Field) * (size_t)(cd->nfields + 1)), cd->nfields, cd };
+            for (int k = 0; k < cd->nfields; k++) {
+                Type *ft = resolve_type(d->module, tb, cd->fields[k].type);
+                if (ft == t_void) { error_at(cd->fields[k].loc, "a case cannot carry `void`"); ft = t_error; }
+                c.fields[k] = (Field){ cd->fields[k].name, ft, &cd->fields[k], t, true, false, false };
+            }
+            if (cd->nfields) ti->has_payload = true;
+            ti->cases[i] = c;
+        }
+        ti->state = 2;
+        break;
+    }
+    case TY_INTERFACE: {
+        ti->nmethods = d->nmethods;
+        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
+        for (int i = 0; i < d->nmethods; i++) {
+            ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, i, NULL };
+            if (d->methods[i]->ntparams) error_at(d->methods[i]->loc, "a method listed in an interface cannot have its own type placeholders");
+        }
+        check_method_names(t, ti);
+        ti->state = 2;
+        break;
+    }
+    case TY_STRUCT: {
+        resolve_fields(t, ti, NULL, 0);
+        VEC(Type *) ifs = {0};
+        for (int i = 0; i < d->nsupers; i++) {
+            Type *s = resolve_type(d->module, tb, d->supers[i]);
+            if (s->kind == TY_ERROR) continue;
+            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "a struct can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
+            vec_push(ifs, s);
+        }
+        ti->ifaces = ifs.data;
+        ti->nifaces = ifs.len;
+        ti->nmethods = d->nmethods;
+        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
+        for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
+        check_method_names(t, ti);
+        ti->state = 2;
+        if (concrete) {
+            check_value_cycle(t, t, 0);
+            for (int i = 0; i < ti->nmethods; i++)
+                if (d->methods[i]->ntparams == 0) ti->methods[i].impl = method_instance(t, d->methods[i], NULL, 0);
+            check_iface_conformance(t, ti);
+        }
+        break;
+    }
+    case TY_CLASS: {
+        Type *parent = NULL;
+        VEC(Type *) ifs = {0};
+        for (int i = 0; i < d->nsupers; i++) {
+            Type *s = resolve_type(d->module, tb, d->supers[i]);
+            if (s->kind == TY_ERROR) continue;
+            if (s->kind == TY_CLASS) {
+                if (i != 0) { error_at(d->supers[i]->loc, "a class has at most one parent class, and it is listed first"); continue; }
+                if (s == t) { error_at(d->supers[i]->loc, "a class cannot be its own parent"); continue; }
+                parent = s;
+            } else if (s->kind == TY_INTERFACE) vec_push(ifs, s);
+            else error_at(d->supers[i]->loc, "`%s` is neither a class nor an interface", type_str(s));
+        }
+        TypeInfo *pi = NULL;
+        if (parent) {
+            pi = type_info(parent);
+            if (pi->state == 1) {
+                error_at(d->loc, "the class `%s` is its own ancestor", d->name);
+                parent = NULL;
+                pi = NULL;
+            }
+        }
+        ti->parent = parent;
+        resolve_fields(t, ti, pi ? pi->fields : NULL, pi ? pi->nfields : 0);
+        VEC(Type *) all_ifs = {0};
+        if (pi) for (int i = 0; i < pi->nifaces; i++) vec_push(all_ifs, pi->ifaces[i]);
+        for (int i = 0; i < ifs.len; i++) vec_push(all_ifs, ifs.data[i]);
+        ti->ifaces = all_ifs.data;
+        ti->nifaces = all_ifs.len;
+        int ninh = pi ? pi->nmethods : 0;
+        ti->methods = xalloc(sizeof(Method) * (size_t)(ninh + d->nmethods + 1));
+        for (int i = 0; i < ninh; i++) ti->methods[i] = pi->methods[i];
+        ti->nmethods = ninh;
+        ti->nvtable = pi ? pi->nvtable : 0;
+        check_method_names(t, ti);
+        for (int i = 0; i < d->nmethods; i++) {
+            FuncDecl *m = d->methods[i];
+            int found = -1;
+            for (int k = 0; k < ninh; k++) if (ti->methods[k].name == m->name) found = k;
+            if (found >= 0) {
+                if (!m->is_override)
+                    error_at(m->loc, "`%s` replaces a method inherited from `%s`; mark it `override`", m->name, type_str(ti->methods[found].owner));
+                if (ti->methods[found].slot < 0)
+                    error_at(m->loc, "the inherited method `%s` is private or generic and cannot be replaced", m->name);
+                ti->methods[found].decl = m;
+                ti->methods[found].owner = t;
+                ti->methods[found].impl = NULL;
+            } else {
+                if (m->is_override) error_at(m->loc, "`%s` is marked `override` but no parent class has a method with that name", m->name);
+                int slot = (m->ntparams == 0 && !m->is_private) ? ti->nvtable++ : -1;
+                ti->methods[ti->nmethods++] = (Method){ m->name, m, t, slot, NULL };
+            }
+        }
+        ti->state = 2;
+        if (parent) {
+            VEC(Type *) subs = {0};
+            for (int i = 0; i < pi->nsubclasses; i++) vec_push(subs, pi->subclasses[i]);
+            vec_push(subs, t);
+            pi->subclasses = subs.data;
+            pi->nsubclasses = subs.len;
+        }
+        if (concrete) {
+            ti->vtable = xalloc(sizeof(Func *) * (size_t)(ti->nvtable + 1));
+            if (pi) for (int i = 0; i < pi->nvtable; i++) ti->vtable[i] = pi->vtable[i];
+            for (int i = 0; i < ti->nmethods; i++) {
+                Method *m = &ti->methods[i];
+                if (m->owner != t || m->decl->ntparams) continue;
+                m->impl = method_instance(t, m->decl, NULL, 0);
+                if (m->slot >= 0) {
+                    Func *base = (pi && m->slot < pi->nvtable) ? pi->vtable[m->slot] : NULL;
+                    if (base) {
+                        m->impl->overridden = base;
+                        for (Func *b = base; b; b = b->overridden) b->has_overrides = true;
+                        if (!sig_matches(m->impl, base))
+                            error_at(m->decl->loc, "`%s` must take the same parameters and return the same type as the method it overrides", m->name);
+                    }
+                    ti->vtable[m->slot] = m->impl;
+                    m->impl->slot = m->slot;
+                    m->impl->is_virtual = true;
+                }
+            }
+            ti->nctors = d->nctors;
+            ti->ctors = xalloc(sizeof(Func *) * (size_t)(d->nctors + 1));
+            for (int i = 0; i < d->nctors; i++) ti->ctors[i] = method_instance(t, d->ctors[i], NULL, 0);
+            if (d->nctors > 1) error_at(d->ctors[1]->loc, "a class can have only one constructor (there is no overloading)");
+            check_iface_conformance(t, ti);
+        }
+        break;
+    }
+    default:
+        ti->state = 2;
+        break;
+    }
+    return ti;
+}
+
+bool type_is_boxed_enum(Type *t) {
+    return t->kind == TY_ENUM && type_info(t)->has_payload;
+}
+
+bool type_opt_is_pointer(Type *t) {
+    if (t->kind != TY_OPT) return false;
+    Type *e = t->elem;
+    switch (e->kind) {
+    case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_CLASS:
+        return true;
+    case TY_ENUM:
+        return type_is_boxed_enum(e);
+    default:
+        return false;
+    }
+}
+
+// Find the enum case called `name`. With `qual`, look only in that enum (or module).
+bool find_case(Module *m, const char *name, const char *qual, Type *expected, TypeDecl **decl, int *idx, Loc loc, bool quiet) {
+    if (expected && expected->kind == TY_OPT) expected = expected->elem;
+    if (qual) {
+        Sym *s = mod_lookup(m, qual);
+        if (s && s->kind == SYM_TYPE && s->type->kind == D_ENUM) {
+            for (int i = 0; i < s->type->ncases; i++)
+                if (s->type->cases[i].name == name) { *decl = s->type; *idx = i; return true; }
+            if (!quiet) error_at(loc, "the enum `%s` has no case `%s`", qual, name);
+            return false;
+        }
+        if (s && s->kind == SYM_MODULE) {
+            ModScope *sc = s->module->scope;
+            for (int k = 0; k < sc->syms.len; k++) {
+                Sym *e = &sc->syms.data[k];
+                if (e->kind != SYM_TYPE || e->type->kind != D_ENUM || e->is_private || e->imported) continue;
+                for (int i = 0; i < e->type->ncases; i++)
+                    if (e->type->cases[i].name == name) { *decl = e->type; *idx = i; return true; }
+            }
+            if (!quiet) error_at(loc, "the module `%s` has no enum case `%s`", qual, name);
+            return false;
+        }
+        if (!quiet) error_at(loc, "`%s` is neither an enum nor an imported module", qual);
+        return false;
+    }
+    if (expected && expected->kind == TY_ENUM) {
+        for (int i = 0; i < expected->decl->ncases; i++)
+            if (expected->decl->cases[i].name == name) { *decl = expected->decl; *idx = i; return true; }
+    }
+    TypeDecl *found = NULL;
+    int fidx = -1, count = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        Module *mm = pass == 0 ? m : prelude;
+        if (!mm || (pass == 1 && (m == prelude || found))) continue;
+        ModScope *sc = mm->scope;
+        for (int k = 0; k < sc->syms.len; k++) {
+            Sym *e = &sc->syms.data[k];
+            if (e->kind != SYM_TYPE || e->type->kind != D_ENUM) continue;
+            if (pass == 1 && e->is_private) continue;
+            for (int i = 0; i < e->type->ncases; i++) {
+                if (e->type->cases[i].name == name) {
+                    if (found != e->type) count++;
+                    found = e->type;
+                    fidx = i;
+                }
+            }
+        }
+    }
+    if (count == 1) { *decl = found; *idx = fidx; return true; }
+    if (!quiet) {
+        if (count > 1) error_at(loc, "more than one enum has a case `%s`; write it as `%s.%s`", name, found->name, name);
+        else error_at(loc, "there is no enum case or type named `%s`", name);
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- driver
+
+void check_global_inits(Func *init, void *order);   // check_stmt.c
+
+void check_program(const char *main_path) {
+    types_init();
+    char *pre = xfmt("%s/prelude.csafe", lib_dir);
+    if (!file_exists(pre)) fatal("cannot find the standard library at `%s` (set CSAFE_LIB)", lib_dir);
+    prelude = load_module(pre, "prelude", true);
+    const char *base = strrchr(main_path, '/');
+    base = base ? base + 1 : main_path;
+    const char *dot = strrchr(base, '.');
+    char *mname = xstrndup(base, dot ? (size_t)(dot - base) : strlen(base));
+    for (char *c = mname; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_')) *c = '_';
+    Module *mainm = load_module(main_path, mname, false);
+
+    for (int i = 0; i < modules.len; i++) build_scope(modules.data[i]);
+    for (int i = 0; i < modules.len; i++) resolve_imports(modules.data[i]);
+    if (error_count) exit(1);
+
+    // global variables: types first, then their starting values in dependency order
+    for (int i = 0; i < modules.len; i++) {
+        Module *m = modules.data[i];
+        for (int k = 0; k < m->nglobals; k++) {
+            CVar *v = m->globals[k]->var;
+            v->type = resolve_type(m, NULL, m->globals[k]->type);
+            if (v->type == t_void) { error_at(v->loc, "a variable cannot be `void`"); v->type = t_error; }
+        }
+    }
+    init_func = xalloc(sizeof(Func));
+    init_func->name = "<globals>";
+    init_func->cname = "cs_init_globals";
+    init_func->id = next_id();
+    init_func->module = mainm;
+    init_func->ret = t_void;
+    init_func->slot = -1;
+    init_func->state = 2;
+    {
+        VEC(Module *) order = {0};
+        for (int i = 0; i < init_order.len; i++) vec_push(order, init_order.data[i]);
+        check_global_inits(init_func, (void *)&order);
+    }
+
+    // every declaration the programmer wrote is checked, used or not
+    for (int i = 0; i < modules.len; i++) {
+        Module *m = modules.data[i];
+        if (m->is_lib) continue;
+        for (int k = 0; k < m->ntypes; k++)
+            if (m->types[k]->ntparams == 0) type_info(type_nominal(m->types[k], NULL, 0));
+        for (int k = 0; k < m->nfuncs; k++)
+            if (m->funcs[k]->ntparams == 0) func_instance(m->funcs[k], NULL, 0);
+    }
+
+    Sym *ms = mod_lookup_own(mainm, intern("main"));
+    if (!ms || ms->kind != SYM_FUNC || ms->imported) {
+        error_at((Loc){ mainm->file, 0, 0 }, "the program has no `main` function");
+    } else if (ms->func->ntparams) {
+        error_at(ms->func->loc, "`main` cannot have type placeholders");
+    } else {
+        main_func = func_instance(ms->func, NULL, 0);
+        bool ok = (main_func->ret == t_int || main_func->ret == t_void) &&
+                  (main_func->nparams == 0 || (main_func->nparams == 1 && main_func->params[0]->type == type_list(t_string) && !main_func->params[0]->is_ref));
+        if (!ok) error_at(ms->func->loc, "`main` must be `int main()`, `void main()` or `int main(string[] args)`");
+    }
+
+    for (int i = 0; i < worklist.len; i++) ensure_checked(worklist.data[i]);
+    if (error_count) exit(1);
+}

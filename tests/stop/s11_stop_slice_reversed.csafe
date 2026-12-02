@@ -1,0 +1,10 @@
+int[] part(int[] xs, int lo, int hi) {
+    return xs[lo..hi]; // STOP
+}
+
+int main() {
+    fixed int[] xs = [1, 2, 3, 4, 5];
+    print(part(xs, 0, 0));
+    print(part(xs, 4, 2));
+    return 0;
+}

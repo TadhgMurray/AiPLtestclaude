@@ -1,0 +1,10 @@
+// Breaks 6.6: a variable must be assigned on every path before it is read.
+int main() {
+    fixed int n = 0;
+    string label;
+    if (n == 0) {
+        label = "none";
+    }
+    print(label); // ERROR
+    return 0;
+}

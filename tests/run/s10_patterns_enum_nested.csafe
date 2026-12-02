@@ -1,0 +1,26 @@
+enum Expr {
+    Num(int value),
+    Add(Expr left, Expr right),
+    Mul(Expr left, Expr right)
+}
+
+Expr simplify(Expr e) {
+    | Add(Num(0), a)  => return simplify(a);
+    | Add(b, Num(0))  => return simplify(b);
+    | Mul(Num(1), c)  => return simplify(c);
+    | Mul(d, Num(1))  => return simplify(d);
+    | Mul(Num(0), _)  => return Num(0);
+    | Mul(_, Num(0))  => return Num(0);
+    | Add(l, r)       => return Add(simplify(l), simplify(r));
+    | Mul(l2, r2)     => return Mul(simplify(l2), simplify(r2));
+    | Num(_)          => return e;
+}
+
+int main() {
+    print(simplify(Add(Num(0), Mul(Num(1), Num(7)))));
+    print(simplify(Add(Mul(Num(3), Num(0)), Num(5))));
+    print(simplify(Mul(Add(Num(2), Num(0)), Num(1))));
+    print(simplify(Num(4)));
+    print(simplify(Mul(Num(2), Num(3))));
+    return 0;
+}

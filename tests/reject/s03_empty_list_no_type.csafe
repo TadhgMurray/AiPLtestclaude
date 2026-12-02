@@ -1,0 +1,5 @@
+// Breaks 3.5: [] takes its type from where it is used; with nothing to say what type, it is an error.
+int main() {
+    fixed xs = []; // ERROR
+    return 0;
+}

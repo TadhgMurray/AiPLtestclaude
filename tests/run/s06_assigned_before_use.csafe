@@ -1,0 +1,46 @@
+string classify(int n) {
+    fixed string label;
+    if (n > 0) {
+        label = "pos";
+    } else if (n == 0) {
+        label = "zero";
+    } else {
+        label = "neg";
+    }
+    return label;
+}
+
+string size_of(int[] xs) {
+    fixed string size;
+    case (len(xs)) {
+        | 0 => size = "none";
+        | 1 => size = "one";
+        | _ => size = "many";
+    }
+    return size;
+}
+
+int main() {
+    print(classify(5));
+    print(classify(0));
+    print(classify(-5));
+    print(size_of([]));
+    print(size_of([1]));
+    print(size_of([1, 2]));
+    fixed int later;
+    later = 7;
+    print(later);
+    int count;
+    count = 1;
+    count += 1;
+    print(count);
+    fixed string kind;
+    fixed int[] data = [1, 2, 3];
+    if (len(data) > 2) {
+        kind = "big";
+    } else {
+        kind = "small";
+    }
+    print(kind);
+    return 0;
+}

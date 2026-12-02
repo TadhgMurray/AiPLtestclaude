@@ -1,0 +1,8 @@
+// Breaks 6.6: a fixed variable declared without a value must be assigned exactly once on every path.
+int main() {
+    fixed string label;
+    label = "a";
+    label = "b"; // ERROR
+    print(label);
+    return 0;
+}

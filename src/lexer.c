@@ -1,0 +1,318 @@
+#include "lexer.h"
+
+static const char *kw_names[] = {
+    "as", "assert", "bool", "break", "byte", "case", "char", "check", "class", "continue",
+    "decreases", "else", "ensures", "enum", "exists", "false", "fixed", "float", "for",
+    "forall", "if", "import", "in", "int", "interface", "invariant", "lock", "map", "none",
+    "override", "parallel", "private", "ptr", "reduce", "ref", "requires", "return", "set",
+    "stream", "strict", "string", "struct", "super", "tail", "this", "true", "try", "var",
+    "void", "weak", "while", "yield",
+    "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
+};
+#define NKW ((int)(sizeof kw_names / sizeof kw_names[0]))
+
+static const char *punct_names[] = {
+    "(", ")", "{", "}", "[", "]", ",", ";", ".", "..", ":", "?", "??", "=>",
+    "+", "-", "*", "/", "%", "+%", "-%", "*%",
+    "&", "|", "^", "~", "<<", ">>", "&&", "||", "!",
+    "==", "!=", "<", "<=", ">", ">=",
+    "=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>=",
+    "++", "--",
+};
+
+const char *tok_name(Tok t) {
+    switch (t) {
+    case T_EOF: return "end of file";
+    case T_IDENT: return "a name";
+    case T_TYPENAME: return "a capitalized name";
+    case T_INT: return "a whole number";
+    case T_FLOAT: return "a decimal number";
+    case T_CHAR: return "a character";
+    case T_STRING: return "text";
+    default: break;
+    }
+    if (t >= K_AS && t <= K_F64) return kw_names[t - K_AS];
+    if (t >= T_LPAREN && t < T_COUNT) return punct_names[t - T_LPAREN];
+    return "?";
+}
+
+typedef struct {
+    int file;
+    const char *p, *end;
+    int line, col;
+    VEC(Token) toks;
+} Lexer;
+
+static Loc here(Lexer *lx) { return (Loc){ lx->file, lx->line, lx->col }; }
+
+static void adv(Lexer *lx, int n) {
+    for (int i = 0; i < n && lx->p < lx->end; i++) {
+        if (*lx->p == '\n') { lx->line++; lx->col = 1; }
+        else if (((unsigned char)*lx->p & 0xC0) != 0x80) lx->col++;   // count characters, not bytes
+        lx->p++;
+    }
+}
+
+static _Noreturn void lex_error(Loc loc, const char *msg) {
+    error_at(loc, "%s", msg);
+    exit(1);
+}
+
+static bool is_ident_start(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+static bool is_ident_char(int c) { return is_ident_start(c) || (c >= '0' && c <= '9'); }
+static bool is_digit(int c) { return c >= '0' && c <= '9'; }
+
+int64_t decode_char(const char *s, const char *end, int *advance, bool *is_byte) {
+    if (is_byte) *is_byte = false;
+    if (*s == '\\') {
+        if (s + 1 >= end) return -1;
+        *advance = 2;
+        switch (s[1]) {
+        case 'n': return '\n';
+        case 't': return '\t';
+        case 'r': return '\r';
+        case '0': return 0;
+        case '\\': return '\\';
+        case '"': return '"';
+        case '\'': return '\'';
+        case '{': return '{';
+        case '}': return '}';
+        case 'x': {
+            if (s + 4 > end) return -1;
+            int v = 0;
+            for (int i = 2; i < 4; i++) {
+                int c = s[i], d;
+                if (c >= '0' && c <= '9') d = c - '0';
+                else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                else return -1;
+                v = v * 16 + d;
+            }
+            *advance = 4;
+            if (is_byte) *is_byte = true;
+            return v;
+        }
+        case 'u': {
+            if (s + 2 >= end || s[2] != '{') return -1;
+            int64_t v = 0;
+            int i = 3, nd = 0;
+            for (; s + i < end && s[i] != '}'; i++, nd++) {
+                int c = s[i], d;
+                if (c >= '0' && c <= '9') d = c - '0';
+                else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                else return -1;
+                v = v * 16 + d;
+                if (v > 0x10FFFF) return -1;
+            }
+            if (s + i >= end || nd == 0) return -1;
+            *advance = i + 1;
+            return v;
+        }
+        default: return -1;
+        }
+    }
+    unsigned char c = (unsigned char)*s;
+    if (c < 0x80) { *advance = 1; return c; }
+    int n = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 0;
+    if (n == 0 || s + n > end) return -1;
+    int64_t v = c & (0xFF >> (n + 1));
+    for (int i = 1; i < n; i++) {
+        if (((unsigned char)s[i] & 0xC0) != 0x80) return -1;
+        v = (v << 6) | ((unsigned char)s[i] & 0x3F);
+    }
+    *advance = n;
+    return v;
+}
+
+// Skip over a text literal starting at the opening quote; returns pointer just
+// past the closing quote. Handles {expressions} that themselves contain text.
+static const char *skip_string(Lexer *lx, const char *s, Loc start);
+
+static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
+    // s points just after '{'
+    int depth = 1;
+    while (s < lx->end) {
+        char c = *s;
+        if (c == '\n') lex_error(start, "this text is not closed before the end of the line");
+        if (c == '"') { s = skip_string(lx, s, start); continue; }
+        if (c == '\'') {
+            s++;
+            while (s < lx->end && *s != '\'' && *s != '\n') { if (*s == '\\') s++; s++; }
+            if (s < lx->end) s++;
+            continue;
+        }
+        if (c == '{') depth++;
+        if (c == '}') { depth--; if (depth == 0) return s + 1; }
+        s++;
+    }
+    lex_error(start, "this text is not closed");
+}
+
+static const char *skip_string(Lexer *lx, const char *s, Loc start) {
+    s++;   // opening quote
+    while (s < lx->end) {
+        char c = *s;
+        if (c == '\n') break;
+        if (c == '\\') { s += 2; continue; }
+        if (c == '{') { s = skip_interp(lx, s + 1, start); continue; }
+        if (c == '"') return s + 1;
+        s++;
+    }
+    lex_error(start, "this text is not closed before the end of the line");
+}
+
+static void push(Lexer *lx, Tok kind, Loc loc, const char *text, int len) {
+    Token t = { kind, loc, text, len, 0, 0 };
+    vec_push(lx->toks, t);
+}
+
+static void lex_number(Lexer *lx) {
+    Loc loc = here(lx);
+    const char *s = lx->p;
+    uint64_t v = 0;
+    bool overflow = false;
+    if (s[0] == '0' && s + 1 < lx->end && (s[1] == 'x' || s[1] == 'X' || s[1] == 'b' || s[1] == 'B')) {
+        int base = (s[1] == 'x' || s[1] == 'X') ? 16 : 2;
+        const char *q = s + 2;
+        int nd = 0;
+        for (; q < lx->end; q++) {
+            int c = *q, d;
+            if (c == '_') continue;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            else break;
+            if (d >= base) { if (is_ident_char(c)) lex_error(loc, "this digit does not belong in the number"); break; }
+            if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) overflow = true;
+            v = v * (uint64_t)base + (uint64_t)d;
+            nd++;
+        }
+        if (nd == 0) lex_error(loc, "a number needs digits after its prefix");
+        if (overflow) lex_error(loc, "this number is too large");
+        push(lx, T_INT, loc, s, (int)(q - s));
+        lx->toks.data[lx->toks.len - 1].ival = v;
+        adv(lx, (int)(q - s));
+        return;
+    }
+    const char *q = s;
+    while (q < lx->end && (is_digit(*q) || *q == '_')) q++;
+    bool is_float = false;
+    if (q + 1 < lx->end && *q == '.' && is_digit(q[1])) {
+        is_float = true;
+        q++;
+        while (q < lx->end && (is_digit(*q) || *q == '_')) q++;
+    }
+    if (q < lx->end && (*q == 'e' || *q == 'E')) {
+        const char *r = q + 1;
+        if (r < lx->end && (*r == '+' || *r == '-')) r++;
+        if (r < lx->end && is_digit(*r)) {
+            is_float = true;
+            while (r < lx->end && is_digit(*r)) r++;
+            q = r;
+        }
+    }
+    if (q < lx->end && is_ident_start(*q)) lex_error(loc, "a name cannot start with a digit");
+    char buf[512];
+    int n = 0;
+    for (const char *r = s; r < q && n < 510; r++) if (*r != '_') buf[n++] = *r;
+    buf[n] = 0;
+    if (is_float) {
+        push(lx, T_FLOAT, loc, s, (int)(q - s));
+        lx->toks.data[lx->toks.len - 1].fval = strtod(buf, NULL);
+    } else {
+        for (int i = 0; i < n; i++) {
+            uint64_t d = (uint64_t)(buf[i] - '0');
+            if (v > (UINT64_MAX - d) / 10) overflow = true;
+            v = v * 10 + d;
+        }
+        if (overflow) lex_error(loc, "this number is too large");
+        push(lx, T_INT, loc, s, (int)(q - s));
+        lx->toks.data[lx->toks.len - 1].ival = v;
+    }
+    adv(lx, (int)(q - s));
+}
+
+TokenList lex(int file, const char *text, size_t len, int line, int col) {
+    Lexer L = { file, text, text + len, line, col, {0} };
+    Lexer *lx = &L;
+    for (;;) {
+        // skip blanks and comments
+        for (;;) {
+            if (lx->p >= lx->end) break;
+            char c = *lx->p;
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { adv(lx, 1); continue; }
+            if (c == '/' && lx->p + 1 < lx->end && lx->p[1] == '/') {
+                while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
+                continue;
+            }
+            if (c == '/' && lx->p + 1 < lx->end && lx->p[1] == '*') {
+                Loc start = here(lx);
+                int depth = 1;
+                adv(lx, 2);
+                while (depth > 0) {
+                    if (lx->p + 1 >= lx->end) lex_error(start, "this comment is never closed");
+                    if (lx->p[0] == '/' && lx->p[1] == '*') { depth++; adv(lx, 2); }
+                    else if (lx->p[0] == '*' && lx->p[1] == '/') { depth--; adv(lx, 2); }
+                    else adv(lx, 1);
+                }
+                continue;
+            }
+            break;
+        }
+        Loc loc = here(lx);
+        if (lx->p >= lx->end) { push(lx, T_EOF, loc, "", 0); break; }
+        const char *s = lx->p;
+        int c = (unsigned char)*s;
+        if (is_ident_start(c)) {
+            const char *q = s;
+            while (q < lx->end && is_ident_char(*q)) q++;
+            int n = (int)(q - s);
+            const char *name = intern_n(s, (size_t)n);
+            Tok kind = (c >= 'A' && c <= 'Z') ? T_TYPENAME : T_IDENT;
+            if (kind == T_IDENT) {
+                for (int i = 0; i < NKW; i++)
+                    if (strcmp(kw_names[i], name) == 0) { kind = (Tok)(K_AS + i); break; }
+            }
+            push(lx, kind, loc, name, n);
+            adv(lx, n);
+            continue;
+        }
+        if (is_digit(c)) { lex_number(lx); continue; }
+        if (c == '"') {
+            const char *e = skip_string(lx, s, loc);
+            push(lx, T_STRING, loc, s + 1, (int)(e - s - 2));
+            adv(lx, (int)(e - s));
+            continue;
+        }
+        if (c == '\'') {
+            int a = 0;
+            if (s + 1 >= lx->end || s[1] == '\'' || s[1] == '\n') lex_error(loc, "an empty character");
+            bool is_byte = false;
+            int64_t v = decode_char(s + 1, lx->end, &a, &is_byte);
+            if (v < 0) lex_error(loc, "this character or escape is not valid");
+            if (s + 1 + a >= lx->end || s[1 + a] != '\'') lex_error(loc, "a character holds exactly one character, between single quotes");
+            push(lx, T_CHAR, loc, s, a + 2);
+            lx->toks.data[lx->toks.len - 1].ival = (uint64_t)v;
+            adv(lx, a + 2);
+            continue;
+        }
+        // punctuation: longest match first
+        Tok best = T_EOF;
+        int bestlen = 0;
+        for (int t = T_LPAREN; t < T_COUNT; t++) {
+            const char *pn = punct_names[t - T_LPAREN];
+            int n = (int)strlen(pn);
+            if (n > bestlen && s + n <= lx->end && memcmp(s, pn, (size_t)n) == 0) { best = (Tok)t; bestlen = n; }
+        }
+        if (bestlen == 0) {
+            char msg[80];
+            if (c >= 32 && c < 127) snprintf(msg, sizeof msg, "the character '%c' is not part of the language", c);
+            else snprintf(msg, sizeof msg, "this character is not part of the language outside text and comments");
+            lex_error(loc, msg);
+        }
+        push(lx, best, loc, s, bestlen);
+        adv(lx, bestlen);
+    }
+    return (TokenList){ L.toks.data, L.toks.len };
+}

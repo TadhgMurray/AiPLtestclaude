@@ -1,0 +1,35 @@
+int main() {
+    print(is_even(10));
+    print(is_odd(7));
+    print(is_odd(8));
+    print(triple(4));
+    print(origin());
+    return 0;
+}
+
+bool is_even(int n) {
+    if (n == 0) {
+        return true;
+    }
+    return is_odd(n - 1);
+}
+
+bool is_odd(int n) {
+    if (n == 0) {
+        return false;
+    }
+    return is_even(n - 1);
+}
+
+int triple(int n) {
+    return n * 3;
+}
+
+Point origin() {
+    return Point{x: 0, y: 0};
+}
+
+struct Point {
+    int x;
+    int y;
+}

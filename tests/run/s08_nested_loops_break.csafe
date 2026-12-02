@@ -1,0 +1,29 @@
+int main() {
+    int found = 0;
+    for i in 1..5 {
+        for j in 1..5 {
+            if (j > i) {
+                break;
+            }
+            if ((i + j) % 2 == 1) {
+                continue;
+            }
+            found++;
+            print("{i},{j}");
+        }
+    }
+    print(found);
+    int outer = 0;
+    while (outer < 3) {
+        outer++;
+        int inner = 0;
+        while (true) {
+            inner++;
+            if (inner >= outer) {
+                break;
+            }
+        }
+        print("{outer}-{inner}");
+    }
+    return 0;
+}

@@ -1,0 +1,16 @@
+(int => int) compose((int => int) f, (int => int) g) {
+    return x => f(g(x));
+}
+
+(int => int) make_mul(int k) {
+    return x => x * k;
+}
+
+int main() {
+    fixed h = compose(make_mul(3), make_mul(2));
+    print(h(5));
+    fixed inc_then_double = compose(m => m * 2, m => m + 1);
+    print(inc_then_double(4));
+    print(make_mul(4)(5));
+    return 0;
+}

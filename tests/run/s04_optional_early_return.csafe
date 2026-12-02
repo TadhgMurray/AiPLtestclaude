@@ -1,0 +1,21 @@
+string describe(int? v) {
+    if (v == none) {
+        return "nothing";
+    }
+    return "value {v * 2}";
+}
+
+int double_or_zero(int? v) {
+    if (v != none) {
+        return v * 2;
+    }
+    return 0;
+}
+
+int main() {
+    print(describe(21));
+    print(describe(none));
+    print(double_or_zero(4));
+    print(double_or_zero(none));
+    return 0;
+}

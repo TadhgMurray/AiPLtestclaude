@@ -1,0 +1,20 @@
+class Stack {
+    int[] items = [];
+
+    void push_item(int v) {
+        items.push(v);
+    }
+
+    int top() {
+        return items[len(items) - 1]; // STOP
+    }
+}
+
+int main() {
+    fixed Stack st = Stack{};
+    st.push_item(5);
+    print(st.top());
+    fixed Stack empty = Stack{};
+    print(empty.top());
+    return 0;
+}

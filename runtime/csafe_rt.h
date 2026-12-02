@@ -1,0 +1,850 @@
+// Run-time support for programs built by the CSafe compiler through C.
+// Everything is `static`: the generated program is a single C file that includes this one.
+#ifndef CSAFE_RT_H
+#define CSAFE_RT_H
+#define _GNU_SOURCE
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
+
+// ---------------------------------------------------------------- stops
+
+typedef struct { const char *file; int line, col; } cs_loc;
+static const cs_loc *cs_locp;
+
+static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int loc, const char *fmt, ...) {
+    fflush(stdout);
+    if (loc >= 0 && cs_locp) fprintf(stderr, "%s:%d:%d: stop: ", cs_locp[loc].file, cs_locp[loc].line, cs_locp[loc].col);
+    else fprintf(stderr, "stop: ");
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    fflush(stderr);
+    _exit(70);
+}
+
+static __attribute__((noreturn, cold)) void cs_stop_overflow(int loc) { cs_stopf(loc, "whole-number overflow"); }
+static __attribute__((noreturn, cold)) void cs_stop_div(int loc) { cs_stopf(loc, "division by zero"); }
+static __attribute__((noreturn, cold)) void cs_stop_shift(int64_t n, int loc) { cs_stopf(loc, "shift by %" PRId64 " is out of range", n); }
+static __attribute__((noreturn, cold)) void cs_stop_index(int64_t i, int64_t n, int loc, bool is_str) {
+    cs_stopf(loc, "index %" PRId64 " is out of range for a %s of length %" PRId64, i, is_str ? "string" : "list", n);
+}
+static __attribute__((noreturn, cold)) void cs_stop_slice(int64_t a, int64_t b, int64_t n, int loc, bool is_str) {
+    cs_stopf(loc, "slice %" PRId64 "..%" PRId64 " is out of range for a %s of length %" PRId64, a, b, is_str ? "string" : "list", n);
+}
+static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(loc, "internal error: reached code the compiler believed unreachable"); }
+
+static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error" };
+static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
+
+static inline void *cs_alloc(size_t n) {
+    void *p = malloc(n ? n : 1);
+    if (__builtin_expect(!p, 0)) cs_stopf(-1, "out of memory");
+    return p;
+}
+static inline void *cs_alloc0(size_t n) {
+    void *p = calloc(1, n ? n : 1);
+    if (__builtin_expect(!p, 0)) cs_stopf(-1, "out of memory");
+    return p;
+}
+
+// ---------------------------------------------------------------- checked arithmetic
+
+#define CS_ADD(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_add_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
+#define CS_SUB(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_sub_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
+#define CS_MUL(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_mul_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
+#define CS_DIVS(T, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); \
+    if (__builtin_expect(b_ == -1 && a_ == (MIN), 0)) cs_stop_overflow(loc); (T)(a_ / b_); })
+#define CS_MODS(T, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); \
+    (T)(b_ == -1 ? 0 : a_ % b_); })
+#define CS_DIVU(T, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); (T)(a_ / b_); })
+#define CS_MODU(T, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); (T)(a_ % b_); })
+#define CS_NEG(T, MIN, a, loc) ({ T a_ = (a); if (__builtin_expect(a_ == (MIN), 0)) cs_stop_overflow(loc); (T)(-a_); })
+#define CS_SHL(T, UT, BITS, a, n, loc) ({ int64_t n_ = (n); if (__builtin_expect((uint64_t)n_ >= (BITS), 0)) cs_stop_shift(n_, loc); (T)((UT)(a) << n_); })
+#define CS_SHR(T, BITS, a, n, loc) ({ int64_t n_ = (n); if (__builtin_expect((uint64_t)n_ >= (BITS), 0)) cs_stop_shift(n_, loc); (T)((a) >> n_); })
+#define CS_WRAP(T, UT, a, op, b) ((T)((UT)(a) op (UT)(b)))
+
+static __attribute__((noreturn, cold)) void cs_stop_fit(__int128 v, const char *ty, int loc) {
+    char buf[48];
+    int n = 0;
+    bool neg = v < 0;
+    unsigned __int128 u = neg ? (unsigned __int128)(-(v + 1)) + 1 : (unsigned __int128)v;
+    char tmp[48];
+    do { tmp[n++] = (char)('0' + (int)(u % 10)); u /= 10; } while (u);
+    int k = 0;
+    if (neg) buf[k++] = '-';
+    while (n) buf[k++] = tmp[--n];
+    buf[k] = 0;
+    cs_stopf(loc, "%s does not fit in %s", buf, ty);
+}
+#define CS_CONV(T, LO, HI, v, ty, loc) ({ __int128 v_ = (__int128)(v); if (__builtin_expect(v_ < (__int128)(LO) || v_ > (__int128)(HI), 0)) cs_stop_fit(v_, ty, loc); (T)v_; })
+
+static inline int64_t cs_idx(int64_t i, int64_t n, int loc, bool is_str) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)n, 0)) cs_stop_index(i, n, loc, is_str);
+    return i;
+}
+static inline int64_t cs_idx_end(int64_t k, int64_t n, int loc) {
+    if (__builtin_expect(k > n, 0)) cs_stop_index(-k, n, loc, false);
+    return n - k;
+}
+
+// ---------------------------------------------------------------- text building
+
+typedef struct { char *p; int64_t len, cap; } cs_buf;
+
+static void cs_buf_need(cs_buf *b, int64_t extra) {
+    if (b->len + extra <= b->cap) return;
+    int64_t nc = b->cap ? b->cap * 2 : 64;
+    while (nc < b->len + extra) nc *= 2;
+    char *np = realloc(b->p, (size_t)nc);
+    if (!np) cs_stopf(-1, "out of memory");
+    b->p = np;
+    b->cap = nc;
+}
+static inline void cs_buf_put(cs_buf *b, const char *s, int64_t n) {
+    cs_buf_need(b, n);
+    memcpy(b->p + b->len, s, (size_t)n);
+    b->len += n;
+}
+static inline void cs_buf_putc(cs_buf *b, char c) { cs_buf_need(b, 1); b->p[b->len++] = c; }
+static inline void cs_buf_puts(cs_buf *b, const char *s) { cs_buf_put(b, s, (int64_t)strlen(s)); }
+
+// ---------------------------------------------------------------- strings
+
+typedef struct cs_str { int64_t rc; int64_t len; uint8_t d[]; } cs_str;
+#define CS_STRLIT(name, n, text) static struct { int64_t rc; int64_t len; uint8_t d[(n) + 1]; } name = { -1, (n), text }
+CS_STRLIT(cs_empty_str_, 0, "");
+#define cs_empty_str ((cs_str *)&cs_empty_str_)
+
+static inline cs_str *cs_str_retain(cs_str *s) { if (s && s->rc >= 0) s->rc++; return s; }
+static inline void cs_str_release(cs_str *s) { if (s && s->rc > 0 && --s->rc == 0) free(s); }
+
+static cs_str *cs_str_new(const void *p, int64_t n) {
+    if (n == 0) return cs_empty_str;
+    cs_str *s = cs_alloc(sizeof(cs_str) + (size_t)n + 1);
+    s->rc = 1;
+    s->len = n;
+    memcpy(s->d, p, (size_t)n);
+    s->d[n] = 0;
+    return s;
+}
+static cs_str *cs_buf_take(cs_buf *b) {
+    cs_str *s = cs_str_new(b->p, b->len);
+    free(b->p);
+    b->p = NULL;
+    b->len = b->cap = 0;
+    return s;
+}
+static cs_str *cs_str_concat(cs_str *a, cs_str *b) {
+    if (a->len == 0) return cs_str_retain(b);
+    if (b->len == 0) return cs_str_retain(a);
+    cs_str *s = cs_alloc(sizeof(cs_str) + (size_t)(a->len + b->len) + 1);
+    s->rc = 1;
+    s->len = a->len + b->len;
+    memcpy(s->d, a->d, (size_t)a->len);
+    memcpy(s->d + a->len, b->d, (size_t)b->len);
+    s->d[s->len] = 0;
+    return s;
+}
+static inline bool cs_str_eq(cs_str *a, cs_str *b) { return a == b || (a->len == b->len && memcmp(a->d, b->d, (size_t)a->len) == 0); }
+static inline int cs_str_cmp(cs_str *a, cs_str *b) {
+    int64_t n = a->len < b->len ? a->len : b->len;
+    int c = memcmp(a->d, b->d, (size_t)n);
+    if (c) return c < 0 ? -1 : 1;
+    return a->len < b->len ? -1 : a->len > b->len;
+}
+static inline uint64_t cs_hash_bytes(const uint8_t *p, int64_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (int64_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+static inline uint64_t cs_hash_u64(uint64_t x) {
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; x ^= x >> 33;
+    return x;
+}
+static inline uint64_t cs_str_hash(cs_str *s) { return cs_hash_bytes(s->d, s->len); }
+static inline bool cs_is_char_start(cs_str *s, int64_t i) { return i >= s->len || (s->d[i] & 0xC0) != 0x80; }
+static cs_str *cs_str_slice(cs_str *s, int64_t a, int64_t b, int loc, bool checked) {
+    if (checked) {
+        if (a < 0 || b < a || b > s->len) cs_stop_slice(a, b, s->len, loc, true);
+        if (!cs_is_char_start(s, a) || !cs_is_char_start(s, b)) cs_stopf(loc, "slice %" PRId64 "..%" PRId64 " splits a character", a, b);
+    }
+    return cs_str_new(s->d + a, b - a);
+}
+static bool cs_str_contains(cs_str *s, cs_str *sub) {
+    if (sub->len == 0) return true;
+    if (sub->len > s->len) return false;
+    return memmem(s->d, (size_t)s->len, sub->d, (size_t)sub->len) != NULL;
+}
+static inline int64_t cs_str_charlen(cs_str *s, int64_t i) {
+    uint8_t c = s->d[i];
+    int64_t n = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    return i + n > s->len ? s->len - i : n;
+}
+static inline uint32_t cs_str_decode(cs_str *s, int64_t i) {
+    uint8_t c = s->d[i];
+    if (c < 0x80) return c;
+    int64_t n = cs_str_charlen(s, i);
+    uint32_t v = n == 4 ? (c & 0x07u) : n == 3 ? (c & 0x0Fu) : n == 2 ? (c & 0x1Fu) : c;
+    for (int64_t k = 1; k < n; k++) v = (v << 6) | (s->d[i + k] & 0x3Fu);
+    return v;
+}
+static int cs_utf8_encode(uint32_t c, char *out) {
+    if (c < 0x80) { out[0] = (char)c; return 1; }
+    if (c < 0x800) { out[0] = (char)(0xC0 | (c >> 6)); out[1] = (char)(0x80 | (c & 0x3F)); return 2; }
+    if (c < 0x10000) { out[0] = (char)(0xE0 | (c >> 12)); out[1] = (char)(0x80 | ((c >> 6) & 0x3F)); out[2] = (char)(0x80 | (c & 0x3F)); return 3; }
+    out[0] = (char)(0xF0 | (c >> 18)); out[1] = (char)(0x80 | ((c >> 12) & 0x3F)); out[2] = (char)(0x80 | ((c >> 6) & 0x3F)); out[3] = (char)(0x80 | (c & 0x3F));
+    return 4;
+}
+static cs_str *cs_str_from_char(uint32_t c) {
+    char buf[4];
+    int n = cs_utf8_encode(c, buf);
+    return cs_str_new(buf, n);
+}
+
+// ---------------------------------------------------------------- text forms of values
+
+static void cs_show_int(cs_buf *b, int64_t v) {
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%" PRId64, v);
+    cs_buf_put(b, tmp, n);
+}
+static void cs_show_u64(cs_buf *b, uint64_t v) {
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v);
+    cs_buf_put(b, tmp, n);
+}
+static void cs_show_hex(cs_buf *b, uint64_t v) {
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%" PRIx64, v);
+    cs_buf_put(b, tmp, n);
+}
+// The shortest text that reads back as the same number, in the form Python's repr gives.
+static void cs_show_float(cs_buf *b, double d) {
+    if (isnan(d)) { cs_buf_puts(b, "nan"); return; }
+    if (isinf(d)) { cs_buf_puts(b, d > 0 ? "inf" : "-inf"); return; }
+    char e[40];
+    for (int p = 0; p < 17; p++) {
+        snprintf(e, sizeof e, "%.*e", p, d);
+        if (strtod(e, NULL) == d) break;
+    }
+    char digits[24];
+    int nd = 0;
+    const char *s = e;
+    bool neg = false;
+    if (*s == '-') { neg = true; s++; }
+    for (; *s && *s != 'e'; s++) if (*s != '.') digits[nd++] = *s;
+    int ex = atoi(s + 1);
+    while (nd > 1 && digits[nd - 1] == '0') nd--;
+    if (neg) cs_buf_putc(b, '-');
+    if (ex >= -4 && ex < 16) {
+        if (ex >= 0) {
+            for (int i = 0; i <= ex; i++) cs_buf_putc(b, i < nd ? digits[i] : '0');
+            cs_buf_putc(b, '.');
+            if (nd > ex + 1) cs_buf_put(b, digits + ex + 1, nd - ex - 1);
+            else cs_buf_putc(b, '0');
+        } else {
+            cs_buf_puts(b, "0.");
+            for (int i = 0; i < -ex - 1; i++) cs_buf_putc(b, '0');
+            cs_buf_put(b, digits, nd);
+        }
+    } else {
+        cs_buf_putc(b, digits[0]);
+        if (nd > 1) { cs_buf_putc(b, '.'); cs_buf_put(b, digits + 1, nd - 1); }
+        char tmp[16];
+        int n = snprintf(tmp, sizeof tmp, "e%c%02d", ex < 0 ? '-' : '+', ex < 0 ? -ex : ex);
+        cs_buf_put(b, tmp, n);
+    }
+}
+static void cs_show_fixed(cs_buf *b, double d, int prec) {
+    char tmp[400];
+    int n = snprintf(tmp, sizeof tmp, "%.*f", prec, d);
+    if (n > (int)sizeof tmp - 1) n = (int)sizeof tmp - 1;
+    cs_buf_put(b, tmp, n);
+}
+static inline void cs_show_bool(cs_buf *b, bool v) { cs_buf_puts(b, v ? "true" : "false"); }
+static void cs_show_char(cs_buf *b, uint32_t c, bool quoted) {
+    char u[4];
+    if (!quoted) { cs_buf_put(b, u, cs_utf8_encode(c, u)); return; }
+    cs_buf_putc(b, '\'');
+    if (c == '\'' || c == '\\') { cs_buf_putc(b, '\\'); cs_buf_putc(b, (char)c); }
+    else if (c == '\n') cs_buf_puts(b, "\\n");
+    else if (c == '\r') cs_buf_puts(b, "\\r");
+    else if (c == '\t') cs_buf_puts(b, "\\t");
+    else cs_buf_put(b, u, cs_utf8_encode(c, u));
+    cs_buf_putc(b, '\'');
+}
+static void cs_show_str(cs_buf *b, cs_str *s, bool quoted) {
+    if (!quoted) { cs_buf_put(b, (const char *)s->d, s->len); return; }
+    cs_buf_putc(b, '"');
+    for (int64_t i = 0; i < s->len; i++) {
+        uint8_t c = s->d[i];
+        if (c == '"' || c == '\\') { cs_buf_putc(b, '\\'); cs_buf_putc(b, (char)c); }
+        else if (c == '\n') cs_buf_puts(b, "\\n");
+        else if (c == '\r') cs_buf_puts(b, "\\r");
+        else if (c == '\t') cs_buf_puts(b, "\\t");
+        else cs_buf_putc(b, (char)c);
+    }
+    cs_buf_putc(b, '"');
+}
+// Pad what was written since `start` to `width` columns.
+static void cs_pad(cs_buf *b, int64_t start, int64_t width, bool left) {
+    int64_t n = 0;
+    for (int64_t i = start; i < b->len; i++) if (((uint8_t)b->p[i] & 0xC0) != 0x80) n++;
+    if (n >= width) return;
+    int64_t pad = width - n;
+    cs_buf_need(b, pad);
+    if (left) memset(b->p + b->len, ' ', (size_t)pad);
+    else {
+        memmove(b->p + start + pad, b->p + start, (size_t)(b->len - start));
+        memset(b->p + start, ' ', (size_t)pad);
+    }
+    b->len += pad;
+}
+
+// ---------------------------------------------------------------- describing element types
+
+typedef struct cs_tdesc {
+    int64_t size;
+    void (*retain)(void *slot);
+    void (*release)(void *slot);
+    bool (*eq)(const void *a, const void *b);
+    uint64_t (*hash)(const void *a);
+    void (*show)(cs_buf *b, const void *a, bool quoted);
+    int (*cmp)(const void *a, const void *b);
+} cs_tdesc;
+
+// ---------------------------------------------------------------- lists
+
+typedef struct cs_list { int64_t rc; int64_t len; int64_t cap; void *data; } cs_list;
+
+static inline cs_list *cs_list_retain(cs_list *l) { if (l && l->rc >= 0) l->rc++; return l; }
+static cs_list *cs_list_new(const cs_tdesc *td, int64_t cap) {
+    cs_list *l = cs_alloc(sizeof *l);
+    l->rc = 1;
+    l->len = 0;
+    l->cap = cap;
+    l->data = cap ? cs_alloc((size_t)(cap * td->size)) : NULL;
+    return l;
+}
+static void cs_list_free(cs_list *l, const cs_tdesc *td) {
+    if (td->release) for (int64_t i = 0; i < l->len; i++) td->release((char *)l->data + i * td->size);
+    free(l->data);
+    free(l);
+}
+static inline void cs_list_release(cs_list *l, const cs_tdesc *td) { if (l && l->rc > 0 && --l->rc == 0) cs_list_free(l, td); }
+static cs_list *cs_list_copy(cs_list *l, const cs_tdesc *td, int64_t extra) {
+    cs_list *n = cs_list_new(td, l->len + extra);
+    if (l->len) memcpy(n->data, l->data, (size_t)(l->len * td->size));
+    n->len = l->len;
+    if (td->retain) for (int64_t i = 0; i < n->len; i++) td->retain((char *)n->data + i * td->size);
+    return n;
+}
+// Make *pl safe to change in place: if anything else shares the storage, take a private copy.
+static inline void cs_list_unique(cs_list **pl, const cs_tdesc *td) {
+    cs_list *l = *pl;
+    if (__builtin_expect(l->rc != 1, 0)) {
+        cs_list *n = cs_list_copy(l, td, 0);
+        cs_list_release(l, td);
+        *pl = n;
+    }
+}
+static void cs_list_grow(cs_list *l, const cs_tdesc *td, int64_t need) {
+    int64_t nc = l->cap ? l->cap * 2 : 4;
+    while (nc < need) nc *= 2;
+    void *nd = realloc(l->data, (size_t)(nc * td->size));
+    if (!nd) cs_stopf(-1, "out of memory");
+    l->data = nd;
+    l->cap = nc;
+}
+// Reserve room for one more element and return its slot; the caller stores into it.
+static inline void *cs_list_push_slot(cs_list **pl, const cs_tdesc *td) {
+    cs_list_unique(pl, td);
+    cs_list *l = *pl;
+    if (__builtin_expect(l->len == l->cap, 0)) cs_list_grow(l, td, l->len + 1);
+    return (char *)l->data + (l->len++) * td->size;
+}
+static void cs_list_pop(cs_list **pl, const cs_tdesc *td, void *out, int loc) {
+    cs_list_unique(pl, td);
+    cs_list *l = *pl;
+    if (l->len == 0) cs_stopf(loc, "the list is empty");
+    l->len--;
+    memcpy(out, (char *)l->data + l->len * td->size, (size_t)td->size);
+}
+static void *cs_list_insert_slot(cs_list **pl, const cs_tdesc *td, int64_t i, int loc) {
+    cs_list_unique(pl, td);
+    cs_list *l = *pl;
+    if (i < 0 || i > l->len) cs_stop_index(i, l->len, loc, false);
+    if (l->len == l->cap) cs_list_grow(l, td, l->len + 1);
+    char *base = l->data;
+    memmove(base + (i + 1) * td->size, base + i * td->size, (size_t)((l->len - i) * td->size));
+    l->len++;
+    return base + i * td->size;
+}
+static void cs_list_remove_at(cs_list **pl, const cs_tdesc *td, int64_t i, void *out, int loc) {
+    cs_list_unique(pl, td);
+    cs_list *l = *pl;
+    if (i < 0 || i >= l->len) cs_stop_index(i, l->len, loc, false);
+    char *base = l->data;
+    memcpy(out, base + i * td->size, (size_t)td->size);
+    memmove(base + i * td->size, base + (i + 1) * td->size, (size_t)((l->len - i - 1) * td->size));
+    l->len--;
+}
+static void cs_list_clear(cs_list **pl, const cs_tdesc *td) {
+    cs_list *l = *pl;
+    if (l->rc != 1) { cs_list_release(l, td); *pl = cs_list_new(td, 0); return; }
+    if (td->release) for (int64_t i = 0; i < l->len; i++) td->release((char *)l->data + i * td->size);
+    l->len = 0;
+}
+static cs_list *cs_list_concat(cs_list *a, cs_list *b, const cs_tdesc *td) {
+    cs_list *n = cs_list_copy(a, td, b->len);
+    if (b->len) memcpy((char *)n->data + a->len * td->size, b->data, (size_t)(b->len * td->size));
+    if (td->retain) for (int64_t i = 0; i < b->len; i++) td->retain((char *)n->data + (a->len + i) * td->size);
+    n->len = a->len + b->len;
+    return n;
+}
+static cs_list *cs_list_repeat(cs_list *a, int64_t k, const cs_tdesc *td, int loc) {
+    if (k < 0) cs_stopf(loc, "cannot repeat a list %" PRId64 " times", k);
+    __int128 total = (__int128)a->len * k;
+    if (total > (__int128)1 << 40) cs_stopf(-1, "out of memory");
+    cs_list *n = cs_list_new(td, (int64_t)total);
+    for (int64_t r = 0; r < k; r++) {
+        if (a->len) memcpy((char *)n->data + r * a->len * td->size, a->data, (size_t)(a->len * td->size));
+    }
+    n->len = (int64_t)total;
+    if (td->retain) for (int64_t i = 0; i < n->len; i++) td->retain((char *)n->data + i * td->size);
+    return n;
+}
+static cs_list *cs_list_slice(cs_list *a, int64_t lo, int64_t hi, const cs_tdesc *td, int loc, bool checked) {
+    if (checked && (lo < 0 || hi < lo || hi > a->len)) cs_stop_slice(lo, hi, a->len, loc, false);
+    cs_list *n = cs_list_new(td, hi - lo);
+    if (hi > lo) memcpy(n->data, (char *)a->data + lo * td->size, (size_t)((hi - lo) * td->size));
+    n->len = hi - lo;
+    if (td->retain) for (int64_t i = 0; i < n->len; i++) td->retain((char *)n->data + i * td->size);
+    return n;
+}
+static bool cs_list_eq(cs_list *a, cs_list *b, const cs_tdesc *td) {
+    if (a == b) return true;
+    if (a->len != b->len) return false;
+    for (int64_t i = 0; i < a->len; i++)
+        if (!td->eq((char *)a->data + i * td->size, (char *)b->data + i * td->size)) return false;
+    return true;
+}
+static bool cs_list_contains(cs_list *a, const void *v, const cs_tdesc *td) {
+    for (int64_t i = 0; i < a->len; i++) if (td->eq((char *)a->data + i * td->size, v)) return true;
+    return false;
+}
+static uint64_t cs_list_hash(cs_list *a, const cs_tdesc *td) {
+    uint64_t h = 0x9e3779b97f4a7c15ull;
+    for (int64_t i = 0; i < a->len; i++) h = cs_hash_u64(h ^ td->hash((char *)a->data + i * td->size));
+    return h;
+}
+static int cs_list_cmp(cs_list *a, cs_list *b, const cs_tdesc *td) {
+    int64_t n = a->len < b->len ? a->len : b->len;
+    for (int64_t i = 0; i < n; i++) {
+        int c = td->cmp((char *)a->data + i * td->size, (char *)b->data + i * td->size);
+        if (c) return c;
+    }
+    return a->len < b->len ? -1 : a->len > b->len;
+}
+static void cs_list_show(cs_buf *b, cs_list *a, const cs_tdesc *td) {
+    cs_buf_putc(b, '[');
+    for (int64_t i = 0; i < a->len; i++) {
+        if (i) cs_buf_puts(b, ", ");
+        td->show(b, (char *)a->data + i * td->size, true);
+    }
+    cs_buf_putc(b, ']');
+}
+
+// ---------------------------------------------------------------- maps and sets
+// Entries are kept in the order they were first added. A set is a map with no values.
+
+typedef struct cs_map {
+    int64_t rc;
+    int64_t count;      // live entries
+    int64_t used;       // entry slots handed out, including removed ones
+    int64_t ecap;
+    int64_t icap;       // size of the index table (a power of two), 0 when empty
+    int32_t *index;     // entry number + 1, or 0 for empty
+    uint8_t *entries;
+} cs_map;
+
+static inline int64_t cs_al8(int64_t n) { return (n + 7) & ~(int64_t)7; }
+static inline int64_t cs_map_esize(const cs_tdesc *kd, const cs_tdesc *vd) { return 16 + cs_al8(kd->size) + (vd ? cs_al8(vd->size) : 0); }
+static inline uint8_t *cs_map_entry(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return m->entries + i * cs_map_esize(kd, vd); }
+#define CS_E_HASH(e) (*(uint64_t *)(e))
+#define CS_E_LIVE(e) (*(uint8_t *)((e) + 8))
+#define CS_E_KEY(e) ((void *)((e) + 16))
+#define CS_E_VAL(e, kd) ((void *)((e) + 16 + cs_al8((kd)->size)))
+
+static inline cs_map *cs_map_retain(cs_map *m) { if (m && m->rc >= 0) m->rc++; return m; }
+static cs_map *cs_map_new(void) { cs_map *m = cs_alloc0(sizeof *m); m->rc = 1; return m; }
+static void cs_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
+    for (int64_t i = 0; i < m->used; i++) {
+        uint8_t *e = cs_map_entry(m, i, kd, vd);
+        if (!CS_E_LIVE(e)) continue;
+        if (kd->release) kd->release(CS_E_KEY(e));
+        if (vd && vd->release) vd->release(CS_E_VAL(e, kd));
+    }
+    free(m->index);
+    free(m->entries);
+    free(m);
+}
+static inline void cs_map_release(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { if (m && m->rc > 0 && --m->rc == 0) cs_map_free(m, kd, vd); }
+static inline int64_t cs_map_cap(cs_map *m) { return m->used; }
+static inline bool cs_map_live(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return CS_E_LIVE(cs_map_entry(m, i, kd, vd)); }
+static inline void *cs_map_key_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return CS_E_KEY(cs_map_entry(m, i, kd, vd)); }
+static inline void *cs_map_val_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return CS_E_VAL(cs_map_entry(m, i, kd, vd), kd); }
+
+static void cs_map_reindex(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd, int64_t icap) {
+    free(m->index);
+    m->index = cs_alloc0((size_t)icap * sizeof(int32_t));
+    m->icap = icap;
+    for (int64_t i = 0; i < m->used; i++) {
+        uint8_t *e = cs_map_entry(m, i, kd, vd);
+        if (!CS_E_LIVE(e)) continue;
+        uint64_t pos = CS_E_HASH(e) & (uint64_t)(icap - 1);
+        while (m->index[pos]) pos = (pos + 1) & (uint64_t)(icap - 1);
+        m->index[pos] = (int32_t)(i + 1);
+    }
+}
+// Room for one more entry: squeeze out removed entries or grow.
+static void cs_map_make_room(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
+    int64_t es = cs_map_esize(kd, vd);
+    if (m->used == m->ecap) {
+        if (m->count < m->used - m->used / 4 && m->used > 8) {
+            int64_t j = 0;
+            for (int64_t i = 0; i < m->used; i++) {
+                uint8_t *e = m->entries + i * es;
+                if (!CS_E_LIVE(e)) continue;
+                if (i != j) memcpy(m->entries + j * es, e, (size_t)es);
+                j++;
+            }
+            m->used = j;
+        } else {
+            int64_t nc = m->ecap ? m->ecap * 2 : 8;
+            if (nc > INT32_MAX - 2) cs_stopf(-1, "out of memory");
+            uint8_t *ne = realloc(m->entries, (size_t)(nc * es));
+            if (!ne) cs_stopf(-1, "out of memory");
+            m->entries = ne;
+            m->ecap = nc;
+        }
+        int64_t icap = 16;
+        while (icap < m->ecap * 2) icap *= 2;
+        cs_map_reindex(m, kd, vd, icap);
+    }
+}
+static cs_map *cs_map_copy(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) {
+    cs_map *n = cs_map_new();
+    int64_t es = cs_map_esize(kd, vd);
+    if (m->used) {
+        n->entries = cs_alloc((size_t)(m->ecap * es));
+        n->ecap = m->ecap;
+        int64_t j = 0;
+        for (int64_t i = 0; i < m->used; i++) {
+            uint8_t *e = m->entries + i * es;
+            if (!CS_E_LIVE(e)) continue;
+            uint8_t *d = n->entries + j * es;
+            memcpy(d, e, (size_t)es);
+            if (kd->retain) kd->retain(CS_E_KEY(d));
+            if (vd && vd->retain) vd->retain(CS_E_VAL(d, kd));
+            j++;
+        }
+        n->used = n->count = j;
+        cs_map_reindex(n, kd, vd, m->icap ? m->icap : 16);
+    }
+    return n;
+}
+static inline void cs_map_unique(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) {
+    cs_map *m = *pm;
+    if (__builtin_expect(m->rc != 1, 0)) {
+        cs_map *n = cs_map_copy(m, kd, vd);
+        cs_map_release(m, kd, vd);
+        *pm = n;
+    }
+}
+// Entry number for the key, or -1.
+static int64_t cs_map_lookup(cs_map *m, const void *key, uint64_t h, const cs_tdesc *kd, const cs_tdesc *vd) {
+    if (!m->icap) return -1;
+    uint64_t mask = (uint64_t)(m->icap - 1), pos = h & mask;
+    for (;;) {
+        int32_t ix = m->index[pos];
+        if (!ix) return -1;
+        uint8_t *e = cs_map_entry(m, ix - 1, kd, vd);
+        if (CS_E_LIVE(e) && CS_E_HASH(e) == h && kd->eq(CS_E_KEY(e), key)) return ix - 1;
+        pos = (pos + 1) & mask;
+    }
+}
+static inline bool cs_map_has(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) {
+    return cs_map_lookup(m, key, kd->hash(key), kd, vd) >= 0;
+}
+// The value slot for the key, or NULL.
+static inline void *cs_map_find(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) {
+    int64_t i = cs_map_lookup(m, key, kd->hash(key), kd, vd);
+    return i < 0 ? NULL : CS_E_VAL(cs_map_entry(m, i, kd, vd), kd);
+}
+static void *cs_map_get(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, int loc) {
+    void *v = cs_map_find(m, key, kd, vd);
+    if (__builtin_expect(!v, 0)) {
+        cs_buf b = {0};
+        kd->show(&b, key, true);
+        cs_buf_putc(&b, 0);
+        cs_stopf(loc, "key %s is not in the map", b.p);
+    }
+    return v;
+}
+// The value slot for the key, adding the key (its bytes are moved in) if it is new.
+static void *cs_map_put(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, bool *existed) {
+    cs_map_unique(pm, kd, vd);
+    cs_map *m = *pm;
+    uint64_t h = kd->hash(key);
+    int64_t i = cs_map_lookup(m, key, h, kd, vd);
+    if (i >= 0) { *existed = true; return CS_E_VAL(cs_map_entry(m, i, kd, vd), kd); }
+    *existed = false;
+    cs_map_make_room(m, kd, vd);
+    uint8_t *e = cs_map_entry(m, m->used, kd, vd);
+    CS_E_HASH(e) = h;
+    memset(e + 8, 0, 8);
+    CS_E_LIVE(e) = 1;
+    memcpy(CS_E_KEY(e), key, (size_t)kd->size);
+    uint64_t mask = (uint64_t)(m->icap - 1), pos = h & mask;
+    while (m->index[pos]) pos = (pos + 1) & mask;
+    m->index[pos] = (int32_t)(m->used + 1);
+    m->used++;
+    m->count++;
+    return CS_E_VAL(e, kd);
+}
+static void cs_map_remove(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) {
+    cs_map *m = *pm;
+    uint64_t h = kd->hash(key);
+    if (cs_map_lookup(m, key, h, kd, vd) < 0) return;
+    cs_map_unique(pm, kd, vd);
+    m = *pm;
+    int64_t i = cs_map_lookup(m, key, h, kd, vd);
+    uint8_t *e = cs_map_entry(m, i, kd, vd);
+    CS_E_LIVE(e) = 0;
+    if (kd->release) kd->release(CS_E_KEY(e));
+    if (vd && vd->release) vd->release(CS_E_VAL(e, kd));
+    m->count--;
+    // the index keeps pointing at the dead entry; lookups skip it, and it goes away at the next rebuild
+}
+static void cs_map_clear(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) {
+    cs_map_release(*pm, kd, vd);
+    *pm = cs_map_new();
+}
+static bool cs_map_eq(cs_map *a, cs_map *b, const cs_tdesc *kd, const cs_tdesc *vd) {
+    if (a == b) return true;
+    if (a->count != b->count) return false;
+    for (int64_t i = 0; i < a->used; i++) {
+        uint8_t *e = cs_map_entry(a, i, kd, vd);
+        if (!CS_E_LIVE(e)) continue;
+        int64_t j = cs_map_lookup(b, CS_E_KEY(e), CS_E_HASH(e), kd, vd);
+        if (j < 0) return false;
+        if (vd && !vd->eq(CS_E_VAL(e, kd), CS_E_VAL(cs_map_entry(b, j, kd, vd), kd))) return false;
+    }
+    return true;
+}
+static uint64_t cs_map_hash(cs_map *a, const cs_tdesc *kd, const cs_tdesc *vd) {
+    uint64_t h = 0;
+    for (int64_t i = 0; i < a->used; i++) {
+        uint8_t *e = cs_map_entry(a, i, kd, vd);
+        if (!CS_E_LIVE(e)) continue;
+        uint64_t x = CS_E_HASH(e);
+        if (vd) x = cs_hash_u64(x ^ vd->hash(CS_E_VAL(e, kd)));
+        h += cs_hash_u64(x);
+    }
+    return h;
+}
+static void cs_map_show(cs_buf *b, cs_map *a, const cs_tdesc *kd, const cs_tdesc *vd) {
+    cs_buf_putc(b, '{');
+    bool first = true;
+    for (int64_t i = 0; i < a->used; i++) {
+        uint8_t *e = cs_map_entry(a, i, kd, vd);
+        if (!CS_E_LIVE(e)) continue;
+        if (!first) cs_buf_puts(b, ", ");
+        first = false;
+        kd->show(b, CS_E_KEY(e), true);
+        if (vd) { cs_buf_puts(b, ": "); vd->show(b, CS_E_VAL(e, kd), true); }
+    }
+    cs_buf_putc(b, '}');
+}
+
+// ---------------------------------------------------------------- function values, objects, interfaces
+
+typedef struct cs_closure { int64_t rc; void *fn; void (*drop)(struct cs_closure *); } cs_closure;
+static inline cs_closure *cs_clo_retain(cs_closure *c) { if (c && c->rc >= 0) c->rc++; return c; }
+static inline void cs_clo_release(cs_closure *c) {
+    if (c && c->rc > 0 && --c->rc == 0) { if (c->drop) c->drop(c); free(c); }
+}
+
+typedef struct { int id; const void *const *tab; } cs_itab_entry;
+typedef struct cs_class {
+    const struct cs_class *parent;
+    const char *name;
+    void (*drop)(void *obj);
+    void (*show)(cs_buf *b, void *obj);
+    const void *const *vtable;
+    const cs_itab_entry *itabs;
+    int nitabs;
+} cs_class;
+typedef struct cs_obj { int64_t rc; const cs_class *cls; } cs_obj;
+static inline cs_obj *cs_obj_retain(cs_obj *o) { if (o && o->rc >= 0) o->rc++; return o; }
+static inline void cs_obj_release(cs_obj *o) {
+    if (o && o->rc > 0 && --o->rc == 0) { o->cls->drop(o); free(o); }
+}
+static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
+    for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;
+    return false;
+}
+typedef struct { cs_obj *obj; const void *const *tab; } cs_iface;
+static inline const void *const *cs_find_itab(const cs_class *c, int id) {
+    for (int i = 0; i < c->nitabs; i++) if (c->itabs[i].id == id) return c->itabs[i].tab;
+    cs_stopf(-1, "internal error: missing interface table");
+}
+
+typedef struct { int64_t lo, hi; } cs_range;
+static inline int64_t cs_range_len(cs_range r) { return r.hi > r.lo ? r.hi - r.lo : 0; }
+
+// ---------------------------------------------------------------- input, output, the outside world
+
+static void cs_print(cs_str *s, bool newline) {
+    fwrite(s->d, 1, (size_t)s->len, stdout);
+    if (newline) fputc('\n', stdout);
+}
+static cs_str *cs_read_line(void) {
+    char *line = NULL;
+    size_t cap = 0;
+    fflush(stdout);
+    ssize_t n = getline(&line, &cap, stdin);
+    if (n < 0) { free(line); return NULL; }
+    if (n > 0 && line[n - 1] == '\n') n--;
+    cs_str *s = cs_str_new(line, n);
+    free(line);
+    return s;
+}
+static bool cs_parse_int(cs_str *s, int64_t *out) {
+    const uint8_t *p = s->d, *e = s->d + s->len;
+    bool neg = false;
+    if (p < e && (*p == '-' || *p == '+')) { neg = *p == '-'; p++; }
+    if (p == e) return false;
+    uint64_t v = 0;
+    for (; p < e; p++) {
+        if (*p < '0' || *p > '9') return false;
+        uint64_t d = (uint64_t)(*p - '0');
+        if (v > (UINT64_MAX - d) / 10) return false;
+        v = v * 10 + d;
+    }
+    if (neg) { if (v > (uint64_t)INT64_MAX + 1) return false; *out = (int64_t)(0 - v); }
+    else { if (v > (uint64_t)INT64_MAX) return false; *out = (int64_t)v; }
+    return true;
+}
+static bool cs_parse_float(cs_str *s, double *out) {
+    if (s->len == 0 || s->d[0] == ' ' || s->d[0] == '\t' || s->d[0] == '\n') return false;
+    char *end = NULL;
+    errno = 0;
+    double v = strtod((const char *)s->d, &end);
+    if (end != (const char *)s->d + s->len) return false;
+    for (int64_t i = 0; i < s->len; i++) { uint8_t c = s->d[i]; if (c == 'x' || c == 'X' || c == 'p' || c == 'P') return false; }
+    *out = v;
+    return true;
+}
+
+static int cs_argc;
+static char **cs_argv;
+static cs_list *cs_args(const cs_tdesc *td) {
+    int n = cs_argc > 1 ? cs_argc - 1 : 0;
+    cs_list *l = cs_list_new(td, n);
+    for (int i = 0; i < n; i++) ((cs_str **)l->data)[i] = cs_str_new(cs_argv[i + 1], (int64_t)strlen(cs_argv[i + 1]));
+    l->len = n;
+    return l;
+}
+static double cs_clock(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+static uint64_t cs_rng_state = 0;
+static double cs_random(void) {
+    if (!cs_rng_state) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); cs_rng_state = (uint64_t)ts.tv_nsec * 6364136223846793005ull + (uint64_t)ts.tv_sec + 1442695040888963407ull; }
+    cs_rng_state ^= cs_rng_state << 13; cs_rng_state ^= cs_rng_state >> 7; cs_rng_state ^= cs_rng_state << 17;
+    return (double)(cs_rng_state >> 11) * (1.0 / 9007199254740992.0);
+}
+static cs_str *cs_env(cs_str *name) {
+    const char *v = getenv((const char *)name->d);
+    return v ? cs_str_new(v, (int64_t)strlen(v)) : NULL;
+}
+static cs_str *cs_read_file(cs_str *path) {
+    FILE *f = fopen((const char *)path->d, "rb");
+    if (!f) return NULL;
+    cs_buf b = {0};
+    char tmp[65536];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) cs_buf_put(&b, tmp, (int64_t)n);
+    bool bad = ferror(f);
+    fclose(f);
+    if (bad) { free(b.p); return NULL; }
+    return cs_buf_take(&b);
+}
+static bool cs_write_file(cs_str *path, cs_str *text) {
+    FILE *f = fopen((const char *)path->d, "wb");
+    if (!f) return false;
+    bool ok = fwrite(text->d, 1, (size_t)text->len, f) == (size_t)text->len;
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+static double cs_f2i_check(double d, double lo, double hi, const char *ty, int loc) {
+    if (!(d >= lo && d <= hi)) {
+        cs_buf b = {0};
+        cs_show_float(&b, d);
+        cs_buf_putc(&b, 0);
+        cs_stopf(loc, "%s does not fit in %s", b.p, ty);
+    }
+    return d;
+}
+
+// ---------------------------------------------------------------- start-up
+
+static char *cs_stack_lo, *cs_stack_hi;
+static void cs_on_segv(int sig, siginfo_t *si, void *ctx) {
+    (void)sig; (void)ctx;
+    char *a = (char *)si->si_addr;
+    static const char m1[] = "stop: out of stack\n";
+    static const char m2[] = "stop: internal error: the program touched memory it should not have\n";
+    fflush(stdout);
+    if (a >= cs_stack_lo - 65536 && a < cs_stack_hi) { ssize_t r = write(2, m1, sizeof m1 - 1); (void)r; }
+    else { ssize_t r = write(2, m2, sizeof m2 - 1); (void)r; }
+    _exit(70);
+}
+static void cs_rt_init(int argc, char **argv) {
+    cs_argc = argc;
+    cs_argv = argv;
+    static char buf[1 << 16];
+    setvbuf(stdout, buf, _IOFBF, sizeof buf);
+    struct rlimit rl;
+    char here;
+    cs_stack_hi = &here + 65536;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) cs_stack_lo = cs_stack_hi - rl.rlim_cur - 65536;
+    else cs_stack_lo = cs_stack_hi - ((size_t)1 << 30);
+    static char alt[1 << 16];
+    stack_t ss = { alt, 0, sizeof alt };
+    sigaltstack(&ss, NULL);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = cs_on_segv;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+}
+#endif

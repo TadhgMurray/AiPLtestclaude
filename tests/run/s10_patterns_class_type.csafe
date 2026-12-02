@@ -1,0 +1,34 @@
+class Animal {
+    fixed string name;
+}
+
+class Dog : Animal {
+    int tricks = 0;
+}
+
+class Cat : Animal {
+}
+
+class Counter {
+    int count;
+}
+
+string kind(Animal a) {
+    | Dog d => return "dog {d.name} {d.tricks}";
+    | Cat c => return "cat {c.name}";
+    | _     => return "animal {a.name}";
+}
+
+string count_str(Counter k) {
+    | Counter{count: 0}  => return "zero";
+    | Counter{count: cn} => return "count {cn}";
+}
+
+int main() {
+    print(kind(Dog{name: "rex", tricks: 3}));
+    print(kind(Cat{name: "tom"}));
+    print(kind(Animal{name: "generic"}));
+    print(count_str(Counter{count: 0}));
+    print(count_str(Counter{count: 4}));
+    return 0;
+}

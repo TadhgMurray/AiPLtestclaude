@@ -1,0 +1,27 @@
+struct Point {
+    int x;
+    int y;
+}
+
+struct Named {
+    string name;
+    Point at;
+}
+
+int main() {
+    fixed Point a = Point{x: 1, y: 2};
+    fixed Point b = Point{x: 1, y: 2};
+    fixed Point c = Point{x: 2, y: 1};
+    print(a == b);
+    print(a == c);
+    print(a != c);
+    print(a != b);
+    fixed Named n1 = Named{name: "n", at: a};
+    fixed Named n2 = Named{name: "n", at: b};
+    fixed Named n3 = Named{name: "n", at: c};
+    fixed Named n4 = Named{name: "m", at: a};
+    print(n1 == n2);
+    print(n1 == n3);
+    print(n1 == n4);
+    return 0;
+}

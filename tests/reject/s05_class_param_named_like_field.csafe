@@ -1,0 +1,10 @@
+// Breaks 5.3 and 6.5: a parameter cannot have the same name as a field of its class.
+class Account {
+    int balance = 0;
+
+    void deposit(int balance) { print(balance); } // ERROR
+}
+
+int main() {
+    return 0;
+}

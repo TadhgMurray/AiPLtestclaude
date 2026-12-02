@@ -1,0 +1,21 @@
+int main() {
+    fixed float pi_ish = 3.14159;
+    fixed string w = "ab";
+    fixed int big = 12345;
+    fixed int small = 7;
+    print("{pi_ish:.2}");
+    print("{pi_ish:.4}");
+    print("{2.5:.3}");
+    print("[{42:6}]");
+    print("[{w:5}]");
+    print("[{small:3}]");
+    print("[{big:3}]");
+    print("[{-5:4}]");
+    print("{4096:x}");
+    print("{16:x}");
+    print("{0:x}");
+    print("{10 / 4.0:.2}");
+    print("{0.1 + 0.2:.3}");
+    print("{small:4}|{w:3}|{small:2}");
+    return 0;
+}

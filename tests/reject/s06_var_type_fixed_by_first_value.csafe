@@ -1,0 +1,7 @@
+// Breaks 6.2: var decides the type once, on its line; x stays an int.
+int main() {
+    var x = 5;
+    x = "five"; // ERROR
+    print(x);
+    return 0;
+}

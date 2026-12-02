@@ -1,0 +1,9 @@
+// Breaks 7.3: the returned value must have the function's return type.
+int f() {
+    return "a"; // ERROR
+}
+
+int main() {
+    print(f());
+    return 0;
+}

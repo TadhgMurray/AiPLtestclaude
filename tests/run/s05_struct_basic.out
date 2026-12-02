@@ -1,0 +1,8 @@
+Point{x: 10, y: 4}
+Point{x: 1, y: 0}
+Point{x: 1, y: 2}
+14
+Point{x: 1, y: 5}
+Point{x: 1, y: 0}
+Person{name: "ada", age: 36}
+ada

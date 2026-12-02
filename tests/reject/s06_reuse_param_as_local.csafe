@@ -1,0 +1,10 @@
+// Breaks 6.5: a local cannot reuse the name of a parameter.
+void f(int n) {
+    fixed int n = 2; // ERROR
+    print(n);
+}
+
+int main() {
+    f(1);
+    return 0;
+}

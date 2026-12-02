@@ -1,0 +1,11 @@
+// Breaks 5.2: the data in an enum case is only reachable through a pattern.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+int main() {
+    fixed Shape s = Circle(1.0);
+    print(s.r); // ERROR
+    return 0;
+}

@@ -1,0 +1,24 @@
+int main() {
+    fixed int[] a = [1, 2];
+    fixed int[] c = [3];
+    print(a + c);
+    print(c + a + c);
+    print([0] * 5);
+    print(a * 2);
+    print(a * 0);
+    print(3 in [1, 2, 3]);
+    print(4 in [1, 2, 3]);
+    print("a" in ["a", "b"]);
+    print(a == [1, 2]);
+    print(a == [1, 2, 3]);
+    print(a == [2, 1]);
+    print(a != [1, 3]);
+    fixed int[][] nested = [[1], [2, 3]];
+    print(nested == [[1], [2, 3]]);
+    print(nested == [[1], [2]]);
+    fixed int[] e1 = [];
+    fixed int[] e2 = [];
+    print(e1 == e2);
+    print(len(a + c));
+    return 0;
+}

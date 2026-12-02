@@ -1,0 +1,20 @@
+int main() {
+    fixed int n = 3;
+    fixed float f = n;
+    float g = 10;
+    fixed int big = 9007199254740993;
+    fixed float bf = big;
+    print(7 / 2.0);
+    print(7.0 / 2);
+    print(2 * 1.5);
+    print(f);
+    print(g / 4);
+    print(1 + 2 + 0.5);
+    print(0.1 + 0.2);
+    print(10 / 4);
+    print(10.0 / 4);
+    print(float(10) / 4);
+    print(bf);
+    print(n + 0.0);
+    return 0;
+}

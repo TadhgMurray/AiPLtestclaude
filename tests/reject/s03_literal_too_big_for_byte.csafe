@@ -1,0 +1,6 @@
+// Breaks 3.5 and 4.1: a whole-number literal becomes a sized type only when the value fits (byte is 0 to 255).
+int main() {
+    fixed byte b = 300; // ERROR
+    print(b);
+    return 0;
+}

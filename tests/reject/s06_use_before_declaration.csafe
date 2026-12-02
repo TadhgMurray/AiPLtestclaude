@@ -1,0 +1,6 @@
+// Breaks 6.4: a local name is visible only from its declaration onward.
+int main() {
+    print(x); // ERROR
+    fixed int x = 1;
+    return 0;
+}

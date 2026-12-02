@@ -1,0 +1,31 @@
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    fixed string name = "ada";
+    fixed int age = 36;
+    fixed float price = 2.5;
+    fixed int qty = 4;
+    print("{name} is {age} years old, {price * qty:.2} due");
+    print("sum {1 + 2} and {age * 2}");
+    print("{name}{name}");
+    print("len {len(name)}");
+    print("{name.upper()}");
+    fixed int[] xs = [5, 6];
+    print("first {xs[0]} last {xs[-1]}");
+    print("{age > 30}");
+    fixed (int, int) t = (1, 2);
+    print("tuple {t} {t.0}");
+    fixed Point p = Point{x: 1, y: 2};
+    print("point {p} {p.x}");
+    print("{-age}");
+    print("a{age}b{age}c");
+    print("{xs}");
+    print("{price}");
+    print("{name == name}");
+    print("no braces here");
+    print("{name}");
+    return 0;
+}

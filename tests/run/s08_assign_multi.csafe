@@ -1,0 +1,25 @@
+int main() {
+    int a = 1;
+    int b = 2;
+    a, b = b, a;
+    print("{a} {b}");
+    int f1 = 0;
+    int f2 = 1;
+    for i in 0..10 {
+        f1, f2 = f2, f1 + f2;
+    }
+    print(f1);
+    int[] xs = [1, 2, 3];
+    xs[0], xs[2] = xs[2], xs[0];
+    print(xs);
+    int p = 1;
+    int q = 2;
+    int r = 3;
+    p, q, r = q, r, p;
+    print("{p} {q} {r}");
+    string s1 = "x";
+    string s2 = "y";
+    s1, s2 = s2 + "1", s1 + "2";
+    print("{s1} {s2}");
+    return 0;
+}

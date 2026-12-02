@@ -1,0 +1,10 @@
+int shl(int a, int n) {
+    return a << n; // STOP
+}
+
+int main() {
+    print(shl(1, 10));
+    print(shl(3, 4));
+    print(shl(1, 70));
+    return 0;
+}

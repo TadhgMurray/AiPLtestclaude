@@ -1,0 +1,10 @@
+int[] rep(int[] xs, int n) {
+    return xs * n; // STOP
+}
+
+int main() {
+    print(rep([1], 3));
+    print(rep([1], 0));
+    print(rep([1], -1));
+    return 0;
+}

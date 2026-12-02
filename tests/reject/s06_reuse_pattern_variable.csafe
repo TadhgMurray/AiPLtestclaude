@@ -1,0 +1,8 @@
+// Breaks 6.5 and 10.2: a lowercase name in a pattern always creates a new variable, so it cannot reuse a visible name.
+int main() {
+    fixed int n = 1;
+    case ((2, 3)) {
+        | (n, _) => print("x"); // ERROR
+    }
+    return 0;
+}

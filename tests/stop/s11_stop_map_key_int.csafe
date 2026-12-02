@@ -1,0 +1,10 @@
+string lookup(map<int, string> m, int k) {
+    return m[k]; // STOP
+}
+
+int main() {
+    fixed map<int, string> m = {1: "one"};
+    print(lookup(m, 1));
+    print(lookup(m, 42));
+    return 0;
+}

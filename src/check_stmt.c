@@ -1,0 +1,995 @@
+// Checker, part 2: function bodies and statements.
+#include "check.h"
+
+// ---------------------------------------------------------------- scopes
+
+void ctx_init(FnCtx *ctx, Func *f, Module *m, FnCtx *outer) {
+    memset(ctx, 0, sizeof *ctx);
+    ctx->fn = f;
+    ctx->mod = m;
+    ctx->outer = outer;
+    ctx->tbinds = outer ? outer->tbinds : func_tbinds(f);
+}
+
+void push_scope(FnCtx *ctx) {
+    Scope *s = xalloc(sizeof *s);
+    s->parent = ctx->scope;
+    s->narrow_mark = ctx->narrows.len;
+    ctx->scope = s;
+}
+
+void pop_scope(FnCtx *ctx) {
+    Scope *s = ctx->scope;
+    if (!ctx->mod->is_lib) {
+        for (int i = 0; i < s->vars.len; i++) {
+            CVar *v = s->vars.data[i];
+            if (!v->is_fixed && !v->mutated && v->has_init && !v->is_tmp && !v->is_param && !v->alias &&
+                strcmp(v->name, "_") != 0)
+                warn_at(v->loc, "`%s` never changes; declare it `fixed`", v->name);
+        }
+    }
+    pop_narrows(ctx, s->narrow_mark);
+    ctx->scope = s->parent;
+}
+
+CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner) {
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        for (Scope *s = c->scope; s; s = s->parent) {
+            for (int i = s->vars.len - 1; i >= 0; i--) {
+                if (s->vars.data[i]->name == name) {
+                    if (owner) *owner = c;
+                    return s->vars.data[i];
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+void check_name_free(FnCtx *ctx, const char *name, Loc loc) {
+    if (strcmp(name, "_") == 0) return;
+    CVar *v = lookup_local(ctx, name, NULL);
+    if (v) {
+        error_at(loc, "`%s` is already declared (line %d); a name that is visible cannot be declared again", name, v->loc.line);
+        return;
+    }
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        if (c->this_type) {
+            if (find_field(c->this_type, name, NULL)) {
+                error_at(loc, "`%s` is already the name of a field of `%s`", name, type_str(c->this_type));
+                return;
+            }
+            if (find_method(c->this_type, name)) {
+                error_at(loc, "`%s` is already the name of a method of `%s`", name, type_str(c->this_type));
+                return;
+            }
+        }
+    }
+    Sym *s = mod_lookup_own(ctx->mod, name);
+    if (s) {
+        const char *what = s->kind == SYM_FUNC ? "a function" : s->kind == SYM_GLOBAL ? "a global variable" :
+                           s->kind == SYM_MODULE ? "an imported module" : "a type";
+        error_at(loc, "`%s` is already the name of %s; a name that is visible cannot be declared again", name, what);
+    }
+}
+
+CVar *declare_local(FnCtx *ctx, const char *name, Type *type, Loc loc, bool is_fixed, bool has_init) {
+    check_name_free(ctx, name, loc);
+    CVar *v = xalloc(sizeof *v);
+    v->name = name;
+    v->type = type;
+    v->id = next_id();
+    v->loc = loc;
+    v->fn = ctx->fn;
+    v->is_fixed = is_fixed;
+    v->has_init = has_init;
+    v->da = -1;
+    v->loop_depth = ctx->loop_depth;
+    v->cname = strcmp(name, "_") == 0 ? xfmt("u_%d", v->id) : xfmt("v_%s", name);
+    if (!has_init) {
+        if (ctx->nda >= 256) error_at(loc, "too many variables declared without a value in one function");
+        else {
+            v->da = ctx->nda++;
+            ctx->flow.assigned[v->da / 64] &= ~(1ull << (v->da % 64));
+            ctx->flow.maybe[v->da / 64] &= ~(1ull << (v->da % 64));
+        }
+    }
+    vec_push(ctx->scope->vars, v);
+    return v;
+}
+
+CVar *new_tmp(FnCtx *ctx, Type *type) {
+    CVar *v = xalloc(sizeof *v);
+    v->type = type;
+    v->id = next_id();
+    v->fn = ctx->fn;
+    v->is_tmp = true;
+    v->has_init = true;
+    v->da = -1;
+    v->name = "";
+    v->cname = xfmt("t%d", v->id);
+    return v;
+}
+
+// ---------------------------------------------------------------- statements: helpers
+
+void emit(FnCtx *ctx, CStmt *s) { vec_push(*ctx->out, s); }
+
+CStmt *cs_new(CSKind k, Loc loc) {
+    CStmt *s = xalloc(sizeof *s);
+    s->kind = k;
+    s->loc = loc;
+    return s;
+}
+CStmt *cs_let(CVar *v, CExpr *e, Loc loc) { CStmt *s = cs_new(CS_LET, loc); s->var = v; s->e = e; return s; }
+CStmt *cs_expr(CExpr *e) { CStmt *s = cs_new(CS_EXPR, e->loc); s->e = e; return s; }
+CStmt *cs_assign(CExpr *target, CExpr *e, Loc loc) { CStmt *s = cs_new(CS_ASSIGN, loc); s->target = target; s->e = e; return s; }
+CStmt *cs_check(CExpr *cond, int stop, CExpr *msg, Loc loc) {
+    CStmt *s = cs_new(CS_CHECK, loc);
+    s->e = cond;
+    s->stop = stop;
+    s->msg = msg;
+    return s;
+}
+
+Flow flow_merge(Flow a, Flow b) {
+    if (a.dead) return b;
+    if (b.dead) return a;
+    Flow r;
+    for (int i = 0; i < 4; i++) { r.assigned[i] = a.assigned[i] & b.assigned[i]; r.maybe[i] = a.maybe[i] | b.maybe[i]; }
+    r.dead = false;
+    return r;
+}
+
+void da_assign(FnCtx *ctx, CVar *v, Loc loc) {
+    if (v->da < 0 || v->fn != ctx->fn) return;
+    uint64_t bit = 1ull << (v->da % 64);
+    int w = v->da / 64;
+    if (v->is_fixed) {
+        if (ctx->flow.maybe[w] & bit) {
+            if (v->is_field_proxy) error_at(loc, "the fixed field `%s` may already have a value here", v->name);
+            else error_at(loc, "the fixed variable `%s` may already have a value here", v->name);
+        } else if (ctx->loop_depth > v->loop_depth) {
+            error_at(loc, "the fixed %s `%s` would be assigned on every pass of this loop", v->is_field_proxy ? "field" : "variable", v->name);
+        }
+    }
+    ctx->flow.assigned[w] |= bit;
+    ctx->flow.maybe[w] |= bit;
+}
+
+void push_narrow(FnCtx *ctx, CVar *v, Type *t) {
+    Narrow n = { v, v->narrowed };
+    vec_push(ctx->narrows, n);
+    v->narrowed = t;
+}
+
+void pop_narrows(FnCtx *ctx, int mark) {
+    while (ctx->narrows.len > mark) {
+        Narrow n = ctx->narrows.data[--ctx->narrows.len];
+        n.var->narrowed = n.prev;
+    }
+}
+
+static CVar *narrowable(FnCtx *ctx, Expr *e) {
+    if (e->kind != E_IDENT) return NULL;
+    FnCtx *owner = NULL;
+    CVar *v = lookup_local(ctx, e->name, &owner);
+    if (!v || owner != ctx || v->alias) return NULL;
+    Type *cur = v->narrowed ? v->narrowed : v->type;
+    if (!cur || cur->kind != TY_OPT) return NULL;
+    return v;
+}
+
+void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth) {
+    if (!cond) return;
+    if (cond->kind == E_UNARY && cond->op == T_BANG) { narrow_from_cond(ctx, cond->a, !truth); return; }
+    if (cond->kind != E_BINARY) return;
+    if (cond->op == T_ANDAND) {
+        if (truth) { narrow_from_cond(ctx, cond->a, true); narrow_from_cond(ctx, cond->b, true); }
+        return;
+    }
+    if (cond->op == T_OROR) {
+        if (!truth) { narrow_from_cond(ctx, cond->a, false); narrow_from_cond(ctx, cond->b, false); }
+        return;
+    }
+    if (cond->op == T_NE || cond->op == T_EQ) {
+        Expr *other = cond->a->kind == E_NONE ? cond->b : cond->b->kind == E_NONE ? cond->a : NULL;
+        if (!other) return;
+        bool not_none = (cond->op == T_NE) == truth;
+        if (!not_none) return;
+        CVar *v = narrowable(ctx, other);
+        if (!v) return;
+        Type *cur = v->narrowed ? v->narrowed : v->type;
+        push_narrow(ctx, v, cur->elem);
+    }
+}
+
+// Names of variables assigned directly anywhere inside s.
+static void collect_assigned(Stmt *s, NameVec *out) {
+    if (!s) return;
+    switch (s->kind) {
+    case S_ASSIGN: case S_INCDEC:
+        for (int i = 0; i < s->ntargets; i++)
+            if (s->targets[i]->kind == E_IDENT) vec_push(*out, s->targets[i]->name);
+        break;
+    case S_IF: collect_assigned(s->then_s, out); collect_assigned(s->else_s, out); break;
+    case S_WHILE: case S_FORIN: collect_assigned(s->body, out); break;
+    case S_FORC: collect_assigned(s->init_s, out); collect_assigned(s->step_s, out); collect_assigned(s->body, out); break;
+    case S_CASE: for (int i = 0; i < s->narms; i++) collect_assigned(s->arms[i].body, out); break;
+    case S_BLOCK: for (int i = 0; i < s->nstmts; i++) collect_assigned(s->stmts[i], out); break;
+    default: break;
+    }
+}
+
+static void forget_narrowings_in(FnCtx *ctx, Stmt *body, Stmt *extra) {
+    NameVec names = {0};
+    collect_assigned(body, &names);
+    collect_assigned(extra, &names);
+    for (int i = 0; i < names.len; i++) {
+        FnCtx *owner = NULL;
+        CVar *v = lookup_local(ctx, names.data[i], &owner);
+        if (v && owner == ctx) v->narrowed = NULL;
+    }
+}
+
+void check_body_stmts(FnCtx *ctx, Stmt *s, StmtVec *out) {
+    StmtVec *save = ctx->out;
+    ctx->out = out;
+    push_scope(ctx);
+    if (s->kind == S_BLOCK) for (int i = 0; i < s->nstmts; i++) check_stmt(ctx, s->stmts[i]);
+    else check_stmt(ctx, s);
+    pop_scope(ctx);
+    ctx->out = save;
+}
+
+static bool is_true_lit(Expr *e) { return e && e->kind == E_BOOL && e->ival; }
+static bool is_false_lit(Expr *e) { return e && e->kind == E_BOOL && !e->ival; }
+
+static CExpr *unchecked_add(CExpr *a, int64_t k, Loc loc) {
+    CExpr *e = ce_bin(OP_ADD, a, ce_int(k, a->type, loc), a->type, loc);
+    e->checked = false;
+    return e;
+}
+
+static void emit_contract_checks(FnCtx *ctx, Expr **conds, int n, int stop) {
+    bool save = ctx->in_contract;
+    ctx->in_contract = true;
+    for (int i = 0; i < n; i++) {
+        CExpr *c = check_cond(ctx, conds[i], "a contract");
+        emit(ctx, cs_check(c, stop, NULL, conds[i]->loc));
+    }
+    ctx->in_contract = save;
+}
+
+// ---------------------------------------------------------------- for ... in
+
+static void lock_root(CExpr *iter, bool on) {
+    if (iter && iter->kind == CE_VAR && !iter->var->is_tmp) iter->var->locked = on;
+}
+
+static void declare_loop_var(FnCtx *ctx, const char *name, CExpr *value, Loc loc) {
+    CVar *v = declare_local(ctx, name, value->type, loc, true, true);
+    v->used = true;
+    emit(ctx, cs_let(v, value, loc));
+}
+
+void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, void (*body_fn)(FnCtx *, void *), void *arg) {
+    push_scope(ctx);                       // holds the loop's hidden variables
+    CStmt *loop = cs_new(CS_LOOP, loc);
+    StmtVec body = {0}, step = {0};
+    Flow f0;
+    bool save_break = ctx->break_seen;
+    CVar *locked = NULL;
+
+    if (is_ref) {
+        CExpr *place = check_place(ctx, iter_ast, true, "loop over with `for ref`");
+        if (place->type->kind != TY_LIST) {
+            if (place->type->kind != TY_ERROR) error_at(iter_ast->loc, "`for ref` needs a list, but this is `%s`", type_str(place->type));
+            pop_scope(ctx);
+            return;
+        }
+        if (!fv->v1 || fv->v2) { error_at(fv->loc, "`for ref` takes one name: `for ref x in xs`"); pop_scope(ctx); return; }
+        place = stabilize_place(ctx, place);
+        CVar *root = place_root(place);
+        CVar *n = new_tmp(ctx, t_int), *i = new_tmp(ctx, t_int);
+        emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_copy(place)), loc));
+        emit(ctx, cs_let(i, ce_int(0, t_int, loc), loc));
+        loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(n, loc), loc);
+        vec_push(step, cs_assign(ce_var(i, loc), unchecked_add(ce_var(i, loc), 1, loc), loc));
+        f0 = ctx->flow;
+        ctx->loop_depth++;
+        ctx->break_seen = false;
+        StmtVec *save = ctx->out;
+        ctx->out = &body;
+        push_scope(ctx);
+        CVar *x = declare_local(ctx, fv->v1, place->type->elem, fv->loc, false, true);
+        x->alias = ce_index(ce_copy(place), ce_var(i, loc), place->type->elem, true, loc);
+        x->used = true;
+        if (root) root->mutated = true;
+        body_fn(ctx, arg);
+        pop_scope(ctx);
+        ctx->out = save;
+    } else {
+        CExpr *iter = check_expr(ctx, iter_ast, NULL);
+        Type *it = iter->type;
+        if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
+        if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
+        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE) {
+            if (it->kind == TY_STREAM) error_at(iter_ast->loc, "streams are not available yet in this version of the compiler");
+            else error_at(iter_ast->loc, "cannot loop over a `%s`", type_str(it));
+            pop_scope(ctx);
+            return;
+        }
+        if (fv->v2 && (it->kind == TY_SET || it->kind == TY_RANGE)) {
+            error_at(fv->loc, "a %s has no positions or keys; use one name: `for x in ...`", it->kind == TY_SET ? "set" : "range");
+            pop_scope(ctx);
+            return;
+        }
+        CVar *lockvar = (iter->kind == CE_VAR && !iter->var->is_tmp && iter->var->fn == ctx->fn) ? iter->var : NULL;
+        CVar *i = new_tmp(ctx, t_int);
+        CVar *src = NULL, *n = new_tmp(ctx, t_int), *clen = NULL;
+        if (it->kind == TY_RANGE) {
+            CExpr *lo, *hi;
+            if (iter->kind == CE_RANGE) { lo = iter->a; hi = iter->b; }
+            else {
+                src = new_tmp(ctx, it);
+                emit(ctx, cs_let(src, iter, loc));
+                lo = ce_new(CE_TUPLE_GET, t_int, loc); lo->a = ce_var(src, loc); lo->index = 0;
+                hi = ce_new(CE_TUPLE_GET, t_int, loc); hi->a = ce_var(src, loc); hi->index = 1;
+            }
+            emit(ctx, cs_let(i, lo, loc));
+            emit(ctx, cs_let(n, hi, loc));
+        } else {
+            src = new_tmp(ctx, it);
+            emit(ctx, cs_let(src, iter, loc));
+            emit(ctx, cs_let(i, ce_int(0, t_int, loc), loc));
+            if (it->kind == TY_LIST || it->kind == TY_STRING) emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc)), loc));
+            else emit(ctx, cs_let(n, ce_intr(I_MAP_CAP, t_int, loc, 1, ce_var(src, loc)), loc));
+            if (it->kind == TY_STRING) {
+                clen = new_tmp(ctx, t_int);
+                emit(ctx, cs_let(clen, ce_int(1, t_int, loc), loc));
+            }
+        }
+        loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(n, loc), loc);
+        if (clen) {
+            CExpr *sum = ce_bin(OP_ADD, ce_var(i, loc), ce_var(clen, loc), t_int, loc);
+            sum->checked = false;
+            vec_push(step, cs_assign(ce_var(i, loc), sum, loc));
+        } else vec_push(step, cs_assign(ce_var(i, loc), unchecked_add(ce_var(i, loc), 1, loc), loc));
+
+        f0 = ctx->flow;
+        ctx->loop_depth++;
+        ctx->break_seen = false;
+        StmtVec *save = ctx->out;
+        StmtVec inner = {0};
+        ctx->out = &inner;
+        push_scope(ctx);
+        // the element(s) for this pass
+        CExpr *elem = NULL, *key = NULL;
+        switch (it->kind) {
+        case TY_RANGE: elem = ce_var(i, loc); break;
+        case TY_LIST: elem = ce_index(ce_var(src, loc), ce_var(i, loc), it->elem, false, loc); key = ce_var(i, loc); break;
+        case TY_STRING:
+            emit(ctx, cs_assign(ce_var(clen, loc), ce_intr(I_STR_CHARLEN, t_int, loc, 2, ce_var(src, loc), ce_var(i, loc)), loc));
+            elem = ce_intr(I_STR_DECODE, t_char, loc, 2, ce_var(src, loc), ce_var(i, loc));
+            key = ce_var(i, loc);
+            break;
+        case TY_SET: elem = ce_intr(I_MAP_KEY_AT, it->elem, loc, 2, ce_var(src, loc), ce_var(i, loc)); break;
+        case TY_MAP:
+            key = ce_intr(I_MAP_KEY_AT, it->elem, loc, 2, ce_var(src, loc), ce_var(i, loc));
+            elem = fv->v2 ? ce_intr(I_MAP_VAL_AT, it->val, loc, 2, ce_var(src, loc), ce_var(i, loc)) : key;
+            break;
+        default: break;
+        }
+        if (fv->pat) {
+            CVar *tmp = new_tmp(ctx, elem->type);
+            emit(ctx, cs_let(tmp, elem, loc));
+            bind_pattern(ctx, fv->pat, ce_var(tmp, loc), true);
+        } else if (fv->v2) {
+            declare_loop_var(ctx, fv->v1, key, fv->loc);
+            declare_loop_var(ctx, fv->v2, elem, fv->loc);
+        } else {
+            declare_loop_var(ctx, fv->v1, elem, fv->loc);
+        }
+        if (lockvar && !lockvar->locked) { lockvar->locked = true; locked = lockvar; }
+        body_fn(ctx, arg);
+        pop_scope(ctx);
+        ctx->out = save;
+        if (it->kind == TY_SET || it->kind == TY_MAP) {
+            // skip slots whose entry was removed
+            CStmt *live = cs_new(CS_IF, loc);
+            live->e = ce_intr(I_MAP_LIVE, t_bool, loc, 2, ce_var(src, loc), ce_var(i, loc));
+            live->body = inner.data;
+            live->nbody = inner.len;
+            vec_push(body, live);
+        } else body = inner;
+    }
+    if (locked) locked->locked = false;
+    (void)lock_root;
+    ctx->loop_depth--;
+    Flow fb = ctx->flow;
+    ctx->flow = f0;
+    for (int k = 0; k < 4; k++) ctx->flow.maybe[k] |= fb.maybe[k];
+    ctx->flow.dead = false;
+    ctx->break_seen = save_break;
+    loop->body = body.data;
+    loop->nbody = body.len;
+    loop->step = step.data;
+    loop->nstep = step.len;
+    emit(ctx, loop);
+    pop_scope(ctx);
+}
+
+static void forin_stmt_body(FnCtx *ctx, void *arg) {
+    Stmt *s = arg;
+    emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+    for (int k = 0; k < s->body->nstmts; k++) check_stmt(ctx, s->body->stmts[k]);
+}
+
+static void check_forin(FnCtx *ctx, Stmt *s) {
+    forget_narrowings_in(ctx, s->body, NULL);
+    lower_forin(ctx, &s->fv, s->iter, s->is_ref, s->loc, forin_stmt_body, s);
+}
+
+// ---------------------------------------------------------------- assignment
+
+static int binop_of_assign(int op) {
+    switch (op) {
+    case T_PLUSEQ: return T_PLUS;
+    case T_MINUSEQ: return T_MINUS;
+    case T_STAREQ: return T_STAR;
+    case T_SLASHEQ: return T_SLASH;
+    case T_PERCENTEQ: return T_PERCENT;
+    case T_PLUSWEQ: return T_PLUSW;
+    case T_MINUSWEQ: return T_MINUSW;
+    case T_STARWEQ: return T_STARW;
+    case T_AMPEQ: return T_AMP;
+    case T_PIPEEQ: return T_PIPE;
+    case T_CARETEQ: return T_CARET;
+    case T_SHLEQ: return T_SHL;
+    case T_SHREQ: return T_SHR;
+    default: return 0;
+    }
+}
+
+CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc);   // check_expr.c
+
+static void note_assigned(FnCtx *ctx, CExpr *place, Loc loc) {
+    if (place->kind == CE_VAR) {
+        CVar *v = place->var;
+        da_assign(ctx, v, loc);
+        v->narrowed = NULL;
+    } else if (ctx->in_ctor && ctx->field_proxy && place->kind == CE_FIELD && place->a->kind == CE_VAR &&
+               place->a->var == ctx->this_var && place->index < ctx->nfield_proxy) {
+        da_assign(ctx, ctx->field_proxy[place->index], loc);
+    }
+}
+
+static void check_assign(FnCtx *ctx, Stmt *s) {
+    Loc loc = s->loc;
+    if (s->ntargets > 1) {
+        // work out every right side first, then store
+        CVar **tmps = xalloc(sizeof(CVar *) * (size_t)s->ntargets);
+        CExpr **places = xalloc(sizeof(CExpr *) * (size_t)s->ntargets);
+        for (int i = 0; i < s->ntargets; i++) places[i] = check_place(ctx, s->targets[i], true, "assign to");
+        for (int i = 0; i < s->ntargets; i++) {
+            CExpr *v = check_expr_to(ctx, s->values[i], places[i]->type, "the assignment");
+            tmps[i] = new_tmp(ctx, places[i]->type);
+            emit(ctx, cs_let(tmps[i], v, loc));
+        }
+        for (int i = 0; i < s->ntargets; i++) {
+            emit(ctx, cs_assign(places[i], ce_var(tmps[i], loc), loc));
+            note_assigned(ctx, places[i], loc);
+        }
+        return;
+    }
+    CExpr *place = check_place(ctx, s->targets[0], true, "assign to");
+    if (place->type->kind == TY_ERROR) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
+    if (s->kind == S_INCDEC || s->op != T_ASSIGN) {
+        int bop = s->kind == S_INCDEC ? (s->op == T_INC ? T_PLUS : T_MINUS) : binop_of_assign(s->op);
+        if (place->kind == CE_VAR && place->var->da >= 0 && place->var->fn == ctx->fn &&
+            !(ctx->flow.assigned[place->var->da / 64] & (1ull << (place->var->da % 64))) && !ctx->flow.dead)
+            error_at(loc, "`%s` may not have a value yet here", place->var->name);
+        place = stabilize_place(ctx, place);
+        CExpr *rhs;
+        if (s->kind == S_INCDEC) {
+            if (!type_is_number(place->type)) { error_at(loc, "`%s` works on numbers, but this is `%s`", tok_name((Tok)s->op), type_str(place->type)); return; }
+            rhs = type_is_float(place->type) ? ce_new(CE_FLOAT, place->type, loc) : ce_int(1, place->type, loc);
+            if (type_is_float(place->type)) rhs->fval = 1.0;
+        } else {
+            Type *want = (bop == T_SHL || bop == T_SHR) ? NULL :
+                         (place->type->kind == TY_LIST && bop == T_STAR) ? t_int : place->type;
+            rhs = check_expr(ctx, s->values[0], want);
+        }
+        CExpr *read = ce_copy(place);
+        if (read->kind == CE_MAP_GET) read->checked = true;
+        CExpr *val = binary_values(ctx, bop, read, rhs, loc);
+        val = coerce(ctx, val, place->type, loc, "the assignment");
+        emit(ctx, cs_assign(place, val, loc));
+        note_assigned(ctx, place, loc);
+        return;
+    }
+    CExpr *val = check_expr_to(ctx, s->values[0], place->type, "the assignment");
+    emit(ctx, cs_assign(place, val, loc));
+    note_assigned(ctx, place, loc);
+}
+
+// ---------------------------------------------------------------- statements
+
+static void check_return(FnCtx *ctx, Stmt *s) {
+    Func *f = ctx->fn;
+    Loc loc = s->loc;
+    if (ctx->in_global_init) { error_at(loc, "`return` outside a function"); return; }
+    if (f->is_ctor) {
+        if (s->expr) error_at(loc, "a constructor does not return a value");
+        emit(ctx, cs_new(CS_RETURN, loc));
+        ctx->flow.dead = true;
+        return;
+    }
+    FuncDecl *d = f->decl;
+    int nens = d ? d->nensures : 0;
+    if (!s->expr) {
+        if (ctx->ret_unknown) { ctx->ret_type = t_void; ctx->ret_unknown = false; }
+        if (ctx->ret_type != t_void && ctx->ret_type->kind != TY_ERROR)
+            error_at(loc, "this function returns `%s`, so `return` needs a value", type_str(ctx->ret_type));
+        if (nens) emit_contract_checks(ctx, d->ensures, nens, STOP_ENSURES);
+        emit(ctx, cs_new(CS_RETURN, loc));
+        ctx->flow.dead = true;
+        return;
+    }
+    if (!ctx->ret_unknown && ctx->ret_type == t_void) {
+        error_at(loc, "this function returns nothing (`void`), so `return` cannot have a value");
+        check_expr(ctx, s->expr, NULL);
+        ctx->flow.dead = true;
+        return;
+    }
+    CExpr *e = check_expr(ctx, s->expr, ctx->ret_unknown ? NULL : ctx->ret_type);
+    if (ctx->ret_unknown) {
+        if (e->type->kind == TY_NONE || e->type->kind == TY_EMPTY_LIST || e->type->kind == TY_EMPTY_BRACES)
+            error_at(loc, "cannot work out what this lambda returns; give its parameters and use types");
+        ctx->ret_type = e->type;
+        ctx->ret_unknown = false;
+    }
+    // a call in tail position
+    bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE;
+    bool self = e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
+    if (self && f->is_method) self = e->nargs > 0 && e->args[0]->kind == CE_VAR && e->args[0]->var == f->this_var;
+    if (self) for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) {
+        // a ref argument must pass the same ref parameter straight through
+        int pi = f->is_method ? i - 1 : i;
+        if (!(e->args[i]->kind == CE_VAR && pi >= 0 && e->args[i]->var == f->params[pi])) self = false;
+    }
+    if (self) {
+        CStmt *t = cs_new(CS_TAILCALL, loc);
+        t->e = e;
+        f->has_self_tail = true;
+        emit(ctx, t);
+        ctx->flow.dead = true;
+        return;
+    }
+    if (s->is_tail) {
+        if (!is_call) error_at(loc, "`tail return` must return a call directly, such as `tail return f(x);`");
+        else if (e->type != ctx->ret_type) error_at(loc, "this is not a tail call: the result of the call is converted from `%s` to `%s` afterwards", type_str(e->type), type_str(ctx->ret_type));
+        else if (nens) error_at(loc, "this is not a tail call: the function's `ensures` is checked after the call returns");
+        else {
+            bool same = e->kind == CE_CALL && !f->is_lambda && !e->fn->is_lambda && e->fn->nparams == f->nparams &&
+                        e->fn->is_method == f->is_method && (!f->is_method || e->fn->owner->kind == f->owner->kind);
+            if (same) for (int i = 0; i < f->nparams; i++)
+                if (e->fn->params[i]->type != f->params[i]->type || e->fn->params[i]->is_ref != f->params[i]->is_ref) same = false;
+            if (same && f->is_method && e->fn->owner != f->owner && f->owner->kind == TY_STRUCT) same = false;
+            if (!same)
+                error_at(loc, "this version of the compiler can only guarantee a tail call to the function itself, or to a function with the same parameter types");
+            else {
+                CStmt *t = cs_new(CS_TAILCALL, loc);
+                t->e = e;
+                emit(ctx, t);
+                ctx->flow.dead = true;
+                return;
+            }
+        }
+    }
+    e = coerce(ctx, e, ctx->ret_type, s->expr->loc, "the returned value");
+    if (nens) {
+        CVar *r = new_tmp(ctx, ctx->ret_type);
+        emit(ctx, cs_let(r, e, loc));
+        CVar *save = ctx->result_var;
+        ctx->result_var = r;
+        emit_contract_checks(ctx, d->ensures, nens, STOP_ENSURES);
+        ctx->result_var = save;
+        e = ce_var(r, loc);
+    }
+    CStmt *r = cs_new(CS_RETURN, loc);
+    r->e = e;
+    emit(ctx, r);
+    ctx->flow.dead = true;
+}
+
+void check_stmt(FnCtx *ctx, Stmt *s) {
+    Loc loc = s->loc;
+    switch (s->kind) {
+    case S_VARDECL: {
+        if (s->pat) {
+            CExpr *v = check_expr(ctx, s->init, NULL);
+            if (v->type->kind == TY_ERROR) return;
+            CVar *tmp = new_tmp(ctx, v->type);
+            emit(ctx, cs_let(tmp, v, loc));
+            bind_pattern(ctx, s->pat, ce_var(tmp, loc), s->is_fixed);
+            return;
+        }
+        Type *t = s->texpr ? resolve_type(ctx->mod, ctx->tbinds, s->texpr) : NULL;
+        if (t == t_void) { error_at(s->texpr->loc, "a variable cannot be `void`"); t = t_error; }
+        CExpr *init = NULL;
+        if (s->init) {
+            init = check_expr(ctx, s->init, t);
+            if (t) init = coerce(ctx, init, t, s->init->loc, xfmt("`%s`", s->name));
+            else {
+                t = init->type;
+                if (t->kind == TY_NONE || t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) {
+                    error_at(s->init->loc, "cannot work out the type of `%s` from this value; write the type instead of `%s`", s->name, s->is_fixed ? "fixed" : "var");
+                    t = t_error;
+                } else if (t == t_void) {
+                    error_at(s->init->loc, "this gives no value, so `%s` cannot be set from it", s->name);
+                    t = t_error;
+                }
+            }
+        }
+        CVar *v = declare_local(ctx, s->name, t, loc, s->is_fixed, s->init != NULL);
+        emit(ctx, cs_let(v, init, loc));
+        return;
+    }
+    case S_ASSIGN: case S_INCDEC:
+        check_assign(ctx, s);
+        return;
+    case S_IF: {
+        CExpr *cond = check_cond(ctx, s->cond, "the condition of `if`");
+        CStmt *c = cs_new(CS_IF, loc);
+        c->e = cond;
+        StmtVec tv = {0}, ev = {0};
+        Flow f0 = ctx->flow;
+        int mark = ctx->narrows.len;
+        narrow_from_cond(ctx, s->cond, true);
+        check_body_stmts(ctx, s->then_s, &tv);
+        pop_narrows(ctx, mark);
+        Flow f1 = ctx->flow;
+        ctx->flow = f0;
+        if (s->else_s) {
+            narrow_from_cond(ctx, s->cond, false);
+            check_body_stmts(ctx, s->else_s, &ev);
+            pop_narrows(ctx, mark);
+        }
+        Flow f2 = ctx->flow;
+        ctx->flow = flow_merge(f1, f2);
+        if (f0.dead) ctx->flow.dead = true;
+        c->body = tv.data; c->nbody = tv.len;
+        c->els = ev.data; c->nels = ev.len;
+        emit(ctx, c);
+        // when one branch always leaves, the rest of the block knows the other was taken
+        if (f1.dead && !f2.dead) narrow_from_cond(ctx, s->cond, false);
+        else if (f2.dead && !f1.dead && s->else_s) narrow_from_cond(ctx, s->cond, true);
+        return;
+    }
+    case S_WHILE: {
+        forget_narrowings_in(ctx, s->body, NULL);
+        emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        CExpr *cond = check_cond(ctx, s->cond, "the condition of `while`");
+        CStmt *l = cs_new(CS_LOOP, loc);
+        l->e = cond;
+        Flow f0 = ctx->flow;
+        bool save_break = ctx->break_seen;
+        ctx->break_seen = false;
+        ctx->loop_depth++;
+        StmtVec body = {0}, step = {0};
+        int mark = ctx->narrows.len;
+        narrow_from_cond(ctx, s->cond, true);
+        check_body_stmts(ctx, s->body, &body);
+        pop_narrows(ctx, mark);
+        if (s->ninvariants) {
+            StmtVec *save = ctx->out;
+            ctx->out = &step;
+            emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+            ctx->out = save;
+        }
+        ctx->loop_depth--;
+        Flow fb = ctx->flow;
+        ctx->flow = f0;
+        for (int k = 0; k < 4; k++) ctx->flow.maybe[k] |= fb.maybe[k];
+        ctx->flow.dead = f0.dead || (is_true_lit(s->cond) && !ctx->break_seen);
+        bool had_break = ctx->break_seen;
+        ctx->break_seen = save_break;
+        l->body = body.data; l->nbody = body.len;
+        l->step = step.data; l->nstep = step.len;
+        emit(ctx, l);
+        if (!had_break) narrow_from_cond(ctx, s->cond, false);
+        return;
+    }
+    case S_FORC: {
+        push_scope(ctx);
+        StmtVec outer = {0};
+        StmtVec *save = ctx->out;
+        ctx->out = &outer;
+        if (s->init_s) check_stmt(ctx, s->init_s);
+        forget_narrowings_in(ctx, s->body, s->step_s);
+        emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        CStmt *l = cs_new(CS_LOOP, loc);
+        l->e = s->cond ? check_cond(ctx, s->cond, "the condition of `for`") : NULL;
+        Flow f0 = ctx->flow;
+        bool save_break = ctx->break_seen;
+        ctx->break_seen = false;
+        ctx->loop_depth++;
+        StmtVec body = {0}, step = {0};
+        check_body_stmts(ctx, s->body, &body);
+        ctx->flow.dead = false;
+        ctx->out = &step;
+        if (s->step_s) check_stmt(ctx, s->step_s);
+        emit_contract_checks(ctx, s->invariants, s->ninvariants, STOP_INVARIANT);
+        ctx->out = &outer;
+        ctx->loop_depth--;
+        Flow fb = ctx->flow;
+        ctx->flow = f0;
+        for (int k = 0; k < 4; k++) ctx->flow.maybe[k] |= fb.maybe[k];
+        ctx->flow.dead = f0.dead || ((!s->cond || is_true_lit(s->cond)) && !ctx->break_seen);
+        ctx->break_seen = save_break;
+        l->body = body.data; l->nbody = body.len;
+        l->step = step.data; l->nstep = step.len;
+        emit(ctx, l);
+        ctx->out = save;
+        pop_scope(ctx);
+        CStmt *b = cs_new(CS_BLOCK, loc);
+        b->body = outer.data;
+        b->nbody = outer.len;
+        emit(ctx, b);
+        return;
+    }
+    case S_FORIN: {
+        StmtVec outer = {0};
+        StmtVec *save = ctx->out;
+        ctx->out = &outer;
+        check_forin(ctx, s);
+        ctx->out = save;
+        CStmt *b = cs_new(CS_BLOCK, loc);
+        b->body = outer.data;
+        b->nbody = outer.len;
+        emit(ctx, b);
+        return;
+    }
+    case S_CASE: {
+        StmtVec outer = {0};
+        StmtVec *save = ctx->out;
+        ctx->out = &outer;
+        push_scope(ctx);
+        CExpr *v = check_expr(ctx, s->scrut, NULL);
+        if (v->type->kind == TY_NONE || v->type->kind == TY_EMPTY_LIST || v->type->kind == TY_EMPTY_BRACES) {
+            error_at(s->scrut->loc, "cannot work out the type of the value being matched");
+        } else if (v->type->kind != TY_ERROR) {
+            CExpr *subj = v;
+            if (!(v->kind == CE_VAR && !v->var->alias)) {
+                CVar *tmp = new_tmp(ctx, v->type);
+                emit(ctx, cs_let(tmp, v, loc));
+                subj = ce_var(tmp, loc);
+            }
+            check_arms(ctx, subj, s->arms, s->narms, loc, "this `case`");
+        }
+        pop_scope(ctx);
+        ctx->out = save;
+        CStmt *b = cs_new(CS_BLOCK, loc);
+        b->body = outer.data;
+        b->nbody = outer.len;
+        emit(ctx, b);
+        return;
+    }
+    case S_RETURN:
+        check_return(ctx, s);
+        return;
+    case S_BREAK: case S_CONTINUE:
+        if (ctx->loop_depth == 0) { error_at(loc, "`%s` outside a loop", s->kind == S_BREAK ? "break" : "continue"); return; }
+        if (s->kind == S_BREAK) ctx->break_seen = true;
+        emit(ctx, cs_new(s->kind == S_BREAK ? CS_BREAK : CS_CONTINUE, loc));
+        ctx->flow.dead = true;
+        return;
+    case S_ASSERT: case S_CHECK: {
+        CExpr *cond = check_cond(ctx, s->cond, s->kind == S_ASSERT ? "`assert`" : "`check`");
+        CExpr *msg = s->msg ? check_expr_to(ctx, s->msg, t_string, "the message after `else`") : NULL;
+        emit(ctx, cs_check(cond, s->kind == S_ASSERT ? STOP_ASSERT : STOP_CHECK, msg, loc));
+        narrow_from_cond(ctx, s->cond, true);
+        if (is_false_lit(s->cond)) ctx->flow.dead = true;
+        return;
+    }
+    case S_YIELD:
+        error_at(loc, "`yield` is not available yet in this version of the compiler");
+        return;
+    case S_BLOCK: {
+        StmtVec body = {0};
+        check_body_stmts(ctx, s, &body);
+        CStmt *b = cs_new(CS_BLOCK, loc);
+        b->body = body.data;
+        b->nbody = body.len;
+        emit(ctx, b);
+        return;
+    }
+    case S_EXPR: {
+        CExpr *e = check_expr(ctx, s->expr, NULL);
+        if (e->type->kind == TY_ERROR) return;
+        bool ok = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE || e->kind == CE_CALL_CLOSURE ||
+                  e->kind == CE_INTR || e->kind == CE_BLOCK;
+        if (!ok) { error_at(loc, "this expression's value is not used; a statement must do something"); return; }
+        emit(ctx, cs_expr(e));
+        return;
+    }
+    }
+}
+
+// ---------------------------------------------------------------- functions
+
+static CExpr *this_field(FnCtx *ctx, int index, Loc loc) {
+    TypeInfo *ti = type_info(ctx->this_type);
+    return ce_field(ce_var(ctx->this_var, loc), index, ti->fields[index].type, loc);
+}
+
+static void ctor_prologue(FnCtx *ctx, Func *f) {
+    FuncDecl *d = f->decl;
+    Type *cls = f->owner;
+    TypeInfo *ti = type_info(cls);
+    Type *parent = ti->parent;
+    ctx->nfield_proxy = ti->nfields;
+    ctx->field_proxy = xalloc(sizeof(CVar *) * (size_t)(ti->nfields + 1));
+    for (int i = 0; i < ti->nfields; i++) {
+        CVar *p = xalloc(sizeof *p);
+        p->name = ti->fields[i].name;
+        p->type = ti->fields[i].type;
+        p->fn = f;
+        p->is_fixed = ti->fields[i].is_fixed;
+        p->is_field_proxy = true;
+        p->da = ctx->nda < 256 ? ctx->nda++ : -1;
+        ctx->field_proxy[i] = p;
+    }
+    int ninherited = parent ? type_info(parent)->nfields : 0;
+    bool calls_super = d->body && d->body->nstmts > 0 && d->body->stmts[0]->kind == S_EXPR &&
+                       d->body->stmts[0]->expr->kind == E_CALL && d->body->stmts[0]->expr->a->kind == E_SUPER;
+    if (parent && !calls_super) {
+        TypeInfo *pi = type_info(parent);
+        if (pi->nctors > 0) {
+            Func *pc = pi->ctors[0];
+            if (pc->nparams > 0) {
+                error_at(d->loc, "this constructor must start with `super(...);` because `%s` has a constructor that takes arguments", type_str(parent));
+            } else {
+                CExpr *call = ce_new(CE_CALL, t_void, d->loc);
+                call->fn = pc;
+                call->nargs = 1;
+                call->args = xalloc(sizeof(CExpr *));
+                CExpr *up = ce_new(CE_UPCAST, parent, d->loc);
+                up->a = ce_var(ctx->this_var, d->loc);
+                call->args[0] = up;
+                emit(ctx, cs_expr(call));
+            }
+            for (int i = 0; i < ninherited; i++) da_assign(ctx, ctx->field_proxy[i], d->loc);
+        } else {
+            for (int i = 0; i < ninherited; i++) {
+                Field *fl = &ti->fields[i];
+                if (!fl->decl->def) continue;
+                Module *save = ctx->mod;
+                ctx->mod = fl->owner->decl->module;
+                CExpr *v = check_expr_to(ctx, fl->decl->def, fl->type, "the field's default value");
+                ctx->mod = save;
+                emit(ctx, cs_assign(this_field(ctx, i, d->loc), v, d->loc));
+                da_assign(ctx, ctx->field_proxy[i], d->loc);
+            }
+        }
+    }
+    if (calls_super && !parent) error_at(d->body->stmts[0]->loc, "`super(...)` is only for a class that has a parent class");
+    if (!calls_super) {
+        for (int i = ninherited; i < ti->nfields; i++) {
+            Field *fl = &ti->fields[i];
+            if (!fl->decl->def) continue;
+            CExpr *v = check_expr_to(ctx, fl->decl->def, fl->type, "the field's default value");
+            emit(ctx, cs_assign(this_field(ctx, i, d->loc), v, d->loc));
+            da_assign(ctx, ctx->field_proxy[i], d->loc);
+        }
+    }
+}
+
+// Called right after `super(...)` has been checked as the first statement.
+void ctor_after_super(FnCtx *ctx, Loc loc) {
+    Type *cls = ctx->fn->owner;
+    TypeInfo *ti = type_info(cls);
+    int ninherited = ti->parent ? type_info(ti->parent)->nfields : 0;
+    for (int i = 0; i < ninherited; i++) da_assign(ctx, ctx->field_proxy[i], loc);
+    for (int i = ninherited; i < ti->nfields; i++) {
+        Field *fl = &ti->fields[i];
+        if (!fl->decl->def) continue;
+        CExpr *v = check_expr_to(ctx, fl->decl->def, fl->type, "the field's default value");
+        emit(ctx, cs_assign(this_field(ctx, i, loc), v, loc));
+        da_assign(ctx, ctx->field_proxy[i], loc);
+    }
+}
+
+void check_func(Func *f) {
+    if (f->state != 0) return;
+    f->state = 1;
+    FuncDecl *d = f->decl;
+    FnCtx ctx;
+    ctx_init(&ctx, f, d->module, NULL);
+    ctx.ret_type = f->is_ctor ? t_void : f->ret;
+    if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
+    ctx.in_ctor = f->is_ctor;
+    StmtVec body = {0};
+    ctx.out = &body;
+    push_scope(&ctx);
+    for (int i = 0; i < f->nparams; i++) {
+        check_name_free(&ctx, f->params[i]->name, f->params[i]->loc);
+        vec_push(ctx.scope->vars, f->params[i]);
+    }
+    if (d->decreases) { /* termination proofs arrive with the prover */ }
+    emit_contract_checks(&ctx, d->requires, d->nrequires, STOP_REQUIRES);
+    if (f->is_ctor) ctor_prologue(&ctx, f);
+    if (d->arms) {
+        if (f->nparams == 0) error_at(d->loc, "`%s` is written by cases but has no parameter to match", f->name);
+        else {
+            push_scope(&ctx);
+            CExpr *subj;
+            if (f->nparams == 1) subj = read_var(&ctx, f->params[0], &ctx, d->loc);
+            else {
+                Type *parts[64];
+                subj = ce_new(CE_TUPLE, NULL, d->loc);
+                subj->nargs = f->nparams;
+                subj->args = xalloc(sizeof(CExpr *) * (size_t)f->nparams);
+                for (int i = 0; i < f->nparams && i < 64; i++) {
+                    subj->args[i] = read_var(&ctx, f->params[i], &ctx, d->loc);
+                    parts[i] = subj->args[i]->type;
+                }
+                subj->type = type_tuple(parts, f->nparams);
+            }
+            check_arms(&ctx, subj, d->arms, d->narms, d->loc, xfmt("the cases of `%s`", f->name));
+            pop_scope(&ctx);
+        }
+    } else if (d->body) {
+        for (int i = 0; i < d->body->nstmts; i++) {
+            check_stmt(&ctx, d->body->stmts[i]);
+        }
+    }
+    if (f->is_ctor) {
+        TypeInfo *ti = type_info(f->owner);
+        if (!ctx.flow.dead || true) {
+            for (int i = 0; i < ti->nfields; i++) {
+                CVar *p = ctx.field_proxy[i];
+                if (p->da >= 0 && !(ctx.flow.assigned[p->da / 64] & (1ull << (p->da % 64))) && !ctx.flow.dead)
+                    error_at(d->end_loc, "the constructor of `%s` does not give the field `%s` a value on every path", type_str(f->owner), p->name);
+            }
+        }
+    } else if (f->ret != t_void && f->ret->kind != TY_ERROR && !ctx.flow.dead) {
+        error_at(d->end_loc, "`%s` returns `%s`, but this point can be reached without returning a value", f->name, type_str(f->ret));
+    } else if (f->ret == t_void && !ctx.flow.dead && d->nensures) {
+        emit_contract_checks(&ctx, d->ensures, d->nensures, STOP_ENSURES);
+    }
+    pop_scope(&ctx);
+    f->body = body.data;
+    f->nbody = body.len;
+    f->state = 2;
+}
+
+extern Func *init_func;
+
+void check_global_inits(Func *init, void *order_) {
+    VEC(Module *) *order = order_;
+    FnCtx ctx;
+    ctx_init(&ctx, init, init->module, NULL);
+    ctx.ret_type = t_void;
+    ctx.in_global_init = true;
+    StmtVec body = {0};
+    ctx.out = &body;
+    push_scope(&ctx);
+    for (int i = 0; i < order->len; i++) {
+        Module *m = order->data[i];
+        ctx.mod = m;
+        for (int k = 0; k < m->nglobals; k++) {
+            GlobalDecl *g = m->globals[k];
+            CVar *v = g->var;
+            CExpr *e = check_expr_to(&ctx, g->init, v->type, xfmt("the global `%s`", g->name));
+            v->ginit = e;
+            emit(&ctx, cs_assign(ce_var(v, g->loc), e, g->loc));
+            vec_push(all_globals, v);
+        }
+    }
+    pop_scope(&ctx);
+    init->body = body.data;
+    init->nbody = body.len;
+}

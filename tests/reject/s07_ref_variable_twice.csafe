@@ -1,0 +1,11 @@
+// Breaks 7.2: a variable passed with ref cannot appear anywhere else in the same call.
+void add_to(ref int total, int amount) {
+    total += amount;
+}
+
+int main() {
+    int t = 1;
+    add_to(ref t, t); // ERROR
+    print(t);
+    return 0;
+}

@@ -1,0 +1,14 @@
+// Breaks 5.3: override is an error on a method that does not replace a parent's method.
+class Animal {
+    string sound() {
+        return "...";
+    }
+}
+
+class Dog : Animal {
+    override string fetch() { return "ball"; } // ERROR
+}
+
+int main() {
+    return 0;
+}

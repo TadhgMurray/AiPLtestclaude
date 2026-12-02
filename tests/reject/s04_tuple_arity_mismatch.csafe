@@ -1,0 +1,6 @@
+// Breaks 4.1 and 4.6: a (int, int) tuple holds exactly two values.
+int main() {
+    fixed (int, int) t = (1, 2, 3); // ERROR
+    print(t);
+    return 0;
+}

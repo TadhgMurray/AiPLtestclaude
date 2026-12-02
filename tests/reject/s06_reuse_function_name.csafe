@@ -1,0 +1,10 @@
+// Breaks 6.5: a local cannot have the name of a function in the same file.
+int helper(int n) {
+    return n + 1;
+}
+
+int main() {
+    fixed int helper = 3; // ERROR
+    print(helper);
+    return 0;
+}

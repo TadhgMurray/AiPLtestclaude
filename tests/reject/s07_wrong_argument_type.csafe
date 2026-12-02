@@ -1,0 +1,9 @@
+// Breaks 4: an argument must have the parameter's type.
+int add(int a, int b) {
+    return a + b;
+}
+
+int main() {
+    print(add(1, "2")); // ERROR
+    return 0;
+}

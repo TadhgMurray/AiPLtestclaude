@@ -1,0 +1,12 @@
+empty
+one 7
+two 1,2
+many starting 1, rest [2, 3, 4]
+-1
+6
+[4, 5]
+[]
+greeting ["ada", "bob"]
+greeting []
+other
+silence

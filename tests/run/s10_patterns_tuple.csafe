@@ -1,0 +1,36 @@
+string fizz(int n) {
+    fixed string res;
+    case ((n % 3, n % 5)) {
+        | (0, 0) => res = "FizzBuzz";
+        | (0, _) => res = "Fizz";
+        | (_, 0) => res = "Buzz";
+        | _      => res = string(n);
+    }
+    return res;
+}
+
+string quadrant(int a, int b) {
+    | (0, 0)                 => return "origin";
+    | (_, _) if (a > 0 && b > 0) => return "first";
+    | (_, _) if (a < 0 && b > 0) => return "second";
+    | (_, 0)                 => return "x axis";
+    | (0, _)                 => return "y axis";
+    | _                      => return "lower half";
+}
+
+int main() {
+    fixed string[] parts = [fizz(i) for i in 1..16];
+    print(parts.join(" "));
+    print(quadrant(0, 0));
+    print(quadrant(1, 1));
+    print(quadrant(-1, 1));
+    print(quadrant(5, 0));
+    print(quadrant(0, 5));
+    print(quadrant(-1, -1));
+    fixed ((int, int), string) nested = ((1, 2), "x");
+    case (nested) {
+        | ((1, q), tag) => print("one {q} {tag}");
+        | _             => print("other");
+    }
+    return 0;
+}

@@ -1,0 +1,21 @@
+// Breaks 5.5: T: Ordered needs a type that provides Ordered; structs do not get Ordered automatically.
+struct Point {
+    int x;
+    int y;
+}
+
+T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+    T best = xs[0];
+    for item in xs {
+        if (item > best) {
+            best = item;
+        }
+    }
+    return best;
+}
+
+int main() {
+    fixed Point p = largest([Point{x: 1, y: 2}, Point{x: 3, y: 4}]); // ERROR
+    print(p);
+    return 0;
+}

@@ -1,0 +1,39 @@
+interface HasArea {
+    float area();
+}
+
+class Square : HasArea {
+    float side;
+
+    float area() {
+        return side * side;
+    }
+}
+
+struct Rect : HasArea {
+    float w;
+    float h;
+
+    float area() {
+        return w * h;
+    }
+}
+
+float total_area(HasArea[] things) {
+    float total = 0.0;
+    for t in things {
+        total += t.area();
+    }
+    return total;
+}
+
+int main() {
+    fixed Square sq = Square{side: 2.0};
+    fixed Rect rc = Rect{w: 2.0, h: 3.5};
+    fixed HasArea one = Square{side: 1.5};
+    fixed HasArea[] things = [sq, rc, one];
+    print(total_area(things));
+    print(one.area());
+    print(rc.area());
+    return 0;
+}

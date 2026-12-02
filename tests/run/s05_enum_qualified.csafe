@@ -1,0 +1,15 @@
+enum Light { Red, Green }
+enum Fruit { Red, Apple }
+
+int main() {
+    fixed Light l = Light.Red;
+    fixed Fruit f = Fruit.Red;
+    fixed Fruit g = Fruit.Apple;
+    print(l);
+    print(f);
+    print(g);
+    print(l == Light.Red);
+    print(f == Fruit.Apple);
+    print(l == Light.Green);
+    return 0;
+}

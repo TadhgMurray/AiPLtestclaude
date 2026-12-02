@@ -1,0 +1,27 @@
+int main() {
+    fixed string s = "  Hello, World  ";
+    print(s.trim());
+    print(s.trim().upper());
+    print(s.trim().lower());
+    print("a,b,c".split(","));
+    print(len("a,b,c".split(",")));
+    print("a,b,c".split(",")[1]);
+    print("x=1;y=2".split(";"));
+    print("hello world".find("o"));
+    print("hello".starts_with("he"));
+    print("hello".starts_with("lo"));
+    print("hello".ends_with("llo"));
+    print("hello".ends_with("he"));
+    print("banana".replace("an", "AN"));
+    print("aaa".replace("a", "bb"));
+    print("abc".replace("z", "y"));
+    for c in "abc".chars() {
+        write(c);
+        write("|");
+    }
+    print("");
+    for b in "AB".bytes() {
+        print(b);
+    }
+    return 0;
+}

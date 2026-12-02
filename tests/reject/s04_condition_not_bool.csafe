@@ -1,0 +1,8 @@
+// Breaks 8.2: the condition of an if must be a bool; a number is not a truth value.
+int main() {
+    fixed int n = 1;
+    if (n) { // ERROR
+        print("yes");
+    }
+    return 0;
+}

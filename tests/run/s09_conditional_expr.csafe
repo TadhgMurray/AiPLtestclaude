@@ -1,0 +1,19 @@
+int noisy(string who, int v) {
+    print("eval {who}");
+    return v;
+}
+
+int main() {
+    fixed int n = 5;
+    print(n > 3 ? "big" : "small");
+    print(n % 2 == 0 ? "even" : "odd");
+    print(n < 0 ? -1 : n == 0 ? 0 : 1);
+    fixed int v = n > 3 ? n * 2 : n;
+    print(v);
+    print((n > 3 ? 1 : 2) + 10);
+    print(true ? 1 : 2);
+    print(false ? 1.5 : 2.5);
+    fixed string label = n >= 5 ? "five+" : "less";
+    print(label);
+    return 0;
+}

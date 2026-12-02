@@ -1,0 +1,9 @@
+byte add_bytes(byte a, byte b) {
+    return a + b; // STOP
+}
+
+int main() {
+    print(add_bytes(100, 100));
+    print(add_bytes(250, 10));
+    return 0;
+}

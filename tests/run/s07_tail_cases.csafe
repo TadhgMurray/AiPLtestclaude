@@ -1,0 +1,10 @@
+int count_up(int n, int acc) {
+    | (0, _) => return acc;
+    | (_, _) => tail return count_up(n - 1, acc + 2);
+}
+
+int main() {
+    print(count_up(2000000, 0));
+    print(count_up(0, 9));
+    return 0;
+}

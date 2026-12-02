@@ -1,0 +1,33 @@
+class Counter {
+    fixed int step;
+    private int count = 0;
+
+    void tick() {
+        count += step;
+    }
+
+    int current() {
+        return count;
+    }
+
+    private void reset() {
+        count = 0;
+    }
+
+    void restart() {
+        reset();
+    }
+}
+
+int main() {
+    fixed Counter c = Counter{step: 3};
+    c.tick();
+    c.tick();
+    print(c.current());
+    c.restart();
+    print(c.current());
+    c.tick();
+    print(c.current());
+    print(c.step);
+    return 0;
+}

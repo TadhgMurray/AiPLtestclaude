@@ -1,0 +1,6 @@
+Ok(5)
+Err("not a number: x")
+Err("negative: -1")
+Err("not a number: q")
+Ok(6)
+Err("not a number: z")

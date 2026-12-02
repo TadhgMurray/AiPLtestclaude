@@ -1,0 +1,12 @@
+// Breaks 6.5: a nested block cannot redeclare a parameter that is visible.
+void f(int n) {
+    if (n > 0) {
+        fixed int n = 2; // ERROR
+        print(n);
+    }
+}
+
+int main() {
+    f(1);
+    return 0;
+}

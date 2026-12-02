@@ -1,0 +1,14 @@
+int main() {
+    fixed string[] names = ["ada", "alan", "grace"];
+    print({nm: len(nm) for nm in names});
+    fixed int[] xs = [11, 21, 5, 15, 6];
+    print({x % 10 for x in xs});
+    print({x: x * x for x in xs if x > 10});
+    fixed map<string, int> m = {"a": 1, "b": 2};
+    print({k: v * 10 for k, v in m});
+    print({v for k, v in m});
+    fixed set<int> s = {1, 2, 3};
+    print([e + 1 for e in s]);
+    print({e * 2 for e in s if e != 2});
+    return 0;
+}

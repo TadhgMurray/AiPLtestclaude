@@ -1,0 +1,29 @@
+class Account {
+    fixed string owner;
+    int balance = 0;
+
+    void deposit(int amount) requires amount > 0 {
+        balance += amount;
+    }
+}
+
+class Savings : Account {
+    float rate = 0.5;
+
+    override void deposit(int amount) requires amount > 0 {
+        super.deposit(amount * 2);
+        print("saved {amount}");
+    }
+}
+
+int main() {
+    fixed Savings s = Savings{owner: "ada"};
+    s.deposit(5);
+    print(s.balance);
+    print(s.rate);
+    print(s.owner);
+    fixed Account a = s;
+    a.deposit(1);
+    print(s.balance);
+    return 0;
+}

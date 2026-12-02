@@ -1,0 +1,25 @@
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    fixed (int, string)[] pairs = [(1, "a"), (2, "b")];
+    for (n, t) in pairs {
+        print("{n}{t}");
+    }
+    fixed Point[] pts = [Point{x: 1, y: 2}, Point{x: 3, y: 4}];
+    for Point{x, y} in pts {
+        print(x * y);
+    }
+    fixed (int, (int, int))[] nested = [(1, (2, 3)), (10, (20, 30))];
+    for (a, (b, c)) in nested {
+        print(a + b + c);
+    }
+    fixed int[] xs = [1, 2, 3];
+    fixed string[] ys = ["one", "two", "three"];
+    for (num, word) in zip(xs, ys) {
+        print("{num} is {word}");
+    }
+    return 0;
+}

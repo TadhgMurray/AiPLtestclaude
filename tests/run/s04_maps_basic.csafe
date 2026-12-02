@@ -1,0 +1,23 @@
+int main() {
+    map<string, int> ages = {"ada": 36, "alan": 41};
+    print(ages["ada"]);
+    ages["grace"] = 85;
+    ages["ada"] = 37;
+    print(ages);
+    print(len(ages));
+    print("alan" in ages);
+    print("bob" in ages);
+    print(ages.get("alan"));
+    print(ages.get("bob"));
+    print(ages.get("bob") ?? -1);
+    print(ages.get("grace") ?? -1);
+    ages.remove("alan");
+    ages.remove("nobody");
+    print(ages);
+    print(len(ages));
+    map<int, string> names = {1: "one", 2: "two"};
+    names[3] = "three";
+    print(names);
+    print(names[2]);
+    return 0;
+}

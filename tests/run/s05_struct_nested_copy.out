@@ -1,0 +1,4 @@
+Line{from_pt: Point{x: 0, y: 0}, to_pt: Point{x: 1, y: 1}}
+Line{from_pt: Point{x: 99, y: 0}, to_pt: Point{x: 1, y: 6}}
+Point{x: 99, y: 0}
+Point{x: 99, y: -1}

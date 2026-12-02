@@ -1,0 +1,18 @@
+int main() {
+    fixed int mask = 0x0F;
+    fixed int a = 0xAB;
+    print(a & mask == 11);
+    print(a & mask);
+    print(a | 0x100);
+    print(a ^ 0xFF);
+    print(~a);
+    print(1 << 10);
+    print(a >> 4);
+    print(a & 0xF0 == 0xA0);
+    print(a & 1 == 1);
+    print(5 & 3 | 8);
+    print(0b1010 ^ 0b0110);
+    print(1 << 3 | 1);
+    print(a & mask != 0);
+    return 0;
+}

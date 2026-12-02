@@ -1,0 +1,35 @@
+int main() {
+    fixed i8 a = 127;
+    fixed i16 b = 32767;
+    fixed i32 c = 2147483647;
+    fixed i64 d = 9223372036854775807;
+    fixed u8 e = 255;
+    fixed u16 f = 65535;
+    fixed u32 g = 4294967295;
+    fixed u64 h = 5;
+    fixed byte k = 200;
+    print(a);
+    print(b);
+    print(c);
+    print(d);
+    print(e);
+    print(f);
+    print(g);
+    print(h);
+    print(k);
+    fixed int wide = c;
+    print(wide + 1);
+    fixed int from_byte = k;
+    print(from_byte + 100);
+    fixed int same = d;
+    print(same);
+    fixed i32 p = 100000;
+    fixed i32 q = 20000;
+    fixed i32 pq = p * q;
+    print(pq);
+    fixed int from_u8 = e;
+    print(from_u8 * 2);
+    fixed i8 neg = -128;
+    print(neg);
+    return 0;
+}

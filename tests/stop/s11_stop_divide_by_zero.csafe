@@ -1,0 +1,6 @@
+int main() {
+    for d in [2, 1, 0] {
+        print(10 / d); // STOP
+    }
+    return 0;
+}

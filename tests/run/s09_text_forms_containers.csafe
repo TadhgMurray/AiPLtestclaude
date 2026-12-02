@@ -1,0 +1,30 @@
+struct Person {
+    string name;
+    char initial;
+}
+
+enum Msg {
+    Text(string body),
+    Key(char ch),
+    Quit
+}
+
+int main() {
+    fixed string[] tricky = ["a\"b", "c\\d", "e\nf", "é"];
+    print(["a", "b"]);
+    print(['x', 'y']);
+    print(("x", 'y', 1));
+    print(tricky);
+    print("{tricky}");
+    print(Person{name: "ada", initial: 'a'});
+    print(Text("hi"));
+    print(Key('c'));
+    print(Quit);
+    print([Text("a"), Quit]);
+    print({'a': 1});
+    print([["a"], []]);
+    print(("s", [("t", 'u')]));
+    fixed string plain = "no quotes at top level";
+    print(plain);
+    return 0;
+}

@@ -1,0 +1,7 @@
+// Breaks 6.2: var is allowed only for local variables.
+var g = 5; // ERROR
+
+int main() {
+    print(g);
+    return 0;
+}

@@ -1,0 +1,37 @@
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+string sign(int n) {
+    | 0            => return "zero";
+    | v if (v > 0) => return "pos";
+    | _            => return "neg";
+}
+
+string cmp(int n, int limit) {
+    | (v, _) if (v < limit)  => return "below";
+    | (v2, _) if (v2 == limit) => return "at";
+    | (_, _)                 => return "above";
+}
+
+int main() {
+    print(sign(5));
+    print(sign(0));
+    print(sign(-5));
+    print(cmp(1, 5));
+    print(cmp(5, 5));
+    print(cmp(9, 5));
+    fixed Shape[] shapes = [Circle(500.0), Circle(2.0), Rect(2.0, 4.0)];
+    for sh in shapes {
+        case (sh) {
+            | Circle(r) if (r > 100.0) => print("big circle");
+            | Circle(_)                => print("circle");
+            | Rect(w, h)               => {
+                fixed a = w * h;
+                print("rect of area {a}");
+            }
+        }
+    }
+    return 0;
+}

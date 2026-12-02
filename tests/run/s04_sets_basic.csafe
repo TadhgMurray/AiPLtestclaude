@@ -1,0 +1,23 @@
+int main() {
+    set<int> s = {5, 3, 8};
+    s.add(3);
+    s.add(1);
+    print(s);
+    print(len(s));
+    print(3 in s);
+    print(4 in s);
+    s.remove(5);
+    s.remove(100);
+    print(s);
+    for x in s {
+        print(x * 10);
+    }
+    set<string> names = {"b", "a"};
+    names.add("c");
+    names.add("a");
+    print(names);
+    set<(int, int)> pts = {(1, 1), (0, 2)};
+    print((0, 2) in pts);
+    print(pts);
+    return 0;
+}

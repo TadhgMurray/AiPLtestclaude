@@ -1,0 +1,14 @@
+["a", "b"]
+['x', 'y']
+("x", 'y', 1)
+["a\"b", "c\\d", "e\nf", "é"]
+["a\"b", "c\\d", "e\nf", "é"]
+Person{name: "ada", initial: 'a'}
+Text("hi")
+Key('c')
+Quit
+[Text("a"), Quit]
+{'a': 1}
+[["a"], []]
+("s", [("t", 'u')])
+no quotes at top level

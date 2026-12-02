@@ -1,0 +1,6 @@
+// Breaks 5.1: a struct cannot contain itself directly.
+struct Node { int value; Node next; } // ERROR
+
+int main() {
+    return 0;
+}

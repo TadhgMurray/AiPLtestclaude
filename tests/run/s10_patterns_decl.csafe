@@ -1,0 +1,22 @@
+struct Point {
+    int x;
+    int y;
+}
+
+(int, int) div_mod(int a, int b) requires b != 0 {
+    return (a / b, a % b);
+}
+
+int main() {
+    var (q, r) = div_mod(17, 5);
+    q += 1;
+    print("{q} {r}");
+    fixed (lo, hi) = (1, 9);
+    print(hi - lo);
+    fixed (aa, (bb, cc)) = (1, (2, 3));
+    print(aa + bb + cc);
+    fixed Point pt = Point{x: 3, y: 4};
+    fixed Point{x, y} = pt;
+    print(x * y);
+    return 0;
+}

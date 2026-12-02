@@ -1,0 +1,7 @@
+int main() {
+    print(1.5e-7);
+    print(1e-5);
+    print(2.5e-10);
+    print(1e100);
+    return 0;
+}

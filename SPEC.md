@@ -619,6 +619,8 @@ void f(int n) {
 
 Two blocks that are side by side, not nested, may each declare the same name.
 
+The one exception is the standard library's always-available names, such as `max`, `min` and `len` ([16](#16-standard-library-provisional)). You may use those for your own variables; inside that scope the name means your variable.
+
 This removes a classic C bug, and it is also what makes patterns unambiguous: writing a lowercase name in a pattern always creates a new variable, and can never accidentally mean an existing one.
 
 ### 6.6 Assigned before use
@@ -929,7 +931,27 @@ Inside a text literal, `{expression}` is replaced by the text form of the expres
 print("{name} is {age} years old, {price * qty:.2} due");
 ```
 
-A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width, `:x` for hexadecimal. Write `\{` for a literal brace.
+A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width (numbers are pushed right, text left), `:x` for hexadecimal. Write `\{` for a literal brace.
+
+**Text forms.** `print`, `string(x)` and `{x}` all use the same text form:
+
+| Type | Text form | Example |
+|---|---|---|
+| `int` and sized whole numbers, `byte` | Decimal digits | `42`, `-7` |
+| `float` | The shortest decimal that reads back as the same number, always with a `.` or an exponent | `3.0`, `0.1`, `1e+20`, `inf`, `nan` |
+| `bool` | | `true`, `false` |
+| `string` | The text itself | `hello` |
+| `char` | The character itself | `a` |
+| `T[]` | | `[1, 2, 3]`, `[]` |
+| `map<K, V>` | | `{"ada": 36, "alan": 41}`, `{}` |
+| `set<T>` | | `{1, 2, 3}`, `{}` |
+| tuple | | `(1, "a")` |
+| `T?` | `none`, or the value's form | `none`, `5` |
+| struct, class | Name and fields in declared order | `Point{x: 1, y: 2}` |
+| enum | Case name and data | `Red`, `Circle(1.5)` |
+| function value | | `<function>` |
+
+A `string` or `char` that appears **inside** another value is shown in quotes, with `"`, `\` and line ends escaped: `["a", "b"]`, `('x', 1)`. The `float` form is the same one Python's `repr` gives.
 
 ### 9.7 Choosing between two values
 
@@ -1130,6 +1152,22 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 - The message goes to the error output, with file, line and column.
 - Output already printed is flushed. The exit status is 70.
 - A stop cannot be caught or resumed. In parallel code it stops the whole program.
+
+| Cause | Message after `stop: ` |
+|---|---|
+| Index | `index 7 is out of range for a list of length 5` (or `a string of length 5`) |
+| Slice | `slice 2..9 is out of range for a list of length 5` (or `a string of length 5`) |
+| Slice inside a character | `slice 1..2 splits a character` |
+| `pop`, `xs[-k]` | `the list is empty`; `index -3 is out of range for a list of length 2` |
+| Map key | `key "x" is not in the map` (the key in its quoted text form) |
+| Divide, remainder | `division by zero` |
+| Overflow | `whole-number overflow` |
+| Shift | `shift by 70 is out of range` |
+| Conversion | `300 does not fit in byte` (value, then target type) |
+| `xs * n` | `cannot repeat a list -1 times` |
+| `check` | `check failed`, or the message given after `else` |
+| `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed` |
+| Stack, memory | `out of stack`, `out of memory` (these two are printed without a location) |
 
 ### 11.9 The proof report
 
@@ -1582,7 +1620,7 @@ Three rules settle what the grammar alone leaves open:
 
 | Stage | Delivers | Sections |
 |---|---|---|
-| 1 | Compiler in C for the core language, building through C and clang. Every obligation is checked at run time. | 3 to 10, 11.1, 11.8, 14, 17.1 to 17.3, 18 |
+| 1 | Compiler in C for the core language, building through C and clang. Every obligation is checked at run time, including `assert` and contracts, which are only proved from stage 3. | 3 to 10, 11.1, 11.8, 14, 17.1 to 17.3, 18 |
 | 2 | Memory management as specified, the standard library, generators. | 7.6, 12.1 to 12.3, 16 |
 | 3 | The prover: facts, proofs, removal of proved checks, contracts, `strict`, the report. | 11.2 to 11.7 (stage 3 row), 11.9, 11.10 |
 | 4 | Parallel code and collision checking. | 13 |

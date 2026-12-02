@@ -1,0 +1,5 @@
+// Breaks 3.3: names of variables start with a lowercase letter or underscore.
+int main() {
+    fixed int Count = 0; // ERROR
+    return 0;
+}

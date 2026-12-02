@@ -1,0 +1,44 @@
+string kind(int n) {
+    fixed string res;
+    case (n) {
+        | 0         => res = "zero";
+        | 1 | 2 | 3 => res = "small";
+        | 4..10     => res = "medium";
+        | -5..0     => res = "slightly negative";
+        | _         => res = "other";
+    }
+    return res;
+}
+
+string answer(string s) {
+    | "yes" | "y" => return "affirmative";
+    | "no" | "n"  => return "negative";
+    | _           => return "unknown";
+}
+
+string char_kind(char c) {
+    | 'a' | 'e' | 'i' | 'o' | 'u' => return "vowel";
+    | 'a'..'{'                    => return "letter";
+    | '0'..':'                    => return "digit";
+    | _                           => return "other";
+}
+
+int main() {
+    for v in [0, 2, 7, 10, 11, -3, -5, -6, 50] {
+        print("{v}: {kind(v)}");
+    }
+    print(answer("y"));
+    print(answer("no"));
+    print(answer("maybe"));
+    print(char_kind('e'));
+    print(char_kind('z'));
+    print(char_kind('7'));
+    print(char_kind('!'));
+    print(char_kind('{'));
+    fixed bool flag = false;
+    case (flag) {
+        | true  => print("on");
+        | false => print("off");
+    }
+    return 0;
+}

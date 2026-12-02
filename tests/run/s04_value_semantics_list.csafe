@@ -1,0 +1,39 @@
+int sum_after_push(int[] xs) {
+    int[] ys = xs;
+    ys.push(100);
+    return ys.sum();
+}
+
+int main() {
+    int[] a = [1, 2, 3];
+    int[] b = a;
+    b.push(4);
+    print(a);
+    print(b);
+    a[0] = 99;
+    print(a);
+    print(b);
+    print(sum_after_push(a));
+    print(a);
+    int[] c = a + [7];
+    c[0] = 0;
+    print(a);
+    print(c);
+    fixed map<string, int> m = {"x": 1};
+    map<string, int> m2 = m;
+    m2["x"] = 2;
+    m2["y"] = 3;
+    print(m);
+    print(m2);
+    fixed set<int> s = {1};
+    set<int> s2 = s;
+    s2.add(2);
+    print(s);
+    print(s2);
+    fixed string t = "abc";
+    string u = t;
+    u = u + "d";
+    print(t);
+    print(u);
+    return 0;
+}

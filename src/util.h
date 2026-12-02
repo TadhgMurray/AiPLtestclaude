@@ -1,0 +1,49 @@
+// Shared helpers for the CSafe compiler: memory, strings, source files, messages.
+#ifndef CSAFE_UTIL_H
+#define CSAFE_UTIL_H
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { int file; int line; int col; } Loc;
+
+// The compiler is a batch program: memory is never freed.
+void *xalloc(size_t n);                       // zero-filled
+void *xgrow(void *p, size_t oldn, size_t newn);
+char *xstrndup(const char *s, size_t n);
+char *xfmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+const char *intern(const char *s);            // pointer-equal for equal text
+const char *intern_n(const char *s, size_t n);
+
+#define VEC(T) struct { T *data; int len; int cap; }
+#define vec_push(v, x) do { \
+    if ((v).len == (v).cap) { \
+        int ncap_ = (v).cap ? (v).cap * 2 : 8; \
+        (v).data = xgrow((v).data, sizeof(*(v).data) * (size_t)(v).cap, sizeof(*(v).data) * (size_t)ncap_); \
+        (v).cap = ncap_; \
+    } \
+    (v).data[(v).len++] = (x); } while (0)
+
+typedef struct { char *data; size_t len, cap; } SB;
+void sb_putc(SB *b, char c);
+void sb_puts(SB *b, const char *s);
+void sb_putn(SB *b, const char *s, size_t n);
+void sb_printf(SB *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+char *sb_str(SB *b);                          // NUL-terminated view
+
+int src_add(const char *path, const char *text);
+const char *src_path(int file);
+const char *src_text(int file);
+char *read_file(const char *path);            // NULL if unreadable
+
+void error_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void warn_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+_Noreturn void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern int error_count, warning_count;
+extern bool quiet_warnings;
+#endif

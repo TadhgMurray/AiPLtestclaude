@@ -1,0 +1,12 @@
+int main() {
+    fixed int[] xs = [1, 2, 3];
+    fixed int index = 2;
+    check (index < len(xs));
+    print(xs[index]);
+    check (len(xs) == 3) else "wrong length";
+    check (true);
+    fixed int age = 30;
+    check (age >= 0) else "age was {age}";
+    print("passed");
+    return 0;
+}

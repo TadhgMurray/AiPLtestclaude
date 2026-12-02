@@ -1,0 +1,22 @@
+struct Point {
+    int x;
+    int y;
+}
+
+int count_equal<T: Equal>(T[] xs, T target) {
+    int n = 0;
+    for item in xs {
+        if (item == target) {
+            n++;
+        }
+    }
+    return n;
+}
+
+int main() {
+    print(count_equal([1, 2, 1], 1));
+    print(count_equal(["a", "b"], "c"));
+    fixed Point origin = Point{x: 1, y: 2};
+    print(count_equal([Point{x: 1, y: 2}, Point{x: 1, y: 2}, Point{x: 0, y: 0}], origin));
+    return 0;
+}

@@ -1,0 +1,14 @@
+// Breaks 5.3: override is required on a method that replaces a parent's method.
+class Animal {
+    string sound() {
+        return "...";
+    }
+}
+
+class Dog : Animal {
+    string sound() { return "woof"; } // ERROR
+}
+
+int main() {
+    return 0;
+}

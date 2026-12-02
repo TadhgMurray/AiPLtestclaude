@@ -1,0 +1,244 @@
+// Types and the typed, desugared program ("core") that the checker produces
+// and the code generators consume.
+#ifndef CSAFE_CORE_H
+#define CSAFE_CORE_H
+#include "ast.h"
+
+typedef struct Type Type;
+typedef struct TypeInfo TypeInfo;
+typedef struct Func Func;
+typedef struct CVar CVar;
+typedef struct CExpr CExpr;
+typedef struct CStmt CStmt;
+
+typedef enum {
+    TY_ERROR, TY_VOID, TY_BOOL,
+    TY_INT, TY_I8, TY_I16, TY_I32, TY_U8, TY_U16, TY_U32, TY_U64,   // TY_INT is i64, TY_U8 is byte
+    TY_FLOAT, TY_F32, TY_CHAR, TY_STRING,
+    TY_LIST, TY_MAP, TY_SET, TY_TUPLE, TY_OPT, TY_FUNC, TY_STREAM, TY_RANGE,
+    TY_STRUCT, TY_CLASS, TY_ENUM, TY_INTERFACE,
+    TY_PARAM,          // a type placeholder that is not bound yet
+    TY_NONE,           // `none` before it meets a T?
+    TY_EMPTY_LIST,     // `[]` before its element type is known
+    TY_EMPTY_BRACES,   // `{}` before it is known to be a map or a set
+} TyKind;
+
+struct Type {
+    TyKind kind;
+    int id;
+    Type *elem;               // list, set, optional, stream; key of a map
+    Type *val;                // value of a map
+    Type **args; int nargs;   // tuple parts, function parameters, generic arguments
+    Type *ret;                // function result
+    TypeDecl *decl;           // struct, class, enum, interface
+    const char *name;         // TY_PARAM
+    TypeInfo *info;
+    Type *next;               // intern chain
+    int managed;              // 0 unknown, 1 no, 2 yes: holds counted storage
+    int emit_state;           // code generator
+    const char *text;         // cached display form
+};
+
+typedef struct {
+    const char *name;
+    Type *type;
+    FieldDecl *decl;
+    Type *owner;              // class that declares it (for inherited fields)
+    bool is_fixed, is_private, is_weak;
+} Field;
+
+typedef struct { const char *name; int tag; Field *fields; int nfields; CaseDecl *decl; } Case;
+
+typedef struct {
+    const char *name;
+    FuncDecl *decl;
+    Type *owner;              // type whose declaration holds the method
+    int slot;                 // position in the class's method table, or -1
+    Func *impl;               // the method as instantiated for `owner` (non-generic methods)
+} Method;
+
+struct TypeInfo {
+    int state;                // 0 not resolved, 1 being resolved, 2 resolved
+    Field *fields; int nfields;
+    Case *cases; int ncases;
+    Type *parent;
+    Type **ifaces; int nifaces;
+    Method *methods; int nmethods;
+    Func **vtable; int nvtable;
+    Func **ctors; int nctors;
+    bool has_payload;         // enum: some case carries data
+    bool is_ordered;          // has a usable `compare`
+    Func *compare;
+    Type **subclasses; int nsubclasses;
+    bool body_checked;
+};
+
+struct CVar {
+    const char *name;
+    const char *cname;
+    Type *type;
+    int id;
+    Loc loc;
+    Func *fn;                 // function that declares it
+    bool is_ref;              // `ref` parameter, or a struct method's `this`: held as a pointer
+    bool is_param, is_global, is_this, is_tmp;
+    bool is_fixed;
+    bool mutated;             // changed after it got its first value
+    bool has_init;
+    bool locked;              // being looped over: cannot be changed
+    bool used;
+    bool is_field_proxy;      // constructor: stands for a field of `this`
+    int da;                   // assigned-before-use slot, or -1
+    int loop_depth;           // how many loops enclose its declaration
+    Type *narrowed;           // T when a T? is known not to be none
+    CExpr *alias;             // `for ref x in xs`: the element x stands for
+    GlobalDecl *gdecl;
+    CExpr *ginit;
+    Module *module;
+};
+
+typedef enum {
+    CE_INT, CE_FLOAT, CE_BOOL, CE_STR, CE_NONE,
+    CE_VAR, CE_FIELD, CE_TUPLE_GET, CE_INDEX, CE_MAP_GET, CE_OPT_GET, CE_ENUM_GET,
+    CE_UNOP, CE_BINOP, CE_CMP, CE_AND, CE_OR, CE_NOT, CE_COND,
+    CE_CALL, CE_CALL_VIRT, CE_CALL_IFACE, CE_CALL_CLOSURE, CE_INTR,
+    CE_LIST, CE_MAP, CE_SET, CE_TUPLE, CE_STRUCT, CE_ENUM, CE_NEW,
+    CE_CLOSURE, CE_FUNCREF,
+    CE_CONV, CE_OPT_WRAP, CE_OPT_HAS, CE_ENUM_TAG, CE_IS, CE_DOWNCAST, CE_UPCAST, CE_TO_IFACE,
+    CE_BLOCK, CE_STRBUILD, CE_RANGE, CE_SLICE
+} CEKind;
+
+typedef enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_SHL, OP_SHR, OP_BAND, OP_BOR, OP_BXOR,
+               OP_NEG, OP_BITNOT, OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE } COp;
+
+typedef enum {
+    I_LEN, I_LIST_PUSH, I_LIST_POP, I_LIST_INSERT, I_LIST_REMOVE_AT, I_LIST_CLEAR, I_LIST_CONCAT,
+    I_LIST_REPEAT, I_LIST_CONTAINS, I_LIST_LAST,
+    I_STR_CONCAT, I_STR_CONTAINS, I_STR_DECODE, I_STR_CHARLEN, I_STR_FROM_BYTES, I_STR_BYTES,
+    I_STR_FROM_CHAR, I_STR_CMP,
+    I_MAP_HAS, I_MAP_GETOPT, I_MAP_SET, I_MAP_REMOVE, I_MAP_CLEAR, I_MAP_CAP, I_MAP_LIVE,
+    I_MAP_KEY_AT, I_MAP_VAL_AT,
+    I_SET_ADD,
+    I_RANGE_HAS,
+    I_PRINT, I_WRITE, I_READ_LINE, I_PARSE_INT, I_PARSE_FLOAT, I_ABS,
+    I_CMATH,               // sval names a C function taking and giving doubles
+    I_EXIT, I_ARGS, I_CLOCK, I_ENV, I_READ_FILE, I_WRITE_FILE, I_RANDOM,
+    I_COUNT
+} Intr;
+
+typedef enum {
+    STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE
+} StopKind;
+
+struct CExpr {
+    CEKind kind;
+    Type *type;
+    Loc loc;
+    int op;                   // COp or Intr
+    int64_t ival;
+    double fval;
+    const char *sval; int slen;
+    CVar *var;
+    CExpr *a, *b, *c;
+    CExpr **args; int nargs;
+    bool *refs;
+    Func *fn;
+    Type *type2;              // CE_IS: class tested for; CE_CALL_IFACE: the interface
+    int index, index2;        // field / case / slot numbers
+    CStmt **stmts; int nstmts;   // CE_BLOCK
+    const char **fmts;        // CE_STRBUILD
+    bool checked;             // obligation still tested at run time
+    bool wrapping;            // +% -% *%
+    bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
+};
+
+typedef enum {
+    CS_EXPR, CS_LET, CS_ASSIGN, CS_IF, CS_LOOP, CS_BREAK, CS_CONTINUE, CS_RETURN, CS_TAILCALL,
+    CS_BLOCK, CS_CHECK, CS_UNREACHABLE
+} CSKind;
+
+struct CStmt {
+    CSKind kind;
+    Loc loc;
+    CVar *var;
+    CExpr *e;
+    CExpr *target;
+    CStmt **body; int nbody;
+    CStmt **els; int nels;
+    CStmt **step; int nstep;
+    int stop;                 // StopKind for CS_CHECK
+    CExpr *msg;
+};
+
+struct Func {
+    const char *name;
+    const char *cname;
+    int id;
+    FuncDecl *decl;           // NULL for a lambda
+    Expr *lambda;
+    Module *module;
+    Type *owner;              // type a method belongs to
+    Type **targs; int ntargs;
+    CVar **params; int nparams;
+    CVar *this_var;
+    Type *ret;
+    Type *ftype;              // as a function value type
+    CStmt **body; int nbody;
+    int state;                // 0 declared, 1 being checked, 2 checked
+    bool is_method, is_ctor, is_lambda;
+    bool is_virtual;          // called through the class's method table
+    int slot;
+    bool mutates_this;        // struct method that changes its struct
+    bool has_self_tail;
+    CVar **captures; int ncaptures;   // lambda: its private copies of captured variables
+    Func *outer;              // lambda: enclosing function
+    Func *next_inst;
+    Func *overridden;         // class method: what it overrides
+    bool has_overrides;
+    bool reachable;
+};
+
+// ---- types.c
+extern Type *t_error, *t_void, *t_bool, *t_int, *t_float, *t_char, *t_string, *t_byte, *t_none,
+            *t_empty_list, *t_empty_braces, *t_range, *t_i8, *t_i16, *t_i32, *t_u16, *t_u32, *t_u64, *t_f32;
+void types_init(void);
+Type *type_list(Type *elem);
+Type *type_set(Type *elem);
+Type *type_map(Type *key, Type *val);
+Type *type_opt(Type *elem);
+Type *type_stream(Type *elem);
+Type *type_tuple(Type **parts, int n);
+Type *type_func(Type **params, int n, Type *ret);
+Type *type_nominal(TypeDecl *decl, Type **args, int n);
+Type *type_param(const char *name, void *owner, int index);
+const char *type_str(Type *t);
+bool type_is_int(Type *t);        // any whole-number type
+bool type_is_float(Type *t);
+bool type_is_number(Type *t);
+bool type_is_signed(Type *t);
+int type_bits(Type *t);
+bool type_is_managed(Type *t);
+bool type_has_param(Type *t);
+Type *type_subst(Type *t, Type **from, Type **to, int n);
+typedef VEC(Type *) TypeVec;
+typedef VEC(Func *) FuncVec;
+typedef VEC(CVar *) VarVec;
+typedef VEC(const char *) NameVec;
+extern TypeVec all_types;
+
+// ---- check.c
+typedef struct { Module **data; int len; int cap; } ModuleList;
+extern ModuleList modules;
+extern FuncVec all_funcs;
+extern VarVec all_globals;
+extern Func *main_func;
+extern const char *lib_dir;
+void check_program(const char *main_path);
+TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum or interface
+bool type_is_boxed_enum(Type *t);
+bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
+bool class_is_subclass(Type *sub, Type *sup);
+
+// ---- emit_c.c
+char *emit_c_program(void);
+#endif

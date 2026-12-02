@@ -1,0 +1,6 @@
+// Breaks 7.5: where nothing determines the parameter types of a lambda, they must be written.
+int main() {
+    fixed f = x => x * 2; // ERROR
+    print(f(2));
+    return 0;
+}

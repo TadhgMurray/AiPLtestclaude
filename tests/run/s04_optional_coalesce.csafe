@@ -1,0 +1,19 @@
+int main() {
+    fixed int? a = 5;
+    fixed int? b = none;
+    fixed string? name = none;
+    fixed map<string, int> m = {"k": 7};
+    print(a ?? 0);
+    print(b ?? 0);
+    print((a ?? 0) + (b ?? 10));
+    print(b ?? a ?? 7);
+    print(b ?? b ?? 7);
+    print(name ?? "anon");
+    print(m.get("k") ?? -1);
+    print(m.get("z") ?? -1);
+    print(b ?? 0 + 1);
+    print(a);
+    print(b);
+    print(name);
+    return 0;
+}

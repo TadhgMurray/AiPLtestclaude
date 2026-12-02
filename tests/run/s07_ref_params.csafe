@@ -1,0 +1,62 @@
+struct Point {
+    int x;
+    int y;
+}
+
+void add_twice(ref int[] xs, int v) {
+    xs.push(v);
+    xs.push(v);
+}
+
+void swap_ints(ref int a, ref int b) {
+    int tmp = a;
+    a = b;
+    b = tmp;
+}
+
+void inner_inc(ref int n) {
+    n += 1;
+}
+
+void outer_inc(ref int m) {
+    inner_inc(ref m);
+    inner_inc(ref m);
+}
+
+void shout(ref string s) {
+    s = s + "!";
+}
+
+void shift(ref Point pt, int dx) {
+    pt.x += dx;
+}
+
+int plus_local(int n) {
+    int m = n;
+    m += 5;
+    return m;
+}
+
+int main() {
+    int[] nums = [1];
+    add_twice(ref nums, 7);
+    print(nums);
+    int x = 1;
+    int y = 2;
+    swap_ints(ref x, ref y);
+    print("{x} {y}");
+    int c = 0;
+    outer_inc(ref c);
+    print(c);
+    string s = "hey";
+    shout(ref s);
+    shout(ref s);
+    print(s);
+    Point p = Point{x: 1, y: 1};
+    shift(ref p, 5);
+    print(p);
+    fixed int five = 5;
+    print(plus_local(five));
+    print(five);
+    return 0;
+}

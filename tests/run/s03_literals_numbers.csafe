@@ -1,0 +1,15 @@
+int main() {
+    print(42);
+    print(1_000_000);
+    print(0xFF);
+    print(0b1010);
+    print(0x1F + 0b11);
+    print(3.14);
+    print(1e9);
+    print(2.5e-3);
+    print(1_0 + 5);
+    print(-7);
+    print(true);
+    print(false);
+    return 0;
+}

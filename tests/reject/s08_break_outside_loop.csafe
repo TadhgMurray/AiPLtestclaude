@@ -1,0 +1,5 @@
+// Breaks 8.5: break leaves the nearest enclosing loop, so it needs one.
+int main() {
+    break; // ERROR
+    return 0;
+}

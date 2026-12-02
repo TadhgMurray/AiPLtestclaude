@@ -1,0 +1,10 @@
+// Breaks 5.4: a class that lists an interface must have all the methods the interface lists.
+interface HasArea {
+    float area();
+}
+
+class Square : HasArea { float side; } // ERROR
+
+int main() {
+    return 0;
+}

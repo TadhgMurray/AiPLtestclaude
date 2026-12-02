@@ -1,0 +1,27 @@
+int twice(int n) {
+    return n * 2;
+}
+
+int apply((int => int) f, int v) {
+    return f(v);
+}
+
+int apply_twice((int => int) f, int v) {
+    return f(f(v));
+}
+
+int main() {
+    fixed (int => int) g = twice;
+    print(g(4));
+    print(apply(twice, 5));
+    print(apply(m => m + 1, 5));
+    print(apply_twice(twice, 3));
+    print(apply_twice(m => m * m, 3));
+    fixed ((int, int) => int) add = (p, q) => p + q;
+    print(add(2, 3));
+    fixed (() => void) hello = () => print("hello");
+    hello();
+    hello();
+    print(g);
+    return 0;
+}

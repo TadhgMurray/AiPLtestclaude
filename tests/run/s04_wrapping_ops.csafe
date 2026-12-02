@@ -1,0 +1,29 @@
+int main() {
+    fixed int big = 9223372036854775807;
+    fixed int lo = big +% 1;
+    print(lo);
+    print(lo -% 1);
+    print(big *% 2);
+    print(big *% big);
+    fixed byte b250 = 250;
+    fixed byte ten = 10;
+    fixed byte zero = 0;
+    fixed byte one = 1;
+    fixed byte sixteen = 16;
+    print(b250 +% ten);
+    print(zero -% one);
+    print(sixteen *% sixteen);
+    int h = 1469598103934665603;
+    for c in "wrapping hash" {
+        h = h *% 1099511628211 +% int(c);
+    }
+    print(h);
+    int w = big;
+    w +%= 1;
+    print(w);
+    w -%= 1;
+    print(w);
+    w *%= 3;
+    print(w);
+    return 0;
+}

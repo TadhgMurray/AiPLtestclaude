@@ -1,0 +1,8 @@
+// Breaks 7.5: a lambda receives its own copy of what it uses and cannot assign to it.
+int main() {
+    int k = 0;
+    fixed f = (int x) => { k = x; }; // ERROR
+    f(1);
+    print(k);
+    return 0;
+}

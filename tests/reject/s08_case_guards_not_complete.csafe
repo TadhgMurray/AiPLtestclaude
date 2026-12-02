@@ -1,0 +1,6 @@
+// Breaks 10.2: an arm with an if condition does not count toward completeness.
+int main() {
+    fixed int n = 1;
+    case (n) { | v if (v > 0) => print("pos"); | w if (w <= 0) => print("nonpos"); } // ERROR
+    return 0;
+}

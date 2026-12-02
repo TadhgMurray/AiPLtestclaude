@@ -1,0 +1,34 @@
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T> left, T value, Tree<T> right)
+}
+
+Tree<int> insert(Tree<int> t, int x) {
+    | (Leaf, _) => return Node(Leaf, x, Leaf);
+    | (Node(la, va, ra), _) if (x < va) => return Node(insert(la, x), va, ra);
+    | (Node(lb, vb, rb), _) if (x > vb) => return Node(lb, vb, insert(rb, x));
+    | (Node(_, _, _), _) => return t;
+}
+
+int[] inorder(Tree<int> t) {
+    | Leaf => return [];
+    | Node(l, v, r) => return inorder(l) + [v] + inorder(r);
+}
+
+int depth<T>(Tree<T> t) {
+    | Leaf => return 0;
+    | Node(l, _, r) => return 1 + max(depth(l), depth(r));
+}
+
+int main() {
+    Tree<int> tr = Leaf;
+    for n in [5, 2, 8, 1, 9, 3, 5] {
+        tr = insert(tr, n);
+    }
+    print(inorder(tr));
+    print(depth(tr));
+    fixed Tree<string> ts = Node(Leaf, "a", Leaf);
+    print(depth(ts));
+    print(ts);
+    return 0;
+}

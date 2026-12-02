@@ -1,0 +1,27 @@
+int main() {
+    print(2 + 3 * 4);
+    print((2 + 3) * 4);
+    print(10 - 4 - 3);
+    print(2 * 3 % 4);
+    print(-2 * 3);
+    print(-7 % 3);
+    print(7 - -2);
+    print(1 + 2 << 3);
+    print(1 << 2 + 1);
+    print(6 & 3 + 1);
+    print(1 | 2 & 3);
+    print(5 ^ 3 & 1);
+    print(1 | 2 ^ 3);
+    print(true || false && false);
+    print((true || false) && false);
+    print(!true || true);
+    print(1 + 2 == 3);
+    print(2 * 3 == 6 && 1 < 2);
+    print(10 / 3 * 3);
+    print(10 % 4 + 1);
+    print(~5);
+    print(~0);
+    print(-(-3));
+    print(100 / 10 / 5);
+    return 0;
+}

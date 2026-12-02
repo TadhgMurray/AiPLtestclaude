@@ -1,0 +1,6 @@
+// Breaks 4.2: + works on two numbers; an int and a string do not mix.
+int main() {
+    fixed int n = 1 + "a"; // ERROR
+    print(n);
+    return 0;
+}

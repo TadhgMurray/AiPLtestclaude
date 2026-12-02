@@ -1,0 +1,28 @@
+class Account {
+    fixed string owner;
+    int balance = 0;
+
+    void deposit(int amount) requires amount > 0 {
+        balance += amount;
+    }
+}
+
+void bonus(Account acct) {
+    acct.deposit(10);
+}
+
+int main() {
+    fixed Account p = Account{owner: "ada"};
+    fixed Account q = p;
+    q.deposit(5);
+    print(p.balance);
+    bonus(p);
+    print(q.balance);
+    fixed Account[] accts = [p, q];
+    accts[0].deposit(1);
+    print(p.balance);
+    fixed Account other = Account{owner: "bob"};
+    print(other.balance);
+    print(p.owner);
+    return 0;
+}

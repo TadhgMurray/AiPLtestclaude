@@ -1,0 +1,9 @@
+byte at_byte(string s, int i) {
+    return s[i]; // STOP
+}
+
+int main() {
+    print(at_byte("hello", 1));
+    print(at_byte("hello", 10));
+    return 0;
+}

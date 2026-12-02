@@ -1,0 +1,17 @@
+class Box {
+    int v;
+}
+
+int main() {
+    fixed Box a1 = Box{v: 1};
+    fixed Box a2 = Box{v: 1};
+    fixed Box a3 = a1;
+    print(a1 == a2);
+    print(a1 == a3);
+    print(a1 != a2);
+    print(a1 != a3);
+    a3.v = 5;
+    print(a1.v);
+    print(a2.v);
+    return 0;
+}

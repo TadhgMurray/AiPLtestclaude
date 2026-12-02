@@ -1,0 +1,53 @@
+#!/bin/bash
+# Runs the conformance tests. Usage: tests/run_tests.sh [name-filter]
+#   tests/run/NAME.csafe + NAME.out            must build, and print exactly NAME.out
+#   tests/reject/NAME.csafe                    must be refused, with the error on the line marked `// ERROR`
+#   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
+#                                              on the line marked `// STOP`
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+export CS="${CSAFE:-$ROOT/build/csafe}"
+export TMP=$(mktemp -d)
+export OPT="${CSAFE_TEST_OPT:-1}"
+FILTER="${1:-}"
+trap 'rm -rf "$TMP"' EXIT
+
+one() {
+    f="$1"; kind=$(basename "$(dirname "$f")"); name=$(basename "$f" .csafe); dir=$(dirname "$f")
+    exe="$TMP/$kind-$name"
+    case "$kind" in
+    run)
+        if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
+        timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
+        if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output)"; return; fi
+        if [ $rc -ge 70 ]; then echo "FAIL $kind/$name (exit status $rc: $(head -1 "$exe.err2"))"; return; fi
+        echo "PASS $kind/$name";;
+    reject)
+        want=$(grep -n '// ERROR' "$f" | head -1 | cut -d: -f1)
+        if "$CS" build "$f" -o "$exe" --quiet --opt 0 2>"$exe.err"; then echo "FAIL $kind/$name (was accepted)"; return; fi
+        got=$(grep -m1 -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$exe.err" | cut -d: -f2)
+        if [ -z "$got" ]; then echo "FAIL $kind/$name (no error message: $(head -1 "$exe.err"))"; return; fi
+        if [ "$got" != "$want" ]; then echo "FAIL $kind/$name (error on line $got, expected line $want: $(grep -m1 'error:' "$exe.err" | cut -d: -f4-))"; return; fi
+        echo "PASS $kind/$name";;
+    stop)
+        want=$(grep -n '// STOP' "$f" | head -1 | cut -d: -f1)
+        if ! "$CS" build "$f" -o "$exe" --quiet --opt "$OPT" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
+        timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
+        if [ $rc -ne 70 ]; then echo "FAIL $kind/$name (exit status $rc, expected 70)"; return; fi
+        if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output before the stop)"; return; fi
+        msg=$(cat "$dir/$name.stop")
+        line=$(head -1 "$exe.err2")
+        case "$line" in
+        "stop: $msg") echo "PASS $kind/$name";;
+        *":$want:"*": stop: $msg") echo "PASS $kind/$name";;
+        *) echo "FAIL $kind/$name (got: $line)";;
+        esac;;
+    esac
+}
+export -f one
+
+find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" -name '*.csafe' 2>/dev/null | grep -- "$FILTER" | sort |
+    xargs -P "$(nproc)" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
+sort "$TMP/results" | grep '^FAIL' || true
+p=$(grep -c '^PASS' "$TMP/results"); n=$(wc -l <"$TMP/results")
+echo "$p of $n tests pass"
+[ "$p" = "$n" ]

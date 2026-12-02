@@ -1,0 +1,11 @@
+int at(int[] xs, int i) {
+    return xs[i]; // STOP
+}
+
+int main() {
+    fixed int[] xs = [1, 2, 3, 4, 5];
+    print(at(xs, 2));
+    print(at(xs, 7));
+    print("not reached");
+    return 0;
+}

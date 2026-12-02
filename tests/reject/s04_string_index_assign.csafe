@@ -1,0 +1,7 @@
+// Breaks 4.3: a string cannot be modified in place.
+int main() {
+    string s = "abc";
+    s[0] = 65; // ERROR
+    print(s);
+    return 0;
+}

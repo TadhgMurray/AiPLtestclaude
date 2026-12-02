@@ -1,0 +1,7 @@
+int main() {
+    fixed int small = 255;
+    fixed int big = 300;
+    print(byte(small));
+    print(byte(big)); // STOP
+    return 0;
+}

@@ -1,0 +1,41 @@
+struct Point {
+    int x;
+    int y;
+}
+
+struct Bag {
+    string label;
+    int[] items;
+}
+
+int main() {
+    fixed int[][] a = [[1], [2]];
+    int[][] b = a;
+    b[0].push(9);
+    print(a);
+    print(b);
+    Point[] ps = [Point{x: 1, y: 2}];
+    Point p0 = ps[0];
+    p0.x = 99;
+    print(ps[0].x);
+    print(p0.x);
+    ps[0].y = 50;
+    print(ps);
+    fixed Bag g = Bag{label: "g", items: [1, 2]};
+    Bag h = g;
+    h.items.push(3);
+    h.label = "h";
+    print(g);
+    print(h);
+    fixed map<string, int[]> m = {"k": [1]};
+    map<string, int[]> m2 = m;
+    m2["k"].push(2);
+    print(m);
+    print(m2);
+    fixed (int, int[]) t = (1, [1]);
+    (int, int[]) u = t;
+    u = (2, [1, 2]);
+    print(t);
+    print(u);
+    return 0;
+}

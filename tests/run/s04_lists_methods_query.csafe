@@ -1,0 +1,18 @@
+int main() {
+    fixed int[] xs = [4, 8, 15, 16, 23, 42];
+    print(xs.index_of(15));
+    print(xs.index_of(4));
+    print(xs.first());
+    print(xs.last());
+    print(xs.sum());
+    print(xs.min());
+    print(xs.max());
+    fixed string[] words = ["a", "b", "c"];
+    print(words.join("-"));
+    print(words.join(""));
+    print(["x"].join(","));
+    print(words.join(", "));
+    fixed float[] fs = [1.5, 2.5];
+    print(fs.sum());
+    return 0;
+}

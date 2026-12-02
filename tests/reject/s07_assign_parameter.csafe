@@ -1,0 +1,10 @@
+// Breaks 7.2: parameters are fixed and cannot be assigned.
+void f(int n) {
+    n = 5; // ERROR
+    print(n);
+}
+
+int main() {
+    f(1);
+    return 0;
+}

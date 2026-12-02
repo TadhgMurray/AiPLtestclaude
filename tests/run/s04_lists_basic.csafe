@@ -1,0 +1,20 @@
+int main() {
+    int[] xs = [10, 20, 30];
+    print(len(xs));
+    print(xs[0]);
+    print(xs[2]);
+    print(xs[-1]);
+    print(xs[-2]);
+    xs[1] = 25;
+    print(xs);
+    xs.push(40);
+    xs.push(50);
+    print(xs);
+    print(len(xs));
+    fixed int taken = xs.pop();
+    print(taken);
+    print(xs);
+    xs.pop();
+    print(xs);
+    return 0;
+}

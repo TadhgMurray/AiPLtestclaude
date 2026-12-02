@@ -1,0 +1,31 @@
+enum Expr {
+    Num(int value),
+    Add(Expr left, Expr right),
+    Mul(Expr left, Expr right),
+    Neg(Expr inner)
+}
+
+int eval(Expr e) {
+    | Num(v)       => return v;
+    | Add(l, r)    => return eval(l) + eval(r);
+    | Mul(l2, r2)  => return eval(l2) * eval(r2);
+    | Neg(inner_e) => return -eval(inner_e);
+}
+
+string show(Expr e) {
+    | Num(v)       => return string(v);
+    | Add(l, r)    => return "({show(l)} + {show(r)})";
+    | Mul(l2, r2)  => return "({show(l2)} * {show(r2)})";
+    | Neg(inner_e) => return "-{show(inner_e)}";
+}
+
+int main() {
+    fixed Expr x = Add(Num(1), Mul(Num(2), Neg(Num(3))));
+    print(x);
+    print(show(x));
+    print(eval(x));
+    fixed Expr y = Neg(Neg(Num(4)));
+    print(show(y));
+    print(eval(y));
+    return 0;
+}

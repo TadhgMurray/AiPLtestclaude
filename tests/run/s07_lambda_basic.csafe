@@ -1,0 +1,23 @@
+int main() {
+    fixed (int => int) twice = x => x * 2;
+    fixed ((int, int) => int) add = (a, b) => a + b;
+    fixed (() => void) hello = () => print("hi");
+    fixed (int => int) sq_plus = n => {
+        fixed y = n * n;
+        return y + 1;
+    };
+    fixed typed = (int x2) => x2 * 3;
+    fixed ((int, int) => int) typed2 = (int a2, int b2) => a2 - b2;
+    fixed (() => void) multi = () => {
+        print("one");
+        print("two");
+    };
+    print(twice(4));
+    print(add(2, 3));
+    hello();
+    print(sq_plus(5));
+    print(typed(5));
+    print(typed2(9, 4));
+    multi();
+    return 0;
+}

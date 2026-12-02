@@ -1,0 +1,36 @@
+import math;
+
+struct Point {
+    int x;
+    int y = 0;
+
+    float distance_to(Point other) {
+        fixed dx = float(x - other.x);
+        fixed dy = float(y - other.y);
+        return math.sqrt(dx * dx + dy * dy);
+    }
+
+    void move(int by_x, int by_y) {
+        x += by_x;
+        y += by_y;
+    }
+
+    int manhattan() {
+        return abs(x) + abs(y);
+    }
+}
+
+int main() {
+    Point p = Point{x: 3, y: 4};
+    fixed Point o = Point{x: 0};
+    print(p.distance_to(o));
+    print(o.distance_to(p));
+    fixed float d = p.distance_to(o);
+    print("{d:.2}");
+    print(p.manhattan());
+    p.move(1, -6);
+    print(p);
+    print(p.manhattan());
+    print(o.manhattan());
+    return 0;
+}

@@ -1,0 +1,159 @@
+// Internal interfaces of the checker (shared by the check_*.c files).
+#ifndef CSAFE_CHECK_H
+#define CSAFE_CHECK_H
+#include "core.h"
+
+typedef struct TBind { const char *name; Type *type; struct TBind *next; } TBind;
+
+typedef enum { SYM_FUNC, SYM_TYPE, SYM_GLOBAL, SYM_MODULE } SymKind;
+typedef struct {
+    const char *name;
+    SymKind kind;
+    FuncDecl *func;
+    TypeDecl *type;
+    CVar *global;
+    Module *module;
+    bool imported;
+    bool is_private;
+} Sym;
+typedef struct { VEC(Sym) syms; } ModScope;
+
+typedef struct Scope {
+    struct Scope *parent;
+    VEC(CVar *) vars;
+    int narrow_mark;
+} Scope;
+
+typedef struct { uint64_t assigned[4]; uint64_t maybe[4]; bool dead; } Flow;
+typedef struct { CVar *var; Type *prev; } Narrow;
+typedef VEC(CStmt *) StmtVec;
+
+typedef struct FnCtx {
+    struct FnCtx *outer;       // enclosing function, for a lambda
+    Func *fn;
+    Module *mod;
+    Scope *scope;
+    TBind *tbinds;
+    Type *this_type;
+    CVar *this_var;
+    Type *ret_type;            // NULL while a lambda's result type is still unknown
+    bool ret_unknown;
+    StmtVec *out;
+    Flow flow;
+    int nda;
+    VEC(Narrow) narrows;
+    int loop_depth;
+    bool break_seen;
+    bool in_ctor;
+    bool in_contract;
+    bool in_global_init;
+    CVar *result_var;          // `result` inside ensures
+    VEC(CVar *) cap_outer;     // lambda: variables captured from outside
+    VEC(CVar *) cap_inner;     // and its private copies of them
+    VEC(CExpr *) cap_init;     // how each copy is filled in when the lambda is created
+    CVar **field_proxy;        // constructor: tracks which fields have a value
+    int nfield_proxy;
+} FnCtx;
+
+extern Module *prelude;
+
+// ---- check_decl.c
+Sym *mod_lookup(Module *m, const char *name);
+Sym *mod_lookup_own(Module *m, const char *name);
+Type *resolve_type(Module *m, TBind *tb, TypeExpr *te);
+TBind *type_tbinds(Type *t, TBind *next);
+TBind *func_tbinds(Func *f);
+Func *func_instance(FuncDecl *d, Type **targs, int n);
+Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n);
+Func *new_lambda_func(FnCtx *ctx, Expr *lam);
+void ensure_checked(Func *f);
+Method *find_method(Type *t, const char *name);
+Field *find_field(Type *t, const char *name, int *index);
+FuncDecl *prelude_func(const char *name);
+bool find_case(Module *m, const char *name, const char *qual, Type *expected, TypeDecl **decl, int *idx, Loc loc, bool quiet);
+Type *nominal_template(TypeDecl *d, Type ***params);
+void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Type **ret);
+bool type_is_ordered(Type *t);
+bool type_is_hashable(Type *t);
+bool type_implements(Type *t, Type *iface);
+bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what);
+int next_id(void);
+
+// ---- check_stmt.c
+void check_func(Func *f);
+void ctx_init(FnCtx *ctx, Func *f, Module *m, FnCtx *outer);
+void push_scope(FnCtx *ctx);
+void pop_scope(FnCtx *ctx);
+CVar *declare_local(FnCtx *ctx, const char *name, Type *type, Loc loc, bool is_fixed, bool has_init);
+CVar *new_tmp(FnCtx *ctx, Type *type);
+CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner);
+void check_name_free(FnCtx *ctx, const char *name, Loc loc);
+void emit(FnCtx *ctx, CStmt *s);
+CStmt *cs_new(CSKind k, Loc loc);
+CStmt *cs_let(CVar *v, CExpr *e, Loc loc);
+CStmt *cs_expr(CExpr *e);
+CStmt *cs_assign(CExpr *target, CExpr *e, Loc loc);
+CStmt *cs_check(CExpr *cond, int stop, CExpr *msg, Loc loc);
+void check_body_stmts(FnCtx *ctx, Stmt *s, StmtVec *out);   // a statement in its own scope
+void check_stmt(FnCtx *ctx, Stmt *s);
+Flow flow_merge(Flow a, Flow b);
+void da_assign(FnCtx *ctx, CVar *v, Loc loc);
+void push_narrow(FnCtx *ctx, CVar *v, Type *t);
+void pop_narrows(FnCtx *ctx, int mark);
+void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth);
+bool stmts_diverge(CStmt **s, int n);
+
+// ---- check_expr.c
+CExpr *ce_new(CEKind k, Type *t, Loc loc);
+CExpr *ce_var(CVar *v, Loc loc);
+CExpr *ce_int(int64_t v, Type *t, Loc loc);
+CExpr *ce_bool(bool v, Loc loc);
+CExpr *ce_str(const char *s, int len, Loc loc);
+CExpr *ce_intr(int op, Type *t, Loc loc, int nargs, ...);
+CExpr *ce_bin(int op, CExpr *a, CExpr *b, Type *t, Loc loc);
+CExpr *ce_cmp(int op, CExpr *a, CExpr *b, Loc loc);
+CExpr *ce_not(CExpr *a);
+CExpr *ce_and(CExpr *a, CExpr *b);
+CExpr *ce_field(CExpr *a, int index, Type *t, Loc loc);
+CExpr *ce_index(CExpr *a, CExpr *i, Type *t, bool checked, Loc loc);
+CExpr *ce_block(StmtVec stmts, CExpr *value, Type *t, Loc loc);
+CExpr *ce_copy(CExpr *e);
+CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_expr_to(FnCtx *ctx, Expr *e, Type *to, const char *what);
+CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what);
+CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what);
+CExpr *check_place(FnCtx *ctx, Expr *e, bool for_write, const char *what);
+CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc);
+CExpr *stabilize_place(FnCtx *ctx, CExpr *place);
+CExpr *to_tmp(FnCtx *ctx, CExpr *e);                       // evaluate once into a temporary
+CVar *place_root(CExpr *place);
+bool place_through_object(CExpr *place);
+Type *unify_types(Type *a, Type *b);
+bool is_pure(CExpr *e);
+CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc);            // text form of a value
+
+CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc);
+CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to);
+bool require_writable(FnCtx *ctx, CExpr *place, Loc loc, const char *what, bool direct);
+CExpr *place_expr(FnCtx *ctx, Expr *e, bool final);
+CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc);
+CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx);
+bool expr_mentions(Expr *e, const char *name);
+
+// ---- check_call.c
+CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_comp(FnCtx *ctx, Expr *e, Type *expected);
+CExpr *check_try(FnCtx *ctx, Expr *e);
+CExpr *check_conv(FnCtx *ctx, Expr *e);
+void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter, bool is_ref, Loc loc, void (*body)(FnCtx *, void *), void *arg);
+void ctor_after_super(FnCtx *ctx, Loc loc);
+
+// ---- check_pat.c
+// Match `subject` (already evaluated; a variable) against the arms.
+void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what);
+// A pattern that must always match, used in declarations and `for`.
+void bind_pattern(FnCtx *ctx, Pat *p, CExpr *value, bool fixed);
+#endif

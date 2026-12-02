@@ -1,0 +1,17 @@
+int main() {
+    print('x');
+    print('\'');
+    print('\\');
+    print('{');
+    print('\u{e9}');
+    print('é');
+    print(int('\n'));
+    print(int('\t'));
+    print(int('\\'));
+    print(int('\0'));
+    print(int('\x41'));
+    print(int('\u{e9}'));
+    print(int('\u{1F600}'));
+    print(int('a'));
+    return 0;
+}

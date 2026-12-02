@@ -1,0 +1,51 @@
+class Animal {
+    fixed string name;
+    int legs = 4;
+
+    string sound() {
+        return "...";
+    }
+
+    string describe() {
+        return "{name} says {sound()}";
+    }
+}
+
+class Dog : Animal {
+    override string sound() {
+        return "woof";
+    }
+}
+
+class Puppy : Dog {
+    override string sound() {
+        return super.sound() + "!";
+    }
+}
+
+class Bird : Animal {
+    int wings = 2;
+
+    override string sound() {
+        return "tweet";
+    }
+}
+
+int main() {
+    fixed Animal a = Animal{name: "thing"};
+    fixed Animal d = Dog{name: "rex"};
+    fixed Dog pup = Puppy{name: "bit"};
+    fixed Bird bird = Bird{name: "tweety", legs: 2};
+    print(a.describe());
+    print(d.describe());
+    print(pup.describe());
+    print(bird.describe());
+    print(bird.wings);
+    print(bird.legs);
+    print(pup.legs);
+    fixed Animal[] zoo = [a, d, pup, bird];
+    for z in zoo {
+        print(z.sound());
+    }
+    return 0;
+}

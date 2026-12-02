@@ -1,0 +1,9 @@
+// Breaks 4.1 and 7.3: a void function gives back no value.
+void f() {
+    return 1; // ERROR
+}
+
+int main() {
+    f();
+    return 0;
+}

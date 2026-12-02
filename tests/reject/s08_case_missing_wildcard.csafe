@@ -1,0 +1,6 @@
+// Breaks 8.6 and 10.2: the arms must match every possible int; there is no catch-all arm.
+int main() {
+    fixed int n = 1;
+    case (n) { | 0 => print("z"); | 1 => print("o"); } // ERROR
+    return 0;
+}

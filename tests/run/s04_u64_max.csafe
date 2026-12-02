@@ -1,0 +1,7 @@
+int main() {
+    fixed u64 big = 18446744073709551615;
+    fixed u32 mid = 4294967295;
+    print(big);
+    print(mid);
+    return 0;
+}

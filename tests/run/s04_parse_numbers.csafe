@@ -1,0 +1,23 @@
+void show_int(string s) {
+    print("{s} -> {parse_int(s)}");
+}
+
+void show_float(string s) {
+    print("{s} -> {parse_float(s)}");
+}
+
+int main() {
+    show_int("42");
+    show_int("-17");
+    show_int("0");
+    show_int("abc");
+    show_int("12x");
+    show_float("2.5");
+    show_float("-0.5");
+    show_float("1e3");
+    show_float("x");
+    fixed int? p = parse_int("42");
+    print((p ?? 0) + 1);
+    print((parse_int("zz") ?? 0) + 1);
+    return 0;
+}

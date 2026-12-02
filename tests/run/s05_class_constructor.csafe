@@ -1,0 +1,24 @@
+class Account {
+    fixed string owner;
+    int balance = 0;
+
+    Account(string name, int start) {
+        owner = name;
+        balance = start;
+    }
+
+    void deposit(int amount) requires amount > 0 {
+        balance += amount;
+    }
+}
+
+int main() {
+    fixed Account a = Account("ada", 10);
+    a.deposit(5);
+    print(a.balance);
+    print(a.owner);
+    fixed Account b = Account("bob", 0);
+    print(b.balance);
+    print(a == b);
+    return 0;
+}

@@ -1,0 +1,8 @@
+// Breaks 6.5: declaring a name that is already visible (here a global) is an error.
+fixed int limit = 10;
+
+int main() {
+    fixed int limit = 5; // ERROR
+    print(limit);
+    return 0;
+}

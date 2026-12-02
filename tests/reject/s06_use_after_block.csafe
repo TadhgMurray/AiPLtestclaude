@@ -1,0 +1,9 @@
+// Breaks 6.4: a name declared in a block is gone when the block ends.
+int main() {
+    {
+        fixed int inner = 1;
+        print(inner);
+    }
+    print(inner); // ERROR
+    return 0;
+}

@@ -1,0 +1,25 @@
+int twice(int n) {
+    return n * 2;
+}
+
+int inc(int n) {
+    return n + 1;
+}
+
+bool is_pos(int n) {
+    return n > 0;
+}
+
+int main() {
+    fixed int[] xs = [1, 2, 3];
+    print(xs.map(twice));
+    print(xs.map(inc));
+    print([-1, 2, -3, 4].filter(is_pos));
+    fixed f = twice;
+    print(f(5));
+    (int => int) g = inc;
+    print(g(7));
+    g = twice;
+    print(g(7));
+    return 0;
+}

@@ -1,0 +1,30 @@
+Result<int, string> parse_pos(string s) {
+    fixed n = parse_int(s);
+    if (n == none) {
+        return Err("not a number: {s}");
+    }
+    if (n < 0) {
+        return Err("negative: {n}");
+    }
+    return Ok(n);
+}
+
+Result<int, string> add_strs(string a, string b) {
+    fixed x = try parse_pos(a);
+    fixed y = try parse_pos(b);
+    return Ok(x + y);
+}
+
+Result<int, string> sum3(string a, string b, string c) {
+    return Ok(try parse_pos(a) + try parse_pos(b) + try parse_pos(c));
+}
+
+int main() {
+    print(add_strs("2", "3"));
+    print(add_strs("2", "x"));
+    print(add_strs("-1", "3"));
+    print(add_strs("q", "-1"));
+    print(sum3("1", "2", "3"));
+    print(sum3("1", "2", "z"));
+    return 0;
+}

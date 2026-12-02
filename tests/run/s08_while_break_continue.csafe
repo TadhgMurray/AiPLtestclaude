@@ -1,0 +1,32 @@
+int main() {
+    int n = 0;
+    int total = 0;
+    while (n < 10) {
+        n++;
+        if (n % 2 == 0) {
+            continue;
+        }
+        if (n > 7) {
+            break;
+        }
+        total += n;
+    }
+    print(total);
+    print(n);
+    int c = 27;
+    int steps = 0;
+    while (c != 1) {
+        if (c % 2 == 0) {
+            c /= 2;
+        } else {
+            c = 3 * c + 1;
+        }
+        steps++;
+    }
+    print(steps);
+    int k = 5;
+    while (k < 5) {
+        print("never");
+    }
+    return 0;
+}

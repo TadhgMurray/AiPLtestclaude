@@ -1,0 +1,35 @@
+enum Item {
+    A(int n),
+    B(int n),
+    C
+}
+
+string cls(int n) {
+    | 0 | 1     => return "bit";
+    | 2 | 3 | 4 => return "few";
+    | _         => return "many";
+}
+
+int value_of(Item it) {
+    | A(k) | B(k) => return k;
+    | C           => return 0;
+}
+
+string sym(char ch) {
+    | '+' | '-' => return "additive";
+    | '*' | '/' => return "multiplicative";
+    | _         => return "other";
+}
+
+int main() {
+    print(cls(0));
+    print(cls(3));
+    print(cls(99));
+    print(value_of(A(5)));
+    print(value_of(B(7)));
+    print(value_of(C));
+    print(sym('-'));
+    print(sym('/'));
+    print(sym('x'));
+    return 0;
+}

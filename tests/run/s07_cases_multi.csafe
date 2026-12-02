@@ -1,0 +1,41 @@
+int add_up(int[] xs, int total) {
+    | ([], _)          => return total;
+    | ([x, ..rest], _) => tail return add_up(rest, total + x);
+}
+
+int gcd(int a, int b) {
+    | (_, 0) => return a;
+    | (_, _) => tail return gcd(b, a % b);
+}
+
+int[] merge(int[] xs, int[] ys) {
+    | ([], _) => return ys;
+    | (_, []) => return xs;
+    | ([hx, ..tx], [hy, ..ty]) => {
+        if (hx <= hy) {
+            return [hx] + merge(tx, ys);
+        }
+        return [hy] + merge(xs, ty);
+    }
+}
+
+int clamp(int v, int lo, int hi) {
+    | (_, _, _) if (v < lo) => return lo;
+    | (_, _, _) if (v > hi) => return hi;
+    | (_, _, _)             => return v;
+}
+
+int main() {
+    print(add_up([1, 2, 3], 0));
+    print(add_up([], 5));
+    print(gcd(48, 18));
+    print(gcd(17, 5));
+    print(gcd(0, 5));
+    print(merge([1, 4, 6], [2, 3, 7]));
+    print(merge([], [1]));
+    print(merge([2], []));
+    print(clamp(5, 0, 10));
+    print(clamp(-5, 0, 10));
+    print(clamp(50, 0, 10));
+    return 0;
+}

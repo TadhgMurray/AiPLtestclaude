@@ -1,0 +1,9 @@
+int forever(int n) {
+    return 1 + forever(n + 1); // STOP
+}
+
+int main() {
+    print("start");
+    print(forever(0));
+    return 0;
+}

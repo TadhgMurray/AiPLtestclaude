@@ -1,0 +1,11 @@
+// Breaks 7.2: ref is written in the declaration and again at every call.
+void bump(ref int n) {
+    n += 1;
+}
+
+int main() {
+    int c = 0;
+    bump(c); // ERROR
+    print(c);
+    return 0;
+}

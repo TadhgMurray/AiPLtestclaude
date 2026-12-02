@@ -1,0 +1,6 @@
+4 in [4, 5]
+none
+zero-first (0, 7) 7
+other (1, 7)
+circle Circle(1.5)
+dot Dot

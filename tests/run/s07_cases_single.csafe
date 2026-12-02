@@ -1,0 +1,32 @@
+int length(int[] xs) {
+    | []          => return 0;
+    | [_, ..rest] => return 1 + length(rest);
+}
+
+int total(int[] xs) {
+    | []                => return 0;
+    | [head, ..tail_xs] => return head + total(tail_xs);
+}
+
+string label(int n) {
+    | 0 => return "zero";
+    | 1 => return "one";
+    | _ => return "many";
+}
+
+bool is_empty(string s) {
+    | "" => return true;
+    | _  => return false;
+}
+
+int main() {
+    print(length([5, 6, 7]));
+    print(length([]));
+    print(total([1, 2, 3, 4]));
+    print(label(0));
+    print(label(1));
+    print(label(2));
+    print(is_empty(""));
+    print(is_empty("x"));
+    return 0;
+}

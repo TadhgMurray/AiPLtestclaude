@@ -1,0 +1,7 @@
+// Breaks 6.3: a fixed list cannot have elements added.
+int main() {
+    fixed int[] xs = [1];
+    xs.push(2); // ERROR
+    print(xs);
+    return 0;
+}

@@ -1,0 +1,22 @@
+int main() {
+    fixed (int, string) t = (1, "a");
+    print(t.0);
+    print(t.1);
+    print(t);
+    fixed (int, (int, int)) nested = (1, (2, 3));
+    print((nested.1).0);
+    print((nested.1).1);
+    print(nested);
+    fixed (int, float, string) three = (1, 2.5, "x");
+    print(three.1);
+    (int, int) p = (1, 2);
+    p = (3, 4);
+    print(p);
+    fixed (int, string)[] pairs = [(1, "a"), (2, "b")];
+    print(pairs);
+    print(pairs[1].1);
+    fixed (int, string) same = (1, "a");
+    print(t == same);
+    print(t != (2, "a"));
+    return 0;
+}

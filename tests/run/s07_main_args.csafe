@@ -1,0 +1,4 @@
+int main(string[] args) {
+    print("ok");
+    return 0;
+}

@@ -1,0 +1,5 @@
+Num(7)
+Add(Num(0), Num(5))
+Num(2)
+Num(4)
+Mul(Num(2), Num(3))

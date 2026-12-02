@@ -1,0 +1,15 @@
+int main() {
+    fixed int[] xs = [1, 2, 3, 4, 5];
+    print(xs.map(n => n * n));
+    print(xs.filter(n => n % 2 == 1));
+    print(xs.reduce((a, b) => a + b, 0));
+    print(xs.reduce((a, b) => a * b, 1));
+    print(xs.map(n => n * 2).filter(n => n > 4).sum());
+    fixed string[] words = ["apple", "fig"];
+    print(words.map(w => len(w)));
+    print(xs.map(n => "<{n}>"));
+    print(xs.filter(n => n > 10));
+    fixed int k = 10;
+    print(xs.map(n => n + k));
+    return 0;
+}

@@ -1,0 +1,10 @@
+void set_age(int age) {
+    check (age >= 0) else "age was {age}"; // STOP
+    print("age set to {age}");
+}
+
+int main() {
+    set_age(30);
+    set_age(-5);
+    return 0;
+}

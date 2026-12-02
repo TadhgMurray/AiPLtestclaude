@@ -1,0 +1,10 @@
+int dec(int n) {
+    return n - 1; // STOP
+}
+
+int main() {
+    print(dec(0));
+    print(dec(-9223372036854775807));
+    print(dec(-9223372036854775807 - 1));
+    return 0;
+}

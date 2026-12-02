@@ -1,0 +1,7 @@
+// Breaks 6.3: fixed goes all the way down for values; elements of a fixed list cannot be replaced.
+int main() {
+    fixed int[] xs = [1, 2];
+    xs[0] = 5; // ERROR
+    print(xs);
+    return 0;
+}

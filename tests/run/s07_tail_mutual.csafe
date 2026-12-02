@@ -1,0 +1,20 @@
+bool is_even(int n) {
+    if (n == 0) {
+        return true;
+    }
+    tail return is_odd(n - 1);
+}
+
+bool is_odd(int n) {
+    if (n == 0) {
+        return false;
+    }
+    tail return is_even(n - 1);
+}
+
+int main() {
+    print(is_even(1000000));
+    print(is_odd(1000001));
+    print(is_even(7));
+    return 0;
+}

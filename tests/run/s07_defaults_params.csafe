@@ -1,0 +1,22 @@
+string join_with(string[] parts, string sep = ", ") {
+    return parts.join(sep);
+}
+
+string greet(string name, string greeting = "Hello", string punct = "!") {
+    return "{greeting}, {name}{punct}";
+}
+
+int area_of(int w, int h = 1) {
+    return w * h;
+}
+
+int main() {
+    print(join_with(["a", "b"]));
+    print(join_with(["a", "b"], "-"));
+    print(greet("ada"));
+    print(greet("ada", "Hi"));
+    print(greet("ada", "Yo", "?"));
+    print(area_of(5));
+    print(area_of(5, 3));
+    return 0;
+}

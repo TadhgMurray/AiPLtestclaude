@@ -1,0 +1,20 @@
+struct Point {
+    int x;
+    int y;
+}
+
+void bump(ref int n) {
+    n += 1;
+}
+
+int main() {
+    Point p = Point{x: 1, y: 5};
+    bump(ref p.x);
+    bump(ref p.x);
+    print(p);
+    int[] xs = [10, 20, 30];
+    bump(ref xs[1]);
+    bump(ref xs[2]);
+    print(xs);
+    return 0;
+}

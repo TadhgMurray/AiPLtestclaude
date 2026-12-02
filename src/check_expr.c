@@ -1,0 +1,1299 @@
+// Checker, part 3: expressions, conversions between types, and places that can be assigned.
+#include "check.h"
+#include <math.h>
+
+// ---------------------------------------------------------------- building core expressions
+
+CExpr *ce_new(CEKind k, Type *t, Loc loc) {
+    CExpr *e = xalloc(sizeof *e);
+    e->kind = k;
+    e->type = t;
+    e->loc = loc;
+    return e;
+}
+CExpr *ce_var(CVar *v, Loc loc) { CExpr *e = ce_new(CE_VAR, v->type, loc); e->var = v; return e; }
+CExpr *ce_int(int64_t v, Type *t, Loc loc) { CExpr *e = ce_new(CE_INT, t, loc); e->ival = v; return e; }
+CExpr *ce_bool(bool v, Loc loc) { CExpr *e = ce_new(CE_BOOL, t_bool, loc); e->ival = v; return e; }
+CExpr *ce_str(const char *s, int len, Loc loc) { CExpr *e = ce_new(CE_STR, t_string, loc); e->sval = s; e->slen = len; return e; }
+
+CExpr *ce_intr(int op, Type *t, Loc loc, int nargs, ...) {
+    CExpr *e = ce_new(CE_INTR, t, loc);
+    e->op = op;
+    e->nargs = nargs;
+    e->args = xalloc(sizeof(CExpr *) * (size_t)(nargs + 1));
+    va_list ap;
+    va_start(ap, nargs);
+    for (int i = 0; i < nargs; i++) e->args[i] = va_arg(ap, CExpr *);
+    va_end(ap);
+    e->checked = true;
+    return e;
+}
+
+CExpr *ce_bin(int op, CExpr *a, CExpr *b, Type *t, Loc loc) {
+    CExpr *e = ce_new(CE_BINOP, t, loc);
+    e->op = op;
+    e->a = a;
+    e->b = b;
+    e->checked = type_is_int(t);
+    return e;
+}
+CExpr *ce_cmp(int op, CExpr *a, CExpr *b, Loc loc) {
+    CExpr *e = ce_new(CE_CMP, t_bool, loc);
+    e->op = op;
+    e->a = a;
+    e->b = b;
+    return e;
+}
+CExpr *ce_not(CExpr *a) {
+    if (a->kind == CE_BOOL) return ce_bool(!a->ival, a->loc);
+    CExpr *e = ce_new(CE_NOT, t_bool, a->loc);
+    e->a = a;
+    return e;
+}
+CExpr *ce_and(CExpr *a, CExpr *b) {
+    if (!a) return b;
+    if (!b) return a;
+    CExpr *e = ce_new(CE_AND, t_bool, a->loc);
+    e->a = a;
+    e->b = b;
+    return e;
+}
+CExpr *ce_field(CExpr *a, int index, Type *t, Loc loc) {
+    CExpr *e = ce_new(CE_FIELD, t, loc);
+    e->a = a;
+    e->index = index;
+    return e;
+}
+CExpr *ce_index(CExpr *a, CExpr *i, Type *t, bool checked, Loc loc) {
+    CExpr *e = ce_new(CE_INDEX, t, loc);
+    e->a = a;
+    e->b = i;
+    e->checked = checked;
+    return e;
+}
+CExpr *ce_block(StmtVec stmts, CExpr *value, Type *t, Loc loc) {
+    CExpr *e = ce_new(CE_BLOCK, t, loc);
+    e->stmts = stmts.data;
+    e->nstmts = stmts.len;
+    e->a = value;
+    return e;
+}
+
+CExpr *ce_copy(CExpr *e) {
+    if (!e) return NULL;
+    CExpr *c = xalloc(sizeof *c);
+    *c = *e;
+    c->a = ce_copy(e->a);
+    c->b = ce_copy(e->b);
+    c->c = ce_copy(e->c);
+    if (e->nargs) {
+        c->args = xalloc(sizeof(CExpr *) * (size_t)e->nargs);
+        for (int i = 0; i < e->nargs; i++) c->args[i] = ce_copy(e->args[i]);
+    }
+    return c;
+}
+
+static CExpr *ce_error(Loc loc) { return ce_new(CE_INT, t_error, loc); }
+
+bool is_pure(CExpr *e) {
+    if (!e) return true;
+    switch (e->kind) {
+    case CE_INT: case CE_FLOAT: case CE_BOOL: case CE_STR: case CE_NONE: return true;
+    case CE_VAR: return true;
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST: return is_pure(e->a);
+    default: return false;
+    }
+}
+
+CExpr *to_tmp(FnCtx *ctx, CExpr *e) {
+    if (e->kind == CE_VAR || e->kind == CE_INT || e->kind == CE_BOOL || e->kind == CE_FLOAT) return e;
+    CVar *t = new_tmp(ctx, e->type);
+    emit(ctx, cs_let(t, e, e->loc));
+    return ce_var(t, e->loc);
+}
+
+// Make a place safe to mention twice: anything with an effect is worked out once, up front.
+CExpr *stabilize_place(FnCtx *ctx, CExpr *p) {
+    switch (p->kind) {
+    case CE_VAR: return p;
+    case CE_FIELD:
+        if (p->a->type->kind == TY_CLASS) { if (!is_pure(p->a)) p->a = to_tmp(ctx, p->a); }
+        else p->a = stabilize_place(ctx, p->a);
+        return p;
+    case CE_INDEX: case CE_MAP_GET:
+        p->a = stabilize_place(ctx, p->a);
+        if (!is_pure(p->b)) p->b = to_tmp(ctx, p->b);
+        return p;
+    case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST:
+        p->a = stabilize_place(ctx, p->a);
+        return p;
+    default:
+        return to_tmp(ctx, p);
+    }
+}
+
+CVar *place_root(CExpr *p) {
+    for (;;) {
+        switch (p->kind) {
+        case CE_VAR: return p->var;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) return NULL;
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
+            p = p->a;
+            break;
+        default: return NULL;
+        }
+    }
+}
+
+bool place_through_object(CExpr *p) {
+    for (;;) {
+        switch (p->kind) {
+        case CE_VAR: return p->var->is_global;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) return true;
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
+            p = p->a;
+            break;
+        default: return true;
+        }
+    }
+}
+
+bool expr_mentions(Expr *e, const char *name) {
+    if (!e) return false;
+    if (e->kind == E_IDENT && e->name == name) return true;
+    if (expr_mentions(e->a, name) || expr_mentions(e->b, name) || expr_mentions(e->c, name)) return true;
+    for (int i = 0; i < e->nitems; i++) {
+        if (e->items && expr_mentions(e->items[i], name)) return true;
+        if (e->vals && expr_mentions(e->vals[i], name)) return true;
+    }
+    for (int i = 0; i < e->nparts; i++) if (e->parts[i].is_expr && expr_mentions(e->parts[i].e, name)) return true;
+    if (e->body_expr && expr_mentions(e->body_expr, name)) return true;
+    for (int i = 0; i < e->ncomps; i++)
+        if (expr_mentions(e->comps[i].iter, name) || expr_mentions(e->comps[i].cond, name)) return true;
+    return false;
+}
+
+// ---------------------------------------------------------------- conversions between types
+
+static bool int_fits(int64_t v, Type *t, bool is_u64_bits) {
+    switch (t->kind) {
+    case TY_INT: return !is_u64_bits;
+    case TY_I8: return !is_u64_bits && v >= -128 && v <= 127;
+    case TY_I16: return !is_u64_bits && v >= -32768 && v <= 32767;
+    case TY_I32: return !is_u64_bits && v >= INT32_MIN && v <= INT32_MAX;
+    case TY_U8: return !is_u64_bits && v >= 0 && v <= 255;
+    case TY_U16: return !is_u64_bits && v >= 0 && v <= 65535;
+    case TY_U32: return !is_u64_bits && v >= 0 && v <= (int64_t)UINT32_MAX;
+    case TY_U64: return is_u64_bits || v >= 0;
+    default: return false;
+    }
+}
+
+// Does every value of whole-number type `from` fit in `to`?
+static bool int_widens(Type *from, Type *to) {
+    if (from == to) return true;
+    int fb = type_bits(from), tb = type_bits(to);
+    bool fs = type_is_signed(from), ts = type_is_signed(to);
+    if (fs == ts) return tb >= fb;
+    if (!fs && ts) return tb > fb;
+    return false;
+}
+
+Type *unify_types(Type *a, Type *b) {
+    if (a == b) return a;
+    if (a->kind == TY_ERROR) return b;
+    if (b->kind == TY_ERROR) return a;
+    if (a->kind == TY_NONE) return b->kind == TY_OPT ? b : type_opt(b);
+    if (b->kind == TY_NONE) return a->kind == TY_OPT ? a : type_opt(a);
+    if (a->kind == TY_OPT && a->elem == b) return a;
+    if (b->kind == TY_OPT && b->elem == a) return b;
+    if (a->kind == TY_OPT && b->kind == TY_OPT) {
+        Type *u = unify_types(a->elem, b->elem);
+        return u ? type_opt(u) : NULL;
+    }
+    if (type_is_int(a) && type_is_int(b)) {
+        if (int_widens(a, b)) return b;
+        if (int_widens(b, a)) return a;
+        return NULL;
+    }
+    if (type_is_number(a) && type_is_number(b)) {
+        if (a == t_f32 && b == t_f32) return t_f32;
+        return t_float;
+    }
+    if (a->kind == TY_EMPTY_LIST && b->kind == TY_LIST) return b;
+    if (b->kind == TY_EMPTY_LIST && a->kind == TY_LIST) return a;
+    if (a->kind == TY_EMPTY_BRACES && (b->kind == TY_MAP || b->kind == TY_SET)) return b;
+    if (b->kind == TY_EMPTY_BRACES && (a->kind == TY_MAP || a->kind == TY_SET)) return a;
+    if (a->kind == TY_LIST && b->kind == TY_LIST) {
+        Type *u = unify_types(a->elem, b->elem);
+        return u ? type_list(u) : NULL;
+    }
+    if (a->kind == TY_CLASS && b->kind == TY_CLASS) {
+        for (Type *c = a; c; c = type_info(c)->parent) if (class_is_subclass(b, c)) return c;
+        return NULL;
+    }
+    if (a->kind == TY_TUPLE && b->kind == TY_TUPLE && a->nargs == b->nargs) {
+        Type *parts[64];
+        for (int i = 0; i < a->nargs && i < 64; i++) {
+            parts[i] = unify_types(a->args[i], b->args[i]);
+            if (!parts[i]) return NULL;
+        }
+        return type_tuple(parts, a->nargs);
+    }
+    return NULL;
+}
+
+CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
+    Type *from = e->type;
+    if (from == to || from->kind == TY_ERROR || to->kind == TY_ERROR) return e;
+    if (to->kind == TY_PARAM) return e;
+    // literals take the type that is wanted
+    if (e->kind == CE_INT && type_is_int(from)) {
+        if (type_is_int(to)) {
+            if (!int_fits(e->ival, to, from == t_u64 && e->ival < 0)) return NULL;
+            CExpr *c = ce_int(e->ival, to, e->loc);
+            return c;
+        }
+        if (type_is_float(to)) {
+            CExpr *c = ce_new(CE_FLOAT, to, e->loc);
+            c->fval = (from == t_u64) ? (double)(uint64_t)e->ival : (double)e->ival;
+            return c;
+        }
+    }
+    if (e->kind == CE_FLOAT && type_is_float(to)) {
+        CExpr *c = ce_new(CE_FLOAT, to, e->loc);
+        c->fval = e->fval;
+        return c;
+    }
+    if (type_is_int(from) && type_is_int(to) && int_widens(from, to)) {
+        CExpr *c = ce_new(CE_CONV, to, e->loc);
+        c->a = e;
+        return c;
+    }
+    if ((type_is_int(from) && to == t_float) || (from == t_f32 && to == t_float) ||
+        (type_is_int(from) && type_bits(from) <= 16 && to == t_f32)) {
+        CExpr *c = ce_new(CE_CONV, to, e->loc);
+        c->a = e;
+        return c;
+    }
+    if (from->kind == TY_NONE && to->kind == TY_OPT) return ce_new(CE_NONE, to, e->loc);
+    if (from->kind == TY_EMPTY_LIST && to->kind == TY_LIST) return ce_new(CE_LIST, to, e->loc);
+    if (from->kind == TY_EMPTY_BRACES && to->kind == TY_MAP) return ce_new(CE_MAP, to, e->loc);
+    if (from->kind == TY_EMPTY_BRACES && to->kind == TY_SET) return ce_new(CE_SET, to, e->loc);
+    if (to->kind == TY_OPT) {
+        CExpr *inner = try_coerce(ctx, e, to->elem);
+        if (!inner || inner->type != to->elem) return NULL;
+        CExpr *w = ce_new(CE_OPT_WRAP, to, e->loc);
+        w->a = inner;
+        return w;
+    }
+    if (from->kind == TY_CLASS && to->kind == TY_CLASS && class_is_subclass(from, to)) {
+        CExpr *c = ce_new(CE_UPCAST, to, e->loc);
+        c->a = e;
+        return c;
+    }
+    if (to->kind == TY_INTERFACE && type_implements(from, to)) {
+        if (from->kind == TY_STRUCT) return NULL;
+        CExpr *c = ce_new(CE_TO_IFACE, to, e->loc);
+        c->a = e;
+        return c;
+    }
+    // a literal collection whose parts convert
+    if (e->kind == CE_LIST && to->kind == TY_LIST) {
+        CExpr *c = ce_new(CE_LIST, to, e->loc);
+        c->nargs = e->nargs;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(e->nargs + 1));
+        for (int i = 0; i < e->nargs; i++) {
+            c->args[i] = try_coerce(ctx, e->args[i], to->elem);
+            if (!c->args[i] || c->args[i]->type != to->elem) return NULL;
+        }
+        return c;
+    }
+    if (e->kind == CE_SET && to->kind == TY_SET) {
+        CExpr *c = ce_new(CE_SET, to, e->loc);
+        c->nargs = e->nargs;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(e->nargs + 1));
+        for (int i = 0; i < e->nargs; i++) {
+            c->args[i] = try_coerce(ctx, e->args[i], to->elem);
+            if (!c->args[i] || c->args[i]->type != to->elem) return NULL;
+        }
+        return c;
+    }
+    if (e->kind == CE_MAP && to->kind == TY_MAP) {
+        CExpr *c = ce_new(CE_MAP, to, e->loc);
+        c->nargs = e->nargs;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(e->nargs + 1));
+        for (int i = 0; i < e->nargs; i++) {
+            Type *want = (i % 2 == 0) ? to->elem : to->val;
+            c->args[i] = try_coerce(ctx, e->args[i], want);
+            if (!c->args[i] || c->args[i]->type != want) return NULL;
+        }
+        return c;
+    }
+    if (e->kind == CE_TUPLE && to->kind == TY_TUPLE && e->nargs == to->nargs) {
+        CExpr *c = ce_new(CE_TUPLE, to, e->loc);
+        c->nargs = e->nargs;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(e->nargs + 1));
+        for (int i = 0; i < e->nargs; i++) {
+            c->args[i] = try_coerce(ctx, e->args[i], to->args[i]);
+            if (!c->args[i] || c->args[i]->type != to->args[i]) return NULL;
+        }
+        return c;
+    }
+    return NULL;
+}
+
+CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
+    if (!to) return e;
+    CExpr *c = try_coerce(ctx, e, to);
+    if (c) return c;
+    Type *from = e->type;
+    const char *hint = "";
+    if (e->kind == CE_INT && type_is_int(from) && type_is_int(to)) {
+        error_at(loc, "%lld does not fit in `%s`", (long long)e->ival, type_str(to));
+        return ce_error(loc);
+    }
+    if (type_is_number(from) && type_is_number(to)) hint = xfmt("; convert it with `%s(...)`", type_str(to));
+    else if (from->kind == TY_OPT && from->elem == to) hint = "; it may be `none`, so test it first or give a fallback with `??`";
+    else if (from->kind == TY_NONE) hint = xfmt("; only a `%s?` can be `none`", type_str(to));
+    else if (to == t_string) hint = "; convert it with `string(...)`";
+    else if (from->kind == TY_STRUCT && to->kind == TY_INTERFACE && type_implements(from, to))
+        hint = "; storing a struct in an interface variable is not available yet in this version of the compiler";
+    if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
+    else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
+    return ce_error(loc);
+}
+
+CExpr *check_expr_to(FnCtx *ctx, Expr *e, Type *to, const char *what) {
+    CExpr *c = check_expr(ctx, e, to);
+    return coerce(ctx, c, to, e->loc, what);
+}
+
+CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what) {
+    CExpr *c = check_expr(ctx, e, t_bool);
+    if (c->type == t_bool || c->type->kind == TY_ERROR) return c;
+    if (type_is_number(c->type)) error_at(e->loc, "%s must be a `bool`, but this is `%s`; a number is not a truth value, so compare it, as in `x != 0`", what, type_str(c->type));
+    else if (c->type->kind == TY_OPT) error_at(e->loc, "%s must be a `bool`, but this is `%s`; compare it with `none`", what, type_str(c->type));
+    else error_at(e->loc, "%s must be a `bool`, but this is `%s`", what, type_str(c->type));
+    return ce_bool(true, e->loc);
+}
+
+// ---------------------------------------------------------------- names
+
+CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
+    v->used = true;
+    if (owner && owner != ctx && !v->is_global) {
+        for (int i = 0; i < ctx->cap_outer.len; i++)
+            if (ctx->cap_outer.data[i] == v) return ce_var(ctx->cap_inner.data[i], loc);
+        CExpr *outer_read = read_var(ctx->outer, v, owner, loc);
+        CVar *inner = xalloc(sizeof *inner);
+        inner->name = v->name;
+        inner->type = outer_read->type;
+        inner->id = next_id();
+        inner->loc = v->loc;
+        inner->fn = ctx->fn;
+        inner->is_fixed = true;
+        inner->has_init = true;
+        inner->used = true;
+        inner->da = -1;
+        inner->is_tmp = true;       // its own copy; not a declared local
+        inner->cname = xfmt("c_%s_%d", v->is_this ? "this" : v->name, inner->id);
+        vec_push(ctx->cap_outer, v);
+        vec_push(ctx->cap_inner, inner);
+        vec_push(ctx->cap_init, outer_read);
+        return ce_var(inner, loc);
+    }
+    if (v->is_global && ctx->in_global_init && !v->ginit) {
+        error_at(loc, "the global `%s` is used here before its own starting value is set; a global's starting value may use only earlier globals", v->name);
+        return ce_error(loc);
+    }
+    if (v->da >= 0 && v->fn == ctx->fn && !ctx->flow.dead) {
+        uint64_t bit = 1ull << (v->da % 64);
+        if (!(ctx->flow.assigned[v->da / 64] & bit)) {
+            error_at(loc, "`%s` may not have a value yet here; it must be assigned on every path before it is used", v->name);
+            ctx->flow.assigned[v->da / 64] |= bit;
+        }
+    }
+    if (v->alias) return ce_copy(v->alias);
+    CExpr *e = ce_var(v, loc);
+    if (v->narrowed && v->narrowed != v->type) {
+        Type *t = v->type;
+        while (t != v->narrowed && t->kind == TY_OPT) {
+            CExpr *g = ce_new(CE_OPT_GET, t->elem, loc);
+            g->a = e;
+            e = g;
+            t = t->elem;
+        }
+    }
+    return e;
+}
+
+CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx) {
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        if (c->this_type) {
+            if (method_ctx) *method_ctx = c;
+            return read_var(ctx, c->this_var, c, loc);
+        }
+    }
+    return NULL;
+}
+
+static bool inside_type(FnCtx *ctx, Type *owner) {
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->this_type && c->this_type->decl == owner->decl) return true;
+    return false;
+}
+
+static CExpr *field_of_this(FnCtx *ctx, const char *name, Loc loc, bool reading) {
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        if (!c->this_type) continue;
+        int idx;
+        Field *f = find_field(c->this_type, name, &idx);
+        if (!f) return NULL;
+        if (f->is_private && f->owner->decl != c->this_type->decl) {
+            error_at(loc, "the field `%s` is private to `%s`", name, type_str(f->owner));
+            return ce_error(loc);
+        }
+        if (reading && c == ctx && c->in_ctor && c->field_proxy && idx < c->nfield_proxy) {
+            CVar *p = c->field_proxy[idx];
+            if (p->da >= 0 && !(c->flow.assigned[p->da / 64] & (1ull << (p->da % 64))) && !c->flow.dead) {
+                error_at(loc, "the field `%s` has no value yet at this point in the constructor", name);
+                c->flow.assigned[p->da / 64] |= 1ull << (p->da % 64);
+            }
+        }
+        CExpr *self = read_var(ctx, c->this_var, c, loc);
+        return ce_field(self, idx, f->type, loc);
+    }
+    return NULL;
+}
+
+static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
+    const char *name = e->name;
+    Loc loc = e->loc;
+    if (ctx->in_contract && ctx->result_var && strcmp(name, "result") == 0) return ce_var(ctx->result_var, loc);
+    FnCtx *owner = NULL;
+    CVar *v = lookup_local(ctx, name, &owner);
+    if (v) return read_var(ctx, v, owner, loc);
+    CExpr *f = field_of_this(ctx, name, loc, reading);
+    if (f) return f;
+    Sym *s = mod_lookup(ctx->mod, name);
+    if (s) {
+        switch (s->kind) {
+        case SYM_GLOBAL:
+            return read_var(ctx, s->global, NULL, loc);
+        case SYM_FUNC: {
+            if (s->func->ntparams) {
+                error_at(loc, "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", name);
+                return ce_error(loc);
+            }
+            Func *fn = func_instance(s->func, NULL, 0);
+            for (int i = 0; i < fn->nparams; i++)
+                if (fn->params[i]->is_ref) {
+                    error_at(loc, "`%s` has a `ref` parameter and cannot be used as a value", name);
+                    return ce_error(loc);
+                }
+            CExpr *r = ce_new(CE_FUNCREF, fn->ftype, loc);
+            r->fn = fn;
+            return r;
+        }
+        case SYM_MODULE:
+            error_at(loc, "`%s` is a module; use something from it, as in `%s.name`", name, name);
+            return ce_error(loc);
+        default: break;
+        }
+    }
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->this_type && find_method(c->this_type, name)) {
+            error_at(loc, "`%s` is a method; call it with `(...)`, or wrap it in a lambda to use it as a value", name);
+            return ce_error(loc);
+        }
+    if (strcmp(name, "print") == 0 || strcmp(name, "len") == 0 || strcmp(name, "write") == 0)
+        error_at(loc, "`%s` is built in and can only be called; wrap it in a lambda to use it as a value", name);
+    else error_at(loc, "there is no variable or function named `%s` here", name);
+    return ce_error(loc);
+}
+
+// ---------------------------------------------------------------- places
+
+bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool direct) {
+    switch (p->kind) {
+    case CE_VAR: {
+        CVar *v = p->var;
+        if (v->type && v->type->kind == TY_ERROR) return false;
+        if (v->is_this) {
+            if (!v->is_ref) { error_at(loc, "cannot %s `this`", what); return false; }
+            if (v->fn != ctx->fn) { error_at(loc, "a lambda cannot change the struct it was created in; it has its own copy"); return false; }
+            ctx->fn->mutates_this = true;
+            return true;
+        }
+        if (v->fn != ctx->fn && !v->is_global) { error_at(loc, "cannot %s `%s` from here", what, v->name); return false; }
+        for (int i = 0; i < ctx->cap_inner.len; i++)
+            if (ctx->cap_inner.data[i] == v) {
+                error_at(loc, "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
+                return false;
+            }
+        if (v->locked) { error_at(loc, "cannot %s `%s` while a `for` loop is going through it", what, v->name); return false; }
+        if (v->is_param && !v->is_ref) {
+            error_at(loc, "cannot %s `%s`: a parameter is fixed. Copy it into a local variable, or declare it `ref` to change the caller's variable", what, v->name);
+            return false;
+        }
+        if (v->is_fixed && !(direct && v->da >= 0)) {
+            error_at(loc, "cannot %s `%s`: it is fixed", what, v->name);
+            return false;
+        }
+        if (v->is_tmp && !v->is_global && !v->alias) { /* compiler temporaries are private */ }
+        if (!(direct && v->da >= 0)) v->mutated = true;
+        else if (v->has_init) v->mutated = true;
+        return true;
+    }
+    case CE_FIELD: {
+        Type *bt = p->a->type;
+        if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS) return false;
+        Field *f = &type_info(bt)->fields[p->index];
+        if (bt->kind == TY_CLASS) {
+            if (f->is_fixed) {
+                bool in_own_ctor = ctx->in_ctor && direct && p->a->kind == CE_VAR && p->a->var == ctx->this_var;
+                if (!in_own_ctor) { error_at(loc, "cannot %s the field `%s`: it is fixed", what, f->name); return false; }
+            }
+            return true;
+        }
+        if (f->is_fixed) { error_at(loc, "cannot %s the field `%s`: it is fixed", what, f->name); return false; }
+        return require_writable(ctx, p->a, loc, what, false);
+    }
+    case CE_INDEX:
+        if (p->a->type == t_string) { error_at(loc, "text cannot be changed in place; build a new string instead"); return false; }
+        return require_writable(ctx, p->a, loc, what, false);
+    case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
+        return require_writable(ctx, p->a, loc, what, false);
+    default:
+        if (p->type->kind != TY_ERROR) error_at(loc, "cannot %s this: it is a temporary value, not a variable", what);
+        return false;
+    }
+}
+
+CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
+    Type *bt = base->type;
+    if (bt->kind == TY_ERROR) return ce_error(loc);
+    if (bt->kind == TY_STRUCT || bt->kind == TY_CLASS) {
+        int idx;
+        Field *f = find_field(bt, name, &idx);
+        if (f) {
+            if (f->is_private && !inside_type(ctx, f->owner)) {
+                error_at(loc, "the field `%s` is private to `%s`", name, type_str(f->owner));
+                return ce_error(loc);
+            }
+            return ce_field(base, idx, f->type, loc);
+        }
+        if (find_method(bt, name)) {
+            error_at(loc, "`%s` is a method of `%s`; call it with `(...)`", name, type_str(bt));
+            return ce_error(loc);
+        }
+        error_at(loc, "`%s` has no field named `%s`", type_str(bt), name);
+        return ce_error(loc);
+    }
+    if (bt->kind == TY_OPT && (bt->elem->kind == TY_STRUCT || bt->elem->kind == TY_CLASS)) {
+        error_at(loc, "this `%s` may be `none`; test it against `none` before using `.%s`", type_str(bt), name);
+        return ce_error(loc);
+    }
+    if (bt->kind == TY_INTERFACE) error_at(loc, "an interface has methods only; `%s` has no field `%s`", type_str(bt), name);
+    else error_at(loc, "a `%s` has no field named `%s`", type_str(bt), name);
+    return ce_error(loc);
+}
+
+static bool neg_literal(Expr *e, int64_t *k) {
+    if (e->kind == E_UNARY && e->op == T_MINUS && e->a->kind == E_INT && e->a->ival <= (uint64_t)INT64_MAX && e->a->ival > 0) {
+        *k = (int64_t)e->a->ival;
+        return true;
+    }
+    return false;
+}
+
+static bool is_module_name(FnCtx *ctx, Expr *e) {
+    if (e->kind != E_IDENT) return false;
+    if (lookup_local(ctx, e->name, NULL)) return false;
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->this_type && find_field(c->this_type, e->name, NULL)) return false;
+    Sym *s = mod_lookup(ctx->mod, e->name);
+    return s && s->kind == SYM_MODULE;
+}
+
+CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
+    Loc loc = e->loc;
+    switch (e->kind) {
+    case E_IDENT: {
+        if (final) {
+            FnCtx *owner = NULL;
+            CVar *v = lookup_local(ctx, e->name, &owner);
+            if (v && owner == ctx && !(ctx->in_contract && ctx->result_var && strcmp(e->name, "result") == 0)) {
+                v->used = true;
+                if (v->alias) return ce_copy(v->alias);
+                return ce_var(v, loc);
+            }
+        }
+        return check_ident(ctx, e, !final);
+    }
+    case E_FIELD: {
+        if (e->op == 1 || e->a->kind == E_TYPENAME || is_module_name(ctx, e->a)) {
+            // Enum.Case, module.name
+            if (e->a->kind == E_IDENT && is_module_name(ctx, e->a) && e->op != 1) {
+                Sym *ms = mod_lookup(ctx->mod, e->a->name);
+                Sym *s = mod_lookup_own(ms->module, e->name);
+                if (!s || s->imported || s->kind == SYM_MODULE) { error_at(loc, "the module `%s` has nothing named `%s`", e->a->name, e->name); return ce_error(loc); }
+                if (s->is_private) { error_at(loc, "`%s` is private to the module `%s`", e->name, e->a->name); return ce_error(loc); }
+                if (s->kind == SYM_GLOBAL) return read_var(ctx, s->global, NULL, loc);
+                if (s->kind == SYM_FUNC) {
+                    if (s->func->ntparams) { error_at(loc, "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", e->name); return ce_error(loc); }
+                    Func *fn = func_instance(s->func, NULL, 0);
+                    CExpr *r = ce_new(CE_FUNCREF, fn->ftype, loc);
+                    r->fn = fn;
+                    return r;
+                }
+                error_at(loc, "`%s.%s` is a type, not a value", e->a->name, e->name);
+                return ce_error(loc);
+            }
+            return check_typename(ctx, e, NULL);
+        }
+        CExpr *base = place_expr(ctx, e->a, false);
+        if (base->type->kind == TY_ERROR) return base;
+        CExpr *f = field_access(ctx, base, e->name, loc);
+        // inside a constructor, a field of `this` must have a value before it is read
+        if (!final && f->kind == CE_FIELD && ctx->in_ctor && ctx->field_proxy && base->kind == CE_VAR && base->var == ctx->this_var && f->index < ctx->nfield_proxy) {
+            CVar *p = ctx->field_proxy[f->index];
+            if (p->da >= 0 && !(ctx->flow.assigned[p->da / 64] & (1ull << (p->da % 64))) && !ctx->flow.dead) {
+                error_at(loc, "the field `%s` has no value yet at this point in the constructor", e->name);
+                ctx->flow.assigned[p->da / 64] |= 1ull << (p->da % 64);
+            }
+        }
+        return f;
+    }
+    case E_TUPLE_FIELD: {
+        CExpr *base = place_expr(ctx, e->a, false);
+        if (base->type->kind == TY_ERROR) return base;
+        if (base->type->kind != TY_TUPLE) { error_at(loc, "`.%llu` picks a part of a tuple, but this is `%s`", (unsigned long long)e->ival, type_str(base->type)); return ce_error(loc); }
+        if (e->ival >= (uint64_t)base->type->nargs) { error_at(loc, "this tuple has %d parts, so there is no `.%llu`", base->type->nargs, (unsigned long long)e->ival); return ce_error(loc); }
+        CExpr *g = ce_new(CE_TUPLE_GET, base->type->args[e->ival], loc);
+        g->a = base;
+        g->index = (int)e->ival;
+        return g;
+    }
+    case E_INDEX: {
+        CExpr *base = place_expr(ctx, e->a, false);
+        Type *bt = base->type;
+        if (bt->kind == TY_ERROR) { check_expr(ctx, e->b, NULL); return base; }
+        if (bt->kind == TY_LIST || bt->kind == TY_STRING) {
+            Type *et = bt->kind == TY_LIST ? bt->elem : t_byte;
+            int64_t k;
+            if (neg_literal(e->b, &k)) {
+                CExpr *ix = ce_index(base, ce_int(k, t_int, loc), et, true, loc);
+                ix->index2 = 1;       // counted from the end
+                return ix;
+            }
+            CExpr *i = check_expr_to(ctx, e->b, t_int, "an index");
+            return ce_index(base, i, et, true, loc);
+        }
+        if (bt->kind == TY_MAP) {
+            CExpr *k = check_expr_to(ctx, e->b, bt->elem, "the key");
+            CExpr *g = ce_new(CE_MAP_GET, bt->val, loc);
+            g->a = base;
+            g->b = k;
+            g->checked = true;
+            return g;
+        }
+        check_expr(ctx, e->b, NULL);
+        if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`; test it against `none` before indexing", type_str(bt));
+        else if (bt->kind == TY_SET) error_at(loc, "a set has no positions; use `x in s` to test membership");
+        else if (bt->kind == TY_TUPLE) error_at(loc, "use `.0`, `.1`, ... to pick a part of a tuple");
+        else error_at(loc, "a `%s` cannot be indexed", type_str(bt));
+        return ce_error(loc);
+    }
+    default:
+        return check_expr(ctx, e, NULL);
+    }
+}
+
+CExpr *check_place(FnCtx *ctx, Expr *e, bool for_write, const char *what) {
+    CExpr *p = place_expr(ctx, e, for_write);
+    if (p->type->kind == TY_ERROR) return p;
+    if (for_write && !require_writable(ctx, p, e->loc, what, true)) return ce_error(e->loc);
+    return p;
+}
+
+// ---------------------------------------------------------------- operators
+
+static bool fold_int(int op, int64_t a, int64_t b, int64_t *out, bool *err) {
+    *err = false;
+    switch (op) {
+    case OP_ADD: if (__builtin_add_overflow(a, b, out)) *err = true; return true;
+    case OP_SUB: if (__builtin_sub_overflow(a, b, out)) *err = true; return true;
+    case OP_MUL: if (__builtin_mul_overflow(a, b, out)) *err = true; return true;
+    default: return false;
+    }
+}
+
+static CExpr *adapt_literal(FnCtx *ctx, CExpr *e, Type *other) {
+    if (e->kind == CE_INT && type_is_int(e->type) && type_is_number(other) && e->type != other) {
+        CExpr *c = try_coerce(ctx, e, other);
+        if (c) return c;
+    }
+    if (e->kind == CE_FLOAT && type_is_float(other) && e->type != other) {
+        CExpr *c = try_coerce(ctx, e, other);
+        if (c) return c;
+    }
+    return e;
+}
+
+static const char *op_text(int tok) { return tok_name((Tok)tok); }
+
+CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc) {
+    (void)ctx;
+    if (e->type == t_string || e->type->kind == TY_ERROR) return e;
+    CExpr *s = ce_new(CE_STRBUILD, t_string, loc);
+    s->nargs = 1;
+    s->args = xalloc(sizeof(CExpr *));
+    s->args[0] = e;
+    s->fmts = xalloc(sizeof(char *));
+    return s;
+}
+
+static CExpr *equality(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
+    bool ne = tok == T_NE;
+    // comparisons with none
+    if (l->type->kind == TY_NONE || r->type->kind == TY_NONE) {
+        CExpr *x = l->type->kind == TY_NONE ? r : l;
+        if (x->type->kind == TY_NONE) return ce_bool(!ne, loc);
+        if (x->type->kind != TY_OPT) {
+            // a plain T is never none
+            if (is_pure(x)) return ce_bool(ne, loc);
+            StmtVec sv = {0};
+            vec_push(sv, cs_expr(x));
+            return ce_block(sv, ce_bool(ne, loc), t_bool, loc);
+        }
+        CExpr *h = ce_new(CE_OPT_HAS, t_bool, loc);
+        h->a = x;
+        return ne ? h : ce_not(h);
+    }
+    l = adapt_literal(ctx, l, r->type);
+    r = adapt_literal(ctx, r, l->type);
+    Type *u = unify_types(l->type, r->type);
+    if (!u) {
+        error_at(loc, "cannot compare `%s` with `%s`", type_str(l->type), type_str(r->type));
+        return ce_bool(false, loc);
+    }
+    if (u->kind == TY_EMPTY_LIST || u->kind == TY_EMPTY_BRACES) return ce_bool(!ne, loc);
+    l = coerce(ctx, l, u, loc, NULL);
+    r = coerce(ctx, r, u, loc, NULL);
+    return ce_cmp(ne ? OP_NE : OP_EQ, l, r, loc);
+}
+
+static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
+    l = adapt_literal(ctx, l, r->type);
+    r = adapt_literal(ctx, r, l->type);
+    Type *u = unify_types(l->type, r->type);
+    if (!u || !type_is_ordered(u) || u->kind == TY_PARAM) {
+        if (l->type->kind != TY_ERROR && r->type->kind != TY_ERROR) {
+            if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order", op_text(tok), type_str(u));
+            else error_at(loc, "cannot compare `%s` with `%s`", type_str(l->type), type_str(r->type));
+        }
+        return ce_bool(false, loc);
+    }
+    l = coerce(ctx, l, u, loc, NULL);
+    r = coerce(ctx, r, u, loc, NULL);
+    int op = tok == T_LT ? OP_LT : tok == T_LE ? OP_LE : tok == T_GT ? OP_GT : OP_GE;
+    CExpr *c = ce_cmp(op, l, r, loc);
+    if (u->kind == TY_STRUCT || u->kind == TY_CLASS) {
+        Method *m = find_method(u, intern("compare"));
+        Func *f = m->impl ? m->impl : method_instance(u, m->decl, NULL, 0);
+        if (f->ret != t_int || f->params[0]->type != u) {
+            error_at(loc, "to compare `%s` values, its `compare` method must be `int compare(%s other)`", type_str(u), type_str(u));
+            return ce_bool(false, loc);
+        }
+        c->fn = f;
+    }
+    return c;
+}
+
+static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
+    Type *rt = r->type;
+    switch (rt->kind) {
+    case TY_LIST: return ce_intr(I_LIST_CONTAINS, t_bool, loc, 2, r, coerce(ctx, l, rt->elem, loc, "the value before `in`"));
+    case TY_SET: case TY_MAP: return ce_intr(I_MAP_HAS, t_bool, loc, 2, r, coerce(ctx, l, rt->elem, loc, "the value before `in`"));
+    case TY_STRING:
+        if (l->type == t_char) l = ce_intr(I_STR_FROM_CHAR, t_string, loc, 1, l);
+        return ce_intr(I_STR_CONTAINS, t_bool, loc, 2, r, coerce(ctx, l, t_string, loc, "the value before `in`"));
+    case TY_RANGE: return ce_intr(I_RANGE_HAS, t_bool, loc, 2, r, coerce(ctx, l, t_int, loc, "the value before `in`"));
+    case TY_EMPTY_LIST: case TY_EMPTY_BRACES: return ce_bool(false, loc);
+    case TY_ERROR: return ce_bool(false, loc);
+    default:
+        error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`", type_str(rt));
+        return ce_bool(false, loc);
+    }
+}
+
+CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
+    if (l->type->kind == TY_ERROR || r->type->kind == TY_ERROR) return ce_error(loc);
+    switch (tok) {
+    case T_EQ: case T_NE: return equality(ctx, tok, l, r, loc);
+    case T_LT: case T_LE: case T_GT: case T_GE: return ordering(ctx, tok, l, r, loc);
+    case K_IN: return membership(ctx, l, r, loc);
+    default: break;
+    }
+    Type *lt = l->type, *rt = r->type;
+    if (tok == T_PLUS) {
+        if (lt == t_string && rt == t_string) return ce_intr(I_STR_CONCAT, t_string, loc, 2, l, r);
+        if (lt == t_string || rt == t_string) {
+            error_at(loc, "`+` joins two strings, but the other side is `%s`; use `\"...{value}...\"` or `string(value)`", type_str(lt == t_string ? rt : lt));
+            return ce_error(loc);
+        }
+        if ((lt->kind == TY_LIST || lt->kind == TY_EMPTY_LIST) && (rt->kind == TY_LIST || rt->kind == TY_EMPTY_LIST)) {
+            Type *u = unify_types(lt, rt);
+            if (!u) { error_at(loc, "cannot join a `%s` and a `%s`", type_str(lt), type_str(rt)); return ce_error(loc); }
+            if (u->kind == TY_EMPTY_LIST) return l;
+            return ce_intr(I_LIST_CONCAT, u, loc, 2, coerce(ctx, l, u, loc, NULL), coerce(ctx, r, u, loc, NULL));
+        }
+    }
+    if (tok == T_STAR && lt->kind == TY_LIST && type_is_int(rt))
+        return ce_intr(I_LIST_REPEAT, lt, loc, 2, l, coerce(ctx, r, t_int, loc, "the repeat count"));
+    if (tok == T_SHL || tok == T_SHR) {
+        if (!type_is_int(lt) || !type_is_int(rt)) {
+            error_at(loc, "`%s` works on whole numbers, not `%s` and `%s`", op_text(tok), type_str(lt), type_str(rt));
+            return ce_error(loc);
+        }
+        CExpr *amt = try_coerce(ctx, r, t_int);
+        if (!amt) { CExpr *c = ce_new(CE_CONV, t_int, loc); c->a = r; amt = c; }
+        CExpr *e = ce_bin(tok == T_SHL ? OP_SHL : OP_SHR, l, amt, lt, loc);
+        return e;
+    }
+    bool wrapping = tok == T_PLUSW || tok == T_MINUSW || tok == T_STARW;
+    bool bitop = tok == T_AMP || tok == T_PIPE || tok == T_CARET;
+    if (!type_is_number(lt) || !type_is_number(rt)) {
+        error_at(loc, "`%s` cannot be used on `%s` and `%s`", op_text(tok), type_str(lt), type_str(rt));
+        return ce_error(loc);
+    }
+    l = adapt_literal(ctx, l, rt);
+    r = adapt_literal(ctx, r, l->type);
+    Type *u = unify_types(l->type, r->type);
+    if (!u) {
+        error_at(loc, "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`; convert one, as in `%s(...)`",
+                 op_text(tok), type_str(lt), type_str(rt), type_str(lt));
+        return ce_error(loc);
+    }
+    if ((wrapping || bitop) && !type_is_int(u)) {
+        error_at(loc, "`%s` works on whole numbers only", op_text(tok));
+        return ce_error(loc);
+    }
+    l = coerce(ctx, l, u, loc, NULL);
+    r = coerce(ctx, r, u, loc, NULL);
+    int op;
+    switch (tok) {
+    case T_PLUS: case T_PLUSW: op = OP_ADD; break;
+    case T_MINUS: case T_MINUSW: op = OP_SUB; break;
+    case T_STAR: case T_STARW: op = OP_MUL; break;
+    case T_SLASH: op = OP_DIV; break;
+    case T_PERCENT: op = OP_MOD; break;
+    case T_AMP: op = OP_BAND; break;
+    case T_PIPE: op = OP_BOR; break;
+    case T_CARET: op = OP_BXOR; break;
+    default: error_at(loc, "unexpected operator"); return ce_error(loc);
+    }
+    // two literals: work it out now
+    if (l->kind == CE_INT && r->kind == CE_INT && u == t_int && !wrapping) {
+        int64_t v;
+        bool err;
+        if (fold_int(op, l->ival, r->ival, &v, &err)) {
+            if (err) { error_at(loc, "this calculation overflows `int`"); return ce_error(loc); }
+            return ce_int(v, u, loc);
+        }
+        if ((op == OP_DIV || op == OP_MOD) && r->ival == 0) { error_at(loc, "division by zero"); return ce_error(loc); }
+        if ((op == OP_DIV || op == OP_MOD) && !(l->ival == INT64_MIN && r->ival == -1))
+            return ce_int(op == OP_DIV ? l->ival / r->ival : l->ival % r->ival, u, loc);
+    }
+    if (l->kind == CE_FLOAT && r->kind == CE_FLOAT && u == t_float && op <= OP_DIV) {
+        CExpr *f = ce_new(CE_FLOAT, u, loc);
+        f->fval = op == OP_ADD ? l->fval + r->fval : op == OP_SUB ? l->fval - r->fval : op == OP_MUL ? l->fval * r->fval : l->fval / r->fval;
+        return f;
+    }
+    CExpr *e = ce_bin(op, l, r, u, loc);
+    e->wrapping = wrapping;
+    if (wrapping || bitop) e->checked = false;
+    return e;
+}
+
+static CExpr *check_binary(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    if (e->op == T_ANDAND || e->op == T_OROR) {
+        CExpr *l = check_cond(ctx, e->a, e->op == T_ANDAND ? "the left side of `&&`" : "the left side of `||`");
+        int mark = ctx->narrows.len;
+        narrow_from_cond(ctx, e->a, e->op == T_ANDAND);
+        CExpr *r = check_cond(ctx, e->b, e->op == T_ANDAND ? "the right side of `&&`" : "the right side of `||`");
+        pop_narrows(ctx, mark);
+        CExpr *c = ce_new(e->op == T_ANDAND ? CE_AND : CE_OR, t_bool, loc);
+        c->a = l;
+        c->b = r;
+        return c;
+    }
+    if (e->op == T_QQ) {
+        CExpr *l = check_expr(ctx, e->a, expected && expected->kind != TY_OPT ? type_opt(expected) : expected);
+        if (l->type->kind == TY_ERROR) { check_expr(ctx, e->b, NULL); return l; }
+        if (l->type->kind == TY_NONE) return check_expr(ctx, e->b, expected);
+        if (l->type->kind != TY_OPT) {
+            error_at(loc, "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`", type_str(l->type));
+            check_expr(ctx, e->b, NULL);
+            return ce_error(loc);
+        }
+        Type *T = l->type->elem;
+        StmtVec sv = {0};
+        StmtVec *save = ctx->out;
+        ctx->out = &sv;
+        CExpr *t = to_tmp(ctx, l);
+        ctx->out = save;
+        CExpr *r = check_expr(ctx, e->b, T);
+        CExpr *has = ce_new(CE_OPT_HAS, t_bool, loc);
+        has->a = t;
+        CExpr *c = ce_new(CE_COND, NULL, loc);
+        c->a = has;
+        if (r->type == l->type || r->type->kind == TY_NONE) {
+            // fallback may itself be none: the result may be none too
+            c->b = ce_copy(t);
+            c->c = coerce(ctx, r, l->type, e->b->loc, "the fallback after `??`");
+            c->type = l->type;
+        } else {
+            CExpr *g = ce_new(CE_OPT_GET, T, loc);
+            g->a = ce_copy(t);
+            c->b = g;
+            c->c = coerce(ctx, r, T, e->b->loc, "the fallback after `??`");
+            c->type = T;
+        }
+        return ce_block(sv, c, c->type, loc);
+    }
+    CExpr *l = check_expr(ctx, e->a, NULL);
+    Type *want = NULL;
+    if (e->op == K_IN) want = NULL;
+    else if (l->type->kind == TY_OPT || l->type->kind == TY_LIST || l->type->kind == TY_ENUM || l->type->kind == TY_STRUCT ||
+             l->type->kind == TY_MAP || l->type->kind == TY_SET || l->type->kind == TY_TUPLE || l->type->kind == TY_CLASS)
+        want = (e->op == T_STAR) ? NULL : l->type;
+    CExpr *r = check_expr(ctx, e->b, want);
+    if (e->op == T_EQ || e->op == T_NE) {
+        // let an enum case or empty literal on the left take its type from the right
+        if ((l->type->kind == TY_EMPTY_LIST || l->type->kind == TY_EMPTY_BRACES) && r->type->kind != TY_ERROR) {
+            CExpr *c = try_coerce(ctx, l, r->type);
+            if (c) l = c;
+        }
+    }
+    return binary_values(ctx, e->op, l, r, loc);
+}
+
+static CExpr *check_unary(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    if (e->op == T_MINUS && e->a->kind == E_INT) {
+        uint64_t m = e->a->ival;
+        if (m > (uint64_t)INT64_MAX + 1) { error_at(loc, "this number is too small for `int`"); return ce_error(loc); }
+        return ce_int((int64_t)(0 - m), t_int, loc);
+    }
+    if (e->op == T_BANG) return ce_not(check_cond(ctx, e->a, "the operand of `!`"));
+    CExpr *a = check_expr(ctx, e->a, expected && type_is_number(expected) ? expected : NULL);
+    if (a->type->kind == TY_ERROR) return a;
+    if (e->op == T_MINUS) {
+        if (!type_is_number(a->type)) { error_at(loc, "`-` needs a number, but this is `%s`", type_str(a->type)); return ce_error(loc); }
+        if (a->kind == CE_FLOAT) { CExpr *f = ce_new(CE_FLOAT, a->type, loc); f->fval = -a->fval; return f; }
+        if (type_is_int(a->type) && !type_is_signed(a->type)) { error_at(loc, "`-` cannot be used on `%s`, which has no negative values", type_str(a->type)); return ce_error(loc); }
+        CExpr *u = ce_new(CE_UNOP, a->type, loc);
+        u->op = OP_NEG;
+        u->a = a;
+        u->checked = type_is_int(a->type);
+        return u;
+    }
+    if (!type_is_int(a->type)) { error_at(loc, "`~` needs a whole number, but this is `%s`", type_str(a->type)); return ce_error(loc); }
+    CExpr *u = ce_new(CE_UNOP, a->type, loc);
+    u->op = OP_BITNOT;
+    u->a = a;
+    return u;
+}
+
+static CExpr *check_chain(FnCtx *ctx, Expr *e) {
+    // a < b < c: each operand is worked out once, and later ones only if needed
+    Loc loc = e->loc;
+    int n = e->nitems;
+    CExpr *result = NULL;
+    StmtVec outer = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &outer;
+    CExpr *prev = to_tmp(ctx, check_expr(ctx, e->items[0], NULL));
+    ctx->out = save;
+    // built from the inside out
+    CExpr **cmps = xalloc(sizeof(CExpr *) * (size_t)n);
+    StmtVec *blocks = xalloc(sizeof(StmtVec) * (size_t)n);
+    for (int i = 1; i < n; i++) {
+        ctx->out = &blocks[i];
+        CExpr *cur = check_expr(ctx, e->items[i], NULL);
+        if (i + 1 < n) cur = to_tmp(ctx, cur);
+        ctx->out = save;
+        cmps[i] = binary_values(ctx, e->ops[i - 1], ce_copy(prev), cur, loc);
+        prev = cur;
+    }
+    for (int i = n - 1; i >= 1; i--) {
+        CExpr *c = result ? ce_and(cmps[i], result) : cmps[i];
+        if (blocks[i].len) c = ce_block(blocks[i], c, t_bool, loc);
+        result = c;
+    }
+    if (outer.len) result = ce_block(outer, result, t_bool, loc);
+    return result;
+}
+
+// ---------------------------------------------------------------- literals
+
+static bool fmt_ok(const char *f, Type *t, Loc loc) {
+    const char *p = f;
+    while (*p >= '0' && *p <= '9') p++;
+    bool has_prec = false, has_x = false;
+    if (*p == '.') {
+        p++;
+        if (!(*p >= '0' && *p <= '9')) { error_at(loc, "the format `%s` needs digits after `.`", f); return false; }
+        while (*p >= '0' && *p <= '9') p++;
+        has_prec = true;
+    }
+    if (*p == 'x') { p++; has_x = true; }
+    if (*p) { error_at(loc, "`%s` is not a format; use a width like `8`, decimal places like `.2`, or `x` for hexadecimal", f); return false; }
+    if (has_prec && !type_is_number(t)) { error_at(loc, "the format `%s` sets decimal places, which needs a number, but this is `%s`", f, type_str(t)); return false; }
+    if (has_x && !type_is_int(t)) { error_at(loc, "the format `x` needs a whole number, but this is `%s`", type_str(t)); return false; }
+    return true;
+}
+
+static CExpr *check_string(FnCtx *ctx, Expr *e) {
+    if (e->nparts == 1 && !e->parts[0].is_expr) return ce_str(e->parts[0].text, e->parts[0].len, e->loc);
+    CExpr *s = ce_new(CE_STRBUILD, t_string, e->loc);
+    s->nargs = e->nparts;
+    s->args = xalloc(sizeof(CExpr *) * (size_t)e->nparts);
+    s->fmts = xalloc(sizeof(char *) * (size_t)e->nparts);
+    for (int i = 0; i < e->nparts; i++) {
+        StrPart *p = &e->parts[i];
+        if (!p->is_expr) { s->args[i] = ce_str(p->text, p->len, e->loc); continue; }
+        CExpr *v = check_expr(ctx, p->e, NULL);
+        if (v->type == t_void) { error_at(p->e->loc, "this gives no value, so there is nothing to put in the text"); v = ce_error(p->e->loc); }
+        if (v->type->kind == TY_EMPTY_LIST) v = coerce(ctx, v, type_list(t_int), p->e->loc, NULL);
+        if (v->type->kind == TY_EMPTY_BRACES) v = coerce(ctx, v, type_set(t_int), p->e->loc, NULL);
+        if (v->type->kind == TY_NONE) v = coerce(ctx, v, type_opt(t_int), p->e->loc, NULL);
+        if (p->fmt && *p->fmt && v->type->kind != TY_ERROR && fmt_ok(p->fmt, v->type, p->e->loc)) s->fmts[i] = p->fmt;
+        s->args[i] = v;
+    }
+    return s;
+}
+
+static CExpr *check_list_lit(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    if (expected && expected->kind == TY_OPT) expected = expected->elem;
+    Type *want = expected && expected->kind == TY_LIST ? expected->elem : NULL;
+    if (e->nitems == 0) {
+        if (want) return ce_new(CE_LIST, expected, loc);
+        return ce_new(CE_LIST, t_empty_list, loc);
+    }
+    CExpr *l = ce_new(CE_LIST, NULL, loc);
+    l->nargs = e->nitems;
+    l->args = xalloc(sizeof(CExpr *) * (size_t)e->nitems);
+    Type *u = want;
+    for (int i = 0; i < e->nitems; i++) {
+        l->args[i] = check_expr(ctx, e->items[i], want ? want : (u && u->kind != TY_NONE ? u : NULL));
+        if (l->args[i]->type == t_void) { error_at(e->items[i]->loc, "this gives no value, so it cannot be a list element"); l->args[i] = ce_error(loc); }
+        if (!want) {
+            Type *n = i == 0 ? l->args[0]->type : unify_types(u, l->args[i]->type);
+            if (!n) {
+                error_at(e->items[i]->loc, "this element is `%s`, but the ones before it are `%s`; a list holds one type", type_str(l->args[i]->type), type_str(u));
+                l->type = t_error;
+                return l;
+            }
+            u = n;
+        }
+    }
+    if (!u || u->kind == TY_NONE || u->kind == TY_EMPTY_LIST || u->kind == TY_EMPTY_BRACES) {
+        if (u && u->kind == TY_ERROR) { l->type = t_error; return l; }
+        error_at(loc, "cannot work out what this list holds; write the variable's type");
+        l->type = t_error;
+        return l;
+    }
+    if (u->kind == TY_ERROR) { l->type = t_error; return l; }
+    for (int i = 0; i < e->nitems; i++) l->args[i] = coerce(ctx, l->args[i], u, e->items[i]->loc, "a list element");
+    l->type = type_list(u);
+    return l;
+}
+
+static CExpr *check_braces(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    if (expected && expected->kind == TY_OPT) expected = expected->elem;
+    if (e->nitems == 0) {
+        if (expected && expected->kind == TY_MAP) return ce_new(CE_MAP, expected, loc);
+        if (expected && expected->kind == TY_SET) return ce_new(CE_SET, expected, loc);
+        return ce_new(CE_MAP, t_empty_braces, loc);
+    }
+    bool is_map = e->brace_kind == 1;
+    Type *wk = NULL, *wv = NULL;
+    if (expected && expected->kind == TY_MAP && is_map) { wk = expected->elem; wv = expected->val; }
+    if (expected && expected->kind == TY_SET && !is_map) wk = expected->elem;
+    CExpr *m = ce_new(is_map ? CE_MAP : CE_SET, NULL, loc);
+    int per = is_map ? 2 : 1;
+    m->nargs = e->nitems * per;
+    m->args = xalloc(sizeof(CExpr *) * (size_t)m->nargs);
+    Type *uk = wk, *uv = wv;
+    for (int i = 0; i < e->nitems; i++) {
+        CExpr *k = check_expr(ctx, e->items[i], wk ? wk : uk);
+        m->args[i * per] = k;
+        if (!wk) {
+            Type *n = i == 0 ? k->type : unify_types(uk, k->type);
+            if (!n) { error_at(e->items[i]->loc, "this %s is `%s`, but the ones before it are `%s`", is_map ? "key" : "element", type_str(k->type), type_str(uk)); m->type = t_error; return m; }
+            uk = n;
+        }
+        if (is_map) {
+            CExpr *v = check_expr(ctx, e->vals[i], wv ? wv : uv);
+            m->args[i * 2 + 1] = v;
+            if (!wv) {
+                Type *n = i == 0 ? v->type : unify_types(uv, v->type);
+                if (!n) { error_at(e->vals[i]->loc, "this value is `%s`, but the ones before it are `%s`", type_str(v->type), type_str(uv)); m->type = t_error; return m; }
+                uv = n;
+            }
+        }
+    }
+    if (uk->kind == TY_ERROR || (is_map && uv->kind == TY_ERROR)) { m->type = t_error; return m; }
+    if (uk->kind == TY_NONE || uk->kind == TY_EMPTY_LIST || uk->kind == TY_EMPTY_BRACES || uk == t_void ||
+        (is_map && (uv->kind == TY_NONE || uv->kind == TY_EMPTY_LIST || uv->kind == TY_EMPTY_BRACES || uv == t_void))) {
+        error_at(loc, "cannot work out what this %s holds; write the variable's type", is_map ? "map" : "set");
+        m->type = t_error;
+        return m;
+    }
+    if (!type_is_hashable(uk)) {
+        error_at(loc, "`%s` cannot be a %s", type_str(uk), is_map ? "map key" : "set element");
+        m->type = t_error;
+        return m;
+    }
+    for (int i = 0; i < e->nitems; i++) {
+        m->args[i * per] = coerce(ctx, m->args[i * per], uk, e->items[i]->loc, is_map ? "a key" : "a set element");
+        if (is_map) m->args[i * 2 + 1] = coerce(ctx, m->args[i * 2 + 1], uv, e->vals[i]->loc, "a map value");
+    }
+    m->type = is_map ? type_map(uk, uv) : type_set(uk);
+    return m;
+}
+
+// ---------------------------------------------------------------- the main dispatch
+
+CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    switch (e->kind) {
+    case E_INT: {
+        if (expected && expected->kind == TY_OPT) expected = expected->elem;
+        if (expected == t_u64) return ce_int((int64_t)e->ival, t_u64, loc);
+        if (e->ival > (uint64_t)INT64_MAX) { error_at(loc, "this number is too large for `int`"); return ce_error(loc); }
+        CExpr *c = ce_int((int64_t)e->ival, t_int, loc);
+        if (expected && type_is_number(expected) && expected != t_int) {
+            CExpr *a = try_coerce(ctx, c, expected);
+            if (a) return a;
+        }
+        return c;
+    }
+    case E_FLOAT: {
+        if (expected && expected->kind == TY_OPT) expected = expected->elem;
+        CExpr *c = ce_new(CE_FLOAT, expected == t_f32 ? t_f32 : t_float, loc);
+        c->fval = e->fval;
+        return c;
+    }
+    case E_BOOL: return ce_bool(e->ival != 0, loc);
+    case E_CHAR: {
+        if (expected && expected->kind == TY_OPT) expected = expected->elem;
+        if (expected == t_byte && e->ival < 128) return ce_int((int64_t)e->ival, t_byte, loc);
+        return ce_int((int64_t)e->ival, t_char, loc);
+    }
+    case E_STR: return check_string(ctx, e);
+    case E_NONE:
+        if (expected && expected->kind == TY_OPT) return ce_new(CE_NONE, expected, loc);
+        return ce_new(CE_NONE, t_none, loc);
+    case E_THIS: {
+        CExpr *t = resolve_this(ctx, loc, NULL);
+        if (!t) { error_at(loc, "`this` can only be used inside a method"); return ce_error(loc); }
+        return t;
+    }
+    case E_SUPER:
+        error_at(loc, "`super` can only be used as `super.method(...)`, or `super(...)` at the start of a constructor");
+        return ce_error(loc);
+    case E_IDENT: return check_ident(ctx, e, true);
+    case E_TYPENAME: return check_typename(ctx, e, expected);
+    case E_UNARY: return check_unary(ctx, e, expected);
+    case E_BINARY: return check_binary(ctx, e, expected);
+    case E_CMPCHAIN: return check_chain(ctx, e);
+    case E_COND: {
+        CExpr *c = check_cond(ctx, e->a, "the condition before `?`");
+        int mark = ctx->narrows.len;
+        narrow_from_cond(ctx, e->a, true);
+        CExpr *a = check_expr(ctx, e->b, expected);
+        pop_narrows(ctx, mark);
+        narrow_from_cond(ctx, e->a, false);
+        CExpr *b = check_expr(ctx, e->c, expected ? expected : a->type);
+        pop_narrows(ctx, mark);
+        if (a->type->kind == TY_ERROR || b->type->kind == TY_ERROR) return ce_error(loc);
+        a = adapt_literal(ctx, a, b->type);
+        b = adapt_literal(ctx, b, a->type);
+        Type *u = expected && try_coerce(ctx, a, expected) && try_coerce(ctx, b, expected) ? expected : unify_types(a->type, b->type);
+        if (!u) { error_at(loc, "the two results of `? :` must have the same type, but they are `%s` and `%s`", type_str(a->type), type_str(b->type)); return ce_error(loc); }
+        if (u == t_void) { error_at(loc, "`? :` chooses between two values, but these give none"); return ce_error(loc); }
+        CExpr *r = ce_new(CE_COND, u, loc);
+        r->a = c;
+        r->b = coerce(ctx, a, u, e->b->loc, NULL);
+        r->c = coerce(ctx, b, u, e->c->loc, NULL);
+        return r;
+    }
+    case E_CALL: return check_call(ctx, e, expected);
+    case E_FIELD: case E_TUPLE_FIELD: case E_INDEX: return place_expr(ctx, e, false);
+    case E_SLICE: {
+        CExpr *base = check_expr(ctx, e->a, NULL);
+        if (base->type->kind == TY_ERROR) return base;
+        if (base->type->kind != TY_LIST && base->type != t_string) {
+            error_at(loc, "only a list or a string can be sliced, but this is `%s`", type_str(base->type));
+            return ce_error(loc);
+        }
+        CExpr *s = ce_new(CE_SLICE, base->type, loc);
+        s->a = base;
+        s->b = e->b ? check_expr_to(ctx, e->b, t_int, "the start of the slice") : NULL;
+        s->c = e->c ? check_expr_to(ctx, e->c, t_int, "the end of the slice") : NULL;
+        s->checked = true;
+        return s;
+    }
+    case E_LIST: return check_list_lit(ctx, e, expected);
+    case E_BRACES: return check_braces(ctx, e, expected);
+    case E_TUPLE: {
+        if (expected && expected->kind == TY_OPT) expected = expected->elem;
+        Type *want = expected && expected->kind == TY_TUPLE && expected->nargs == e->nitems ? expected : NULL;
+        CExpr *t = ce_new(CE_TUPLE, NULL, loc);
+        t->nargs = e->nitems;
+        t->args = xalloc(sizeof(CExpr *) * (size_t)e->nitems);
+        Type *parts[64];
+        if (e->nitems > 64) { error_at(loc, "a tuple can have at most 64 parts"); return ce_error(loc); }
+        for (int i = 0; i < e->nitems; i++) {
+            t->args[i] = check_expr(ctx, e->items[i], want ? want->args[i] : NULL);
+            if (want) t->args[i] = coerce(ctx, t->args[i], want->args[i], e->items[i]->loc, "this part of the tuple");
+            parts[i] = t->args[i]->type;
+            if (parts[i]->kind == TY_ERROR) return ce_error(loc);
+            if (parts[i] == t_void || parts[i]->kind == TY_NONE || parts[i]->kind == TY_EMPTY_LIST || parts[i]->kind == TY_EMPTY_BRACES) {
+                error_at(e->items[i]->loc, "cannot work out the type of this part of the tuple; write the variable's type");
+                return ce_error(loc);
+            }
+        }
+        t->type = type_tuple(parts, e->nitems);
+        return t;
+    }
+    case E_STRUCT_LIT: return check_struct_lit(ctx, e, expected);
+    case E_LAMBDA: return check_lambda(ctx, e, expected);
+    case E_COMP: return check_comp(ctx, e, expected);
+    case E_RANGE: {
+        if (!e->b) { error_at(loc, "a range needs an end: `a..b`"); return ce_error(loc); }
+        CExpr *r = ce_new(CE_RANGE, t_range, loc);
+        r->a = check_expr_to(ctx, e->a, t_int, "the start of the range");
+        r->b = check_expr_to(ctx, e->b, t_int, "the end of the range");
+        return r;
+    }
+    case E_TRY: return check_try(ctx, e);
+    case E_CONVCALL: return check_conv(ctx, e);
+    }
+    error_at(loc, "this expression is not understood");
+    return ce_error(loc);
+}

@@ -1,0 +1,7 @@
+// Breaks 7.3: every path through a non-void function must end in a return.
+int sign(int n) { if (n > 0) { return 1; } } // ERROR
+
+int main() {
+    print(sign(1));
+    return 0;
+}

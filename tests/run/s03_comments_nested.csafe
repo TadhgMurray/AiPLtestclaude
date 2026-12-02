@@ -1,0 +1,14 @@
+// line comment at the top /* not a block
+/* block
+   /* nested */
+   still in the outer comment */
+int main() {
+    print("a"); // trailing comment
+    /* inline */ print("b");
+    /* one /* two /* three */ two */ one */
+    print("c");
+    // a line comment containing /* does not open a block
+    print("d");
+    /* a block with // inside */ print("e");
+    return 0;
+}

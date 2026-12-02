@@ -1,0 +1,8 @@
+// Breaks 8.1: assignment is a statement, not an expression, so if (x = 5) is an error.
+int main() {
+    int x = 1;
+    if (x = 5) { // ERROR
+        print("five");
+    }
+    return 0;
+}

@@ -1,0 +1,8 @@
+// Breaks 6.4: a global's starting value may use only literals, operators and earlier globals.
+fixed int first_g = second_g + 1; // ERROR
+fixed int second_g = 2;
+
+int main() {
+    print(first_g);
+    return 0;
+}

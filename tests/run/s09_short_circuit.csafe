@@ -1,0 +1,26 @@
+bool boom(string who) {
+    print("boom {who}");
+    return true;
+}
+
+int noisy(string who, int v) {
+    print("eval {who}");
+    return v;
+}
+
+int main() {
+    print(false && boom("and"));
+    print(true || boom("or"));
+    print(true && boom("and2"));
+    print(false || boom("or2"));
+    fixed int[] xs = [];
+    if (len(xs) > 0 && xs[0] == 1) {
+        print("first is one");
+    } else {
+        print("empty or other");
+    }
+    fixed int n = 5;
+    print(n > 3 ? noisy("then", 1) : noisy("else", 2));
+    print(n < 3 ? noisy("then", 1) : noisy("else", 2));
+    return 0;
+}

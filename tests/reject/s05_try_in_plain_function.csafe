@@ -1,0 +1,17 @@
+// Breaks 5.6: try can only be used in a function that itself returns a Result.
+Result<int, string> parse_pos(string s) {
+    fixed n = parse_int(s);
+    if (n == none) {
+        return Err("bad");
+    }
+    return Ok(n);
+}
+
+int twice(string s) {
+    fixed v = try parse_pos(s); // ERROR
+    return v * 2;
+}
+
+int main() {
+    return 0;
+}

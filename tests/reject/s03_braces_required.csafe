@@ -1,0 +1,6 @@
+// Breaks 3.6: the body of an if is always in braces.
+int main() {
+    fixed int n = 3;
+    if (n > 0) print("positive"); // ERROR
+    return 0;
+}

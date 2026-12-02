@@ -1,0 +1,20 @@
+int main() {
+    map<int, string> m = {};
+    m[30] = "c";
+    m[10] = "a";
+    m[20] = "b";
+    m[10] = "A";
+    for k, v in m {
+        print("{k} -> {v}");
+    }
+    print(m);
+    map<(int, int), string> grid = {(1, 2): "p", (0, 0): "origin"};
+    grid[(5, 5)] = "far";
+    for key, val in grid {
+        print("{key} = {val}");
+    }
+    print(grid[(0, 0)]);
+    print((1, 2) in grid);
+    print((2, 1) in grid);
+    return 0;
+}

@@ -1,0 +1,174 @@
+// The syntax tree the parser produces.
+#ifndef CSAFE_AST_H
+#define CSAFE_AST_H
+#include "lexer.h"
+
+typedef struct TypeExpr TypeExpr;
+typedef struct Expr Expr;
+typedef struct Stmt Stmt;
+typedef struct Pat Pat;
+typedef struct Module Module;
+typedef struct TypeDecl TypeDecl;
+typedef struct FuncDecl FuncDecl;
+
+typedef enum { TE_NAME, TE_LIST, TE_OPT, TE_TUPLE, TE_FUNC } TEKind;
+struct TypeExpr {
+    TEKind kind;
+    Loc loc;
+    int tok;              // TE_NAME: built-in keyword token, or 0 for a user type
+    const char *name;     // TE_NAME: user type name
+    const char *qual;     // TE_NAME: module it is qualified with, or NULL
+    TypeExpr **args;      // generic arguments, tuple parts, function parameters
+    int nargs;
+    TypeExpr *elem;       // TE_LIST, TE_OPT
+    TypeExpr *ret;        // TE_FUNC
+};
+
+typedef enum {
+    E_INT, E_FLOAT, E_BOOL, E_CHAR, E_STR, E_NONE, E_THIS, E_SUPER, E_IDENT, E_TYPENAME,
+    E_UNARY, E_BINARY, E_CMPCHAIN, E_COND, E_CALL, E_INDEX, E_SLICE, E_FIELD, E_TUPLE_FIELD,
+    E_LIST, E_BRACES, E_TUPLE, E_STRUCT_LIT, E_LAMBDA, E_COMP, E_RANGE, E_TRY, E_CONVCALL
+} EKind;
+
+typedef struct { bool is_expr; const char *text; int len; Expr *e; const char *fmt; } StrPart;
+typedef struct { const char *name; TypeExpr *type; Loc loc; bool is_ref; Expr *def; } Param;
+typedef struct { const char *v1, *v2; Pat *pat; Loc loc; } ForVars;
+typedef struct { ForVars vars; Expr *iter; Expr *cond; } CompClause;
+
+struct Expr {
+    EKind kind;
+    Loc loc;
+    int op;                         // operator token
+    uint64_t ival;
+    double fval;
+    const char *name;               // name, field name
+    Expr *a, *b, *c;
+    Expr **items; int nitems;       // arguments, elements, map keys, chain operands
+    Expr **vals;                    // map values, struct literal values
+    const char **names;             // struct literal field names
+    bool *refs;                     // per-argument `ref`
+    int *ops;                       // comparison chain operators
+    TypeExpr **targs; int ntargs;   // explicit generic arguments
+    TypeExpr *texpr;                // conversion target, struct literal type
+    StrPart *parts; int nparts;     // text literal
+    Param *params; int nparams;     // lambda
+    Expr *body_expr; Stmt *body_block;
+    CompClause *comps; int ncomps;
+    int brace_kind;                 // E_BRACES / E_COMP: 0 list or empty, 1 map, 2 set
+    bool open_lo, open_hi;          // slice
+};
+
+typedef enum {
+    P_WILD, P_BIND, P_INT, P_CHAR, P_STR, P_BOOL, P_NONE, P_RANGE, P_CASE, P_STRUCT,
+    P_CLASS, P_TUPLE, P_LIST, P_AS
+} PKind;
+struct Pat {
+    PKind kind;
+    Loc loc;
+    const char *name;        // binding, case name, type name
+    const char *qual;        // enum or module qualifier for a case
+    int64_t lo, hi;          // literal value / range bounds
+    bool is_char;
+    const char *str; int slen;
+    bool bval;
+    Pat **subs; int nsubs;
+    const char **fields;     // P_STRUCT field names
+    int rest;                // P_LIST: position of `..`, or -1
+    const char *rest_name;
+    Pat *inner;              // P_AS
+};
+
+typedef enum {
+    S_VARDECL, S_ASSIGN, S_INCDEC, S_IF, S_WHILE, S_FORIN, S_FORC, S_CASE, S_RETURN, S_BREAK,
+    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR
+} SKind;
+typedef struct { Pat **pats; int npats; Expr *guard; Stmt *body; Loc loc; } Arm;
+struct Stmt {
+    SKind kind;
+    Loc loc;
+    TypeExpr *texpr; bool is_fixed, is_var; const char *name; Pat *pat; Expr *init;   // S_VARDECL
+    Expr **targets; int ntargets; Expr **values; int nvalues; int op;                // S_ASSIGN, S_INCDEC
+    Expr *cond; Stmt *then_s, *else_s; Stmt *body;
+    Expr **invariants; int ninvariants; Expr *decreases;
+    ForVars fv; bool is_ref; Expr *iter;                                             // S_FORIN
+    Stmt *init_s, *step_s;                                                           // S_FORC
+    Expr *scrut; Arm *arms; int narms;                                               // S_CASE
+    Expr *expr; bool is_tail;                                                        // S_RETURN, S_EXPR, S_YIELD
+    Expr *msg;                                                                       // S_CHECK
+    Stmt **stmts; int nstmts;                                                        // S_BLOCK
+    Loc end_loc;                                                                     // S_BLOCK closing brace
+};
+
+typedef struct { const char *name; const char *constraint; Loc loc; } TParam;
+
+struct FuncDecl {
+    const char *name;
+    Loc loc;
+    TParam *tparams; int ntparams;
+    Param *params; int nparams;
+    TypeExpr *ret;
+    Expr **requires; int nrequires;
+    Expr **ensures; int nensures;
+    Expr *decreases;
+    Stmt *body;                 // block body, or NULL
+    Arm *arms; int narms;       // body written by cases
+    Loc end_loc;
+    bool is_strict, is_private, is_override, is_ctor, is_sig;
+    TypeDecl *owner;
+    Module *module;
+    void *insts;                // checker: instantiations
+    bool is_lib;                // declared in the standard library
+};
+
+typedef struct {
+    const char *name; TypeExpr *type; Expr *def; Loc loc;
+    bool is_private, is_fixed, is_weak;
+} FieldDecl;
+typedef struct { const char *name; Loc loc; FieldDecl *fields; int nfields; } CaseDecl;
+
+typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE } TDKind;
+struct TypeDecl {
+    TDKind kind;
+    const char *name;
+    Loc loc;
+    bool is_private;
+    TParam *tparams; int ntparams;
+    TypeExpr **supers; int nsupers;
+    FieldDecl *fields; int nfields;
+    FuncDecl **methods; int nmethods;
+    FuncDecl **ctors; int nctors;
+    Expr **invariants; int ninvariants;
+    CaseDecl *cases; int ncases;
+    Module *module;
+    void *insts;                // checker: instantiated types
+};
+
+typedef struct {
+    const char *name; Loc loc; TypeExpr *type; Expr *init;
+    bool is_fixed, is_private;
+    Module *module;
+    void *var;                  // checker
+} GlobalDecl;
+
+typedef struct {
+    Loc loc;
+    const char **path; int npath;
+    const char *alias;
+    const char **names; int nnames;   // `import a, B from m;`
+    Module *target;                    // checker
+} ImportDecl;
+
+struct Module {
+    const char *name;
+    const char *path;
+    int file;
+    ImportDecl *imports; int nimports;
+    FuncDecl **funcs; int nfuncs;
+    TypeDecl **types; int ntypes;
+    GlobalDecl **globals; int nglobals;
+    bool is_lib;
+    void *scope;                // checker
+};
+
+Module *parse_file(int file, const char *name, bool is_lib);
+#endif

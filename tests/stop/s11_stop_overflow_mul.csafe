@@ -1,0 +1,9 @@
+int twice(int n) {
+    return n * 2; // STOP
+}
+
+int main() {
+    print(twice(4611686018427387903));
+    print(twice(4611686018427387904));
+    return 0;
+}

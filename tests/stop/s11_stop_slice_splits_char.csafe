@@ -1,0 +1,11 @@
+string part(string s, int lo, int hi) {
+    return s[lo..hi]; // STOP
+}
+
+int main() {
+    fixed string s = "aé";
+    print(part(s, 0, 1));
+    print(part(s, 1, 3));
+    print(part(s, 1, 2));
+    return 0;
+}

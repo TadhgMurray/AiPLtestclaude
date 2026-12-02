@@ -1,0 +1,12 @@
+// Breaks 7.3: tail return states that the call is a tail call; 1 + f(...) is not.
+int sum_to(int n) {
+    if (n == 0) {
+        return 0;
+    }
+    tail return 1 + sum_to(n - 1); // ERROR
+}
+
+int main() {
+    print(sum_to(3));
+    return 0;
+}

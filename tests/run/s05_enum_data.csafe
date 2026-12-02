@@ -1,0 +1,31 @@
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h),
+    Dot
+}
+
+float area(Shape s) {
+    | Circle(r)  => return 3.0 * r * r;
+    | Rect(w, h) => return w * h;
+    | Dot        => return 0.0;
+}
+
+int main() {
+    fixed Shape c1 = Circle(2.0);
+    fixed Shape c2 = Circle(2.0);
+    fixed Shape r1 = Rect(2.0, 3.5);
+    fixed Shape d1 = Dot;
+    print(c1);
+    print(r1);
+    print(d1);
+    print(area(c1));
+    print(area(r1));
+    print(area(d1));
+    print(c1 == c2);
+    print(c1 == r1);
+    print(d1 == Dot);
+    print(Circle(1.0) == Circle(1.5));
+    fixed Shape[] shapes = [c1, r1, d1];
+    print(shapes);
+    return 0;
+}

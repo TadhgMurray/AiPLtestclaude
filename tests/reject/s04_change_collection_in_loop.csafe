@@ -1,0 +1,9 @@
+// Breaks 8.4: the collection being gone through cannot be changed inside the loop.
+int main() {
+    int[] xs = [1, 2];
+    for x in xs {
+        xs.push(x); // ERROR
+    }
+    print(xs);
+    return 0;
+}
