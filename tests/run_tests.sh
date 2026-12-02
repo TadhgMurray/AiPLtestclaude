@@ -46,7 +46,7 @@ one() {
 export -f one
 
 find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" -name '*.csafe' 2>/dev/null | grep -- "$FILTER" | sort |
-    xargs -P "$(nproc)" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
+    xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true
 p=$(grep -c '^PASS' "$TMP/results"); n=$(wc -l <"$TMP/results")
 echo "$p of $n tests pass"

@@ -252,7 +252,7 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
     if (owner) {
         CExpr *recv = first;
         if (owner->kind == TY_CLASS) {
-            recv = coerce(ctx, recv, owner, loc, "the object the method is called on");
+            if (!(d->is_ctor && recv->kind == CE_INT)) recv = coerce(ctx, recv, owner, loc, "the object the method is called on");
             if (f->slot >= 0 && !static_call) c->kind = CE_CALL_VIRT;
         } else if (owner->kind == TY_STRUCT) {
             if (f != ctx->fn) ensure_checked(f);

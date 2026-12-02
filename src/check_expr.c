@@ -299,7 +299,6 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
         return c;
     }
     if (to->kind == TY_INTERFACE && type_implements(from, to)) {
-        if (from->kind == TY_STRUCT) return NULL;
         CExpr *c = ce_new(CE_TO_IFACE, to, e->loc);
         c->a = e;
         return c;
@@ -363,8 +362,6 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     else if (from->kind == TY_OPT && from->elem == to) hint = "; it may be `none`, so test it first or give a fallback with `??`";
     else if (from->kind == TY_NONE) hint = xfmt("; only a `%s?` can be `none`", type_str(to));
     else if (to == t_string) hint = "; convert it with `string(...)`";
-    else if (from->kind == TY_STRUCT && to->kind == TY_INTERFACE && type_implements(from, to))
-        hint = "; storing a struct in an interface variable is not available yet in this version of the compiler";
     if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
     else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
     return ce_error(loc);

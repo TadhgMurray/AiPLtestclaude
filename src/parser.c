@@ -902,11 +902,11 @@ static Expr *parse_postfix(Parser *p) {
                 f->a = e;
                 f->ival = n->ival;
                 e = f;
-            } else if (n->kind == T_IDENT || n->kind == T_TYPENAME) {
+            } else if (n->kind == T_IDENT || n->kind == T_TYPENAME || (n->kind >= K_AS && n->kind <= K_F64)) {
                 p->pos++;
                 Expr *f = mk_expr(E_FIELD, n->loc);
                 f->a = e;
-                f->name = n->text;
+                f->name = n->kind == T_IDENT || n->kind == T_TYPENAME ? n->text : intern(tok_name(n->kind));
                 if (n->kind == T_TYPENAME) {
                     f->op = 1;       // capitalized member: a type or an enum case
                     if (at(p, T_LBRACE) && !p->no_struct_lit && e->kind == E_IDENT) {

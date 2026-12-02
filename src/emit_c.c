@@ -329,6 +329,35 @@ static void gen_helpers(Type *t) {
             sb_printf(&show, " %s(b, v.f%d, true);", hname(ft, "show"), i);
             if (cmp && !ti) sb_printf(&cm, "{ int c = %s(a.f%d, b.f%d); if (c) return c; } ", hname(ft, "cmp"), i, i);
         }
+        if (ti && ti->nifaces) {
+            // a struct held in an interface variable lives in a counted box
+            sb_printf(p, "struct B%d { cs_obj hdr; %s v; };\nstatic const cs_class cls_%d;\n", N, CT, N);
+            sb_printf(h, "static void dropbox_%d(void *o_) { struct B%d *x = o_; (void)x; %s }\n", N, N, release_s(t, "x->v"));
+            sb_printf(h, "static void showbox_%d(cs_buf *b, void *o_) { struct B%d *x = o_; show_%d(b, x->v, true); }\n", N, N, N);
+            for (int i = 0; i < ti->nifaces; i++) {
+                Type *it = ti->ifaces[i];
+                TypeInfo *ii = type_info(it);
+                for (int k = 0; k < ii->nmethods; k++) {
+                    Func *impl = NULL;
+                    for (int q = 0; q < ti->nmethods; q++) if (ti->methods[q].name == ii->methods[k].name) impl = ti->methods[q].impl;
+                    if (!impl) continue;
+                    sb_printf(h, "static %s bthunk_%d_%d_%d(void *o_", ctype(impl->ret), N, it->id, k);
+                    for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", %s %sa%d", ctype(impl->params[a]->type), impl->params[a]->is_ref ? "*" : "", a);
+                    sb_printf(h, ") { struct B%d *x = o_; ", N);
+                    if (impl->ret != t_void) sb_printf(h, "%s r = ", ctype(impl->ret));
+                    sb_printf(h, "%s(&x->v", impl->cname);
+                    for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", a%d", a);
+                    sb_printf(h, "); cs_obj_release(o_); %s }\n", impl->ret != t_void ? "return r;" : "");
+                }
+                sb_printf(h, "static const void *const itab_%d_%d[] = {", N, it->id);
+                for (int k = 0; k < ii->nmethods; k++) sb_printf(h, " (const void *)bthunk_%d_%d_%d,", N, it->id, k);
+                sb_puts(h, " 0 };\n");
+            }
+            sb_printf(h, "static const cs_itab_entry itabs_%d[] = {", N);
+            for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
+            sb_puts(h, " { 0, 0 } };\n");
+            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d };\n", N, t->decl->name, N, N, N, ti->nifaces);
+        }
         sb_puts(&ret, "return v;");
         sb_puts(&eq, ";");
         sb_puts(&hash, " return h;");
@@ -570,7 +599,7 @@ static char *lit_x(CExpr *e) {
         return xfmt("((%s)%lldLL)", ctype(t), (long long)e->ival);
     case CE_FLOAT: {
         double d = e->fval;
-        const char *v = d != d ? "NAN" : (d > 1e308 * 10) ? "INFINITY" : (d < -1e308 * 10) ? "(-INFINITY)" : xfmt("%a", d);
+        const char *v = d != d ? "NAN" : (d - d != 0) ? (d > 0 ? "INFINITY" : "(-INFINITY)") : xfmt("%a", d);
         return t == t_f32 ? xfmt("((float)%s)", v) : (char *)v;
     }
     case CE_BOOL: return e->ival ? "true" : "false";
@@ -1332,6 +1361,12 @@ static char *ex(CExpr *e) {
     }
     case CE_TO_IFACE: {
         char *v = tmpn();
+        if (e->a->type->kind == TY_STRUCT) {
+            int sid = e->a->type->id;
+            need(e->a->type);
+            return xfmt("({ struct B%d *%s = cs_alloc(sizeof(struct B%d)); %s->hdr.rc = 1; %s->hdr.cls = &cls_%d; %s->v = %s; (cs_iface){ (cs_obj *)%s, cs_find_itab(&cls_%d, %d) }; })",
+                        sid, v, sid, v, v, sid, v, ex(e->a), v, sid, t->id);
+        }
         sb_printf(&q.pre, "%s %s = %s; ", ctype(e->a->type), v, ex(e->a));
         return wrap(t, &q, xfmt("((cs_iface){ (cs_obj *)%s, cs_find_itab(((cs_obj *)%s)->cls, %d) })", v, v, t->id));
     }

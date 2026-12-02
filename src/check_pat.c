@@ -595,7 +595,8 @@ static Type *column_type(Matrix *m, TPat *q0) {
 
 // Is there a value that `q` matches and no row of `m` matches?
 static bool useful(Matrix *m, TPat **q, int depth) {
-    if (m->ncols == 0) return m->nrows == 0;
+    if (m->nrows == 0) return true;
+    if (m->ncols == 0) return false;
     if (depth > 200) return true;
     TPat *q0 = q[0];
     Type *t = q0->type;
@@ -604,7 +605,9 @@ static bool useful(Matrix *m, TPat **q, int depth) {
     Ctor *cs = column_ctors(m, q0, t, &n, &complete);
     TPat *args[256];
     if (q0->kind == TP_WILD) {
-        if (!complete) {
+        bool all_wild = true;
+        for (int i = 0; i < m->nrows; i++) if (m->rows[i][0]->kind != TP_WILD) { all_wild = false; break; }
+        if (!complete || all_wild) {
             Matrix d = default_matrix(m);
             return useful(&d, q + 1, depth + 1);
         }
@@ -706,12 +709,20 @@ static char *ctor_text(Ctor *c, char **args) {
 }
 
 static char **witness(Matrix *m, int depth) {
-    if (m->ncols == 0) return m->nrows == 0 ? xalloc(sizeof(char *)) : NULL;
+    if (m->nrows == 0) {
+        char **r = xalloc(sizeof(char *) * (size_t)(m->ncols + 1));
+        for (int k = 0; k < m->ncols; k++) r[k] = "_";
+        return r;
+    }
+    if (m->ncols == 0) return NULL;
     if (depth > 200) return NULL;
     Type *t = column_type(m, NULL);
     int n;
     bool complete;
     Ctor *cs = column_ctors(m, NULL, t, &n, &complete);
+    bool all_wild = true;
+    for (int i = 0; i < m->nrows; i++) if (m->rows[i][0]->kind != TP_WILD) { all_wild = false; break; }
+    if (all_wild) { complete = false; n = 0; }
     if (complete || (n > 0 && (type_is_int(t) || t == t_char))) {
         for (int i = 0; i < n; i++) {
             if (cs[i].arity > 200) continue;
