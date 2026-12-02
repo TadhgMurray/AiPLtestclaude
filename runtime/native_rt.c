@@ -1,0 +1,457 @@
+// The run-time image for programs built by the native code generator.
+//
+// This file is compiled once, when the compiler itself is built, into a static
+// executable (build/csafe_rt.bin) whose symbol table is kept. Building a CSafe
+// program with `--backend native` copies that image, adds the program's code and
+// data as new segments, and points `csn_prog` at them. Everything the generated
+// code calls is an ordinary function here named csn_*; they wrap csafe_rt.h, so
+// both code generators share one run-time library.
+//
+// Values are passed the System V way; anything bigger than a word is passed by
+// pointer. Per-type behaviour (retain, release, equality, hashing, text form,
+// ordering) is driven by csn_type tables the compiler writes (see src/x64_abi.h).
+#ifdef CSN_DEBUG_ALLOC
+// A checking build (make build/csafe_rt_debug.bin): every block comes from malloc,
+// and with CSN_ALLOC_REPORT set the program says at exit how many are still alive.
+#define CS_USE_MALLOC
+#define _GNU_SOURCE
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+static long csn_live;
+#define DBG_MAGIC 0x5AFE5AFE5AFE5AFEull
+static void *dbg_malloc(size_t n) {
+    unsigned long long *p = malloc(n + 16);
+    if (!p) return NULL;
+    p[0] = DBG_MAGIC; p[1] = n;
+    csn_live++;
+    return p + 2;
+}
+static void *dbg_calloc(size_t a, size_t b) { void *p = dbg_malloc(a * b); if (p) memset(p, 0, a * b); return p; }
+static void dbg_free(void *q) {
+    if (!q) return;
+    unsigned long long *p = (unsigned long long *)q - 2;
+    if (p[0] != DBG_MAGIC) { free(q); return; }        // a block the C library made (getline)
+    p[0] = 0;
+    memset(q, 0xdd, p[1]);
+    csn_live--;
+    free(p);
+}
+static void *dbg_realloc(void *q, size_t n) {
+    if (!q) return dbg_malloc(n);
+    unsigned long long *p = (unsigned long long *)q - 2;
+    void *r = dbg_malloc(n);
+    memcpy(r, q, p[1] < n ? p[1] : n);
+    dbg_free(q);
+    return r;
+}
+static int dbg_memalign(void **out, size_t a, size_t n) { (void)a; *out = dbg_malloc(n); return *out ? 0 : 12; }
+#define malloc dbg_malloc
+#define calloc dbg_calloc
+#define realloc dbg_realloc
+#define free dbg_free
+#define posix_memalign dbg_memalign
+#endif
+#include "csafe_rt.h"
+#include "../src/x64_abi.h"
+
+#define CSN __attribute__((used, noinline))
+
+typedef struct csn_type csn_type;
+typedef struct { int64_t off; const csn_type *t; const char *name; } csn_field;
+typedef struct { const char *name; int64_t nfields; const csn_field *fields; } csn_case;
+struct csn_type {
+    cs_tdesc td;
+    int64_t kind;
+    const csn_type *elem, *val;
+    const char *name;
+    int64_t nfields;
+    const csn_field *fields;
+    int64_t ncases;
+    const csn_case *cases;
+    void *cmpfn;
+    const cs_class *cls;
+    int64_t voff;
+    int64_t objsize;
+};
+_Static_assert(sizeof(csn_type) == CSN_T_WORDS * 8, "csn_type layout");
+_Static_assert(__builtin_offsetof(csn_type, kind) == CSN_T_KIND, "csn_type layout");
+_Static_assert(__builtin_offsetof(csn_type, objsize) == CSN_T_OBJSIZE, "csn_type layout");
+_Static_assert(sizeof(cs_buf) == CSN_BUF_SIZE, "cs_buf layout");
+_Static_assert(sizeof(cs_gen) == CSN_GEN_HDR, "cs_gen layout");
+_Static_assert(__builtin_offsetof(cs_gen, state) == CSN_GEN_STATE, "cs_gen layout");
+_Static_assert(sizeof(cs_closure) == CSN_CLO_HDR, "cs_closure layout");
+
+// Filled in by the compiler in the finished executable. The initial values keep it
+// in the file's data, where it can be patched.
+struct { int64_t (*entry)(void); const cs_loc *locs; } csn_prog __attribute__((used)) = { (int64_t (*)(void))1, (const cs_loc *)1 };
+
+#ifdef CSN_DEBUG_ALLOC
+static long csn_live_start;
+static void csn_report(void) {
+    if (getenv("CSN_ALLOC_REPORT")) fprintf(stderr, "csn: %ld blocks alive at exit\n", csn_live - csn_live_start);
+}
+#endif
+
+int main(int argc, char **argv) {
+    cs_rt_init(argc, argv);
+    cs_locp = csn_prog.locs;
+#ifdef CSN_DEBUG_ALLOC
+    csn_live_start = csn_live;
+    atexit(csn_report);
+#endif
+    int64_t r = csn_prog.entry();
+    fflush(stdout);
+    return (int)r;
+}
+
+// ---------------------------------------------------------------- stops
+
+CSN void csn_stop_overflow(int loc) { cs_stop_overflow(loc); }
+CSN void csn_stop_div(int loc) { cs_stop_div(loc); }
+CSN void csn_stop_shift(int64_t n, int loc) { cs_stop_shift(n, loc); }
+CSN void csn_stop_index(int64_t i, int64_t n, int loc, int is_str) { cs_stop_index(i, n, loc, is_str != 0); }
+CSN void csn_stop_index_end(int64_t k, int64_t n, int loc) { cs_stop_index(-k, n, loc, false); }
+CSN void csn_unreachable(int loc) { cs_unreachable(loc); }
+CSN void csn_stop_check(int loc, int kind) { cs_stop_check(loc, kind); }
+CSN void csn_stop_msg(int loc, cs_str *m) { cs_stopf(loc, "%.*s", (int)m->len, (const char *)m->d); }
+CSN void csn_stop_fit(int64_t v, int is_unsigned, const char *ty, int loc) {
+    cs_stop_fit(is_unsigned ? (__int128)(uint64_t)v : (__int128)v, ty, loc);
+}
+CSN double csn_f2i_check(double d, double lo, double hi, const char *ty, int loc) { return cs_f2i_check(trunc(d), lo, hi, ty, loc); }
+
+// ---------------------------------------------------------------- memory
+
+CSN void *csn_alloc(int64_t n) { return cs_small_alloc((size_t)n); }
+CSN void *csn_alloc0(int64_t n) { return cs_small_alloc0((size_t)n); }
+CSN void csn_str_free(cs_str *s) { cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
+CSN void csn_list_free(cs_list *l, const cs_tdesc *td) { cs_list_free(l, td); }
+CSN void csn_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_free(m, kd, vd); }
+CSN void csn_obj_free(cs_obj *o) { size_t n = o->cls->size; o->cls->drop(o); cs_small_free(o, n); }
+CSN void csn_clo_free(cs_closure *c) { if (c->drop) c->drop(c); cs_small_free(c, c->size); }
+CSN void csn_gen_free(cs_gen *g) { g->drop(g); cs_small_free(g, g->size); }
+
+CSN void csn_str_release(cs_str *s) { cs_str_release(s); }
+CSN void csn_list_release(cs_list *l, const cs_tdesc *td) { cs_list_release(l, td); }
+CSN void csn_map_release(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_release(m, kd, vd); }
+CSN void csn_obj_release(cs_obj *o) { cs_obj_release(o); }
+CSN void csn_clo_release(cs_closure *c) { cs_clo_release(c); }
+CSN void csn_gen_release(cs_gen *g) { cs_gen_release(g); }
+
+// ---------------------------------------------------------------- generic per-type behaviour
+
+static void g_release(const csn_type *t, void *p);
+static void g_retain(const csn_type *t, void *p);
+static void fields_release(const csn_field *f, int64_t n, char *base) {
+    for (int64_t i = 0; i < n; i++) if (f[i].t->td.release) g_release(f[i].t, base + f[i].off);
+}
+static void fields_retain(const csn_field *f, int64_t n, char *base) {
+    for (int64_t i = 0; i < n; i++) if (f[i].t->td.retain) g_retain(f[i].t, base + f[i].off);
+}
+
+static void g_retain(const csn_type *t, void *p) {
+    switch (t->kind) {
+    case CSN_STR: case CSN_LIST: case CSN_MAP: case CSN_SET: case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_BENUM: case CSN_OPTP: {
+        int64_t *o = *(int64_t **)p;
+        if (o && *o >= 0) (*o)++;
+        return;
+    }
+    case CSN_IFACE: { cs_obj *o = *(cs_obj **)p; cs_obj_retain(o); return; }
+    case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_retain(t->fields, t->nfields, p); return;
+    case CSN_OPTV: if (*(bool *)p && t->elem->td.retain) g_retain(t->elem, (char *)p + t->voff); return;
+    default: return;
+    }
+}
+
+// A long chain of linked cases (a list built from Cons cells) is released in a loop:
+// the last field, when it is another boxed enum, is released after the block is freed.
+static void benum_release(const csn_type *t, char *v) {
+    for (;;) {
+        if (!v || *(int64_t *)v <= 0 || --*(int64_t *)v != 0) return;
+        int32_t tag = *(int32_t *)(v + CSN_BENUM_TAG);
+        const csn_case *c = &t->cases[tag];
+        int64_t n = c->nfields;
+        const csn_type *nt = NULL;
+        char *next = NULL;
+        if (n > 0) {
+            const csn_type *lt = c->fields[n - 1].t;
+            if (lt->kind == CSN_OPTP) lt = lt->elem;
+            if (lt->kind == CSN_BENUM) { nt = lt; next = *(char **)(v + c->fields[n - 1].off); n--; }
+        }
+        fields_release(c->fields, n, v);
+        cs_small_free(v, (size_t)t->objsize);
+        if (!nt) return;
+        t = nt;
+        v = next;
+    }
+}
+
+static void g_release(const csn_type *t, void *p) {
+    switch (t->kind) {
+    case CSN_STR: cs_str_release(*(cs_str **)p); return;
+    case CSN_LIST: cs_list_release(*(cs_list **)p, &t->elem->td); return;
+    case CSN_MAP: cs_map_release(*(cs_map **)p, &t->elem->td, &t->val->td); return;
+    case CSN_SET: cs_map_release(*(cs_map **)p, &t->elem->td, NULL); return;
+    case CSN_FUNC: cs_clo_release(*(cs_closure **)p); return;
+    case CSN_STREAM: cs_gen_release(*(cs_gen **)p); return;
+    case CSN_CLASS: case CSN_IFACE: cs_obj_release(*(cs_obj **)p); return;
+    case CSN_BENUM: benum_release(t, *(char **)p); return;
+    case CSN_OPTP: if (t->elem->td.release) g_release(t->elem, p); return;
+    case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_release(t->fields, t->nfields, p); return;
+    case CSN_OPTV: if (*(bool *)p && t->elem->td.release) g_release(t->elem, (char *)p + t->voff); return;
+    default: return;
+    }
+}
+
+static int64_t ival(const csn_type *t, const void *p) {
+    switch (t->kind) {
+    case CSN_BOOL: case CSN_U8: return *(const uint8_t *)p;
+    case CSN_I8: return *(const int8_t *)p;
+    case CSN_I16: return *(const int16_t *)p;
+    case CSN_U16: return *(const uint16_t *)p;
+    case CSN_I32: case CSN_ENUM: return *(const int32_t *)p;
+    case CSN_U32: case CSN_CHAR: return *(const uint32_t *)p;
+    default: return *(const int64_t *)p;
+    }
+}
+static double fval(const csn_type *t, const void *p) { return t->kind == CSN_F32 ? (double)*(const float *)p : *(const double *)p; }
+
+static bool g_eq(const csn_type *t, const void *a, const void *b);
+static bool fields_eq(const csn_field *f, int64_t n, const char *a, const char *b) {
+    for (int64_t i = 0; i < n; i++) if (!g_eq(f[i].t, a + f[i].off, b + f[i].off)) return false;
+    return true;
+}
+static bool g_eq(const csn_type *t, const void *a, const void *b) {
+    switch (t->kind) {
+    case CSN_F64: case CSN_F32: return fval(t, a) == fval(t, b);
+    case CSN_U64: return *(const uint64_t *)a == *(const uint64_t *)b;
+    case CSN_STR: return cs_str_eq(*(cs_str **)a, *(cs_str **)b);
+    case CSN_LIST: return cs_list_eq(*(cs_list **)a, *(cs_list **)b, &t->elem->td);
+    case CSN_MAP: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, &t->val->td);
+    case CSN_SET: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, NULL);
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: return *(void **)a == *(void **)b;
+    case CSN_RANGE: return ((const int64_t *)a)[0] == ((const int64_t *)b)[0] && ((const int64_t *)a)[1] == ((const int64_t *)b)[1];
+    case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: return fields_eq(t->fields, t->nfields, a, b);
+    case CSN_OPTP: {
+        void *x = *(void **)a, *y = *(void **)b;
+        if (!x || !y) return x == y;
+        return g_eq(t->elem, a, b);
+    }
+    case CSN_OPTV: {
+        bool x = *(const bool *)a, y = *(const bool *)b;
+        if (!x || !y) return x == y;
+        return g_eq(t->elem, (const char *)a + t->voff, (const char *)b + t->voff);
+    }
+    case CSN_BENUM: {
+        const char *x = *(char **)a, *y = *(char **)b;
+        if (x == y) return true;
+        int32_t tx = *(const int32_t *)(x + CSN_BENUM_TAG), ty = *(const int32_t *)(y + CSN_BENUM_TAG);
+        if (tx != ty) return false;
+        return fields_eq(t->cases[tx].fields, t->cases[tx].nfields, x, y);
+    }
+    default: return ival(t, a) == ival(t, b);
+    }
+}
+
+static uint64_t g_hash(const csn_type *t, const void *a) {
+    switch (t->kind) {
+    case CSN_F64: case CSN_F32: {
+        double d = fval(t, a);
+        if (d == 0) d = 0;
+        uint64_t u;
+        memcpy(&u, &d, 8);
+        return cs_hash_u64(u);
+    }
+    case CSN_STR: return cs_str_hash(*(cs_str **)a);
+    case CSN_LIST: return cs_list_hash(*(cs_list **)a, &t->elem->td);
+    case CSN_MAP: return cs_map_hash(*(cs_map **)a, &t->elem->td, &t->val->td);
+    case CSN_SET: return cs_map_hash(*(cs_map **)a, &t->elem->td, NULL);
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: return cs_hash_u64((uint64_t)(uintptr_t) * (void **)a);
+    case CSN_RANGE: return cs_hash_u64((uint64_t)((const int64_t *)a)[0] * 31u + (uint64_t)((const int64_t *)a)[1]);
+    case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: {
+        uint64_t h = 0x9e3779b97f4a7c15ull;
+        for (int64_t i = 0; i < t->nfields; i++) h = cs_hash_u64(h ^ g_hash(t->fields[i].t, (const char *)a + t->fields[i].off));
+        return h;
+    }
+    case CSN_OPTP: return *(void **)a ? g_hash(t->elem, a) : 7;
+    case CSN_OPTV: return *(const bool *)a ? g_hash(t->elem, (const char *)a + t->voff) : 7;
+    case CSN_BENUM: {
+        const char *v = *(char **)a;
+        int32_t tag = *(const int32_t *)(v + CSN_BENUM_TAG);
+        uint64_t h = cs_hash_u64((uint64_t)tag + 1);
+        const csn_case *c = &t->cases[tag];
+        for (int64_t i = 0; i < c->nfields; i++) h = cs_hash_u64(h ^ g_hash(c->fields[i].t, v + c->fields[i].off));
+        return h;
+    }
+    default: return cs_hash_u64((uint64_t)ival(t, a));
+    }
+}
+
+static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q);
+static void show_fields(cs_buf *b, const csn_field *f, int64_t n, const char *base, bool names) {
+    for (int64_t i = 0; i < n; i++) {
+        if (i) cs_buf_puts(b, ", ");
+        if (names) { cs_buf_puts(b, f[i].name); cs_buf_puts(b, ": "); }
+        g_show(f[i].t, b, base + f[i].off, true);
+    }
+}
+static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
+    switch (t->kind) {
+    case CSN_BOOL: cs_show_bool(b, *(const bool *)a); return;
+    case CSN_U64: cs_show_u64(b, *(const uint64_t *)a); return;
+    case CSN_F64: case CSN_F32: cs_show_float(b, fval(t, a)); return;
+    case CSN_CHAR: cs_show_char(b, *(const uint32_t *)a, q); return;
+    case CSN_STR: cs_show_str(b, *(cs_str **)a, q); return;
+    case CSN_LIST: cs_list_show(b, *(cs_list **)a, &t->elem->td); return;
+    case CSN_MAP: cs_map_show(b, *(cs_map **)a, &t->elem->td, &t->val->td); return;
+    case CSN_SET: cs_map_show(b, *(cs_map **)a, &t->elem->td, NULL); return;
+    case CSN_FUNC: cs_buf_puts(b, "<function>"); return;
+    case CSN_STREAM: cs_buf_puts(b, "<stream>"); return;
+    case CSN_RANGE: cs_show_int(b, ((const int64_t *)a)[0]); cs_buf_puts(b, ".."); cs_show_int(b, ((const int64_t *)a)[1]); return;
+    case CSN_TUPLE: cs_buf_putc(b, '('); show_fields(b, t->fields, t->nfields, a, false); cs_buf_putc(b, ')'); return;
+    case CSN_STRUCT: cs_buf_puts(b, t->name); cs_buf_putc(b, '{'); show_fields(b, t->fields, t->nfields, a, true); cs_buf_putc(b, '}'); return;
+    case CSN_OPTP: if (!*(void **)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, a, q); return;
+    case CSN_OPTV: if (!*(const bool *)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, (const char *)a + t->voff, q); return;
+    case CSN_CLASS: case CSN_IFACE: { cs_obj *o = *(cs_obj **)a; o->cls->show(b, o); return; }
+    case CSN_ENUM: cs_buf_puts(b, t->cases[*(const int32_t *)a].name); return;
+    case CSN_BENUM: {
+        const char *v = *(char **)a;
+        const csn_case *c = &t->cases[*(const int32_t *)(v + CSN_BENUM_TAG)];
+        cs_buf_puts(b, c->name);
+        if (c->nfields) { cs_buf_putc(b, '('); show_fields(b, c->fields, c->nfields, v, false); cs_buf_putc(b, ')'); }
+        return;
+    }
+    default: cs_show_int(b, ival(t, a)); return;
+    }
+}
+
+static int sign64(int64_t r) { return (r > 0) - (r < 0); }
+static int g_cmp(const csn_type *t, const void *a, const void *b) {
+    switch (t->kind) {
+    case CSN_F64: case CSN_F32: { double x = fval(t, a), y = fval(t, b); return (x > y) - (x < y); }
+    case CSN_U64: { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
+    case CSN_STR: return cs_str_cmp(*(cs_str **)a, *(cs_str **)b);
+    case CSN_LIST: return cs_list_cmp(*(cs_list **)a, *(cs_list **)b, &t->elem->td);
+    case CSN_TUPLE:
+        for (int64_t i = 0; i < t->nfields; i++) {
+            int c = g_cmp(t->fields[i].t, (const char *)a + t->fields[i].off, (const char *)b + t->fields[i].off);
+            if (c) return c;
+        }
+        return 0;
+    case CSN_STRUCT: {
+        // compare(&copy of a, retained copy of b): the method owns its argument
+        int64_t n = t->td.size;
+        char x[n], y[n];
+        memcpy(x, a, (size_t)n);
+        memcpy(y, b, (size_t)n);
+        g_retain(t, y);
+        return sign64(((int64_t (*)(void *, void *))t->cmpfn)(x, y));
+    }
+    case CSN_CLASS: {
+        cs_obj *x = *(cs_obj **)a, *y = *(cs_obj **)b;
+        cs_obj_retain(x);
+        cs_obj_retain(y);
+        return sign64(((int64_t (*)(void *, void *))t->cmpfn)(x, y));
+    }
+    default: { int64_t x = ival(t, a), y = ival(t, b); return (x > y) - (x < y); }
+    }
+}
+
+CSN void csn_g_retain(const csn_type *t, void *p) { g_retain(t, p); }
+CSN void csn_g_release(const csn_type *t, void *p) { g_release(t, p); }
+CSN bool csn_g_eq(const csn_type *t, const void *a, const void *b) { return g_eq(t, a, b); }
+CSN uint64_t csn_g_hash(const csn_type *t, const void *a) { return g_hash(t, a); }
+CSN void csn_g_show(const csn_type *t, cs_buf *b, const void *a, bool q) { g_show(t, b, a, q); }
+CSN int csn_g_cmp(const csn_type *t, const void *a, const void *b) { return g_cmp(t, a, b); }
+// a record's fields, at their offsets from `p` (class objects, closures, boxes)
+CSN void csn_rec_drop(const csn_type *t, void *p) { fields_release(t->fields, t->nfields, p); }
+CSN void csn_obj_show(const csn_type *t, cs_buf *b, void *o) {
+    cs_buf_puts(b, t->name);
+    cs_buf_putc(b, '{');
+    show_fields(b, t->fields, t->nfields, o, true);
+    cs_buf_putc(b, '}');
+}
+CSN void csn_box_show(const csn_type *t, cs_buf *b, void *o) { g_show(t, b, (char *)o + CSN_OBJ_HDR, true); }
+CSN void csn_benum_release(const csn_type *t, void *v) { benum_release(t, v); }
+
+// ---------------------------------------------------------------- strings
+
+CSN cs_str *csn_str_new(const void *p, int64_t n) { return cs_str_new(p, n); }
+CSN cs_str *csn_str_concat(cs_str *a, cs_str *b) { return cs_str_concat(a, b); }
+CSN bool csn_str_eq(cs_str *a, cs_str *b) { return cs_str_eq(a, b); }
+CSN int csn_str_cmp(cs_str *a, cs_str *b) { return cs_str_cmp(a, b); }
+CSN bool csn_str_contains(cs_str *a, cs_str *b) { return cs_str_contains(a, b); }
+CSN uint32_t csn_str_decode(cs_str *s, int64_t i) { return cs_str_decode(s, i); }
+CSN int64_t csn_str_charlen(cs_str *s, int64_t i) { return cs_str_charlen(s, i); }
+CSN cs_str *csn_str_from_list(cs_list *l) { return cs_str_new(l->data, l->len); }
+CSN cs_list *csn_str_bytes(cs_str *s, const cs_tdesc *td) {
+    cs_list *l = cs_list_new(td, s->len);
+    if (s->len) memcpy(l->data, s->d, (size_t)s->len);
+    l->len = s->len;
+    return l;
+}
+CSN cs_str *csn_str_from_char(uint32_t c) { return cs_str_from_char(c); }
+CSN cs_str *csn_str_slice(cs_str *s, int64_t a, int64_t b, int loc, int checked) { return cs_str_slice(s, a, b, loc, checked != 0); }
+
+// ---------------------------------------------------------------- lists
+
+CSN cs_list *csn_list_new(const cs_tdesc *td, int64_t cap) { return cs_list_new(td, cap); }
+CSN void csn_list_unique(cs_list **pl, const cs_tdesc *td) { cs_list_unique(pl, td); }
+CSN void *csn_list_push_slot(cs_list **pl, const cs_tdesc *td) { return cs_list_push_slot(pl, td); }
+CSN void csn_list_pop(cs_list **pl, const cs_tdesc *td, void *out, int loc) { cs_list_pop(pl, td, out, loc); }
+CSN void *csn_list_insert_slot(cs_list **pl, const cs_tdesc *td, int64_t i, int loc) { return cs_list_insert_slot(pl, td, i, loc); }
+CSN void csn_list_remove_at(cs_list **pl, const cs_tdesc *td, int64_t i, void *out, int loc) { cs_list_remove_at(pl, td, i, out, loc); }
+CSN void csn_list_clear(cs_list **pl, const cs_tdesc *td) { cs_list_clear(pl, td); }
+CSN cs_list *csn_list_concat(cs_list *a, cs_list *b, const cs_tdesc *td) { return cs_list_concat(a, b, td); }
+CSN cs_list *csn_list_repeat(cs_list *a, int64_t k, const cs_tdesc *td, int loc) { return cs_list_repeat(a, k, td, loc); }
+CSN bool csn_list_contains(cs_list *a, const void *v, const cs_tdesc *td) { return cs_list_contains(a, v, td); }
+CSN cs_list *csn_list_slice(cs_list *a, int64_t lo, int64_t hi, const cs_tdesc *td, int loc, int checked) { return cs_list_slice(a, lo, hi, td, loc, checked != 0); }
+
+// ---------------------------------------------------------------- maps and sets
+
+CSN cs_map *csn_map_new(void) { return cs_map_new(); }
+CSN void csn_map_unique(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_unique(pm, kd, vd); }
+CSN void *csn_map_get(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, int loc) { return cs_map_get(m, key, kd, vd, loc); }
+CSN void *csn_map_find(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_find(m, key, kd, vd); }
+CSN void *csn_map_put(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, bool *existed) { return cs_map_put(pm, key, kd, vd, existed); }
+CSN void csn_map_remove(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_remove(pm, key, kd, vd); }
+CSN void csn_map_clear(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_clear(pm, kd, vd); }
+CSN bool csn_map_has(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_has(m, key, kd, vd); }
+CSN bool csn_map_live(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_live(m, i, kd, vd); }
+CSN void *csn_map_key_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_key_at(m, i, kd, vd); }
+CSN void *csn_map_val_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_val_at(m, i, kd, vd); }
+
+// ---------------------------------------------------------------- streams, objects
+
+CSN cs_gen *csn_gen_new(int64_t size, bool (*resume)(cs_gen *, void *), void (*drop)(cs_gen *)) { return cs_gen_new((size_t)size, resume, drop); }
+CSN bool csn_gen_next(cs_gen *g, void *out, int loc) { return cs_gen_next(g, out, loc); }
+CSN bool csn_obj_is(cs_obj *o, const cs_class *c) { return cs_obj_is(o, c); }
+CSN const void *const *csn_find_itab(const cs_class *c, int id) { return cs_find_itab(c, id); }
+
+// ---------------------------------------------------------------- text building
+
+CSN void csn_buf_put(cs_buf *b, const char *s, int64_t n) { cs_buf_put(b, s, n); }
+CSN void csn_show_hex(cs_buf *b, uint64_t v) { cs_show_hex(b, v); }
+CSN void csn_show_fixed(cs_buf *b, double d, int prec) { cs_show_fixed(b, d, prec); }
+CSN void csn_pad(cs_buf *b, int64_t start, int64_t width, int left) { cs_pad(b, start, width, left != 0); }
+CSN cs_str *csn_buf_take(cs_buf *b) { return cs_buf_take(b); }
+
+// ---------------------------------------------------------------- the outside world
+
+CSN void csn_print(cs_str *s, int newline) { cs_print(s, newline != 0); }
+CSN cs_str *csn_read_line(void) { return cs_read_line(); }
+CSN bool csn_parse_int(cs_str *s, int64_t *out) { return cs_parse_int(s, out); }
+CSN bool csn_parse_float(cs_str *s, double *out) { return cs_parse_float(s, out); }
+CSN void csn_exit(int64_t code) { fflush(stdout); exit((int)code); }
+CSN cs_list *csn_args(const cs_tdesc *td) { return cs_args(td); }
+CSN double csn_clock(void) { return cs_clock(); }
+CSN double csn_random(void) { return cs_random(); }
+CSN cs_str *csn_env(cs_str *name) { return cs_env(name); }
+CSN cs_str *csn_read_file(cs_str *path) { return cs_read_file(path); }
+CSN bool csn_write_file(cs_str *path, cs_str *text) { return cs_write_file(path, text); }
+
+// the C math functions the standard library reaches (cmath_tab in check_call.c)
+#define M1(f) CSN double csn_m_##f(double a) { return f(a); }
+#define M2(f) CSN double csn_m_##f(double a, double b) { return f(a, b); }
+M1(sqrt) M1(sin) M1(cos) M1(tan) M1(asin) M1(acos) M1(atan) M1(exp) M1(log) M1(log2) M1(log10)
+M1(floor) M1(ceil) M1(round) M1(trunc) M1(fabs) M2(pow) M2(atan2) M2(fmod)

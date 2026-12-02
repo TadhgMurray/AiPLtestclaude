@@ -1,5 +1,6 @@
 // The `csafe` command.
 #include "core.h"
+#include "x64.h"
 #include <libgen.h>
 #include <limits.h>
 #include <sys/wait.h>
@@ -12,6 +13,8 @@ static void usage(void) {
         "  csafe run FILE.csafe [ARGS...]    build and run\n"
         "  csafe check FILE.csafe            check only, build nothing\n"
         "options:\n"
+        "  --backend B     `c` (the default): generate C and build it with clang;\n"
+        "                  `native`: write the x86-64 executable directly, with no other tool\n"
         "  --emit-c PATH   also keep the generated C at PATH\n"
         "  --opt N         C optimization level 0-3 (default 2)\n"
         "  --quiet         do not print warnings\n"
@@ -43,11 +46,17 @@ int main(int argc, char **argv) {
     if (!is_build && !is_run && !is_check) usage();
     const char *file = NULL, *out = NULL, *emit_path = NULL;
     int opt = 2;
-    bool explain = false;
+    bool explain = false, native = false;
     int rest = argc;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
         else if (strcmp(argv[i], "--emit-c") == 0 && i + 1 < argc) emit_path = argv[++i];
+        else if (strcmp(argv[i], "--backend") == 0 && i + 1 < argc) {
+            const char *b = argv[++i];
+            if (strcmp(b, "native") == 0) native = true;
+            else if (strcmp(b, "c") == 0) native = false;
+            else usage();
+        }
         else if (strcmp(argv[i], "--opt") == 0 && i + 1 < argc) opt = atoi(argv[++i]);
         else if (strcmp(argv[i], "--quiet") == 0) quiet_warnings = true;
         else if (strcmp(argv[i], "--explain") == 0) explain = true;
@@ -65,6 +74,8 @@ int main(int argc, char **argv) {
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n < 0) fatal("cannot find where the compiler is installed");
     exe[n] = 0;
+    char *exe_dir = xstrndup(exe, (size_t)n);
+    exe_dir = dirname(exe_dir);
     char *root = dirname(dirname(exe));
     const char *env_lib = getenv("CSAFE_LIB");
     lib_dir = env_lib ? env_lib : xfmt("%s/lib", root);
@@ -75,6 +86,34 @@ int main(int argc, char **argv) {
     prove_program();
     if (explain) { prove_report(); fflush(stdout); }
     if (is_check && !emit_path) return 0;
+
+    if (native) {
+        // the run-time image is built with the compiler and kept next to it
+        const char *env_img = getenv("CSAFE_NATIVE_RT");
+        rt_load_image(env_img ? env_img : xfmt("%s/csafe_rt.bin", exe_dir));
+        char tmp_exe[] = "/tmp/csafe_run_XXXXXX";
+        if (!out) {
+            if (is_run) {
+                int fd = mkstemp(tmp_exe);
+                if (fd < 0) fatal("cannot create a temporary file");
+                close(fd);
+                out = tmp_exe;
+            } else {
+                const char *base = strrchr(file, '/');
+                base = base ? base + 1 : file;
+                const char *dot = strrchr(base, '.');
+                out = xstrndup(base, dot ? (size_t)(dot - base) : strlen(base));
+            }
+        }
+        x64_build(out);
+        if (!is_run) return 0;
+        char **rargv = xalloc(sizeof(char *) * (size_t)(argc - rest + 2));
+        rargv[0] = (char *)out;
+        for (int i = rest; i < argc; i++) rargv[i - rest + 1] = argv[i];
+        int status = run_wait(rargv);
+        unlink(tmp_exe);
+        return status;
+    }
 
     char *c = emit_c_program();
     char tmp_c[] = "/tmp/csafe_XXXXXX.c";
