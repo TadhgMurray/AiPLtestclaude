@@ -17,10 +17,11 @@ static int al(int n, int a) { return (n + a - 1) / a * a; }
 
 // ---------------------------------------------------------------- locations of values
 
-typedef enum { L_NONE, L_IMM, L_ADDR, L_FRAME, L_IND, L_ABS, L_REG, L_XREG } LK;
+typedef enum { L_NONE, L_IMM, L_ADDR, L_FRAME, L_IND, L_ABS, L_REG, L_XREG, L_RMEM } LK;
 // L_IMM: the value itself; L_ADDR: the value is the address label+disp;
 // L_FRAME: memory at [rbp+off]; L_IND: memory at [[rbp+off]+disp]; L_ABS: memory at label+disp;
-// L_REG / L_XREG: a variable kept in a register (whole numbers and floats only)
+// L_REG / L_XREG: a variable kept in a register (whole numbers and floats only);
+// L_RMEM: memory at [reg+disp], for a pointer held in a scratch register for a short while
 typedef struct { LK k; int64_t imm; int off; int32_t disp; int label; int reg; } VL;
 
 static VL limm(int64_t v) { VL l = { L_IMM, v, 0, 0, -1 }; return l; }
@@ -28,7 +29,7 @@ static VL laddr(int label) { VL l = { L_ADDR, 0, 0, 0, label }; return l; }
 static VL lframe(int off) { VL l = { L_FRAME, 0, off, 0, -1 }; return l; }
 static VL lind(int off, int32_t disp) { VL l = { L_IND, 0, off, disp, -1 }; return l; }
 static VL labs_(int label, int32_t disp) { VL l = { L_ABS, 0, 0, disp, label }; return l; }
-static bool is_mem(VL l) { return l.k == L_FRAME || l.k == L_IND || l.k == L_ABS; }
+static bool is_mem(VL l) { return l.k == L_FRAME || l.k == L_IND || l.k == L_ABS || l.k == L_RMEM; }
 static bool simple_loc(CExpr *e, VL *out);
 static VL lreg(int r) { VL l = { L_REG, 0, 0, 0, -1, r }; return l; }
 static VL lxreg(int x) { VL l = { L_XREG, 0, 0, 0, -1, x }; return l; }
@@ -36,7 +37,7 @@ static VL lxreg(int x) { VL l = { L_XREG, 0, 0, 0, -1, x }; return l; }
 static VL lplus(VL l, int d) {
     switch (l.k) {
     case L_FRAME: l.off += d; break;
-    case L_IND: case L_ABS: l.disp += d; break;
+    case L_IND: case L_ABS: case L_RMEM: l.disp += d; break;
     default: fatal("internal error: native code generator: offset into a value that is not in memory");
     }
     return l;
@@ -47,6 +48,7 @@ static Mem lmem(VL l, int scratch) {
     case L_FRAME: return mb(RBP, l.off);
     case L_IND: x_load(scratch, mb(RBP, l.off), 8, false); return mb(scratch, l.disp);
     case L_ABS: return mabs(l.label, l.disp);
+    case L_RMEM: return mb(l.reg, l.disp);
     default: fatal("internal error: native code generator: not a memory location");
     }
 }
@@ -57,6 +59,7 @@ static void lea_loc(int r, VL l) {
     case L_IND: x_load(r, mb(RBP, l.off), 8, false); if (l.disp) x_lea(r, mb(r, l.disp)); break;
     case L_ABS: x_lea(r, mabs(l.label, l.disp)); break;
     case L_ADDR: x_lea(r, mabs(l.label, l.disp)); break;
+    case L_RMEM: x_lea(r, mb(l.reg, l.disp)); break;
     default: fatal("internal error: native code generator: address of a value that is not in memory");
     }
 }
@@ -2733,7 +2736,16 @@ static void st_assign(CStmt *s) {
             Post q = { 0 };
             VL l = lv(target, &q);
             VL place;
-            if (l.k == L_IND || l.k == L_FRAME || l.k == L_ABS) place = l;
+            int held = 0;
+            if (l.k == L_IND && !managed(t) && vc(t) != VC_AGG && no_calls(s->e) && int_depth < 4) {
+                // the place's address stays in a register while the value is worked out
+                int r = int_scratch[int_depth++];
+                held = 1;
+                x_load(r, mb(RBP, l.off), 8, false);
+                place = l;
+                place.k = L_RMEM;
+                place.reg = r;
+            } else if (l.k == L_IND || l.k == L_FRAME || l.k == L_ABS) place = l;
             else {
                 VL slot = tmp8();
                 lea_loc(RAX, l);
@@ -2755,6 +2767,7 @@ static void st_assign(CStmt *s) {
                 ev(s->e);
                 *rd = saved;
                 store_v(place, t);
+                int_depth -= held;
                 run_post(&q, NULL);
                 return;
             }
