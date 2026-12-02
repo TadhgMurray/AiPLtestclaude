@@ -9191,6 +9191,1603 @@ section .rodata
 base_name: db "<base>", 0
 section .text
 
+; ======================================================================== statements
+
+; static void st_list(CStmt **ss, int n)
+;   rbx = ss, r12d = n, r13d = i
+FUNC st_list
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, esi
+    xor r13d, r13d
+.loop:
+    cmp r13d, r12d
+    jge .done
+    mov rdi, [rbx + r13*8]
+    call stmt
+    inc r13d
+    jmp .loop
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; static void st_block(CStmt **ss, int n): statements in a scope of their own
+;   rbx = ss, r12d = n, r13d = the frame depth mark
+FUNC st_block
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13d, [rel fdepth]
+    xor edi, edi
+    call push_sc
+    mov rdi, rbx
+    mov esi, r12d
+    call st_list
+    mov edi, 1
+    call pop_sc
+    mov [rel fdepth], r13d
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; static CExpr **find_place_read(CExpr **pe, bool *others_have_effects): where the
+; target of a compound assignment is read in its value (others: whether anything else
+; in the value does something)
+;   rbx = pe / e, r12 = others, r13 = found, r14d = i
+FUNC find_place_read
+    GENTER 0
+    mov r12, rsi
+    mov rax, [rdi]
+    test rax, rax
+    je .null
+    cmp byte [rax + CExpr.place_read], 0
+    je .search
+    mov rax, rdi
+    jmp .out
+.null:
+    xor eax, eax
+    jmp .out
+.search:
+    mov rbx, rax
+    xor r13d, r13d
+    xor r14d, r14d                    ; the kids a, b, c
+.kid:
+    cmp r14d, 3
+    jge .args
+    lea rax, [rel kid_offsets]
+    movsxd rdi, dword [rax + r14*4]
+    add rdi, rbx                      ; &e->a, &e->b, &e->c
+    cmp qword [rdi], 0
+    je .kid_next
+    mov rsi, r12
+    call find_place_read
+    test rax, rax
+    je .kid_effects
+    mov r13, rax
+    jmp .kid_next
+.kid_effects:
+    lea rax, [rel kid_offsets]
+    movsxd rdi, dword [rax + r14*4]
+    mov rdi, [rbx + rdi]
+    call has_effects
+    test eax, eax
+    je .kid_next
+    mov byte [r12], 1
+.kid_next:
+    inc r14d
+    jmp .kid
+.args:
+    xor r14d, r14d
+.arg:
+    cmp r14d, [rbx + CExpr.nargs]
+    jge .kind
+    mov rdi, [rbx + CExpr.args]
+    lea rdi, [rdi + r14*8]
+    mov rsi, r12
+    call find_place_read
+    test rax, rax
+    je .arg_effects
+    mov r13, rax
+    jmp .arg_next
+.arg_effects:
+    mov rax, [rbx + CExpr.args]
+    mov rdi, [rax + r14*8]
+    call has_effects
+    test eax, eax
+    je .arg_next
+    mov byte [r12], 1
+.arg_next:
+    inc r14d
+    jmp .arg
+.kind:
+    mov eax, [rbx + CExpr.kind]
+    cmp eax, CE_BLOCK
+    je .effects
+    cmp eax, CE_CALL
+    je .effects
+    cmp eax, CE_CALL_VIRT
+    je .effects
+    cmp eax, CE_CALL_CLOSURE
+    je .effects
+    cmp eax, CE_CALL_IFACE
+    jne .found
+.effects:
+    mov byte [r12], 1
+.found:
+    mov rax, r13
+.out:
+    GLEAVE
+
+section .rodata
+align 4
+kid_offsets: dd CExpr.a, CExpr.b, CExpr.c
+section .text
+
+; static void store_plain(Mem m, VL v, Type *t, Type *vt): store a plain value
+; (described by v) at m; m's registers are not touched
+;   rdi = m, rsi = v, rdx = t, rcx = vt.   rbx = m, r12 = v, r13 = t, r14 = vt
+FUNC store_plain
+    GENTER 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov rdi, r13
+    call vc_of
+    cmp eax, VC_INT
+    jne .flt
+    cmp dword [r12 + VL.k], L_IMM
+    jne .reg
+    mov rdi, [r12 + VL.imm]
+    call fits32
+    test eax, eax
+    je .reg
+    mov rdi, r13
+    call size_of
+    XMOVMI_P rbx, [r12 + VL.imm], eax
+    jmp .done
+.reg:
+    mov edi, G_RDX
+    mov rsi, r12
+    mov rdx, r14
+    call load_int
+    mov rdi, r13
+    call size_of
+    XSTORE_P rbx, G_RDX, eax
+    jmp .done
+.flt:
+    mov edi, 2
+    mov rsi, r12
+    mov rdx, r14
+    call load_flt
+    mov rdi, r13
+    call vc_of
+    xor ecx, ecx
+    cmp eax, VC_F32
+    sete cl
+    XMOVFMR_P rbx, 2, ecx
+.done:
+    GLEAVE
+
+; static bool assign_in_place(CVar *var, VL v, CExpr *e): `x = y` and `x = x op y`
+; when x is in a register: no trip through rax
+;   rbx = var, r12 = v, r13 = e, r14 = e->type, r15d = op, [b_] = y's location
+%define b_ rsp+LOC
+%define m_ rsp+LOC+32
+FUNC assign_in_place
+    GENTER 64
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov eax, [r12 + VL.k]
+    cmp eax, L_REG
+    je .reg
+    cmp eax, L_XREG
+    jne .no
+.reg:
+    mov rdi, r13
+    lea rsi, [b_]
+    call simple_loc
+    test eax, eax
+    je .op
+    mov edi, [r12 + VL.reg]
+    lea rsi, [b_]
+    mov rdx, [r13 + CExpr.type]
+    cmp dword [r12 + VL.k], L_REG
+    jne .load_flt
+    call load_int
+    jmp .yes
+.load_flt:
+    call load_flt
+    jmp .yes
+.op:
+    cmp dword [r13 + CExpr.kind], CE_BINOP
+    jne .no
+    mov rax, [r13 + CExpr.a]
+    cmp dword [rax + CExpr.kind], CE_VAR
+    jne .no
+    cmp [rax + CExpr.var], rbx
+    jne .no
+    mov rdi, [r13 + CExpr.b]
+    lea rsi, [b_]
+    call simple_loc
+    test eax, eax
+    je .no
+    mov r14, [r13 + CExpr.type]
+    mov eax, [r13 + CExpr.op]
+    cmp dword [r12 + VL.k], L_XREG
+    jne .int
+    mov r15d, 0x58
+    cmp eax, OP_ADD
+    je .fop
+    mov r15d, 0x5C
+    cmp eax, OP_SUB
+    je .fop
+    mov r15d, 0x59
+    cmp eax, OP_MUL
+    je .fop
+    mov r15d, 0x5E
+    cmp eax, OP_DIV
+    jne .no
+.fop:
+    xor ecx, ecx
+    cmp r14, [rel t_f32]
+    sete cl
+    cmp dword [b_ + VL.k], L_XREG
+    jne .fop_mem
+    E x_fop, r15d, [r12 + VL.reg], [b_ + VL.reg], ecx
+    jmp .yes
+.fop_mem:
+    cmp dword [b_ + VL.k], L_IMM
+    jne .fop_lmem
+    lea rdi, [b_]
+    lea rsi, [b_]
+    mov rdx, r14
+    call in_mem
+.fop_lmem:
+    lea rdi, [m_]
+    lea rsi, [b_]
+    mov edx, G_R11
+    call lmem
+    xor ecx, ecx
+    cmp r14, [rel t_f32]
+    sete cl
+    XFOPM_P r15d, [r12 + VL.reg], m_, ecx
+    jmp .yes
+.int:
+    mov rdi, r14
+    call size_of
+    cmp eax, 8
+    jne .no
+    mov eax, [r13 + CExpr.op]
+    mov r15d, ALU_ADD
+    cmp eax, OP_ADD
+    je .alu
+    mov r15d, ALU_SUB
+    cmp eax, OP_SUB
+    je .alu
+    mov r15d, ALU_AND
+    cmp eax, OP_BAND
+    je .alu
+    mov r15d, ALU_OR
+    cmp eax, OP_BOR
+    je .alu
+    mov r15d, ALU_XOR
+    cmp eax, OP_BXOR
+    jne .no
+.alu:
+    cmp dword [b_ + VL.k], L_IMM
+    jne .alu_reg
+    mov rdi, [b_ + VL.imm]
+    call fits32
+    test eax, eax
+    je .alu_reg
+    ALURI r15d, [r12 + VL.reg], [b_ + VL.imm]
+    jmp .overflow
+.alu_reg:
+    cmp dword [b_ + VL.k], L_REG
+    jne .alu_load
+    E x_alu_rr, r15d, [r12 + VL.reg], [b_ + VL.reg]
+    jmp .overflow
+.alu_load:
+    mov rax, [r13 + CExpr.b]
+    mov edi, G_RCX
+    lea rsi, [b_]
+    mov rdx, [rax + CExpr.type]
+    call load_int
+    E x_alu_rr, r15d, [r12 + VL.reg], G_RCX
+.overflow:
+    mov eax, [r13 + CExpr.op]
+    cmp eax, OP_ADD
+    je .check
+    cmp eax, OP_SUB
+    jne .yes
+.check:
+    mov rdi, r13
+    call chk
+    test eax, eax
+    je .yes
+    cmp byte [r13 + CExpr.wrapping], 0
+    jne .yes
+    LOCID r13 + CExpr.loc
+    mov edi, ST_OVERFLOW
+    mov esi, eax
+    xor edx, edx
+    xor ecx, ecx
+    call stub
+    mov r15d, eax
+    mov rdi, r14
+    call type_is_signed
+    mov edi, CC_B
+    mov ecx, CC_O
+    test al, al
+    cmovne edi, ecx
+    E x_jcc, edi, r15d
+.yes:
+    mov eax, 1
+    jmp .out
+.no:
+    xor eax, eax
+.out:
+    GLEAVE
+
+; static void st_assign(CStmt *s): `target = value` and the compound forms
+;   rbx = s, r12 = target, r13 = its type, r14 / r15 = scratch; the frame:
+%define q_ rsp+LOC              ; Post
+%define l_ rsp+LOC+16           ; VL
+%define v_ rsp+LOC+48           ; VL
+%define i_ rsp+LOC+80           ; VL
+%define n_ rsp+LOC+112          ; VL
+%define m_ rsp+LOC+144          ; Mem
+%define eff_ rsp+LOC+168        ; bool
+%define held_ rsp+LOC+172       ; int
+%define rd_ rsp+LOC+176         ; CExpr **
+%define saved_ rsp+LOC+184      ; CExpr *
+%define vt_ rsp+LOC+192         ; Type *
+%define pc_ rsp+LOC+200         ; int
+%define fake_ rsp+LOC+208       ; CVar
+%define fakev_ rsp+LOC+208+CVar_size                ; CExpr
+FUNC st_assign
+    GENTER 208+CVar_size+CExpr_size
+    mov rbx, rdi
+    mov r12, [rbx + CStmt.target]
+    mov r13, [r12 + CExpr.type]
+    cmp dword [r13 + Type.kind], TY_ERROR
+    je .out
+    mov qword [q_], 0
+    mov qword [q_ + 8], 0
+    cmp byte [rbx + CStmt.compound], 0
+    je .map_get
+    cmp dword [r12 + CExpr.kind], CE_VAR
+    je .map_get
+    ; a compound assignment to a place: find the target once, then read and write
+    ; through that
+    mov byte [eff_], 0
+    lea rdi, [rbx + CStmt.e]
+    lea rsi, [eff_]
+    call find_place_read
+    mov [rd_], rax
+    test rax, rax
+    je .map_get
+    cmp byte [eff_], 0
+    jne .map_get
+    lea rdi, [l_]
+    mov rsi, r12
+    lea rdx, [q_]
+    call lv
+    mov dword [held_], 0
+    cmp dword [l_ + VL.k], L_IND
+    jne .place_kind
+    mov rdi, r13
+    call managed
+    test al, al
+    jne .place_kind
+    mov rdi, r13
+    call vc_of
+    cmp eax, VC_AGG
+    je .place_kind
+    mov rdi, [rbx + CStmt.e]
+    call no_calls
+    test eax, eax
+    je .place_kind
+    cmp dword [rel int_depth], 4
+    jge .place_kind
+    ; the place's address stays in a register while the value is worked out
+    movsxd rax, dword [rel int_depth]
+    lea rcx, [rel int_scratch]
+    mov r14d, [rcx + rax*4]
+    inc dword [rel int_depth]
+    mov dword [held_], 1
+    XLOAD_B r14d, G_RBP, [l_ + VL.off], 8, 0
+    mov dword [l_ + VL.k], L_RMEM
+    mov [l_ + VL.reg], r14d
+    jmp .placed
+.place_kind:
+    mov eax, [l_ + VL.k]
+    cmp eax, L_IND
+    je .placed
+    cmp eax, L_FRAME
+    je .placed
+    cmp eax, L_ABS
+    je .placed
+    lea rdi, [n_]
+    call tmp8
+    mov edi, G_RAX
+    lea rsi, [l_]
+    call lea_loc
+    XSTORE_B G_RBP, [n_ + VL.off], G_RAX, 8
+    mov eax, [n_ + VL.off]
+    LIND rsp + LOC + 16, eax, 0
+.placed:                              ; place = [l_]; a fake variable stands for it
+    lea rdi, [fake_]
+    xor esi, esi
+    mov edx, CVar_size + CExpr_size
+    call memset
+    lea rax, [rel place_name]
+    mov [fake_ + CVar.name], rax
+    mov [fake_ + CVar.type], r13
+    lea rdi, [fake_]
+    lea rsi, [l_]
+    call set_var
+    mov dword [fakev_ + CExpr.kind], CE_VAR
+    mov [fakev_ + CExpr.type], r13
+    lea rax, [fake_]
+    mov [fakev_ + CExpr.var], rax
+    mov rax, [r12 + CExpr.loc]
+    mov [fakev_ + CExpr.loc], rax
+    mov eax, [r12 + CExpr.loc + 8]
+    mov [fakev_ + CExpr.loc + 8], eax
+    mov rax, [rd_]
+    mov rcx, [rax]
+    mov [saved_], rcx
+    lea rcx, [fakev_]
+    mov [rax], rcx
+    mov rdi, r13
+    call managed
+    test al, al
+    jne .compound_owned
+    mov rdi, r13
+    call vc_of
+    cmp eax, VC_AGG
+    je .compound_owned
+    mov rdi, [rbx + CStmt.e]
+    call ev
+    mov rax, [rd_]
+    mov rcx, [saved_]
+    mov [rax], rcx
+    lea rdi, [l_]
+    mov rsi, r13
+    call store_v
+    mov eax, [held_]
+    sub [rel int_depth], eax
+    jmp .post
+.compound_owned:
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    mov rax, [rd_]
+    mov rcx, [saved_]
+    mov [rax], rcx
+    jmp .replace
+
+.map_get:
+    cmp dword [r12 + CExpr.kind], CE_MAP_GET
+    jne .var
+    lea rdi, [v_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    lea rdi, [l_]
+    mov rsi, [r12 + CExpr.a]
+    lea rdx, [q_]
+    call lv
+    lea rdi, [i_]
+    mov rsi, [r12 + CExpr.b]
+    call ev_tmp
+    mov rax, [r12 + CExpr.a]
+    lea rdi, [l_]
+    mov rsi, [rax + CExpr.type]
+    lea rdx, [i_]
+    lea rcx, [v_]
+    call map_put_slot
+    jmp .post
+
+.var:
+    cmp dword [r12 + CExpr.kind], CE_VAR
+    jne .place
+    lea rdi, [l_]
+    mov rsi, [r12 + CExpr.var]
+    call var_loc
+    mov rdi, r13
+    call managed
+    test al, al
+    jne .var_owned
+    mov rdi, r13
+    call vc_of
+    cmp eax, VC_AGG
+    jne .var_plain
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    lea rdi, [l_]
+    lea rsi, [n_]
+    mov rdx, r13
+    call copy_loc
+    jmp .out
+.var_plain:
+    mov rdi, [r12 + CExpr.var]
+    lea rsi, [l_]
+    mov rdx, [rbx + CStmt.e]
+    call assign_in_place
+    test eax, eax
+    jne .out
+    mov rdi, [rbx + CStmt.e]
+    call ev
+    lea rdi, [l_]
+    mov rsi, r13
+    call store_v
+    jmp .out
+.var_owned:
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    lea rdi, [l_]
+    mov rsi, r13
+    call release_at
+    lea rdi, [l_]
+    lea rsi, [n_]
+    mov rdx, r13
+    call copy_loc
+    mov rax, [r12 + CExpr.var]
+    cmp byte [rax + CVar.unique], 0
+    je .out
+    cmp dword [r13 + Type.kind], TY_LIST
+    jne .out
+    mov rdi, [rbx + CStmt.e]
+    call uq_is_fresh
+    test al, al
+    jne .out
+    lea rdi, [l_]
+    mov rsi, r13
+    call list_unique
+    jmp .out
+
+.place:
+    mov rdi, r13
+    call managed
+    test al, al
+    jne .owned
+    mov rdi, r13
+    call vc_of
+    cmp eax, VC_AGG
+    je .owned
+    ; a plain value into a place
+    mov rax, [rbx + CStmt.e]
+    mov rax, [rax + CExpr.type]
+    mov [vt_], rax
+    mov rdi, [rbx + CStmt.e]
+    lea rsi, [v_]
+    call simple_loc
+    test eax, eax
+    jne .value_known
+    mov rdi, [rbx + CStmt.e]
+    call ev
+    lea rdi, [v_]
+    mov rsi, r13
+    call save_v
+    mov [vt_], r13
+.value_known:
+    cmp dword [r12 + CExpr.kind], CE_INDEX
+    jne .plain_place
+    mov rax, [r12 + CExpr.a]
+    mov rax, [rax + CExpr.type]
+    cmp dword [rax + Type.kind], TY_LIST
+    jne .plain_place
+    ; an element of a list
+    mov r14, [r12 + CExpr.a]
+    lea rdi, [l_]
+    mov rsi, r14
+    lea rdx, [q_]
+    call lv
+    xor r15d, r15d                    ; uniq
+    cmp dword [r14 + CExpr.kind], CE_VAR
+    jne .uniq_flag
+    mov rax, [r14 + CExpr.var]
+    movzx r15d, byte [rax + CVar.unique]
+.uniq_flag:
+    movzx eax, byte [r12 + CExpr.no_cow]
+    or r15d, eax
+    mov rdi, r12
+    call par_chk
+    mov [pc_], eax
+    mov rdi, [r12 + CExpr.b]
+    lea rsi, [i_]
+    call simple_loc
+    test eax, eax
+    je .index_value
+    cmp dword [pc_], 0
+    je .index_ready
+.index_value:
+    mov rdi, [r12 + CExpr.b]
+    call ev
+    test r15d, r15d
+    je .index_slot
+    cmp dword [pc_], 0
+    jne .index_slot
+    E x_mov_rr, G_RCX, G_RAX
+    LREG rsp + LOC + 80, G_RCX
+    jmp .index_ready
+.index_slot:
+    lea rdi, [i_]
+    call tmp8
+    XSTORE_B G_RBP, [i_ + VL.off], G_RAX, 8
+.index_ready:
+    test r15d, r15d
+    jne .unique_done
+    lea rdi, [l_]
+    mov rsi, [r14 + CExpr.type]
+    call list_unique
+.unique_done:
+    cmp dword [pc_], 0
+    je .stripe_done
+    mov rdi, r12
+    lea rsi, [i_]
+    call stripe_test
+    mov byte [rel no_stripe_once], 1
+.stripe_done:
+    cmp dword [i_ + VL.k], L_REG
+    jne .load_index
+    cmp dword [i_ + VL.reg], G_RCX
+    je .index_loaded
+.load_index:
+    mov edi, G_RCX
+    lea rsi, [i_]
+    mov rdx, [rel t_int]
+    call load_int
+.index_loaded:
+    mov edi, G_RAX
+    lea rsi, [l_]
+    mov rdx, [r14 + CExpr.type]
+    call load_int
+    lea rdi, [m_]
+    mov rsi, r12
+    mov rdx, r13
+    xor ecx, ecx
+    call index_mem
+    jmp .store_plain
+.plain_place:
+    lea rdi, [l_]
+    mov rsi, r12
+    lea rdx, [q_]
+    call lv
+    mov eax, [l_ + VL.k]
+    cmp eax, L_REG
+    je .to_reg
+    cmp eax, L_XREG
+    je .to_reg
+    lea rdi, [m_]
+    lea rsi, [l_]
+    mov edx, G_R10
+    call lmem
+.store_plain:
+    lea rdi, [m_]
+    lea rsi, [v_]
+    mov rdx, r13
+    mov rcx, [vt_]
+    call store_plain
+    jmp .post
+.to_reg:
+    lea rdi, [v_]
+    mov rsi, [vt_]
+    call load_v
+    lea rdi, [l_]
+    mov rsi, r13
+    call store_v
+    jmp .post
+
+.owned:
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    lea rdi, [l_]
+    mov rsi, r12
+    lea rdx, [q_]
+    call lv
+.replace:                             ; release what was at l_, then copy n_ there
+    lea rdi, [l_]
+    mov rsi, r13
+    call release_at
+    lea rdi, [l_]
+    lea rsi, [n_]
+    mov rdx, r13
+    call copy_loc
+.post:
+    lea rdi, [q_]
+    xor esi, esi
+    call run_post
+.out:
+    GLEAVE
+
+section .rodata
+place_name: db "<place>", 0
+section .text
+
+; static void cond_false(CExpr *e, int label): jump to label when e is false
+;   rbx = the frame depth mark
+FUNC cond_false
+    push rbx
+    mov ebx, [rel fdepth]
+    mov edx, esi
+    xor esi, esi
+    call cond_jump
+    mov [rel fdepth], ebx
+    pop rbx
+    ret
+
+; static void tailcall(CStmt *s): a tail call: the arguments go where the callee
+; expects them, then this frame is reused
+;   rbx = the call, r12 = g (the callee), r13d = off (1 for a method), r14 = a[] (VL),
+;   r15d = i; the frame:
+%define recv_ rsp+LOC           ; VL
+%define t_ rsp+LOC+32           ; VL
+%define p_ rsp+LOC+64           ; VL
+%define all_ rsp+LOC+96         ; Args
+%define where_ rsp+LOC+112      ; int *
+%define ng_ rsp+LOC+120
+%define nx_ rsp+LOC+124
+%define ns_ rsp+LOC+128
+%define m_ rsp+LOC+136          ; Mem
+FUNC tailcall
+    GENTER 160
+    mov rbx, [rdi + CStmt.e]
+    mov r12, [rbx + CExpr.fn]
+    movzx r13d, byte [r12 + Func.is_method]
+    mov edi, [rbx + CExpr.nargs]
+    inc edi
+    shl edi, 5
+    call xalloc
+    mov r14, rax
+    mov r15d, r13d
+.eval:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .evaluated
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    je .eval_value
+    cmp byte [rax + r15], 0
+    je .eval_value
+    ; a ref argument hands on the pointer this function was given
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax + r15*8]
+    lea rdi, [p_]
+    mov rsi, [rax + CExpr.var]
+    call var_loc
+    call .cur_a
+    call tmp8
+    mov edi, G_RAX
+    lea rsi, [p_]
+    call lea_loc
+    call .cur_a
+    XSTORE_B G_RBP, [rdi + VL.off], G_RAX, 8
+    jmp .eval_next
+.eval_value:
+    call .cur_a
+    mov rax, [rbx + CExpr.args]
+    mov rsi, [rax + r15*8]
+    call ev_tmp
+.eval_next:
+    inc r15d
+    jmp .eval
+.evaluated:
+    cmp r12, [rel fn]
+    jne .other
+    ; to itself: new values for the parameters, then back to the top
+    call release_locals_only
+    mov r15d, r13d
+.param:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .to_top
+    mov rax, [rel fn]
+    mov rax, [rax + Func.params]
+    mov ecx, r15d
+    sub ecx, r13d
+    mov rax, [rax + rcx*8]
+    cmp byte [rax + CVar.is_ref], 0
+    jne .param_next
+    mov [where_], rax                 ; (the parameter, for a moment)
+    lea rdi, [p_]
+    mov rsi, rax
+    call var_loc
+    mov rax, [where_]
+    lea rdi, [p_]
+    mov rsi, [rax + CVar.type]
+    call release_at
+    call .cur_a
+    mov rsi, rdi
+    mov rax, [where_]
+    lea rdi, [p_]
+    mov rdx, [rax + CVar.type]
+    call copy_loc
+.param_next:
+    inc r15d
+    jmp .param
+.to_top:
+    E x_jmp, [rel top_label]
+    jmp .out
+.other:
+    VLZERO rsp + LOC
+    test r13d, r13d
+    je .can
+    mov rax, [r12 + Func.owner]
+    cmp dword [rax + Type.kind], TY_STRUCT
+    jne .recv_value
+    lea rdi, [recv_]
+    call tmp8
+    mov rax, [rel fn]
+    lea rdi, [p_]
+    mov rsi, [rax + Func.this_var]
+    call var_loc
+    mov edi, G_RAX
+    lea rsi, [p_]
+    call lea_loc
+    XSTORE_B G_RBP, [recv_ + VL.off], G_RAX, 8
+    jmp .can
+.recv_value:
+    mov rax, [rbx + CExpr.args]
+    lea rdi, [recv_]
+    mov rsi, [rax]
+    call ev_tmp
+.can:
+    mov rdi, [rel fn]
+    mov rsi, r12
+    call sig_compatible
+    test eax, eax
+    je .plain_call
+    cmp dword [rbx + CExpr.kind], CE_CALL_VIRT
+    jne .can2
+    cmp byte [r12 + Func.has_overrides], 0
+    jne .plain_call
+.can2:
+    mov rax, [rel fn]
+    cmp byte [rax + Func.is_generator], 0
+    jne .plain_call
+    cmp byte [r12 + Func.is_lambda], 0
+    je .jump
+.plain_call:
+    ; not the same shape: an ordinary call, then return
+    mov qword [all_], 0
+    mov qword [all_ + 8], 0
+    mov rdi, r12
+    call ret_in_mem
+    test eax, eax
+    je .plain_recv
+    mov eax, [rel sret_slot]
+    LFRAME rsp + LOC + 32, eax
+    lea rdi, [all_]
+    lea rsi, [t_]
+    call arg_word
+.plain_recv:
+    test r13d, r13d
+    je .plain_args
+    lea rdi, [all_]
+    lea rsi, [recv_]
+    call arg_word
+.plain_args:
+    mov r15d, r13d
+.plain_arg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .plain_go
+    call .cur_a
+    mov rsi, rdi
+    lea rdi, [all_]
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    je .plain_val
+    cmp byte [rax + r15], 0
+    je .plain_val
+    call arg_word
+    jmp .plain_next
+.plain_val:
+    mov rdx, rsi
+    mov rax, [rbx + CExpr.args]
+    mov rax, [rax + r15*8]
+    mov rsi, [rax + CExpr.type]
+    call arg_val
+.plain_next:
+    inc r15d
+    jmp .plain_arg
+.plain_go:
+    call release_to_function
+    mov rdi, r12
+    call func_label
+    lea rdi, [all_]
+    mov esi, eax
+    xor edx, edx
+    call do_call
+    E x_jmp, [rel ret_label]
+    jmp .out
+.jump:
+    call release_to_function
+    ; values bigger than a word go into the memory this function's own arguments came in
+    mov r15d, r13d
+.agg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .regs
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    je .agg_check
+    cmp byte [rax + r15], 0
+    jne .agg_next
+.agg_check:
+    call .param_of
+    mov [where_], rax
+    mov rdi, [rax + CVar.type]
+    call vc_of
+    cmp eax, VC_AGG
+    jne .agg_next
+    mov rax, [where_]
+    lea rdi, [p_]
+    mov rsi, rax
+    call var_loc
+    call .cur_a
+    mov rsi, rdi
+    mov rax, [where_]
+    lea rdi, [p_]
+    mov rdx, [rax + CVar.type]
+    call copy_loc
+    mov rax, [where_]
+    lea rdi, [p_]
+    mov rsi, rax
+    call var_loc
+    call .cur_a
+    call tmp8
+    XLOAD_B G_RAX, G_RBP, [p_ + VL.off], 8, 0
+    call .cur_a
+    XSTORE_B G_RBP, [rdi + VL.off], G_RAX, 8
+.agg_next:
+    inc r15d
+    jmp .agg
+.regs:
+    ; now the registers and this frame's incoming stack slots
+    mov qword [all_], 0
+    mov qword [all_ + 8], 0
+    mov rdi, r12
+    call ret_in_mem
+    test eax, eax
+    je .all_recv
+    mov eax, [rel sret_slot]
+    LFRAME rsp + LOC + 32, eax
+    lea rdi, [all_]
+    lea rsi, [t_]
+    call arg_word
+.all_recv:
+    test r13d, r13d
+    je .all_args
+    lea rdi, [all_]
+    lea rsi, [recv_]
+    call arg_word
+.all_args:
+    mov r15d, r13d
+.all_arg:
+    cmp r15d, [rbx + CExpr.nargs]
+    jge .classify
+    call .param_of
+    mov [where_], rax
+    mov rdi, [rax + CVar.type]
+    call vc_of
+    cmp eax, VC_AGG
+    je .all_word
+    mov rax, [rbx + CExpr.refs]
+    test rax, rax
+    je .all_val
+    cmp byte [rax + r15], 0
+    jne .all_word
+.all_val:
+    call .cur_a
+    mov rdx, rdi
+    mov rax, [where_]
+    mov rsi, [rax + CVar.type]
+    lea rdi, [all_]
+    call arg_val
+    jmp .all_next
+.all_word:
+    call .cur_a
+    mov rsi, rdi
+    lea rdi, [all_]
+    call arg_word
+.all_next:
+    inc r15d
+    jmp .all_arg
+.classify:
+    movsxd rdi, dword [all_ + Vec.len]
+    lea rdi, [rdi*4 + 4]
+    call xalloc
+    mov [where_], rax
+    mov dword [ng_], 0
+    mov dword [nx_], 0
+    mov dword [ns_], 0
+    xor r15d, r15d
+.class:
+    cmp r15d, [all_ + Vec.len]
+    jge .stack_args
+    imul rax, r15, Arg_size
+    add rax, [all_ + Vec.data]
+    cmp dword [rax + Arg.cls], VC_INT
+    jne .class_x
+    mov eax, [ng_]
+    cmp eax, 6
+    jge .class_stack
+    inc dword [ng_]
+    jmp .class_set
+.class_x:
+    mov eax, [nx_]
+    cmp eax, 8
+    jge .class_stack
+    inc dword [nx_]
+    jmp .class_set
+.class_stack:
+    mov eax, [ns_]
+    inc dword [ns_]
+    not eax
+.class_set:
+    mov rcx, [where_]
+    mov [rcx + r15*4], eax
+    inc r15d
+    jmp .class
+.stack_args:
+    xor r15d, r15d
+.stack_arg:
+    cmp r15d, [all_ + Vec.len]
+    jge .reg_args
+    mov rax, [where_]
+    mov eax, [rax + r15*4]
+    test eax, eax
+    jns .stack_next
+    not eax
+    lea edx, [rax*8 + 16]
+    lea rdi, [m_]
+    mov esi, G_RBP
+    call mb
+    imul rdi, r15, Arg_size
+    add rdi, [all_ + Vec.data]
+    cmp dword [rdi + Arg.cls], VC_INT
+    je .stack_int
+    mov [t_], rdi
+    xor esi, esi
+    mov edx, 1
+    call put_arg
+    mov rdi, [t_]
+    xor ecx, ecx
+    cmp dword [rdi + Arg.cls], VC_F32
+    sete cl
+    XMOVFMR_P m_, 0, ecx
+    jmp .stack_next
+.stack_int:
+    mov esi, G_RAX
+    xor edx, edx
+    call put_arg
+    XSTORE_P m_, G_RAX, 8
+.stack_next:
+    inc r15d
+    jmp .stack_arg
+.reg_args:
+    xor r15d, r15d
+.reg_arg:
+    cmp r15d, [all_ + Vec.len]
+    jge .leave
+    mov rax, [where_]
+    mov eax, [rax + r15*4]
+    test eax, eax
+    js .reg_next
+    imul rdi, r15, Arg_size
+    add rdi, [all_ + Vec.data]
+    cmp dword [rdi + Arg.cls], VC_INT
+    je .reg_gpr
+    mov esi, eax
+    mov edx, 1
+    call put_arg
+    jmp .reg_next
+.reg_gpr:
+    lea rcx, [rel gpr_args]
+    mov esi, [rcx + rax*4]
+    xor edx, edx
+    call put_arg
+.reg_next:
+    inc r15d
+    jmp .reg_arg
+.leave:
+    call restore_regs
+    call x_leave
+    mov rdi, r12
+    call func_label
+    E x_jmp, eax
+.out:
+    GLEAVE
+; inner helpers of tailcall (on its frame, 8 bytes further up)
+; .cur_a: rdi = &a[i]
+.cur_a:
+    mov edi, r15d
+    shl edi, 5
+    add rdi, r14
+    ret
+; .param_of: rax = fn->params[i - off]
+.param_of:
+    mov rax, [rel fn]
+    mov rax, [rax + Func.params]
+    mov ecx, r15d
+    sub ecx, r13d
+    mov rax, [rax + rcx*8]
+    ret
+
+; static void st(CStmt *s): one statement
+;   rbx = s, r12d = the frame depth mark, r13 / r14 / r15 = scratch; the frame:
+%define l_ rsp+LOC              ; VL
+%define n_ rsp+LOC+32           ; VL
+%define a_ rsp+LOC+64           ; Args
+%define y_ rsp+LOC+80           ; YieldPt
+%define lb_ rsp+LOC+104         ; int, int, int: labels
+FUNC stmt
+    GENTER 128
+    mov rbx, rdi
+    mov r12d, [rel fdepth]
+    mov eax, [rbx + CStmt.kind]
+    cmp eax, CS_LET
+    je .let
+    cmp eax, CS_ASSIGN
+    je .assign
+    cmp eax, CS_EXPR
+    je .expr
+    cmp eax, CS_IF
+    je .if
+    cmp eax, CS_LOOP
+    je .loop
+    cmp eax, CS_BREAK
+    je .break
+    cmp eax, CS_CONTINUE
+    je .continue
+    cmp eax, CS_YIELD
+    je .yield
+    cmp eax, CS_RETURN
+    je .return
+    cmp eax, CS_TAILCALL
+    je .tailcall
+    cmp eax, CS_BLOCK
+    je .block
+    cmp eax, CS_CHECK
+    je .check
+    cmp eax, CS_UNREACHABLE
+    je .unreachable
+    cmp eax, CS_LOCK
+    je .lock
+    jmp .done
+
+.let:
+    mov r13, [rbx + CStmt.var]
+    mov r14, [r13 + CVar.type]
+    test r14, r14
+    je .out
+    cmp dword [r14 + Type.kind], TY_ERROR
+    je .out
+    cmp r14, [rel t_void]
+    je .out
+    lea rdi, [rel var_locs]
+    mov rsi, r13
+    call pmap_get
+    mov rcx, [rel fn]
+    cmp byte [rcx + Func.is_generator], 0
+    je .let_reg
+    test rax, rax
+    je .let_reg
+    VLCOPY rsp + LOC, rax             ; a generator's variable lives in its saved state
+    jmp .let_placed
+.let_reg:
+    mov rdi, r13
+    lea rsi, [l_]
+    call var_reg
+    test eax, eax
+    jne .let_set
+    lea rdi, [l_]
+    mov rsi, r14
+    call tmp_for
+.let_set:
+    mov rdi, r13
+    lea rsi, [l_]
+    call set_var
+.let_placed:
+    mov r15d, [rel fdepth]            ; m2
+    mov rdi, [rbx + CStmt.e]
+    mov eax, [l_ + VL.k]
+    test rdi, rdi
+    je .let_zero
+    cmp eax, L_REG
+    je .let_in_place
+    cmp eax, L_XREG
+    jne .let_value
+.let_in_place:
+    mov rdi, r13
+    lea rsi, [l_]
+    mov rdx, [rbx + CStmt.e]
+    call assign_in_place
+    test eax, eax
+    jne .let_scope
+.let_value:
+    mov rdi, [rbx + CStmt.e]
+    lea rsi, [l_]
+    call ev_to
+    jmp .let_scope
+.let_zero:
+    cmp eax, L_REG
+    jne .let_zero_x
+    MOVRI [l_ + VL.reg], 0
+    jmp .let_scope
+.let_zero_x:
+    cmp eax, L_XREG
+    jne .let_zero_mem
+    E x_xorp, [l_ + VL.reg], [l_ + VL.reg]
+    jmp .let_scope
+.let_zero_mem:
+    mov rdi, r14
+    call size_of
+    lea rdi, [l_]
+    mov esi, eax
+    call zero_bytes
+.let_scope:
+    lea rdi, [l_]
+    mov rsi, r14
+    call sc_add
+    cmp byte [r13 + CVar.unique], 0
+    je .let_done
+    cmp dword [r14 + Type.kind], TY_LIST
+    jne .let_done
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    je .let_done
+    call uq_is_fresh
+    test al, al
+    jne .let_done
+    lea rdi, [l_]
+    mov rsi, r14
+    call list_unique
+.let_done:
+    mov [rel fdepth], r15d
+    jmp .out
+
+.assign:
+    mov rdi, rbx
+    call st_assign
+    jmp .done
+
+.expr:
+    mov r13, [rbx + CStmt.e]
+    cmp dword [r13 + CExpr.kind], CE_BLOCK
+    jne .expr_value
+    cmp qword [r13 + CExpr.a], 0
+    jne .expr_value
+    mov rdi, [r13 + CExpr.stmts]
+    mov esi, [r13 + CExpr.nstmts]
+    call st_block
+    jmp .done
+.expr_value:
+    mov r14, [r13 + CExpr.type]
+    cmp r14, [rel t_void]
+    je .expr_void
+    cmp dword [r14 + Type.kind], TY_ERROR
+    je .expr_void
+    mov rdi, r14
+    call vc_of
+    cmp eax, VC_AGG
+    jne .expr_scalar
+    lea rdi, [n_]
+    mov rsi, r13
+    call ev_tmp
+    lea rdi, [n_]
+    mov rsi, r14
+    call release_at
+    jmp .done
+.expr_scalar:
+    mov rdi, r13
+    call ev
+    mov rdi, r14
+    call managed
+    test al, al
+    je .done
+    mov rdi, r14
+    call release_rax
+    jmp .done
+.expr_void:
+    mov rdi, r13
+    call ev
+    jmp .done
+
+.if:
+    NEWLABEL
+    mov [lb_], eax                    ; els
+    NEWLABEL
+    mov [lb_ + 4], eax                ; done
+    mov rdi, [rbx + CStmt.e]
+    mov esi, [lb_]
+    call cond_false
+    mov [rel fdepth], r12d
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_block
+    cmp dword [rbx + CStmt.nels], 0
+    je .if_els
+    E x_jmp, [lb_ + 4]
+.if_els:
+    BIND [lb_]
+    cmp dword [rbx + CStmt.nels], 0
+    je .if_done
+    mov rdi, [rbx + CStmt.els]
+    mov esi, [rbx + CStmt.nels]
+    call st_block
+.if_done:
+    BIND [lb_ + 4]
+    jmp .done
+
+.loop:
+    NEWLABEL
+    mov [lb_], eax                    ; top
+    NEWLABEL
+    mov [lb_ + 4], eax                ; brk
+    NEWLABEL
+    mov [lb_ + 8], eax                ; cont
+    BIND [lb_]
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    je .loop_body
+    mov esi, [lb_ + 4]
+    call cond_false
+.loop_body:
+    mov [rel fdepth], r12d
+    mov edi, 1
+    call push_sc
+    mov rax, [rel scope]
+    mov ecx, [lb_ + 4]
+    mov [rax + Sc.brk], ecx
+    mov ecx, [lb_ + 8]
+    mov [rax + Sc.cont], ecx
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_list
+    mov edi, 1
+    call pop_sc
+    mov [rel fdepth], r12d
+    BIND [lb_ + 8]
+    cmp dword [rbx + CStmt.nstep], 0
+    je .loop_back
+    mov rdi, [rbx + CStmt.step]
+    mov esi, [rbx + CStmt.nstep]
+    call st_block
+.loop_back:
+    E x_jmp, [lb_]
+    BIND [lb_ + 4]
+    jmp .done
+
+.break:
+    call release_to_loop
+    E x_jmp, [rax + Sc.brk]
+    jmp .done
+.continue:
+    call release_to_loop
+    E x_jmp, [rax + Sc.cont]
+    jmp .done
+
+.yield:
+    ; hand back the value, remember where to continue, and come back in at the label
+    inc dword [rel gen_nyields]
+    mov r13d, [rel gen_nyields]       ; k
+    mov rax, [rel fn]
+    mov r14, [rax + Func.yield_type]
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    mov eax, [rel out_slot + VL.off]
+    LIND rsp + LOC, eax, 0
+    lea rdi, [l_]
+    lea rsi, [n_]
+    mov rdx, r14
+    call copy_loc
+    XLOAD_B G_R11, G_RBP, [rel gen_slot + VL.off], 8, 0
+    XMOVMI_B G_R11, CSN_GEN_STATE, r13d, 4
+    MOVRI G_RAX, 1
+    E x_jmp, [rel ret_label]
+    NEWLABEL
+    mov [y_ + YieldPt.label], eax
+    mov qword [y_ + YieldPt.live], 0
+    mov qword [y_ + YieldPt.live + 8], 0
+    BIND [y_ + YieldPt.label]
+    mov r13, [rel scope]
+.yield_scope:                         ; what is alive here, innermost first
+    test r13, r13
+    je .yield_push
+    mov r14d, [r13 + Sc.vars + Vec.len]
+.yield_var:
+    dec r14d
+    js .yield_parent
+    imul rsi, r14, RV_size
+    add rsi, [r13 + Sc.vars + Vec.data]
+    lea rdi, [y_ + YieldPt.live]
+    mov rdx, [rsi + RV.t]
+    call rv_push
+    jmp .yield_var
+.yield_parent:
+    mov r13, [r13 + Sc.parent]
+    jmp .yield_scope
+.yield_push:
+    lea rdi, [rel yields]
+    mov esi, YieldPt_size
+    call vslot
+    mov ecx, [y_ + YieldPt.label]
+    mov [rax + YieldPt.label], ecx
+    mov rcx, [y_ + YieldPt.live]
+    mov [rax + YieldPt.live], rcx
+    mov rcx, [y_ + YieldPt.live + 8]
+    mov [rax + YieldPt.live + 8], rcx
+    jmp .done
+
+.return:
+    mov r13, [rel fn]
+    cmp byte [r13 + Func.is_generator], 0
+    je .return_value
+    call release_to_function
+    XLOAD_B G_R11, G_RBP, [rel gen_slot + VL.off], 8, 0
+    XMOVMI_B G_R11, CSN_GEN_STATE, -1, 4
+    MOVRI G_RAX, 0
+    jmp .return_jump
+.return_value:
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    je .return_nothing
+    cmp byte [r13 + Func.is_ctor], 0
+    jne .return_nothing
+    mov rax, [r13 + Func.ret]
+    cmp rax, [rel t_void]
+    je .return_nothing
+    mov rdi, rax
+    call vc_of
+    cmp eax, VC_AGG
+    jne .return_scalar
+    mov eax, [rel sret_slot]
+    LIND rsp + LOC, eax, 0
+    mov rdi, [rbx + CStmt.e]
+    lea rsi, [l_]
+    call ev_to
+    call release_to_function
+    jmp .return_jump
+.return_scalar:
+    call releases_to_function
+    test eax, eax
+    jne .return_saved
+    mov rdi, [rbx + CStmt.e]
+    call ev
+    jmp .return_jump
+.return_saved:
+    mov rdi, [rbx + CStmt.e]
+    call ev
+    lea rdi, [n_]
+    mov rsi, [r13 + Func.ret]
+    call save_v
+    call release_to_function
+    lea rdi, [n_]
+    mov rsi, [r13 + Func.ret]
+    call load_v
+    jmp .return_jump
+.return_nothing:
+    mov rdi, [rbx + CStmt.e]
+    test rdi, rdi
+    je .return_release
+    xor esi, esi
+    call gen
+.return_release:
+    call release_to_function
+.return_jump:
+    E x_jmp, [rel ret_label]
+    jmp .done
+
+.tailcall:
+    mov rdi, rbx
+    call tailcall
+    jmp .done
+
+.block:
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_block
+    jmp .done
+
+.check:
+    cmp byte [rbx + CStmt.proved], 0
+    je .check_emit
+    cmp byte [rel opt_checked], 0
+    je .done
+.check_emit:
+    LOCID rbx + CStmt.loc
+    mov r13d, eax                     ; loc
+    NEWLABEL
+    mov r14d, eax                     ; ok
+    mov rdi, [rbx + CStmt.e]
+    mov esi, 1
+    mov edx, r14d
+    call cond_jump
+    mov rdi, [rbx + CStmt.msg]
+    test rdi, rdi
+    je .check_plain
+    call ev
+    E x_mov_rr, G_RSI, G_RAX
+    movsxd rsi, r13d
+    MOVRI G_RDI, rsi
+    X_CALL_RT "csn_stop_msg"
+    jmp .check_ok
+.check_plain:
+    movsxd rsi, r13d
+    MOVRI G_RDI, rsi
+    movsxd rsi, dword [rbx + CStmt.stop]
+    MOVRI G_RSI, rsi
+    X_CALL_RT "csn_stop_check"
+.check_ok:
+    BIND r14d
+    jmp .done
+
+.unreachable:
+    LOCID rbx + CStmt.loc
+    movsxd rsi, eax
+    MOVRI G_RDI, rsi
+    X_CALL_RT "csn_unreachable"
+    jmp .done
+
+.lock:
+    ; the value inside the mutex is reached through `var` for the body; on every way
+    ; out the mutex is given back (one thread: unlocking is nothing) and released
+    lea rdi, [n_]
+    mov rsi, [rbx + CStmt.e]
+    call ev_tmp
+    mov qword [a_], 0
+    mov qword [a_ + 8], 0
+    lea rdi, [a_]
+    lea rsi, [n_]
+    call arg_word
+    LOCID rbx + CStmt.loc
+    lea rdi, [a_]
+    movsxd rsi, eax
+    call arg_imm
+    CALL_RT "csn_mutex_lock", a_, 0
+    lea rdi, [l_]
+    call tmp8
+    mov edi, G_RAX
+    lea rsi, [n_]
+    mov rdx, [rel t_int]
+    call load_int
+    XLEA_B G_RAX, G_RAX, CSN_MUTEX_VAL
+    XSTORE_B G_RBP, [l_ + VL.off], G_RAX, 8
+    mov eax, [l_ + VL.off]
+    LIND rsp + LOC, eax, 0
+    mov rdi, [rbx + CStmt.var]
+    lea rsi, [l_]
+    call set_var
+    xor edi, edi
+    call push_sc
+    mov rax, [rbx + CStmt.e]
+    lea rdi, [n_]
+    mov rsi, [rax + CExpr.type]
+    call sc_add
+    mov rdi, [rbx + CStmt.body]
+    mov esi, [rbx + CStmt.nbody]
+    call st_list
+    mov edi, 1
+    call pop_sc
+
+.done:
+    mov [rel fdepth], r12d
+.out:
+    GLEAVE
+
 ; ======================================================================== (development build only)
 %ifdef DEV
 %include "dev.inc"
