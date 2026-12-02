@@ -1,0 +1,148 @@
+// Extra test for the native code generator: arguments beyond the registers, floats,
+// large structures by value, results in memory, tail calls, interface boxes.
+
+struct Big {
+    int a;
+    int b;
+    float c;
+    string d;
+    int e;
+    i8 f;
+    f32 g;
+}
+
+struct Pair { int x; int y; }
+
+int sum10(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j;
+}
+
+float fsum10(float a, float b, float c, float d, float e, float f, float g, float h, float i, float j) {
+    return a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + j * 10.0;
+}
+
+f32 small_floats(f32 a, f32 b, f32 c, f32 d, f32 e, f32 f, f32 g, f32 h, f32 i) {
+    return a + b + c + d + e + f + g + h + i * 2.0;
+}
+
+float mixed(int a, float b, int c, float d, i8 e, f32 f, u16 g, float h, int i, float j, int k, float l, u64 m, float n, int o, float p, float q) {
+    return float(a) + b + float(c) * d + float(e) + float(f) + float(g) + h + float(i) * j + float(k) + l + float(m) + n + float(o) + p + q;
+}
+
+Big make_big(int n, string s) {
+    return Big { a: n, b: n * 2, c: float(n) / 4.0, d: s + "!", e: -n, f: 3, g: 1.5 };
+}
+
+Big bump_big(Big x, int by) {
+    Big y = x;
+    y.a += by;
+    y.d = y.d + "+";
+    return y;
+}
+
+string show_big(Big x) {
+    return "{x.a} {x.b} {x.c} {x.d} {x.e} {x.f} {x.g}";
+}
+
+Pair swap(Pair p) { return Pair { x: p.y, y: p.x }; }
+
+Big pass_many(int a, int b, int c, int d, int e, int f, Big g, int h, Big i) {
+    return Big { a: a + g.a + i.a, b: b + h, c: g.c + i.c, d: g.d + i.d, e: c + d + e + f, f: g.f, g: i.g };
+}
+
+// tail calls: to itself with stack arguments, to another function of the same shape
+int count_down(int a, int b, int c, int d, int e, int f, int g, int h, int acc) {
+    if (a <= 0) { return acc + b + c + d + e + f + g + h; }
+    tail return count_down(a - 1, b, c, d, e, f, g, h + 1, acc + a);
+}
+
+int other_shape(int a, int b, int c, int d, int e, int f, int g, int h, int acc) {
+    return a * b + c - d + e * f + g + h + acc;
+}
+
+int jump_over(int a, int b, int c, int d, int e, int f, int g, int h, int acc) {
+    if (a > 100) { tail return other_shape(a, b, c, d, e, f, g, h, acc); }
+    tail return jump_over(a * 2, b + 1, c, d, e, f, g, h, acc + 1);
+}
+
+Big big_loop(Big x, int n) {
+    if (n == 0) { return x; }
+    tail return big_loop(bump_big(x, n), n - 1);
+}
+
+float f_loop(float a, float b, float c, float d, float e, float f, float g, float h, float i, int n) {
+    if (n == 0) { return a + b + c + d + e + f + g + h + i; }
+    tail return f_loop(b, c, d, e, f, g, h, i, a + 1.0, n - 1);
+}
+
+interface Shape {
+    float area(int scale, int a, int b, int c, int d, int e, float f, float g);
+    Big describe(string s);
+}
+
+struct Rect : Shape {
+    float w;
+    float h;
+    float area(int scale, int a, int b, int c, int d, int e, float f, float g) {
+        return w * h * float(scale) + float(a + b + c + d + e) + f * g;
+    }
+    Big describe(string s) { return make_big(int(w), s); }
+}
+
+class Circle : Shape {
+    float r;
+    float area(int scale, int a, int b, int c, int d, int e, float f, float g) {
+        return 3.0 * r * r * float(scale) + float(a - b - c - d - e) + f + g;
+    }
+    Big describe(string s) { return make_big(int(r) * 10, s + "c"); }
+}
+
+struct Acc {
+    int total;
+    int[] seen;
+    void add(int a, int b, int c, int d, int e, int f, int g) {
+        total += a + b + c + d + e + f + g;
+        seen.push(g);
+    }
+    int add_all(int n) {
+        if (n == 0) { return total; }
+        add(n, n, n, n, n, n, n);
+        tail return add_all(n - 1);
+    }
+}
+
+int apply7(((int, int, int, int, int, int, int) => int) f, int x) {
+    return f(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6);
+}
+
+int seven(int a, int b, int c, int d, int e, int f, int g) { return a * b - c + d * e - f + g; }
+
+int main() {
+    print(sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+    print(fsum10(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5));
+    print(small_floats(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0));
+    print(mixed(1, 2.0, 3, 4.0, -5, 6.0, 7, 8.0, 9, 10.0, 11, 12.0, 13, 14.0, 15, 16.0, 17.0));
+    fixed b = make_big(8, "big");
+    print(show_big(b));
+    print(show_big(bump_big(b, 5)));
+    print(show_big(pass_many(1, 2, 3, 4, 5, 6, b, 7, bump_big(b, 1))));
+    fixed p = swap(Pair { x: 1, y: 2 });
+    print("{p.x} {p.y}");
+    print(count_down(100000, 1, 2, 3, 4, 5, 6, 7, 0));
+    print(jump_over(1, 1, 2, 3, 4, 5, 6, 7, 0));
+    print(show_big(big_loop(b, 6)));
+    print(f_loop(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 1000));
+    fixed Shape[] shapes = [Rect { w: 2.0, h: 3.0 }, Circle { r: 1.5 }];
+    for s in shapes {
+        print(s.area(2, 1, 2, 3, 4, 5, 0.5, 4.0));
+        print(show_big(s.describe("shape")));
+    }
+    Acc acc = Acc { total: 0, seen: [] };
+    acc.add(1, 2, 3, 4, 5, 6, 7);
+    print(acc.add_all(5));
+    print(acc.seen);
+    print(apply7(seven, 3));
+    fixed lam = (int a1, int b1, int c1, int d1, int e1, int f1, int g1) => a1 + b1 + c1 + d1 + e1 + f1 + g1;
+    print(apply7(lam, 10));
+    return 0;
+}
