@@ -37,15 +37,14 @@ global ce_new, ce_var, ce_int, ce_bool, ce_str, ce_intr, ce_bin, ce_cmp, ce_not,
 global field_read, ce_field, ce_index, ce_block, ce_copy, is_pure, to_tmp, stabilize_place
 global place_root, place_through_object, expr_mentions, unify_types, try_coerce, coerce
 global check_expr_to, check_cond, capture_by_ref, read_var, resolve_this
-global require_writable, field_access, place_expr, check_place
+global require_writable, field_access, place_expr, check_place, show_expr, binary_values
 
 %ifdef SCRATCH
-extern show_expr, binary_values, check_expr
-extern fold_int
-extern adapt_literal, op_text, equality, ordering, membership, check_binary, check_unary, check_chain
+extern check_expr
+extern check_binary, check_unary, check_chain
 extern fmt_ok, check_string, check_list_lit, check_braces, check_quant
 global ce_error, int_fits, int_widens, coerce_parts, task_capture, inside_type, field_of_this, check_ident
-global neg_literal, is_module_name
+global neg_literal, is_module_name, fold_int, adapt_literal, op_text, equality, ordering, membership
 %endif
 
 section .text
@@ -3150,6 +3149,1036 @@ check_place:
     LOC_DI r12+Expr.loc
     call ce_error
 .out:
+    EPILOGUE
+
+; ===========================================================================
+; Operators
+; ===========================================================================
+
+section .rodata
+s_cmp_with:     db "cannot compare `%s` with `%s`", 0
+s_no_order:     db "`%s` cannot be used on `%s`: it has no order", 0
+s_compare_sig:  db "to compare `%s` values, its `compare` method must be `int compare(%s other)`", 0
+s_compare:      db "compare", 0
+s_before_in:    db "the value before `in`", 0
+s_in_needs:     db "`in` needs a list, set, map, string or range on its right, but this is `%s`", 0
+s_plus_string:  db "`+` joins two strings, but the other side is `%s`; use `", 34, "...{value}...", 34, "` or `string(value)`", 0
+s_cannot_join:  db "cannot join a `%s` and a `%s`", 0
+s_repeat_count: db "the repeat count", 0
+s_shift_whole:  db "`%s` works on whole numbers, not `%s` and `%s`", 0
+s_op_cannot:    db "`%s` cannot be used on `%s` and `%s`", 0
+s_same_kind:    db "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`; convert one, as in `%s(...)`", 0
+s_whole_only:   db "`%s` works on whole numbers only", 0
+s_unexpected_op: db "unexpected operator", 0
+s_int_overflow: db "this calculation overflows `int`", 0
+s_div_zero:     db "division by zero", 0
+section .text
+
+; static bool fold_int(int op, int64_t a, int64_t b, int64_t *out, bool *err)
+;   edi = op, rsi = a, rdx = b, rcx = out, r8 = err.
+;   Adds, subtracts or multiplies two literals: *out is the wrapped result, *err says
+;   whether it overflowed. False for any other operator.
+fold_int:
+    mov byte [r8], 0
+    mov rax, rsi
+    cmp edi, OP_ADD
+    je .add
+    cmp edi, OP_SUB
+    je .sub
+    cmp edi, OP_MUL
+    je .mul
+    xor eax, eax
+    ret
+.add:
+    add rax, rdx
+    jmp .done
+.sub:
+    sub rax, rdx
+    jmp .done
+.mul:
+    imul rax, rdx
+.done:
+    mov [rcx], rax
+    seto al
+    mov [r8], al
+    mov eax, 1
+    ret
+
+; static CExpr *adapt_literal(FnCtx *ctx, CExpr *e, Type *other)    rdi = ctx, rsi = e, rdx = other
+;   A literal that is not yet of the other operand's type takes that type if it can.
+;   rbx = ctx, r12 = e, r13 = other
+adapt_literal:
+    PROLOGUE 3, 0
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    cmp dword [r12+CExpr.kind], CE_INT
+    jne .float
+    mov rdi, [r12+CExpr.type]
+    call type_is_int
+    test al, al
+    jz .float
+    mov rdi, r13
+    call type_is_number
+    test al, al
+    jz .float
+    cmp [r12+CExpr.type], r13
+    je .float
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call try_coerce
+    test rax, rax
+    jnz .out
+.float:
+    cmp dword [r12+CExpr.kind], CE_FLOAT
+    jne .same
+    mov rdi, r13
+    call type_is_float
+    test al, al
+    jz .same
+    cmp [r12+CExpr.type], r13
+    je .same
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call try_coerce
+    test rax, rax
+    jnz .out
+.same:
+    mov rax, r12
+.out:
+    EPILOGUE
+
+; static const char *op_text(int tok)      edi = tok
+op_text:
+    jmp tok_name
+
+; CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc)    rdi = ctx, rsi = e, rdx:ecx = loc
+;   The text form of a value: a one-part string builder around it.   rbx = e, r12 = s
+show_expr:
+    mov rax, [rsi+CExpr.type]
+    cmp rax, [t_string]
+    je .same
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .same
+    PROLOGUE 2, 0
+    mov rbx, rsi
+    mov rsi, [t_string]
+    mov edi, CE_STRBUILD
+    call ce_new
+    mov r12, rax
+    mov dword [r12+CExpr.nargs], 1
+    mov edi, 8
+    call xalloc
+    mov [r12+CExpr.args], rax
+    mov [rax], rbx
+    mov edi, 8
+    call xalloc
+    mov [r12+CExpr.fmts], rax
+    mov rax, r12
+    EPILOGUE
+.same:
+    mov rax, rsi
+    ret
+
+; static CExpr *equality(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc)
+;   edi.. : rdi = ctx, esi = tok, rdx = l, rcx = r, r8:r9d = loc.   `==` and `!=`.
+;   rbx = ctx, r12 = l, r13 = r, r14:r15d = loc;  [rsp] = ne, [rsp+8] = x / value,
+;   [rsp+16] = sv (a StmtVec: data, len, cap)
+equality:
+    PROLOGUE 5, 48
+    mov rbx, rdi
+    xor eax, eax
+    cmp esi, T_NE
+    sete al
+    mov [rsp], eax
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov r15d, r9d
+    cmp dword [r12+CExpr.kind], CE_NONE    ; comparisons with none
+    je .with_none
+    cmp dword [r13+CExpr.kind], CE_NONE
+    jne .plain
+.with_none:
+    mov rax, r13                       ; x = the side that is not `none`
+    cmp dword [r12+CExpr.kind], CE_NONE
+    jne .have_x
+    mov rax, r13
+    jmp .x_set
+.have_x:
+    mov rax, r12
+.x_set:
+    mov [rsp+8], rax
+    cmp dword [rax+CExpr.kind], CE_NONE    ; none == none
+    jne .x_real
+    mov edi, [rsp]
+    xor edi, 1
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.x_real:
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_OPT
+    je .opt_has
+    mov rdi, rax                       ; a plain T is never none
+    call is_pure
+    test eax, eax
+    jz .impure
+    mov edi, [rsp]
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.impure:                               ; ... but x is still evaluated for its effects
+    mov rdi, [rsp+8]
+    call cs_expr
+    mov qword [rsp+16], 0
+    mov qword [rsp+24], 0
+    lea rdi, [rsp+16]
+    mov rsi, rax
+    call vec_push_ptr
+    mov edi, [rsp]
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    mov rdx, rax
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    mov rcx, [t_bool]
+    mov r8, r14
+    mov r9d, r15d
+    call ce_block
+    EPILOGUE
+.opt_has:
+    mov edi, CE_OPT_HAS
+    mov rsi, [t_bool]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_new
+    mov rcx, [rsp+8]
+    mov [rax+CExpr.a], rcx
+    cmp dword [rsp], 0
+    jne .out
+    mov rdi, rax
+    call ce_not
+.out:
+    EPILOGUE
+.plain:
+    mov rdi, rbx                       ; l = adapt_literal(ctx, l, r->type); r = adapt_literal(ctx, r, l->type)
+    mov rsi, r12
+    mov rdx, [r13+CExpr.type]
+    call adapt_literal
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [r12+CExpr.type]
+    call adapt_literal
+    mov r13, rax
+    mov rdi, [r12+CExpr.type]
+    mov rsi, [r13+CExpr.type]
+    call unify_types
+    mov [rsp+8], rax                   ; u
+    test rax, rax
+    jnz .unified
+    mov rdi, [r12+CExpr.type]
+    call type_str
+    mov [rsp+16], rax
+    mov rdi, [r13+CExpr.type]
+    call type_str
+    mov rcx, [rsp+16]
+    mov r8, rax
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [s_cmp_with]
+    xor eax, eax
+    call error_at
+    xor edi, edi
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.unified:
+    mov eax, [rax+Type.kind]
+    cmp eax, TY_EMPTY_LIST
+    je .always
+    cmp eax, TY_EMPTY_BRACES
+    jne .both
+.always:                               ; two empty literals are equal
+    mov edi, [rsp]
+    xor edi, 1
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.both:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rsp+8]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [rsp+8]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov rdx, rax
+    mov edi, OP_EQ
+    cmp dword [rsp], 0
+    je .eq
+    mov edi, OP_NE
+.eq:
+    mov rsi, r12
+    mov rcx, r14
+    mov r8d, r15d
+    call ce_cmp
+    EPILOGUE
+
+; static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc)
+;   rdi = ctx, esi = tok, rdx = l, rcx = r, r8:r9d = loc.   `<`, `<=`, `>`, `>=`.
+;   rbx = ctx, r12 = l, r13 = r, r14:r15d = loc;  [rsp] = tok, [rsp+8] = u, [rsp+16] = c
+ordering:
+    PROLOGUE 5, 32
+    mov rbx, rdi
+    mov [rsp], esi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov r15d, r9d
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [r13+CExpr.type]
+    call adapt_literal
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [r12+CExpr.type]
+    call adapt_literal
+    mov r13, rax
+    mov rdi, [r12+CExpr.type]
+    mov rsi, [r13+CExpr.type]
+    call unify_types
+    mov [rsp+8], rax
+    test rax, rax
+    jz .bad
+    mov rdi, rax
+    call type_is_ordered
+    test al, al
+    jz .bad
+    mov rax, [rsp+8]
+    cmp dword [rax+Type.kind], TY_PARAM
+    jne .good
+.bad:
+    mov rax, [r12+CExpr.type]          ; a message, unless an operand was already an error
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .false
+    mov rax, [r13+CExpr.type]
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .false
+    cmp qword [rsp+8], 0
+    je .no_common
+    mov edi, [rsp]
+    call op_text
+    mov [rsp+16], rax
+    mov rdi, [rsp+8]
+    call type_str
+    mov rcx, [rsp+16]
+    mov r8, rax
+    lea rdx, [s_no_order]
+    jmp .say
+.no_common:
+    mov rdi, [r12+CExpr.type]
+    call type_str
+    mov [rsp+16], rax
+    mov rdi, [r13+CExpr.type]
+    call type_str
+    mov rcx, [rsp+16]
+    mov r8, rax
+    lea rdx, [s_cmp_with]
+.say:
+    mov rdi, r14
+    mov esi, r15d
+    xor eax, eax
+    call error_at
+.false:
+    xor edi, edi
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.good:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rsp+8]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [rsp+8]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov r13, rax
+    mov eax, [rsp]                     ; op = the comparison for this token
+    mov edi, OP_GE
+    cmp eax, T_LT
+    jne .not_lt
+    mov edi, OP_LT
+    jmp .have_op
+.not_lt:
+    cmp eax, T_LE
+    jne .not_le
+    mov edi, OP_LE
+    jmp .have_op
+.not_le:
+    cmp eax, T_GT
+    jne .have_op
+    mov edi, OP_GT
+.have_op:
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call ce_cmp
+    mov [rsp+16], rax
+    mov rcx, [rsp+8]
+    mov eax, [rcx+Type.kind]
+    cmp eax, TY_STRUCT
+    je .compare
+    cmp eax, TY_CLASS
+    jne .done
+.compare:                              ; a struct or class is ordered by its `compare` method
+    lea rdi, [s_compare]
+    call intern
+    mov rdi, [rsp+8]
+    mov rsi, rax
+    call find_method
+    mov rcx, [rax+Method.impl]
+    test rcx, rcx
+    jnz .have_impl
+    mov rdi, [rsp+8]                   ; f = method_instance(u, m->decl, NULL, 0)
+    mov rsi, [rax+Method.decl]
+    xor edx, edx
+    xor ecx, ecx
+    call method_instance
+    mov rcx, rax
+.have_impl:
+    mov r13, rcx                       ; f
+    mov rax, [rsp+8]
+    mov rdx, [r13+Func.ret]
+    cmp rdx, [t_int]
+    jne .bad_compare
+    mov rdx, [r13+Func.params]
+    mov rdx, [rdx]
+    cmp [rdx+CVar.type], rax
+    je .compare_ok
+.bad_compare:
+    mov rdi, [rsp+8]
+    call type_str
+    mov rcx, rax
+    mov r8, rax
+    lea rdx, [s_compare_sig]
+    jmp .say
+.compare_ok:
+    mov rax, [rsp+16]
+    mov [rax+CExpr.fn], r13
+.done:
+    mov rax, [rsp+16]
+    EPILOGUE
+
+; static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc)
+;   rdi = ctx, rsi = l, rdx = r, rcx:r8d = loc.   `l in r`.
+;   rbx = ctx, r12 = l, r13 = r, r14:r15d = loc;  [rsp] = outgoing argument, [rsp+8] = op,
+;   [rsp+16] = type that l must have
+membership:
+    PROLOGUE 5, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15d, r8d
+    mov rcx, [r13+CExpr.type]
+    mov eax, [rcx+Type.kind]
+    cmp eax, TY_LIST
+    jne .not_list
+    mov dword [rsp+8], I_LIST_CONTAINS
+    mov rax, [rcx+Type.elem]
+    jmp .contains
+.not_list:
+    cmp eax, TY_SET
+    je .set
+    cmp eax, TY_MAP
+    jne .not_set
+.set:
+    mov dword [rsp+8], I_MAP_HAS
+    mov rax, [rcx+Type.elem]
+    jmp .contains
+.not_set:
+    cmp eax, TY_STRING
+    jne .not_string
+    mov rax, [r12+CExpr.type]
+    cmp rax, [t_char]
+    jne .string_in
+    mov rsi, [t_string]                ; a char is searched for as a one-letter string
+    mov edi, I_STR_FROM_CHAR
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8d, 1
+    mov r9, r12
+    xor eax, eax
+    call ce_intr
+    mov r12, rax
+.string_in:
+    mov dword [rsp+8], I_STR_CONTAINS
+    mov rax, [t_string]
+    jmp .contains
+.not_string:
+    cmp eax, TY_RANGE
+    jne .not_range
+    mov dword [rsp+8], I_RANGE_HAS
+    mov rax, [t_int]
+    jmp .contains
+.not_range:
+    JE_ANY eax, .false, TY_EMPTY_LIST, TY_EMPTY_BRACES, TY_ERROR
+    mov rdi, rcx
+    call type_str
+    mov rcx, rax
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [s_in_needs]
+    xor eax, eax
+    call error_at
+.false:
+    xor edi, edi
+    mov rsi, r14
+    mov edx, r15d
+    call ce_bool
+    EPILOGUE
+.contains:                             ; ce_intr(op, bool, loc, 2, r, coerce(ctx, l, wanted, loc, ...))
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r14
+    mov r8d, r15d
+    lea r9, [s_before_in]
+    call coerce
+    mov [rsp], rax
+    mov edi, [rsp+8]
+    mov rsi, [t_bool]
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8d, 2
+    mov r9, r13
+    xor eax, eax
+    call ce_intr
+    EPILOGUE
+
+; CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc)
+;   rdi = ctx, esi = tok, rdx = l, rcx = r, r8:r9d = loc.
+;   The core expression for `l tok r`, both sides already checked.
+;   rbx = ctx, r12 = l, r13 = r, r14:r15d = loc;  [rsp] = outgoing stack argument,
+;   [rsp+8] = tok, [rsp+16] = lt, [rsp+24] = rt, [rsp+32] = u, [rsp+40] = op,
+;   [rsp+44] = wrapping, [rsp+45] = bitop, [rsp+48] .. [rsp+72] = scratch (the format for
+;   .three at [rsp+64])
+binary_values:
+    PROLOGUE 5, 80
+    mov rbx, rdi
+    mov [rsp+8], esi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov r15d, r9d
+    mov rax, [r12+CExpr.type]
+    mov rcx, [r13+CExpr.type]
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .error
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .error
+    cmp dword [rax+Type.kind], TY_PY
+    je .py
+    cmp dword [rcx+Type.kind], TY_PY
+    je .py
+    mov [rsp+16], rax                  ; lt, rt
+    mov [rsp+24], rcx
+    mov esi, [rsp+8]
+    cmp esi, T_EQ
+    je .eq
+    cmp esi, T_NE
+    je .eq
+    JE_ANY esi, .ord, T_LT, T_LE, T_GT, T_GE
+    cmp esi, K_IN
+    jne .arith
+    mov rdi, rbx                       ; membership(ctx, l, r, loc)
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, r15d
+    call membership
+    EPILOGUE
+.eq:
+    mov rdi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    mov r8, r14
+    mov r9d, r15d
+    call equality
+    EPILOGUE
+.ord:
+    mov rdi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    mov r8, r14
+    mov r9d, r15d
+    call ordering
+    EPILOGUE
+.py:
+    mov rdi, rbx
+    mov esi, [rsp+8]
+    mov rdx, r12
+    mov rcx, r13
+    mov r8, r14
+    mov r9d, r15d
+    call py_binary
+    EPILOGUE
+.error:
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
+    EPILOGUE
+
+.arith:
+    mov rax, [rsp+16]                  ; lt
+    mov rcx, [rsp+24]                  ; rt
+    cmp esi, T_PLUS
+    jne .repeat
+    mov rdx, [t_string]
+    cmp rax, rdx
+    jne .lt_not_string
+    cmp rcx, rdx
+    jne .other_is_rt
+    mov rsi, [t_string]                ; string + string
+    mov edi, I_STR_CONCAT
+    jmp .intr2
+.lt_not_string:
+    cmp rcx, rdx
+    jne .lists
+    mov rdi, rax                       ; the other side is the left one
+    jmp .join_msg
+.other_is_rt:
+    mov rdi, rcx
+.join_msg:                             ; `+` joins two strings
+    call type_str
+    mov rcx, rax
+    lea rdx, [s_plus_string]
+    jmp .say
+.lists:
+    mov rax, [rsp+16]
+    mov rcx, [rsp+24]
+    mov edx, [rax+Type.kind]
+    cmp edx, TY_LIST
+    je .l_ok
+    cmp edx, TY_EMPTY_LIST
+    jne .repeat
+.l_ok:
+    mov edx, [rcx+Type.kind]
+    cmp edx, TY_LIST
+    je .r_ok
+    cmp edx, TY_EMPTY_LIST
+    jne .repeat
+.r_ok:
+    mov rdi, rax                       ; u = unify_types(lt, rt)
+    mov rsi, rcx
+    call unify_types
+    mov [rsp+32], rax
+    test rax, rax
+    jnz .joined
+    mov rdi, [rsp+16]
+    call type_str
+    mov [rsp+48], rax
+    mov rdi, [rsp+24]
+    call type_str
+    mov rcx, [rsp+48]
+    mov r8, rax
+    lea rdx, [s_cannot_join]
+    jmp .say
+.joined:
+    cmp dword [rax+Type.kind], TY_EMPTY_LIST
+    jne .concat
+    mov rax, r12
+    EPILOGUE
+.concat:
+    mov rdi, rbx                       ; ce_intr(I_LIST_CONCAT, u, loc, 2, coerce(l), coerce(r))
+    mov rsi, r12
+    mov rdx, rax
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov [rsp+48], rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [rsp+32]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov [rsp], rax
+    mov edi, I_LIST_CONCAT
+    mov rsi, [rsp+32]
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8d, 2
+    mov r9, [rsp+48]
+    xor eax, eax
+    call ce_intr
+    EPILOGUE
+.repeat:                               ; list * count
+    cmp dword [rsp+8], T_STAR
+    jne .shifts
+    mov rax, [rsp+16]
+    cmp dword [rax+Type.kind], TY_LIST
+    jne .shifts
+    mov rdi, [rsp+24]
+    call type_is_int
+    test al, al
+    jz .shifts
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [t_int]
+    mov rcx, r14
+    mov r8d, r15d
+    lea r9, [s_repeat_count]
+    call coerce
+    mov [rsp], rax
+    mov edi, I_LIST_REPEAT
+    mov rsi, [rsp+16]
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8d, 2
+    mov r9, r12
+    xor eax, eax
+    call ce_intr
+    EPILOGUE
+.shifts:
+    mov eax, [rsp+8]
+    cmp eax, T_SHL
+    je .shift
+    cmp eax, T_SHR
+    jne .numeric
+.shift:
+    mov rdi, [rsp+16]
+    call type_is_int
+    test al, al
+    jz .shift_bad
+    mov rdi, [rsp+24]
+    call type_is_int
+    test al, al
+    jnz .shift_ok
+.shift_bad:
+    lea rax, [s_shift_whole]
+    mov [rsp+64], rax
+    jmp .three
+.shift_ok:
+    mov rdi, rbx                       ; amt = try_coerce(ctx, r, t_int) or a conversion
+    mov rsi, r13
+    mov rdx, [t_int]
+    call try_coerce
+    test rax, rax
+    jnz .have_amt
+    mov edi, CE_CONV
+    mov rsi, [t_int]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_new
+    mov [rax+CExpr.a], r13
+.have_amt:
+    mov rdx, rax
+    mov edi, OP_SHR
+    cmp dword [rsp+8], T_SHL
+    jne .shift_op
+    mov edi, OP_SHL
+.shift_op:
+    mov rsi, r12
+    mov rcx, [rsp+16]
+    mov r8, r14
+    mov r9d, r15d
+    call ce_bin
+    EPILOGUE
+
+.numeric:
+    mov word [rsp+44], 0
+    mov ecx, [rsp+8]
+    JE_ANY ecx, .is_wrapping, T_PLUSW, T_MINUSW, T_STARW
+    JE_ANY ecx, .is_bitop, T_AMP, T_PIPE, T_CARET
+    jmp .flags_done
+.is_wrapping:
+    mov byte [rsp+44], 1
+    jmp .flags_done
+.is_bitop:
+    mov byte [rsp+45], 1
+.flags_done:
+    mov rdi, [rsp+16]
+    call type_is_number
+    test al, al
+    jz .not_numbers
+    mov rdi, [rsp+24]
+    call type_is_number
+    test al, al
+    jnz .numbers
+.not_numbers:
+    lea rax, [s_op_cannot]
+    mov [rsp+64], rax
+    jmp .three
+.numbers:
+    mov rdi, rbx                       ; l = adapt_literal(l, rt); r = adapt_literal(r, l->type)
+    mov rsi, r12
+    mov rdx, [rsp+24]
+    call adapt_literal
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [r12+CExpr.type]
+    call adapt_literal
+    mov r13, rax
+    mov rdi, [r12+CExpr.type]
+    mov rsi, [r13+CExpr.type]
+    call unify_types
+    mov [rsp+32], rax
+    test rax, rax
+    jnz .have_u
+    lea rax, [s_same_kind]             ; the two sides are different kinds of number
+    mov [rsp+64], rax
+    jmp .three
+.have_u:
+    cmp byte [rsp+44], 0
+    jne .need_int
+    cmp byte [rsp+45], 0
+    je .coerced
+.need_int:
+    mov rdi, rax
+    call type_is_int
+    test al, al
+    jnz .coerced
+    mov edi, [rsp+8]
+    call op_text
+    mov rcx, rax
+    lea rdx, [s_whole_only]
+    jmp .say
+.coerced:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rsp+32]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, [rsp+32]
+    mov rcx, r14
+    mov r8d, r15d
+    xor r9d, r9d
+    call coerce
+    mov r13, rax
+    mov eax, [rsp+8]                   ; op for the token
+    cmp eax, T_PLUS
+    je .op_add
+    cmp eax, T_PLUSW
+    je .op_add
+    cmp eax, T_MINUS
+    je .op_sub
+    cmp eax, T_MINUSW
+    je .op_sub
+    cmp eax, T_STAR
+    je .op_mul
+    cmp eax, T_STARW
+    je .op_mul
+    mov ecx, OP_DIV
+    cmp eax, T_SLASH
+    je .op_set
+    mov ecx, OP_MOD
+    cmp eax, T_PERCENT
+    je .op_set
+    mov ecx, OP_BAND
+    cmp eax, T_AMP
+    je .op_set
+    mov ecx, OP_BOR
+    cmp eax, T_PIPE
+    je .op_set
+    mov ecx, OP_BXOR
+    cmp eax, T_CARET
+    je .op_set
+    lea rdx, [s_unexpected_op]
+    jmp .say
+.op_add:
+    mov ecx, OP_ADD
+    jmp .op_set
+.op_sub:
+    mov ecx, OP_SUB
+    jmp .op_set
+.op_mul:
+    mov ecx, OP_MUL
+.op_set:
+    mov [rsp+40], ecx
+    ; --- two int literals: work it out now
+    cmp dword [r12+CExpr.kind], CE_INT
+    jne .float_fold
+    cmp dword [r13+CExpr.kind], CE_INT
+    jne .float_fold
+    mov rax, [rsp+32]
+    cmp rax, [t_int]
+    jne .float_fold
+    cmp byte [rsp+44], 0
+    jne .float_fold
+    mov edi, [rsp+40]
+    mov rsi, [r12+CExpr.ival]
+    mov rdx, [r13+CExpr.ival]
+    lea rcx, [rsp+48]
+    lea r8, [rsp+56]
+    call fold_int
+    test al, al
+    jz .not_folded
+    cmp byte [rsp+56], 0
+    je .folded
+    lea rdx, [s_int_overflow]
+    jmp .say
+.folded:
+    mov rdi, [rsp+48]
+    mov rsi, [rsp+32]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_int
+    EPILOGUE
+.not_folded:
+    mov eax, [rsp+40]
+    cmp eax, OP_DIV
+    je .divmod
+    cmp eax, OP_MOD
+    jne .build
+.divmod:
+    mov rcx, [r13+CExpr.ival]
+    test rcx, rcx
+    jnz .nonzero
+    lea rdx, [s_div_zero]
+    jmp .say
+.nonzero:
+    mov rax, [r12+CExpr.ival]
+    mov rdx, 0x8000000000000000
+    cmp rax, rdx                       ; INT64_MIN / -1 is left to run time
+    jne .divide
+    cmp rcx, -1
+    je .build
+.divide:
+    cqo
+    idiv rcx
+    cmp dword [rsp+40], OP_DIV
+    je .have_q
+    mov rax, rdx
+.have_q:
+    mov rdi, rax
+    mov rsi, [rsp+32]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_int
+    EPILOGUE
+.float_fold:                           ; two float literals
+    cmp dword [r12+CExpr.kind], CE_FLOAT
+    jne .build
+    cmp dword [r13+CExpr.kind], CE_FLOAT
+    jne .build
+    mov rax, [rsp+32]
+    cmp rax, [t_float]
+    jne .build
+    mov eax, [rsp+40]
+    cmp eax, OP_DIV
+    jg .build
+    movsd xmm0, [r12+CExpr.fval]
+    movsd xmm1, [r13+CExpr.fval]
+    cmp eax, OP_ADD
+    jne .f_sub
+    addsd xmm0, xmm1
+    jmp .f_done
+.f_sub:
+    cmp eax, OP_SUB
+    jne .f_mul
+    subsd xmm0, xmm1
+    jmp .f_done
+.f_mul:
+    cmp eax, OP_MUL
+    jne .f_div
+    mulsd xmm0, xmm1
+    jmp .f_done
+.f_div:
+    divsd xmm0, xmm1
+.f_done:
+    movsd [rsp+48], xmm0
+    mov edi, CE_FLOAT
+    mov rsi, [rsp+32]
+    mov rdx, r14
+    mov ecx, r15d
+    call ce_new
+    mov rcx, [rsp+48]
+    mov [rax+CExpr.fval], rcx
+    EPILOGUE
+.build:
+    mov edi, [rsp+40]
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, [rsp+32]
+    mov r8, r14
+    mov r9d, r15d
+    call ce_bin
+    mov cl, [rsp+44]
+    mov [rax+CExpr.wrapping], cl
+    or cl, [rsp+45]
+    jz .built
+    mov byte [rax+CExpr.checked], 0
+.built:
+    EPILOGUE
+
+.intr2:                                ; ce_intr(edi, rsi, loc, 2, l, r)
+    mov rdx, r14
+    mov ecx, r15d
+    mov r8d, 2
+    mov r9, r12
+    mov [rsp], r13
+    xor eax, eax
+    call ce_intr
+    EPILOGUE
+.three:                               ; error with the format at [rsp+64] and op_text(tok), type_str(lt),
+    mov edi, [rsp+8]                   ; type_str(rt) (and type_str(lt) again, for the 7th argument)
+    call op_text
+    mov [rsp+48], rax
+    mov rdi, [rsp+16]
+    call type_str
+    mov [rsp+56], rax
+    mov rdi, [rsp+24]
+    call type_str
+    mov r9, rax
+    mov r8, [rsp+56]
+    mov [rsp], r8
+    mov rcx, [rsp+48]
+    mov rdx, [rsp+64]
+.say:                                  ; error_at(loc, ...) and an error expression
+    mov rdi, r14
+    mov esi, r15d
+    xor eax, eax
+    call error_at
+    mov rdi, r14
+    mov esi, r15d
+    call ce_error
     EPILOGUE
 
 ; ===========================================================================
