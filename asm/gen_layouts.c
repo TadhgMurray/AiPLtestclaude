@@ -453,6 +453,7 @@ int main(void) {
     printf("%%define Func.eff_loc %zu\n", offsetof(Func, eff_loc));
     printf("%%define Func.eff_what %zu\n", offsetof(Func, eff_what));
     printf("%%define Func.address_taken %zu\n", offsetof(Func, address_taken));
+    printf("%%define Func.this_escapes %zu\n", offsetof(Func, this_escapes));
     printf("%%define Func.is_generator %zu\n", offsetof(Func, is_generator));
     printf("%%define Func.yield_type %zu\n", offsetof(Func, yield_type));
     printf("%%define Func.nyields %zu\n", offsetof(Func, nyields));
@@ -933,6 +934,7 @@ int main(void) {
     printf("%%define EFF_GLOBAL %d\n", (int)EFF_GLOBAL);
     printf("%%define EFF_HEAP %d\n", (int)EFF_HEAP);
     printf("%%define EFF_IO %d\n", (int)EFF_IO);
+    printf("%%define EFF_LOCAL %d\n", (int)EFF_LOCAL);
     printf("%%define SYM_FUNC %d\n", (int)SYM_FUNC);
     printf("%%define SYM_TYPE %d\n", (int)SYM_TYPE);
     printf("%%define SYM_GLOBAL %d\n", (int)SYM_GLOBAL);

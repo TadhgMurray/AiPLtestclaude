@@ -1,0 +1,21 @@
+// Breaks 13.2: a constructor that hands the object on and then changes it cannot run in a parallel task.
+class C {
+    int n = 0;
+    C(Mutex<C[]> m, int v) {
+        lock (m) as l { l.push(this); }
+        for k in 0..200000 { n = n + v; }
+    }
+}
+void main() {
+    fixed Mutex<C[]> m = Mutex([]);
+    int[] out = [0] * 64;
+    parallel for i in 0..64 {
+        C c = C(m, i); // ERROR
+        C[] seen = [];
+        lock (m) as l { seen = l; }
+        int s = 0;
+        for o in seen { s += o.n; }
+        out[i] = s;
+    }
+    print(len(out));
+}

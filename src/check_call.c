@@ -779,11 +779,23 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         if (c->args[i]) continue;
         Field *f = &ti->fields[i];
         if (f->decl && f->decl->def) {
+            static TypeVec filling;         // types whose default values are being worked out
+            bool again = false;
+            for (int k = 0; k < filling.len; k++) if (filling.data[k] == T) again = true;
+            if (again) {
+                error_at(f->decl->loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end; make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made",
+                         f->name, type_str(T), type_str(f->type->kind == TY_OPT ? f->type->elem : f->type), type_str(T));
+                c->args[i] = ce_error(loc);
+                bad = true;
+                continue;
+            }
             Module *save = ctx->mod;
             TBind *save_tb = ctx->tbinds;
             ctx->mod = f->owner->decl->module;
             ctx->tbinds = type_tbinds(f->owner, NULL);
+            vec_push(filling, T);
             c->args[i] = check_expr_to(ctx, f->decl->def, f->type, xfmt("the default value of `%s`", f->name));
+            filling.len--;
             ctx->mod = save;
             ctx->tbinds = save_tb;
         } else {
@@ -911,6 +923,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (!c->this_type) continue;
             Method *m = find_method(c->this_type, name);
             if (m) {
+                ctor_this_used(ctx, loc);
                 CExpr *self = read_var(ctx, c->this_var, c, loc);
                 if (c->this_type->kind == TY_INTERFACE) return call_iface(ctx, c->this_type, m, self, e);
                 return call_function(ctx, m->decl, m->owner, self, NULL, false, e, expected, callee->targs, callee->ntargs);
@@ -1007,6 +1020,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         if (base->kind == E_SUPER) {
             FnCtx *mc = NULL;
             CExpr *self = resolve_this(ctx, loc, &mc);
+            ctor_this_used(ctx, loc);
             Type *parent = mc && mc->this_type->kind == TY_CLASS ? type_info(mc->this_type)->parent : NULL;
             if (!self || !parent) { error_at(loc, "`super` can only be used in a method of a class that has a parent class"); return ce_error(loc); }
             Method *m = find_method(parent, name);

@@ -1,0 +1,7 @@
+// 11.3: calls inside the message of a `check` count as callers when a function's needs are worked out.
+int get(int[] xs, int i) { return xs[i]; } // STOP
+void main() {
+    print(get([1, 2], 0));
+    int x = 0;
+    check (x > 0) else "bad {get([1, 2], 7)} {get([1, 2], 100000000)}";
+}

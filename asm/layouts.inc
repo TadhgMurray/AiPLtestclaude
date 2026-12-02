@@ -480,7 +480,8 @@
 %define Func.eff_loc 264
 %define Func.eff_what 280
 %define Func.address_taken 288
-%define Func.is_generator 289
+%define Func.this_escapes 289
+%define Func.is_generator 290
 %define Func.yield_type 296
 %define Func.nyields 304
 
@@ -968,6 +969,7 @@
 %define EFF_GLOBAL 1
 %define EFF_HEAP 2
 %define EFF_IO 4
+%define EFF_LOCAL 8
 %define SYM_FUNC 0
 %define SYM_TYPE 1
 %define SYM_GLOBAL 2
