@@ -4381,4 +4381,2289 @@ construct_class:
 .ret:
     LEAVE
 
-; ---- END OF WRITTEN CODE
+; ---------------------------------------------------------------------------
+; static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *name,
+;                           Expr *call, Type *expected, TypeExpr **targs, int ntargs)
+;   rdi = ctx, rsi = recv, rdx = recv_ast, rcx = name, r8 = call, r9 = expected; targs and
+;   ntargs on the stack. `recv.name(args)`: a method of a struct, class or interface, a
+;   field that holds a function, or a method of a built-in type.
+;   Slots: bt = the receiver's type, m = the method, f = a field of that name
+; ---------------------------------------------------------------------------
+FRAME method_call
+LOCAL ctx
+LOCAL recv
+LOCAL recv_ast
+LOCAL name
+LOCAL call
+LOCAL expected
+ARGSTK targs, 0
+ARGSTK ntargs, 1
+LOCAL loc, 16
+LOCAL bt
+LOCAL m
+LOCAL idx
+method_call:
+    ENTER 48
+    mov V(ctx), rdi
+    mov V(recv), rsi
+    mov V(recv_ast), rdx
+    mov V(name), rcx
+    mov V(call), r8
+    mov V(expected), r9
+    COPY_LOC VA(loc), r8+Expr.loc
+    mov rax, [rsi+CExpr.type]
+    mov V(bt), rax
+    mov ecx, [rax+Type.kind]
+    test ecx, ecx                     ; TY_ERROR: the receiver is wrong already
+    jne .not_error
+    mov rdi, V(ctx)
+    mov rsi, V(call)
+    call check_call_items
+    mov rax, V(recv)
+    jmp .ret
+.not_error:
+    cmp ecx, TY_STRUCT
+    je .declared
+    cmp ecx, TY_CLASS
+    je .declared
+    cmp ecx, TY_INTERFACE
+    je .declared
+    mov rdi, V(ctx)                   ; any other type: a built-in type
+    mov rsi, V(recv)
+    mov rdx, V(recv_ast)
+    mov rcx, V(name)
+    mov r8, V(call)
+    mov r9, V(expected)
+    call builtin_method
+    jmp .ret
+.declared:
+    mov rdi, rax
+    mov rsi, V(name)
+    call find_method
+    mov V(m), rax
+    test rax, rax
+    jnz .have_method
+    mov rdi, V(bt)                    ; no method: perhaps a field that holds a function
+    mov rsi, V(name)
+    lea rdx, V(idx)
+    call find_field
+    test rax, rax
+    jz .no_method
+    mov rax, [rax+Field.type]
+    cmp dword [rax+Type.kind], TY_FUNC
+    jne .no_method
+    mov rdi, V(ctx)
+    mov rsi, V(recv)
+    mov rdx, V(name)
+    LOC_RCX VA(loc)
+    call field_access
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(call)
+    call call_closure
+    jmp .ret
+.no_method:
+    mov rdi, V(bt)
+    call type_str
+    mov rcx, rax
+    mov r8, V(name)
+    ERR_AT VA(loc), "`%s` has no method named `%s`"
+    mov rdi, V(ctx)
+    mov rsi, V(call)
+    call check_call_items
+    CE_ERROR VA(loc)
+    jmp .ret
+.have_method:
+    mov rcx, V(bt)
+    cmp dword [rcx+Type.kind], TY_INTERFACE
+    jne .method_function
+    mov rdi, V(ctx)                   ; a method of an interface: through the table
+    mov rsi, rcx
+    mov rdx, rax
+    mov rcx, V(recv)
+    mov r8, V(call)
+    call call_iface
+    jmp .ret
+.method_function:
+    mov rax, V(call)                  ; call_function(ctx, m->decl, m->owner, recv, recv_ast, false,
+    mov [rsp], rax                    ;   call, expected, targs, ntargs)
+    mov rax, V(expected)
+    mov [rsp+8], rax
+    mov rax, V(targs)
+    mov [rsp+16], rax
+    mov eax, V(ntargs)
+    mov [rsp+24], rax
+    mov rax, V(m)
+    mov rdi, V(ctx)
+    mov rsi, [rax+Method.decl]
+    mov rdx, [rax+Method.owner]
+    mov rcx, V(recv)
+    mov r8, V(recv_ast)
+    xor r9d, r9d
+    call call_function
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected)       rdi, rsi, rdx
+;   Every call `f(args)`, `x.f(args)`, `T(args)`, `Case(args)`, `super(...)`, `f(x)(y)`:
+;   decides what is being called and hands over to the function for it.
+;   Slots: callee = e->a, name = its name, owner = the context a local belongs to,
+;   c = the context being looked at, m/f = a method/field found, s = a symbol, self = `this`
+;   as a value, ia = arguments of ce_intr, tmp = the declaration to call
+; ---------------------------------------------------------------------------
+FRAME check_call
+LOCAL ctx
+LOCAL e
+LOCAL expected
+LOCAL loc, 16
+LOCAL callee
+LOCAL name
+LOCAL owner
+LOCAL v
+LOCAL c
+LOCAL m
+LOCAL idx
+LOCAL s
+LOCAL self
+LOCAL tmp
+LOCAL base
+LOCAL i
+LOCAL is_field
+LOCAL ed
+LOCAL want
+LOCAL exp
+LOCAL ia, 24
+LOCAL ret
+LOCAL is_mutex
+
+; CALLFN decl, owner, first, recv_ast, static: call_function(ctx, decl, owner, first, recv_ast,
+; static, e, expected, callee->targs, callee->ntargs); the first four are source operands
+; (slots or constants), the result stays in rax
+%macro CALLFN 5
+    mov rax, V(e)
+    mov [rsp], rax
+    mov rax, V(expected)
+    mov [rsp+8], rax
+    mov rax, V(callee)
+    mov rcx, [rax+Expr.targs]
+    mov [rsp+16], rcx
+    mov ecx, [rax+Expr.ntargs]
+    mov [rsp+24], rcx
+    mov rsi, %1
+    mov rdx, %2
+    mov rcx, %3
+    mov r8, %4
+    mov r9d, %5
+    mov rdi, V(ctx)
+    call call_function
+%endmacro
+
+check_call:
+    ENTER 96
+    mov V(ctx), rdi
+    mov V(e), rsi
+    mov V(expected), rdx
+    COPY_LOC VA(loc), rsi+Expr.loc
+    mov rax, [rsi+Expr.a]
+    mov V(callee), rax
+    cmp dword [rax+Expr.kind], E_FIELD     ; Py.attempt(...) when `Py` is not declared by the program
+    jne .dispatch
+    mov rcx, [rax+Expr.a]
+    cmp dword [rcx+Expr.kind], E_TYPENAME
+    jne .dispatch
+    mov rdi, [rcx+Expr.name]
+    LSTR rsi, "Py"
+    call strcmp
+    test eax, eax
+    jnz .dispatch
+    mov rax, V(callee)
+    mov rdi, [rax+Expr.name]
+    LSTR rsi, "attempt"
+    call strcmp
+    test eax, eax
+    jnz .dispatch
+    mov rax, V(callee)
+    mov rax, [rax+Expr.a]
+    mov rsi, [rax+Expr.name]
+    mov rdi, V(ctx)
+    mov rdi, [rdi+FnCtx.mod]
+    call mod_lookup
+    test rax, rax
+    jnz .dispatch
+    mov rdi, V(ctx)
+    mov rsi, V(e)
+    call py_attempt
+    jmp .ret
+.dispatch:
+    mov rax, V(callee)
+    mov eax, [rax+Expr.kind]
+    cmp eax, E_IDENT
+    je .ident
+    cmp eax, E_TYPENAME
+    je .typename
+    cmp eax, E_SUPER
+    je .super
+    cmp eax, E_FIELD
+    je .field
+    mov rdi, V(ctx)                   ; anything else is an expression of function type
+    mov rsi, V(callee)
+    xor edx, edx
+    call check_expr
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(e)
+    call call_closure
+    jmp .ret
+
+    ; ---- a name: a local, a method of `this`, a global, a function or a built-in function
+.ident:
+    mov rax, V(callee)
+    mov rax, [rax+Expr.name]
+    mov V(name), rax
+    mov qword V(owner), 0
+    mov rdi, V(ctx)
+    mov rsi, rax
+    lea rdx, V(owner)
+    call lookup_local
+    test rax, rax
+    jz .not_local
+    mov rdi, V(ctx)                   ; a variable holding a function value
+    mov rsi, rax
+    mov rdx, V(owner)
+    mov r10, V(callee)
+    LOC_RCX r10+Expr.loc
+    call read_var
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(e)
+    call call_closure
+    jmp .ret
+.not_local:
+    mov rax, V(ctx)
+    mov V(c), rax
+.this_loop:                           ; the nearest context that has a `this`
+    mov rax, V(c)
+    test rax, rax
+    jz .after_this
+    cmp qword [rax+FnCtx.this_type], 0
+    je .this_next
+    mov rdi, [rax+FnCtx.this_type]
+    mov rsi, V(name)
+    call find_method
+    test rax, rax
+    jz .this_field
+    mov V(m), rax
+    mov rax, V(c)                     ; self = read_var(ctx, c->this_var, c, loc)
+    mov rdi, V(ctx)
+    mov rsi, [rax+FnCtx.this_var]
+    mov rdx, rax
+    LOC_RCX VA(loc)
+    call read_var
+    mov V(self), rax
+    mov rax, V(c)
+    mov rax, [rax+FnCtx.this_type]
+    cmp dword [rax+Type.kind], TY_INTERFACE
+    jne .this_method
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, V(m)
+    mov rcx, V(self)
+    mov r8, V(e)
+    call call_iface
+    jmp .ret
+.this_method:
+    mov rax, V(m)
+    mov rcx, [rax+Method.decl]
+    mov V(tmp), rcx
+    mov rcx, [rax+Method.owner]
+    mov V(ret), rcx
+    CALLFN V(tmp), V(ret), V(self), 0, 0
+    jmp .ret
+.this_field:                          ; a field of `this` that holds a function
+    mov rax, V(c)
+    mov rdi, [rax+FnCtx.this_type]
+    mov rsi, V(name)
+    lea rdx, V(idx)
+    call find_field
+    test rax, rax
+    jz .after_this
+    mov rdi, V(ctx)
+    mov rsi, V(callee)
+    xor edx, edx
+    call check_expr
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(e)
+    call call_closure
+    jmp .ret
+.this_next:
+    mov rax, V(c)
+    mov rax, [rax+FnCtx.outer]
+    mov V(c), rax
+    jmp .this_loop
+.after_this:
+    mov rdi, V(ctx)                   ; a symbol of this module, else a built-in function, else an imported symbol
+    mov rdi, [rdi+FnCtx.mod]
+    mov rsi, V(name)
+    call mod_lookup_own
+    mov V(s), rax
+    test rax, rax
+    jnz .have_sym
+    mov rdi, V(ctx)
+    mov rsi, V(name)
+    mov rdx, V(e)
+    call check_builtin
+    test rax, rax
+    jnz .ret
+    mov rdi, V(ctx)
+    mov rdi, [rdi+FnCtx.mod]
+    mov rsi, V(name)
+    call mod_lookup
+    mov V(s), rax
+.have_sym:
+    mov rax, V(s)
+    test rax, rax
+    jz .no_function
+    mov ecx, [rax+Sym.kind]
+    cmp ecx, SYM_FUNC
+    jne .not_sym_func
+    mov rcx, [rax+Sym.func]
+    mov V(tmp), rcx
+    CALLFN V(tmp), 0, 0, 0, 0
+    jmp .ret
+.not_sym_func:
+    cmp ecx, SYM_GLOBAL
+    jne .not_sym_global
+    mov rdi, V(ctx)                   ; a global holding a function value
+    mov rsi, [rax+Sym.global]
+    xor edx, edx
+    mov r10, V(callee)
+    LOC_RCX r10+Expr.loc
+    call read_var
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(e)
+    call call_closure
+    jmp .ret
+.not_sym_global:
+    cmp ecx, SYM_MODULE
+    jne .no_function
+    mov rcx, V(name)
+    mov r8, rcx
+    ERR_AT VA(loc), "`%s` is a module, not a function; call something from it, as in `%s.name(...)`"
+    jmp .items_error
+.no_function:
+    mov rdi, V(name)
+    LSTR rsi, "old"
+    call strcmp
+    test eax, eax
+    jnz .no_such
+    mov rax, V(ctx)
+    cmp byte [rax+FnCtx.in_contract], 0
+    je .no_such
+    mov dword V(i), 0                 ; `old(e)`: the value saved when the function started
+.old:
+    mov rax, V(ctx)
+    mov ecx, V(i)
+    cmp ecx, [rax+FnCtx.nold]
+    jge .old_missing
+    mov rdx, [rax+FnCtx.old_exprs]
+    mov rdx, [rdx+rcx*8]
+    cmp rdx, V(e)
+    je .old_found
+    inc dword V(i)
+    jmp .old
+.old_found:
+    mov rdx, [rax+FnCtx.old_vars]
+    mov rdi, [rdx+rcx*8]
+    LOC_RSI VA(loc)
+    call ce_var
+    jmp .ret
+.old_missing:
+    ERR_AT VA(loc), "`old(...)` can only be used in a function's `ensures`"
+    jmp .items_error
+.no_such:
+    mov rcx, V(name)
+    ERR_AT VA(loc), "there is no function named `%s`"
+.items_error:
+    mov rdi, V(ctx)
+    mov rsi, V(e)
+    call check_call_items
+    jmp .error
+
+    ; ---- Name(...): Mutex, Atomic, a case with data, a class, a foreign type
+.typename:
+    mov rax, V(callee)
+    mov rax, [rax+Expr.name]
+    mov V(name), rax
+    mov rdi, V(ctx)
+    mov rdi, [rdi+FnCtx.mod]
+    mov rsi, rax
+    call mod_lookup
+    mov V(s), rax
+    test rax, rax
+    jnz .named_type
+    mov rdi, V(name)                  ; not declared by the program: Mutex or Atomic
+    LSTR rsi, "Mutex"
+    call strcmp
+    test eax, eax
+    jz .holder
+    mov rdi, V(name)
+    LSTR rsi, "Atomic"
+    call strcmp
+    test eax, eax
+    jnz .named_type
+.holder:
+    mov rax, V(name)
+    xor ecx, ecx
+    cmp byte [rax], 'M'
+    sete cl
+    mov V(is_mutex), rcx
+    mov rdx, V(e)
+    cmp dword [rdx+Expr.nitems], 1
+    je .holder_one
+    mov rcx, V(name)
+    ERR_AT VA(loc), "`%s(...)` takes the value to hold"
+    jmp .error
+.holder_one:
+    mov rax, V(expected)              ; exp = expected without its `?`
+    test rax, rax
+    jz .holder_exp
+    cmp dword [rax+Type.kind], TY_OPT
+    jne .holder_exp
+    mov rax, [rax+Type.elem]
+.holder_exp:
+    mov V(exp), rax
+    mov qword V(want), 0
+    mov rcx, V(callee)
+    cmp dword [rcx+Expr.ntargs], 1
+    jne .holder_by_context
+    mov rax, V(ctx)                   ; written out: Mutex<T>(...)
+    mov rdi, [rax+FnCtx.mod]
+    mov rsi, [rax+FnCtx.tbinds]
+    mov rdx, [rcx+Expr.targs]
+    mov rdx, [rdx]
+    call resolve_type
+    mov V(want), rax
+    jmp .holder_value
+.holder_by_context:
+    mov rax, V(exp)
+    test rax, rax
+    jz .holder_default
+    mov edx, TY_ATOMIC
+    mov ecx, TY_MUTEX
+    cmp dword V(is_mutex), 0
+    cmovne edx, ecx
+    cmp [rax+Type.kind], edx
+    jne .holder_default
+    mov rax, [rax+Type.elem]
+    mov V(want), rax
+    jmp .holder_value
+.holder_default:
+    cmp dword V(is_mutex), 0
+    jne .holder_value
+    mov rax, [t_int]
+    mov V(want), rax
+.holder_value:
+    mov rax, V(e)                     ; v = check_expr(ctx, e->items[0], want)
+    mov rax, [rax+Expr.items]
+    mov rsi, [rax]
+    mov rdi, V(ctx)
+    mov rdx, V(want)
+    call check_expr
+    mov V(v), rax
+    cmp qword V(want), 0
+    je .holder_checked
+    mov r11, V(e)                     ; v = coerce(ctx, v, want, e->items[0]->loc, "the value to hold")
+    mov r11, [r11+Expr.items]
+    mov r11, [r11]
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, V(want)
+    LOC_RCX r11+Expr.loc
+    LSTR r9, "the value to hold"
+    call coerce
+    mov V(v), rax
+.holder_checked:
+    mov rax, V(v)
+    mov rcx, [rax+CExpr.type]
+    mov edx, [rcx+Type.kind]
+    test edx, edx
+    jz .error
+    cmp edx, TY_NONE
+    je .holder_unknown
+    cmp edx, TY_EMPTY_LIST
+    je .holder_unknown
+    cmp edx, TY_EMPTY_BRACES
+    je .holder_unknown
+    cmp rcx, [t_void]
+    jne .holder_known
+.holder_unknown:
+    mov rcx, V(name)
+    ERR_AT VA(loc), "cannot work out what this `%s` holds; write the variable's type, as in `Mutex<int[]> m = Mutex([]);`"
+    jmp .error
+.holder_known:
+    cmp dword V(is_mutex), 0
+    jne .holder_make
+    cmp rcx, [t_int]
+    je .holder_make
+    ERR_AT VA(loc), "an `Atomic` holds an `int`"
+    jmp .error
+.holder_make:
+    mov byte [program_uses_threads], 1
+    mov rdi, rcx
+    mov edx, I_ATOMIC_NEW
+    mov r8d, I_MUTEX_NEW
+    cmp dword V(is_mutex), 0
+    cmovne edx, r8d
+    mov V(want), rdx                  ; (the intrinsic)
+    cmp dword V(is_mutex), 0
+    je .make_atomic
+    call type_mutex
+    jmp .holder_intr
+.make_atomic:
+    call type_atomic
+.holder_intr:
+    mov V(ret), rax
+    INTR V(want), V(ret), VA(loc), 1, V(v)
+    jmp .ret
+
+.named_type:
+    mov rax, V(callee)                ; is_case = find_case(ctx->mod, name, NULL, expected, &ed, &idx, loc, true)
+    mov rdi, V(ctx)
+    mov rdi, [rdi+FnCtx.mod]
+    mov rsi, V(name)
+    xor edx, edx
+    mov rcx, V(expected)
+    lea r8, V(ed)
+    lea r9, V(idx)
+    mov rax, [VA(loc)]
+    mov [rsp], rax
+    mov eax, [VA(loc)+8]
+    mov [rsp+8], rax
+    mov qword [rsp+16], 1
+    call find_case
+    movzx eax, al
+    mov V(is_mutex), rax              ; (is_case)
+    mov rax, V(s)
+    test rax, rax
+    jz .case_call
+    cmp dword [rax+Sym.kind], SYM_TYPE
+    jne .case_call
+    cmp dword V(is_mutex), 0
+    jne .case_call
+    mov rax, [rax+Sym.type]
+    mov edx, [rax+TypeDecl.kind]
+    cmp edx, D_FOREIGN
+    jne .not_foreign_type
+    mov rdi, V(ctx)                   ; a type from an import: only C++ types can be made, empty
+    mov rsi, V(e)
+    call check_call_items
+    mov rax, V(s)
+    mov rax, [rax+Sym.type]
+    cmp dword [rax+TypeDecl.foreign], FOREIGN_CPP
+    je .cpp
+    mov rcx, V(name)
+    ERR_AT VA(loc), "a `%s` comes from C; it can only be made by a function of the import"
+    jmp .error
+.cpp:
+    mov rdx, V(e)
+    cmp dword [rdx+Expr.nitems], 0
+    je .cpp_new
+    mov rcx, V(name)
+    mov r8, rcx
+    ERR_AT VA(loc), "`%s()` makes an empty `%s`; to build one from values, declare a function for it in the import"
+    jmp .error
+.cpp_new:
+    mov rdi, rax
+    call type_foreign
+    mov V(ret), rax
+    INTR I_CPP_NEW, V(ret), VA(loc), 0
+    jmp .ret
+.not_foreign_type:
+    cmp edx, D_CLASS
+    jne .not_class
+    mov rdx, V(callee)                ; construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected)
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov ecx, [rdx+Expr.ntargs]
+    mov rdx, [rdx+Expr.targs]
+    mov r8, V(e)
+    mov r9, V(expected)
+    call construct_class
+    jmp .ret
+.not_class:
+    mov rcx, V(name)
+    cmp edx, D_STRUCT
+    jne .cannot_be_called
+    ERR_AT VA(loc), "a struct is created by naming its fields: `%s{...}`"
+    jmp .items_error
+.cannot_be_called:
+    ERR_AT VA(loc), "`%s` cannot be called"
+    jmp .items_error
+.case_call:                           ; Case(args)
+    mov dword V(i), 0
+.ref_args:
+    mov eax, V(i)
+    mov rdx, V(e)
+    cmp eax, [rdx+Expr.nitems]
+    jge .ref_done
+    mov rcx, [rdx+Expr.refs]
+    test rcx, rcx
+    jz .ref_done
+    cmp byte [rcx+rax], 0
+    je .ref_next
+    mov rdx, [rdx+Expr.items]
+    mov rax, [rdx+rax*8]
+    ERR_AT rax+Expr.loc, "`ref` cannot be used when creating a value"
+.ref_next:
+    inc dword V(i)
+    jmp .ref_args
+.ref_done:
+    mov rdx, V(e)                     ; construct_case(ctx, callee->name, NULL, NULL, 0, e->items, e->nitems, true, expected, loc)
+    mov eax, [rdx+Expr.nitems]
+    mov [rsp], rax
+    mov qword [rsp+8], 1
+    mov rax, V(expected)
+    mov [rsp+16], rax
+    mov rax, [VA(loc)]
+    mov [rsp+24], rax
+    mov eax, [VA(loc)+8]
+    mov [rsp+32], rax
+    mov r9, [rdx+Expr.items]
+    mov rdi, V(ctx)
+    mov rsi, V(name)
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call construct_case
+    jmp .ret
+
+    ; ---- super(...): the call of the parent's constructor, the first statement of a constructor
+.super:
+    mov rax, V(ctx)
+    mov rax, [rax+FnCtx.fn]
+    mov V(tmp), rax
+    cmp byte [rax+Func.is_ctor], 0
+    je .super_misplaced
+    mov rax, [rax+Func.decl]
+    mov rax, [rax+FuncDecl.body]
+    test rax, rax
+    jz .super_misplaced
+    cmp dword [rax+Stmt.nstmts], 0
+    jle .super_misplaced
+    mov rax, [rax+Stmt.stmts]
+    mov rax, [rax]
+    cmp dword [rax+Stmt.kind], S_EXPR
+    jne .super_misplaced
+    mov rax, [rax+Stmt.expr]
+    cmp rax, V(e)
+    je .super_ok
+.super_misplaced:
+    ERR_AT VA(loc), "`super(...)` can only be the first statement of a constructor"
+    jmp .error
+.super_ok:
+    mov rax, V(tmp)
+    mov rdi, [rax+Func.owner]
+    call type_info
+    mov rax, [rax+TypeInfo.parent]
+    mov V(m), rax                     ; the parent class
+    test rax, rax
+    jz .error
+    mov rdi, rax
+    call type_info
+    mov V(self), rax                  ; its members
+    cmp dword [rax+TypeInfo.nctors], 0
+    jne .parent_has_ctor
+    mov rdi, V(m)
+    call type_str
+    mov rcx, rax
+    ERR_AT VA(loc), "`%s` has no constructor to call; its fields are set by name instead"
+    jmp .error
+.parent_has_ctor:
+    mov edi, CE_UPCAST                ; up = an upcast of `this` to the parent class
+    mov rsi, V(m)
+    LOC_RDX VA(loc)
+    call ce_new
+    mov V(v), rax
+    mov rdx, V(ctx)
+    mov rdi, [rdx+FnCtx.this_var]
+    LOC_RSI VA(loc)
+    call ce_var
+    mov rcx, V(v)
+    mov [rcx+CExpr.a], rax
+    mov rax, V(self)                  ; call_function(ctx, pi->ctors[0]->decl, parent, up, NULL, true, e, NULL, NULL, 0)
+    mov rax, [rax+TypeInfo.ctors]
+    mov rax, [rax]
+    mov rsi, [rax+Func.decl]
+    mov rax, V(e)
+    mov [rsp], rax
+    mov qword [rsp+8], 0
+    mov qword [rsp+16], 0
+    mov qword [rsp+24], 0
+    mov rdi, V(ctx)
+    mov rdx, V(m)
+    mov rcx, V(v)
+    xor r8d, r8d
+    mov r9d, 1
+    call call_function
+    mov V(c), rax
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .super_after
+    mov rcx, [t_void]                 ; the call becomes a statement of its own
+    mov [rax+CExpr.type], rcx
+    mov dword [rax+CExpr.kind], CE_CALL
+    mov rdi, rax
+    call cs_expr
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+.super_after:
+    mov rdi, V(ctx)
+    LOC_RSI VA(loc)
+    call ctor_after_super
+    xor edi, edi                      ; an empty block, of type void: ce_block({}, NULL, t_void, loc)
+    xor esi, esi
+    xor edx, edx
+    mov rcx, [t_void]
+    LOC_R8 VA(loc)
+    call ce_block
+    jmp .ret
+
+    ; ---- x.name(...), Enum.Case(...), module.name(...), super.name(...)
+.field:
+    mov rax, V(callee)
+    mov rcx, [rax+Expr.a]
+    mov V(base), rcx
+    mov rdx, [rax+Expr.name]
+    mov V(name), rdx
+    mov eax, [rcx+Expr.kind]
+    cmp eax, E_SUPER
+    je .super_method
+    cmp eax, E_TYPENAME
+    jne .not_enum_case
+    mov rdx, V(callee)
+    cmp dword [rdx+Expr.op], 1
+    jne .receiver
+    mov rdx, V(e)                     ; Enum.Case(args): construct_case(ctx, name, base->name, base->targs,
+    mov eax, [rdx+Expr.nitems]        ;   base->ntargs, e->items, e->nitems, true, expected, loc)
+    mov [rsp], rax
+    mov qword [rsp+8], 1
+    mov rax, V(expected)
+    mov [rsp+16], rax
+    mov rax, [VA(loc)]
+    mov [rsp+24], rax
+    mov eax, [VA(loc)+8]
+    mov [rsp+32], rax
+    mov r9, [rdx+Expr.items]
+    mov rax, V(base)
+    mov rdx, [rax+Expr.name]
+    mov r8d, [rax+Expr.ntargs]
+    mov rcx, [rax+Expr.targs]
+    mov rdi, V(ctx)
+    mov rsi, V(name)
+    call construct_case
+    jmp .ret
+.not_enum_case:
+    cmp eax, E_IDENT
+    jne .receiver
+    mov rdi, V(ctx)                   ; module.name(...): when `module` is not a local variable
+    mov rsi, [rcx+Expr.name]
+    xor edx, edx
+    call lookup_local
+    test rax, rax
+    jnz .receiver
+    mov dword V(is_field), 0          ; ... nor a field of `this`
+    mov rax, V(ctx)
+    mov V(c), rax
+.field_loop:
+    mov rax, V(c)
+    test rax, rax
+    jz .field_loop_done
+    cmp qword [rax+FnCtx.this_type], 0
+    je .field_next
+    mov rdi, [rax+FnCtx.this_type]
+    mov rcx, V(base)
+    mov rsi, [rcx+Expr.name]
+    xor edx, edx
+    call find_field
+    test rax, rax
+    jz .field_next
+    mov dword V(is_field), 1
+.field_next:
+    mov rax, V(c)
+    mov rax, [rax+FnCtx.outer]
+    mov V(c), rax
+    jmp .field_loop
+.field_loop_done:
+    cmp dword V(is_field), 0
+    jne .receiver
+    mov rdi, V(ctx)
+    mov rdi, [rdi+FnCtx.mod]
+    mov rax, V(base)
+    mov rsi, [rax+Expr.name]
+    call mod_lookup
+    test rax, rax
+    jz .receiver
+    cmp dword [rax+Sym.kind], SYM_MODULE
+    jne .receiver
+    mov rdi, [rax+Sym.module]
+    mov rsi, V(name)
+    call mod_lookup_own
+    mov V(s), rax
+    test rax, rax
+    jz .module_symbol
+    cmp byte [rax+Sym.imported], 0
+    jne .module_hidden
+    cmp dword [rax+Sym.kind], SYM_MODULE
+    jne .module_symbol
+.module_hidden:
+    mov qword V(s), 0
+.module_symbol:
+    mov rax, V(s)
+    test rax, rax
+    jz .module_other
+    cmp byte [rax+Sym.is_private], 0
+    je .module_public
+    mov rcx, V(name)
+    mov rax, V(base)
+    mov r8, [rax+Expr.name]
+    ERR_AT VA(loc), "`%s` is private to the module `%s`"
+    jmp .error
+.module_public:
+    mov ecx, [rax+Sym.kind]
+    cmp ecx, SYM_FUNC
+    jne .module_not_func
+    mov rcx, [rax+Sym.func]
+    mov V(tmp), rcx
+    CALLFN V(tmp), 0, 0, 0, 0
+    jmp .ret
+.module_not_func:
+    cmp ecx, SYM_GLOBAL
+    jne .module_not_global
+    mov rdi, V(ctx)
+    mov rsi, [rax+Sym.global]
+    xor edx, edx
+    LOC_RCX VA(loc)
+    call read_var
+    mov rsi, rax
+    mov rdi, V(ctx)
+    mov rdx, V(e)
+    call call_closure
+    jmp .ret
+.module_not_global:
+    cmp ecx, SYM_TYPE
+    jne .module_other
+    mov rax, [rax+Sym.type]
+    cmp dword [rax+TypeDecl.kind], D_CLASS
+    jne .module_other
+    mov rdi, V(ctx)                   ; module.Class(...)
+    mov rsi, rax
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, V(e)
+    mov r9, V(expected)
+    call construct_class
+    jmp .ret
+.module_other:
+    mov rax, V(callee)
+    cmp dword [rax+Expr.op], 1
+    jne .module_missing
+    mov rdx, V(e)                     ; module.Case(args)
+    mov eax, [rdx+Expr.nitems]
+    mov [rsp], rax
+    mov qword [rsp+8], 1
+    mov rax, V(expected)
+    mov [rsp+16], rax
+    mov rax, [VA(loc)]
+    mov [rsp+24], rax
+    mov eax, [VA(loc)+8]
+    mov [rsp+32], rax
+    mov r9, [rdx+Expr.items]
+    mov rax, V(base)
+    mov rdx, [rax+Expr.name]
+    mov rdi, V(ctx)
+    mov rsi, V(name)
+    xor ecx, ecx
+    xor r8d, r8d
+    call construct_case
+    jmp .ret
+.module_missing:
+    mov rax, V(base)
+    mov rcx, [rax+Expr.name]
+    mov r8, V(name)
+    ERR_AT VA(loc), "the module `%s` has no function named `%s`"
+    jmp .items_error
+
+.receiver:                            ; an ordinary method call on a value
+    mov rdi, V(ctx)
+    mov rsi, V(base)
+    xor edx, edx
+    call place_expr
+    mov rcx, V(callee)
+    mov rdx, [rcx+Expr.targs]
+    mov [rsp], rdx
+    mov edx, [rcx+Expr.ntargs]
+    mov [rsp+8], rdx
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, V(base)
+    mov rcx, V(name)
+    mov r8, V(e)
+    mov r9, V(expected)
+    call method_call
+    jmp .ret
+
+.super_method:                        ; super.name(...): the parent's method, called without the table
+    mov qword V(owner), 0
+    mov rdi, V(ctx)
+    LOC_RSI VA(loc)
+    lea rcx, V(owner)
+    call resolve_this
+    mov V(self), rax
+    mov rcx, V(owner)
+    xor eax, eax
+    test rcx, rcx
+    jz .parent_set
+    mov rdx, [rcx+FnCtx.this_type]
+    cmp dword [rdx+Type.kind], TY_CLASS
+    jne .parent_set
+    mov rdi, rdx
+    call type_info
+    mov rax, [rax+TypeInfo.parent]
+.parent_set:
+    mov V(m), rax
+    cmp qword V(self), 0
+    je .no_parent
+    test rax, rax
+    jnz .have_parent
+.no_parent:
+    ERR_AT VA(loc), "`super` can only be used in a method of a class that has a parent class"
+    jmp .error
+.have_parent:
+    mov rdi, V(m)
+    mov rsi, V(name)
+    call find_method
+    test rax, rax
+    jnz .parent_method
+    mov rdi, V(m)
+    call type_str
+    mov rcx, rax
+    mov r8, V(name)
+    ERR_AT VA(loc), "`%s` has no method named `%s`"
+    jmp .error
+.parent_method:
+    mov rcx, [rax+Method.decl]
+    mov V(tmp), rcx
+    mov rcx, [rax+Method.owner]
+    mov V(ret), rcx
+    CALLFN V(tmp), V(ret), V(self), 0, 1
+    jmp .ret
+
+.error:
+    CE_ERROR VA(loc)
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected)      rdi, rsi, rdx
+;   A lambda `(T x) => body` or `x => { ... }`, checked in a context of its own (lc, a copy
+;   of FnCtx made by ctx_init) against the function type expected of it, if there is one.
+;   Slots: ft = the expected function type, f = the function made for the lambda, lc = its
+;   FnCtx, body = its statements, ptypes = its parameter types, bad = a parameter's type is
+;   unknown, want_ret = its result type when that is known beforehand, p = the Param being
+;   looked at, pt = its type, v = its variable (or the body's value), r = a return statement
+; ---------------------------------------------------------------------------
+FRAME check_lambda
+LOCAL ctx
+LOCAL e
+LOCAL expected
+LOCAL loc, 16
+LOCAL ft
+LOCAL f
+LOCAL lc, FnCtx_size
+LOCAL body, 16
+LOCAL ptypes, 512
+LOCAL bad
+LOCAL i
+LOCAL p
+LOCAL pt
+LOCAL v
+LOCAL want_ret
+LOCAL r
+check_lambda:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(e), rsi
+    COPY_LOC VA(loc), rsi+Expr.loc
+    test rdx, rdx
+    jz .have_expected
+    cmp dword [rdx+Type.kind], TY_OPT
+    jne .have_expected
+    mov rdx, [rdx+Type.elem]
+.have_expected:
+    xor eax, eax                      ; ft = expected, when it is a function type
+    test rdx, rdx
+    jz .ft_set
+    cmp dword [rdx+Type.kind], TY_FUNC
+    jne .ft_set
+    mov rax, rdx
+.ft_set:
+    mov V(ft), rax
+    test rax, rax
+    jz .shape_ok
+    mov ecx, [rax+Type.nargs]
+    cmp ecx, [rsi+Expr.nparams]
+    je .shape_ok
+    mov r9d, ecx                      ; "this lambda takes %d parameter%s, but a function taking %d is needed here"
+    mov ecx, [rsi+Expr.nparams]
+    SEL_S r8, ecx, rax
+    ERR_AT VA(loc), "this lambda takes %d parameter%s, but a function taking %d is needed here"
+    jmp .error
+.shape_ok:
+    mov rdi, V(ctx)
+    mov rsi, V(e)
+    call new_lambda_func
+    mov V(f), rax
+    lea rdi, V(lc)                    ; ctx_init(&lc, f, ctx->mod, ctx)
+    mov rsi, rax
+    mov rcx, V(ctx)
+    mov rdx, [rcx+FnCtx.mod]
+    call ctx_init
+    mov qword V(body), 0
+    mov qword [VA(body)+8], 0
+    lea rax, V(body)
+    mov [VA(lc)+FnCtx.out], rax
+    lea rdi, V(lc)
+    call push_scope
+    mov rax, V(f)
+    mov rsi, V(e)
+    mov ecx, [rsi+Expr.nparams]
+    mov [rax+Func.nparams], rcx
+    lea edi, [rcx+1]
+    shl rdi, 3
+    call xalloc
+    mov rcx, V(f)
+    mov [rcx+Func.params], rax
+    mov rsi, V(e)
+    cmp dword [rsi+Expr.nparams], 64
+    jle .params_ok
+    ERR_AT VA(loc), "too many parameters"
+    jmp .error
+.params_ok:
+    mov dword V(bad), 0
+    mov dword V(i), 0
+.params:
+    mov eax, V(i)
+    mov rsi, V(e)
+    cmp eax, [rsi+Expr.nparams]
+    jge .params_done
+    imul rax, rax, Param_size
+    add rax, [rsi+Expr.params]
+    mov V(p), rax
+    mov rcx, [rax+Param.type]
+    test rcx, rcx
+    jz .untyped
+    mov rax, V(ctx)                   ; written: pt = resolve_type(ctx->mod, ctx->tbinds, p->type)
+    mov rdi, [rax+FnCtx.mod]
+    mov rsi, [rax+FnCtx.tbinds]
+    mov rdx, rcx
+    call resolve_type
+    mov V(pt), rax
+    jmp .have_pt
+.untyped:
+    cmp qword V(ft), 0                ; else from the expected function type, when that is known
+    je .unknown_type
+    mov rcx, V(ft)
+    mov eax, V(i)
+    mov rcx, [rcx+Type.args]
+    mov rdi, [rcx+rax*8]
+    call type_has_param
+    test al, al
+    jnz .unknown_type
+    mov rcx, V(ft)
+    mov eax, V(i)
+    mov rcx, [rcx+Type.args]
+    mov rax, [rcx+rax*8]
+    mov V(pt), rax
+    jmp .have_pt
+.unknown_type:
+    mov rax, V(p)
+    mov rcx, [rax+Param.name]
+    mov r8, rcx
+    ERR_AT rax+Param.loc, "cannot work out the type of the parameter `%s`; write it, as in `(int %s) => ...`"
+    mov rax, [t_error]
+    mov V(pt), rax
+    mov dword V(bad), 1
+.have_pt:
+    cmp qword V(ft), 0                ; a written type must be the one the context needs
+    je .pt_checked
+    mov rax, V(p)
+    cmp qword [rax+Param.type], 0
+    je .pt_checked
+    mov rcx, V(ft)
+    mov edx, V(i)
+    mov rcx, [rcx+Type.args]
+    mov rdi, [rcx+rdx*8]
+    mov rsi, V(pt)
+    cmp rsi, rdi
+    je .pt_checked
+    call type_has_param
+    test al, al
+    jnz .pt_checked
+    mov rax, V(pt)
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .pt_checked
+    mov rdi, rax
+    call type_str
+    mov V(v), rax
+    mov rcx, V(ft)
+    mov edx, V(i)
+    mov rcx, [rcx+Type.args]
+    mov rdi, [rcx+rdx*8]
+    call type_str
+    mov r9, rax
+    mov r8, V(v)
+    mov rax, V(p)
+    mov rcx, [rax+Param.name]
+    ERR_AT rax+Param.loc, "the parameter `%s` is `%s`, but a function taking `%s` is needed here"
+    mov dword V(bad), 1
+.pt_checked:
+    mov eax, V(i)
+    mov rcx, V(pt)
+    mov [VA(ptypes)+rax*8], rcx
+    mov rax, V(p)                     ; check_name_free(&lc, p->name, p->loc)
+    lea rdi, V(lc)
+    mov rsi, [rax+Param.name]
+    LOC_RDX rax+Param.loc
+    call check_name_free
+    mov edi, CVar_size                ; v = a new variable for the parameter
+    call xalloc
+    mov V(v), rax
+    mov rdx, V(p)
+    mov rcx, [rdx+Param.name]
+    mov [rax+CVar.name], rcx
+    mov rcx, V(pt)
+    mov [rax+CVar.type], rcx
+    mov r10, rax
+    COPY_LOC r10+CVar.loc, rdx+Param.loc
+    call next_id
+    mov rcx, V(v)
+    mov [rcx+CVar.id], eax
+    mov rdx, V(f)
+    mov [rcx+CVar.fn], rdx
+    mov byte [rcx+CVar.is_param], 1
+    mov byte [rcx+CVar.is_fixed], 1
+    mov byte [rcx+CVar.has_init], 1
+    mov byte [rcx+CVar.used], 1
+    mov dword [rcx+CVar.da], -1
+    mov rdx, V(p)                     ; cname = name is "_" ? "u_<id>" : "v_<name>"
+    mov rdi, [rdx+Param.name]
+    LSTR rsi, "_"
+    call strcmp
+    test eax, eax
+    jnz .named_param
+    mov rax, V(v)
+    mov esi, [rax+CVar.id]
+    LSTR rdi, "u_%d"
+    jmp .make_cname
+.named_param:
+    mov rax, V(p)
+    mov rsi, [rax+Param.name]
+    LSTR rdi, "v_%s"
+.make_cname:
+    xor eax, eax
+    call xfmt
+    mov rcx, V(v)
+    mov [rcx+CVar.cname], rax
+    mov eax, V(i)                     ; f->params[i] = v; and into the lambda's scope
+    mov rdx, V(f)
+    mov rdx, [rdx+Func.params]
+    mov [rdx+rax*8], rcx
+    mov rax, [VA(lc)+FnCtx.scope]
+    lea rdi, [rax+Scope.vars]
+    mov rsi, rcx
+    call vec_push8
+    inc dword V(i)
+    jmp .params
+.params_done:
+    mov qword V(want_ret), 0          ; the result type, when the context fixes it
+    mov rax, V(ft)
+    test rax, rax
+    jz .ret_set
+    mov rdi, [rax+Type.ret]
+    call type_has_param
+    test al, al
+    jnz .ret_set
+    mov rax, V(ft)
+    mov rax, [rax+Type.ret]
+    mov V(want_ret), rax
+.ret_set:
+    mov rax, V(want_ret)
+    test rax, rax
+    jz .ret_unknown
+    mov [VA(lc)+FnCtx.ret_type], rax
+    jmp .ret_done
+.ret_unknown:
+    mov byte [VA(lc)+FnCtx.ret_unknown], 1
+.ret_done:
+    cmp dword V(bad), 0
+    je .body
+    lea rdi, V(lc)
+    call pop_scope
+    jmp .error
+
+.body:
+    mov rax, V(e)
+    mov rsi, [rax+Expr.body_expr]
+    test rsi, rsi
+    jz .block_body
+    mov rax, V(want_ret)
+    cmp rax, [t_void]
+    jne .value_body
+    lea rdi, V(lc)                    ; a lambda with no result: the value is dropped
+    xor edx, edx
+    call check_expr
+    mov V(v), rax
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .body_done
+    mov rdi, rax
+    call cs_expr
+    lea rdi, V(body)
+    mov rsi, rax
+    call vec_push8
+    jmp .body_done
+.value_body:
+    lea rdi, V(lc)
+    mov rdx, V(want_ret)
+    call check_expr
+    mov V(v), rax
+    cmp qword V(want_ret), 0
+    je .result_open
+    mov r11, V(e)                     ; v = coerce(&lc, v, want_ret, e->body_expr->loc, "the lambda's result")
+    mov r11, [r11+Expr.body_expr]
+    lea rdi, V(lc)
+    mov rsi, rax
+    mov rdx, V(want_ret)
+    LOC_RCX r11+Expr.loc
+    LSTR r9, "the lambda's result"
+    call coerce
+    mov V(v), rax
+    jmp .have_value
+.result_open:                         ; the result type is whatever the body has
+    mov rcx, [rax+CExpr.type]
+    mov edx, [rcx+Type.kind]
+    cmp edx, TY_NONE
+    je .value_unknown
+    cmp edx, TY_EMPTY_LIST
+    je .value_unknown
+    cmp edx, TY_EMPTY_BRACES
+    jne .value_known
+.value_unknown:
+    mov rax, V(e)
+    mov rax, [rax+Expr.body_expr]
+    ERR_AT rax+Expr.loc, "cannot work out what this lambda gives back; write out the types where it is used"
+    CE_ERROR VA(loc)
+    mov V(v), rax
+.value_known:
+    mov rax, V(v)
+    mov rcx, [rax+CExpr.type]
+    mov [VA(lc)+FnCtx.ret_type], rcx
+    mov byte [VA(lc)+FnCtx.ret_unknown], 0
+.have_value:
+    mov rax, V(v)
+    mov rcx, [rax+CExpr.type]
+    cmp rcx, [t_void]
+    jne .return_value
+    mov rdi, rax
+    call cs_expr
+    lea rdi, V(body)
+    mov rsi, rax
+    call vec_push8
+    jmp .body_done
+.return_value:
+    mov edi, CS_RETURN
+    LOC_RSI VA(loc)
+    call cs_new
+    mov rcx, V(v)
+    mov [rax+CStmt.e], rcx
+    lea rdi, V(body)
+    mov rsi, rax
+    call vec_push8
+    jmp .body_done
+.block_body:
+    mov dword V(i), 0
+.stmts:
+    mov eax, V(i)
+    mov rcx, V(e)
+    mov rcx, [rcx+Expr.body_block]
+    cmp eax, [rcx+Stmt.nstmts]
+    jge .stmts_done
+    mov rdx, [rcx+Stmt.stmts]
+    mov rsi, [rdx+rax*8]
+    lea rdi, V(lc)
+    call check_stmt
+    inc dword V(i)
+    jmp .stmts
+.stmts_done:
+    cmp byte [VA(lc)+FnCtx.ret_unknown], 0
+    je .ret_known
+    mov rax, [t_void]
+    mov [VA(lc)+FnCtx.ret_type], rax
+    mov byte [VA(lc)+FnCtx.ret_unknown], 0
+.ret_known:
+    mov rax, [VA(lc)+FnCtx.ret_type]
+    cmp rax, [t_void]
+    je .body_done
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .body_done
+    cmp byte [VA(lc)+FnCtx.flow+Flow.dead], 0
+    jne .body_done
+    mov rdi, rax
+    call type_str
+    mov rcx, rax
+    mov rax, V(e)
+    mov rax, [rax+Expr.body_block]
+    ERR_AT rax+Stmt.end_loc, "this lambda returns `%s`, but this point can be reached without returning a value"
+.body_done:
+    lea rdi, V(lc)
+    call pop_scope
+    mov rax, [VA(lc)+FnCtx.ret_type]  ; f->ret = lc.ret_type ? lc.ret_type : t_void
+    test rax, rax
+    jnz .have_ret
+    mov rax, [t_void]
+.have_ret:
+    mov rcx, V(f)
+    mov [rcx+Func.ret], rax
+    lea rdi, V(ptypes)                ; f->ftype = type_func(ptypes, e->nparams, f->ret)
+    mov rsi, V(e)
+    mov esi, [rsi+Expr.nparams]
+    mov rdx, rax
+    call type_func
+    mov rcx, V(f)
+    mov [rcx+Func.ftype], rax
+    mov rax, [VA(body)]
+    mov [rcx+Func.body], rax
+    mov eax, [VA(body)+8]
+    mov [rcx+Func.nbody], eax
+    mov rax, [VA(lc)+FnCtx.cap_inner]
+    mov [rcx+Func.captures], rax
+    mov eax, [VA(lc)+FnCtx.cap_inner+8]
+    mov [rcx+Func.ncaptures], eax
+    lea rdi, [all_funcs]
+    mov rsi, rcx
+    call vec_push8
+    mov edi, CE_CLOSURE
+    mov rsi, V(f)
+    mov rsi, [rsi+Func.ftype]
+    LOC_RDX VA(loc)
+    call ce_new
+    mov rcx, V(f)
+    mov [rax+CExpr.fn], rcx
+    mov ecx, [VA(lc)+FnCtx.cap_init+8]
+    mov [rax+CExpr.nargs], ecx
+    mov rcx, [VA(lc)+FnCtx.cap_init]
+    mov [rax+CExpr.args], rcx
+    jmp .ret
+.error:
+    CE_ERROR VA(loc)
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; void comp_body(FnCtx *ctx, void *arg)                   rdi = ctx, rsi = arg (a CompState)
+;   The innermost part of a comprehension clause, called by lower_forin for the body of the
+;   loop over clause st->k: the `if` of the clause guards what follows; the last clause adds
+;   the element (or key and value) to the result; an earlier one starts the loop of the next.
+;   Slots: st = the state, e = the comprehension, cl = the clause, target = the statements
+;   that were being written, guarded = those under the clause's `if`, cond = its condition,
+;   mark = number of narrowings at the start, inner = a copy of the state for the next
+;   clause, loopv = statements of the next clause's loop, key/val = the checked element,
+;   kt/vt = their types, rt = the type of the result
+; ---------------------------------------------------------------------------
+FRAME comp_body
+LOCAL ctx
+LOCAL st
+LOCAL e
+LOCAL cl
+LOCAL loc, 16
+LOCAL target
+LOCAL guarded, 16
+LOCAL cond
+LOCAL mark
+LOCAL inner, CompState_size
+LOCAL loopv, 16
+LOCAL save
+LOCAL b
+LOCAL key
+LOCAL val
+LOCAL kt
+LOCAL vt
+LOCAL rt
+LOCAL ov
+LOCAL ia, 24
+comp_body:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(st), rsi
+    mov rax, [rsi+CompState.e]
+    mov V(e), rax
+    mov rdx, rax
+    COPY_LOC VA(loc), rdx+Expr.loc
+    mov rax, V(e)
+    mov rcx, [rax+Expr.comps]         ; cl = &e->comps[st->k]
+    mov edx, [rsi+CompState.k]
+    imul rdx, rdx, CompClause_size
+    add rcx, rdx
+    mov V(cl), rcx
+    mov rdx, [rdi+FnCtx.out]
+    mov V(target), rdx
+    mov qword V(guarded), 0
+    mov qword [VA(guarded)+8], 0
+    mov qword V(cond), 0
+    mov edx, [rdi+FnCtx.narrows+VEC_len]
+    mov V(mark), rdx
+    cmp qword [rcx+CompClause.cond], 0
+    je .no_cond
+    mov rsi, [rcx+CompClause.cond]    ; cond = check_cond(ctx, cl->cond, "the condition after `if`")
+    LSTR rdx, "the condition after `if`"
+    call check_cond
+    mov V(cond), rax
+    mov rcx, V(cl)
+    mov rdi, V(ctx)
+    mov rsi, [rcx+CompClause.cond]
+    mov edx, 1
+    call narrow_from_cond
+    mov rdi, V(ctx)
+    lea rax, V(guarded)
+    mov [rdi+FnCtx.out], rax
+.no_cond:
+    mov rsi, V(st)
+    mov rax, V(e)
+    mov ecx, [rsi+CompState.k]
+    inc ecx
+    cmp ecx, [rax+Expr.ncomps]
+    jge .last_clause
+
+    ; ---- not the last clause: the loop of the next clause, inside this one
+    mov rdx, rsi                      ; inner = *st; inner.k = st->k + 1
+    lea rdi, V(inner)
+    mov ecx, CompState_size / 8
+.copy_state:
+    mov rax, [rdx]
+    mov [rdi], rax
+    add rdx, 8
+    add rdi, 8
+    dec ecx
+    jnz .copy_state
+    mov rsi, V(st)
+    mov ecx, [rsi+CompState.k]
+    inc ecx
+    mov [VA(inner)+CompState.k], ecx
+    mov qword V(loopv), 0
+    mov qword [VA(loopv)+8], 0
+    mov rdi, V(ctx)
+    mov rax, [rdi+FnCtx.out]
+    mov V(save), rax
+    lea rax, V(loopv)
+    mov [rdi+FnCtx.out], rax
+    mov rax, V(e)                     ; lower_forin(ctx, &nc->vars, nc->iter, false, loc, comp_body, &inner)
+    mov rax, [rax+Expr.comps]
+    mov ecx, [VA(inner)+CompState.k]
+    imul rcx, rcx, CompClause_size
+    add rax, rcx
+    lea rcx, [comp_body]
+    mov [rsp], rcx
+    lea rcx, V(inner)
+    mov [rsp+8], rcx
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, [rax+CompClause.iter]
+    xor ecx, ecx
+    LOC_R8 VA(loc)
+    call lower_forin
+    mov rdi, V(ctx)
+    mov rax, V(save)
+    mov [rdi+FnCtx.out], rax
+    mov edi, CS_BLOCK
+    LOC_RSI VA(loc)
+    call cs_new
+    mov V(b), rax
+    mov rcx, [VA(loopv)]
+    mov [rax+CStmt.body], rcx
+    mov ecx, [VA(loopv)+8]
+    mov [rax+CStmt.nbody], ecx
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+    mov rsi, V(st)
+    cmp byte [VA(inner)+CompState.failed], 0
+    je .inner_ok
+    mov byte [rsi+CompState.failed], 1
+.inner_ok:
+    mov rax, [VA(inner)+CompState.out]   ; st->out->type = inner.out->type
+    mov rax, [rax+CVar.type]
+    mov rcx, [rsi+CompState.out]
+    mov [rcx+CVar.type], rax
+    jmp .clause_done
+
+    ; ---- the last clause: add the element
+.last_clause:
+    mov rax, V(e)                     ; key = check_expr(ctx, e->a, st->want_elem)
+    mov rsi, [rax+Expr.a]
+    mov rdx, V(st)
+    mov rdx, [rdx+CompState.want_elem]
+    mov rdi, V(ctx)
+    call check_expr
+    mov V(key), rax
+    mov rdx, V(st)
+    cmp qword [rdx+CompState.want_elem], 0
+    je .key_done
+    mov r11, V(e)                     ; key = coerce(ctx, key, want_elem, e->a->loc, "the key"/"the element")
+    mov r11, [r11+Expr.a]
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, [rdx+CompState.want_elem]
+    LOC_RCX r11+Expr.loc
+    mov rax, V(e)
+    LSTR r9, "the element"
+    LSTR r10, "the key"
+    cmp dword [rax+Expr.brace_kind], 1
+    cmove r9, r10
+    call coerce
+    mov V(key), rax
+.key_done:
+    mov qword V(val), 0
+    mov rax, V(e)
+    cmp dword [rax+Expr.brace_kind], 1
+    jne .value_done
+    mov rsi, [rax+Expr.b]             ; val = check_expr(ctx, e->b, st->want_val)
+    mov rdx, V(st)
+    mov rdx, [rdx+CompState.want_val]
+    mov rdi, V(ctx)
+    call check_expr
+    mov V(val), rax
+    mov rdx, V(st)
+    cmp qword [rdx+CompState.want_val], 0
+    je .value_done
+    mov r11, V(e)
+    mov r11, [r11+Expr.b]
+    mov rdi, V(ctx)
+    mov rsi, rax
+    mov rdx, [rdx+CompState.want_val]
+    LOC_RCX r11+Expr.loc
+    LSTR r9, "the value"
+    call coerce
+    mov V(val), rax
+.value_done:
+    mov rax, V(key)
+    mov rax, [rax+CExpr.type]
+    mov V(kt), rax
+    mov qword V(vt), 0
+    mov rcx, V(val)
+    test rcx, rcx
+    jz .types_known
+    mov rcx, [rcx+CExpr.type]
+    mov V(vt), rcx
+.types_known:
+    mov rsi, V(st)
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .failed
+    mov rcx, V(vt)
+    test rcx, rcx
+    jz .check_unknown
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .failed
+.check_unknown:
+    mov edx, [rax+Type.kind]          ; a key (or value) that says nothing about its type
+    cmp edx, TY_NONE
+    je .unknown
+    cmp edx, TY_EMPTY_LIST
+    je .unknown
+    cmp edx, TY_EMPTY_BRACES
+    je .unknown
+    cmp rax, [t_void]
+    je .unknown
+    test rcx, rcx
+    jz .known
+    mov edx, [rcx+Type.kind]
+    cmp edx, TY_NONE
+    je .unknown
+    cmp edx, TY_EMPTY_LIST
+    je .unknown
+    cmp edx, TY_EMPTY_BRACES
+    je .unknown
+    cmp rcx, [t_void]
+    jne .known
+.unknown:
+    mov rax, V(e)
+    mov rax, [rax+Expr.a]
+    ERR_AT rax+Expr.loc, "cannot work out what this comprehension holds; write the variable's type"
+    jmp .failed
+.known:
+    mov rax, V(e)
+    cmp dword [rax+Expr.brace_kind], 0
+    je .element_ok
+    mov rdi, V(kt)
+    call type_is_hashable
+    test al, al
+    jnz .element_ok
+    mov rdi, V(kt)
+    call type_str
+    mov rcx, rax
+    mov rax, V(e)
+    LSTR r8, "set element"
+    LSTR rdx, "map key"
+    cmp dword [rax+Expr.brace_kind], 1
+    cmove r8, rdx
+    mov rax, [rax+Expr.a]
+    ERR_AT rax+Expr.loc, "`%s` cannot be a %s"
+.failed:
+    mov rsi, V(st)
+    mov byte [rsi+CompState.failed], 1
+    jmp .clause_done
+.element_ok:
+    mov rdi, V(kt)                    ; rt = list<kt>, map<kt, vt> or set<kt>
+    mov rax, V(e)
+    mov eax, [rax+Expr.brace_kind]
+    test eax, eax
+    jz .rt_list
+    cmp eax, 1
+    je .rt_map
+    call type_set
+    jmp .rt_done
+.rt_list:
+    call type_list
+    jmp .rt_done
+.rt_map:
+    mov rsi, V(vt)
+    call type_map
+.rt_done:
+    mov V(rt), rax
+    mov rsi, V(st)
+    mov rcx, [rsi+CompState.out]
+    mov [rcx+CVar.type], rax
+    mov rcx, [rsi+CompState.init]
+    mov [rcx+CExpr.type], rax
+    mov rdi, [rsi+CompState.out]      ; ov = ce_var(st->out, loc)
+    LOC_RSI VA(loc)
+    call ce_var
+    mov V(ov), rax
+    mov rax, V(e)
+    mov eax, [rax+Expr.brace_kind]
+    test eax, eax
+    jnz .not_list
+    INTR I_LIST_PUSH, [t_void], VA(loc), 2, V(ov), V(key)
+    jmp .push_done
+.not_list:
+    cmp eax, 2
+    jne .is_map
+    INTR I_SET_ADD, [t_void], VA(loc), 2, V(ov), V(key)
+    jmp .push_done
+.is_map:
+    INTR I_MAP_SET, [t_void], VA(loc), 3, V(ov), V(key), V(val)
+.push_done:
+    mov rdi, rax
+    call cs_expr
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+
+    ; ---- the clause's `if`: what was written under it goes into an `if` statement
+.clause_done:
+    mov rcx, V(cl)
+    cmp qword [rcx+CompClause.cond], 0
+    je .done
+    mov rdi, V(ctx)
+    mov esi, V(mark)
+    call pop_narrows
+    mov rdi, V(ctx)
+    mov rax, V(target)
+    mov [rdi+FnCtx.out], rax
+    mov edi, CS_IF
+    LOC_RSI VA(loc)
+    call cs_new
+    mov V(b), rax
+    mov rcx, V(cond)
+    mov [rax+CStmt.e], rcx
+    mov rcx, [VA(guarded)]
+    mov [rax+CStmt.body], rcx
+    mov ecx, [VA(guarded)+8]
+    mov [rax+CStmt.nbody], ecx
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+.done:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; CExpr *check_comp(FnCtx *ctx, Expr *e, Type *expected)       rdi, rsi, rdx
+;   A comprehension `[x for ... if ...]`, `{k: v for ...}`, `{x for ...}`: a block that makes
+;   the result in a temporary and fills it in loops (lower_forin does each `for`, comp_body
+;   what is inside).
+;   Slots: st = the CompState, sv = the statements of the block, save = ctx->out on entry,
+;   dead = ctx->flow.dead on entry, loopv = the statements of the first loop
+; ---------------------------------------------------------------------------
+FRAME check_comp
+LOCAL ctx
+LOCAL e
+LOCAL expected
+LOCAL loc, 16
+LOCAL st, CompState_size
+LOCAL sv, 16
+LOCAL save
+LOCAL dead
+LOCAL loopv, 16
+LOCAL b
+check_comp:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(e), rsi
+    COPY_LOC VA(loc), rsi+Expr.loc
+    test rdx, rdx                     ; expected without its `?`
+    jz .have_expected
+    cmp dword [rdx+Type.kind], TY_OPT
+    jne .have_expected
+    mov rdx, [rdx+Type.elem]
+.have_expected:
+    xor eax, eax                      ; st = {0}; st.e = e
+    mov [VA(st)], rax
+    mov [VA(st)+8], rax
+    mov [VA(st)+16], rax
+    mov [VA(st)+24], rax
+    mov [VA(st)+32], rax
+    mov [VA(st)+40], rax
+    mov [VA(st)+48], rax
+    mov [VA(st)+CompState.e], rsi
+    test rdx, rdx
+    jz .expected_done
+    mov ecx, [rsi+Expr.brace_kind]
+    mov eax, [rdx+Type.kind]
+    test ecx, ecx
+    jnz .not_list
+    cmp eax, TY_LIST
+    jne .expected_done
+    mov rax, [rdx+Type.elem]
+    mov [VA(st)+CompState.want_elem], rax
+    jmp .expected_done
+.not_list:
+    cmp ecx, 1
+    jne .not_map
+    cmp eax, TY_MAP
+    jne .expected_done
+    mov rax, [rdx+Type.elem]
+    mov [VA(st)+CompState.want_elem], rax
+    mov rax, [rdx+Type.val]
+    mov [VA(st)+CompState.want_val], rax
+    jmp .expected_done
+.not_map:
+    cmp ecx, 2
+    jne .expected_done
+    cmp eax, TY_SET
+    jne .expected_done
+    mov rax, [rdx+Type.elem]
+    mov [VA(st)+CompState.want_elem], rax
+.expected_done:
+    mov qword V(sv), 0
+    mov qword [VA(sv)+8], 0
+    mov rdi, V(ctx)
+    mov rax, [rdi+FnCtx.out]
+    mov V(save), rax
+    movzx eax, byte [rdi+FnCtx.flow+Flow.dead]
+    mov V(dead), rax
+    lea rax, V(sv)
+    mov [rdi+FnCtx.out], rax
+    call push_scope
+    mov rdi, V(ctx)                   ; st.out = new_tmp(ctx, t_error)
+    mov rsi, [t_error]
+    call new_tmp
+    mov [VA(st)+CompState.out], rax
+    mov rax, V(e)                     ; st.init = ce_new(list/map/set, t_error, loc)
+    mov ecx, [rax+Expr.brace_kind]
+    mov edi, CE_LIST
+    mov edx, CE_MAP
+    mov esi, CE_SET
+    cmp ecx, 1
+    cmove edi, edx
+    cmp ecx, 1
+    jle .kind_set
+    mov edi, esi
+.kind_set:
+    mov rsi, [t_error]
+    LOC_RDX VA(loc)
+    call ce_new
+    mov [VA(st)+CompState.init], rax
+    mov rdi, [VA(st)+CompState.out]   ; emit(ctx, cs_let(st.out, st.init, loc))
+    mov rsi, rax
+    LOC_RDX VA(loc)
+    call cs_let
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+    mov qword V(loopv), 0
+    mov qword [VA(loopv)+8], 0
+    mov rdi, V(ctx)
+    lea rax, V(loopv)
+    mov [rdi+FnCtx.out], rax
+    mov rax, V(e)                     ; lower_forin(ctx, &e->comps[0].vars, e->comps[0].iter, false, loc,
+    mov rsi, [rax+Expr.comps]         ;   comp_body, &st)
+    mov rdx, [rsi+CompClause.iter]
+    xor ecx, ecx
+    LOC_R8 VA(loc)
+    lea rax, [comp_body]
+    mov [rsp], rax
+    lea rax, V(st)
+    mov [rsp+8], rax
+    call lower_forin
+    mov rdi, V(ctx)
+    lea rax, V(sv)
+    mov [rdi+FnCtx.out], rax
+    mov edi, CS_BLOCK
+    LOC_RSI VA(loc)
+    call cs_new
+    mov V(b), rax
+    mov rcx, [VA(loopv)]
+    mov [rax+CStmt.body], rcx
+    mov ecx, [VA(loopv)+8]
+    mov [rax+CStmt.nbody], ecx
+    mov rdi, V(ctx)
+    mov rsi, rax
+    call emit
+    mov rdi, V(ctx)
+    call pop_scope
+    mov rdi, V(ctx)
+    mov rax, V(save)
+    mov [rdi+FnCtx.out], rax
+    mov rax, V(dead)
+    mov [rdi+FnCtx.flow+Flow.dead], al
+    cmp byte [VA(st)+CompState.failed], 0
+    jne .failed
+    mov rax, [VA(st)+CompState.out]
+    mov rax, [rax+CVar.type]
+    cmp dword [rax+Type.kind], TY_ERROR
+    jne .make_block
+    cmp dword [error_count], 0        ; (a failure that told nothing yet is told now)
+    jne .failed
+    ERR_AT VA(loc), "cannot work out what this comprehension holds"
+.failed:
+    CE_ERROR VA(loc)
+    jmp .ret
+.make_block:
+    mov rdi, [VA(st)+CompState.out]   ; ce_block(sv, ce_var(st.out, loc), st.out->type, loc)
+    LOC_RSI VA(loc)
+    call ce_var
+    mov rdx, rax
+    mov rcx, [VA(st)+CompState.out]
+    mov rcx, [rcx+CVar.type]
+    mov rdi, [VA(sv)]
+    mov rsi, [VA(sv)+8]
+    LOC_R8 VA(loc)
+    call ce_block
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; CExpr *check_try(FnCtx *ctx, Expr *e)                      rdi = ctx, rsi = e
+;   `try e`: e must be a Result; its failure is returned from the enclosing function (which
+;   must return a Result with the same failure type), its success is the value. Builds
+;       { let t = e; if (tag(t) == 1) return Err(t.error); } t.value
+;   Slots: v = the checked operand, rs = the symbol of `Result`, rt = the function's result
+;   type, sv = the statements of the block, t = the temporary, tag/errv/mk/okv = the parts
+; ---------------------------------------------------------------------------
+FRAME check_try
+LOCAL ctx
+LOCAL e
+LOCAL loc, 16
+LOCAL v
+LOCAL rs
+LOCAL rt
+LOCAL sv, 16
+LOCAL t
+LOCAL tag
+LOCAL c
+LOCAL errv
+LOCAL mk
+LOCAL r
+LOCAL okv
+check_try:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(e), rsi
+    COPY_LOC VA(loc), rsi+Expr.loc
+    mov rsi, [rsi+Expr.a]
+    xor edx, edx
+    call check_expr
+    mov V(v), rax
+    mov rcx, [rax+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .ret
+    xor eax, eax                      ; rs = prelude ? mod_lookup_own(prelude, intern("Result")) : NULL
+    cmp qword [prelude], 0
+    je .have_rs
+    LSTR rdi, "Result"
+    call intern
+    mov rsi, rax
+    mov rdi, [prelude]
+    call mod_lookup_own
+.have_rs:
+    mov V(rs), rax
+    test rax, rax
+    jz .not_result
+    mov rcx, V(v)
+    mov rcx, [rcx+CExpr.type]
+    cmp dword [rcx+Type.kind], TY_ENUM
+    jne .not_result
+    mov rdx, [rax+Sym.type]
+    cmp [rcx+Type.decl], rdx
+    je .is_result
+.not_result:
+    mov rax, V(v)
+    mov rdi, [rax+CExpr.type]
+    call type_str
+    mov rcx, rax
+    ERR_AT VA(loc), "`try` works on a `Result`, but this is `%s`"
+    jmp .error
+.is_result:
+    mov rax, V(ctx)
+    mov rcx, [rax+FnCtx.ret_type]
+    mov V(rt), rcx
+    cmp byte [rax+FnCtx.ret_unknown], 0
+    jne .not_in_result
+    test rcx, rcx
+    jz .not_in_result
+    cmp dword [rcx+Type.kind], TY_ENUM
+    jne .not_in_result
+    mov rdx, V(rs)
+    mov rdx, [rdx+Sym.type]
+    cmp [rcx+Type.decl], rdx
+    je .in_result
+.not_in_result:
+    ERR_AT VA(loc), "`try` passes a failure back to the caller, so the enclosing function must return a `Result`"
+    jmp .error
+.in_result:
+    mov rax, V(v)
+    mov rax, [rax+CExpr.type]
+    mov rax, [rax+Type.args]
+    mov rax, [rax+8]                  ; the operand's failure type
+    mov rcx, V(rt)
+    mov rcx, [rcx+Type.args]
+    mov rcx, [rcx+8]                  ; the function's
+    cmp rax, rcx
+    je .same_failure
+    mov rdi, rax
+    call type_str
+    mov V(t), rax
+    mov rax, V(rt)
+    mov rax, [rax+Type.args]
+    mov rdi, [rax+8]
+    call type_str
+    mov r8, rax
+    mov rcx, V(t)
+    ERR_AT VA(loc), "`try` would pass on a failure of type `%s`, but this function's failures are `%s`"
+    jmp .error
+.same_failure:
+    mov qword V(sv), 0
+    mov qword [VA(sv)+8], 0
+    mov rax, V(v)                     ; t = new_tmp(ctx, v->type); let t = v
+    mov rdi, V(ctx)
+    mov rsi, [rax+CExpr.type]
+    call new_tmp
+    mov V(t), rax
+    mov rdi, rax
+    mov rsi, V(v)
+    LOC_RDX VA(loc)
+    call cs_let
+    lea rdi, V(sv)
+    mov rsi, rax
+    call vec_push8
+    mov edi, CE_ENUM_TAG              ; tag = the case number of t
+    mov rsi, [t_int]
+    LOC_RDX VA(loc)
+    call ce_new
+    mov V(tag), rax
+    mov rdi, V(t)
+    LOC_RSI VA(loc)
+    call ce_var
+    mov rcx, V(tag)
+    mov [rcx+CExpr.a], rax
+    mov edi, CS_IF
+    LOC_RSI VA(loc)
+    call cs_new
+    mov V(c), rax
+    xor edi, edi                      ; c->e = ce_cmp(OP_EQ, tag, ce_int(1, t_int, loc), loc)
+    mov edi, 1
+    mov rsi, [t_int]
+    LOC_RDX VA(loc)
+    call ce_int
+    mov edi, OP_EQ
+    mov rsi, V(tag)
+    mov rdx, rax
+    LOC_RCX VA(loc)
+    call ce_cmp
+    mov rcx, V(c)
+    mov [rcx+CStmt.e], rax
+    mov rax, V(v)                     ; errv = the failure of t
+    mov rax, [rax+CExpr.type]
+    mov rax, [rax+Type.args]
+    mov rsi, [rax+8]
+    mov edi, CE_ENUM_GET
+    LOC_RDX VA(loc)
+    call ce_new
+    mov V(errv), rax
+    mov rdi, V(t)
+    LOC_RSI VA(loc)
+    call ce_var
+    mov rcx, V(errv)
+    mov [rcx+CExpr.a], rax
+    mov dword [rcx+CExpr.index], 1
+    mov dword [rcx+CExpr.index2], 0
+    mov edi, CE_ENUM                  ; mk = Err(errv), of the function's result type
+    mov rsi, V(rt)
+    LOC_RDX VA(loc)
+    call ce_new
+    mov V(mk), rax
+    mov dword [rax+CExpr.index], 1
+    mov dword [rax+CExpr.nargs], 1
+    mov edi, 8
+    call xalloc
+    mov rcx, V(mk)
+    mov [rcx+CExpr.args], rax
+    mov rdx, V(errv)
+    mov [rax], rdx
+    mov edi, CS_RETURN
+    LOC_RSI VA(loc)
+    call cs_new
+    mov V(r), rax
+    mov rcx, V(mk)
+    mov [rax+CStmt.e], rcx
+    mov edi, 8
+    call xalloc
+    mov rcx, V(c)
+    mov [rcx+CStmt.body], rax
+    mov rdx, V(r)
+    mov [rax], rdx
+    mov dword [rcx+CStmt.nbody], 1
+    lea rdi, V(sv)
+    mov rsi, rcx
+    call vec_push8
+    mov rax, V(v)                     ; okv = the value of t
+    mov rax, [rax+CExpr.type]
+    mov rax, [rax+Type.args]
+    mov rsi, [rax]
+    mov edi, CE_ENUM_GET
+    LOC_RDX VA(loc)
+    call ce_new
+    mov V(okv), rax
+    mov rdi, V(t)
+    LOC_RSI VA(loc)
+    call ce_var
+    mov rcx, V(okv)
+    mov [rcx+CExpr.a], rax
+    mov dword [rcx+CExpr.index], 0
+    mov dword [rcx+CExpr.index2], 0
+    mov rdi, [VA(sv)]                 ; ce_block(sv, okv, okv->type, loc)
+    mov rsi, [VA(sv)+8]
+    mov rdx, rcx
+    mov rcx, [rcx+CExpr.type]
+    LOC_R8 VA(loc)
+    call ce_block
+    jmp .ret
+.error:
+    CE_ERROR VA(loc)
+.ret:
+    LEAVE
+
+; ---------------------------------------------------------------------------
+; CExpr *check_conv(FnCtx *ctx, Expr *e)                     rdi = ctx, rsi = e
+;   `T(x)` for a built-in type T: text of anything, a conversion between numbers and chars.
+;   Slots: to = the target type, a = the operand, from = its type, lit = the operand as a
+;   literal of the target type, c = the conversion
+; ---------------------------------------------------------------------------
+FRAME check_conv
+LOCAL ctx
+LOCAL e
+LOCAL loc, 16
+LOCAL to
+LOCAL a
+LOCAL from
+LOCAL lit
+LOCAL ok
+check_conv:
+    ENTER 16
+    mov V(ctx), rdi
+    mov V(e), rsi
+    COPY_LOC VA(loc), rsi+Expr.loc
+    mov rax, V(ctx)
+    mov rdi, [rax+FnCtx.mod]
+    mov rsi, [rax+FnCtx.tbinds]
+    mov rdx, V(e)
+    mov rdx, [rdx+Expr.texpr]
+    call resolve_type
+    mov V(to), rax
+    mov rdi, rax                      ; a = check_expr(ctx, e->a, type_is_number(to) ? to : NULL)
+    call type_is_number
+    xor edx, edx
+    test al, al
+    jz .operand
+    mov rdx, V(to)
+.operand:
+    mov rax, V(e)
+    mov rsi, [rax+Expr.a]
+    mov rdi, V(ctx)
+    call check_expr
+    mov V(a), rax
+    mov rcx, [rax+CExpr.type]
+    mov V(from), rcx
+    cmp dword [rcx+Type.kind], TY_ERROR
+    je .ret
+    mov rax, V(to)
+    cmp rax, [t_string]
+    jne .not_text
+    cmp rcx, [t_void]
+    jne .text
+    ERR_AT VA(loc), "this gives no value to convert"
+    jmp .error
+.text:
+    COERCE_UNKNOWN
+    mov rdi, V(ctx)
+    mov rsi, V(a)
+    LOC_RDX VA(loc)
+    call show_expr
+    jmp .ret
+.not_text:
+    cmp rcx, rax                      ; the same type: nothing to do
+    jne .convert
+    mov rax, V(a)
+    jmp .ret
+.convert:
+    cmp dword [rcx+Type.kind], TY_PY  ; from Python
+    jne .not_py
+    mov rdi, rax
+    call type_is_number
+    test al, al
+    jnz .from_py
+    mov rax, V(to)
+    cmp rax, [t_bool]
+    je .from_py
+    cmp rax, [t_char]
+    jne .not_py
+.from_py:
+    mov rdi, V(ctx)
+    mov rsi, V(a)
+    mov rdx, V(to)
+    call py_coerce
+    jmp .ret
+.not_py:
+    mov dword V(ok), 0
+    mov rdi, V(to)
+    call type_is_number
+    test al, al
+    jz .to_not_number
+    mov rdi, V(from)                  ; a number converts from a number or a char
+    call type_is_number
+    test al, al
+    jnz .ok
+    mov rax, V(from)
+    cmp rax, [t_char]
+    jne .check_ok
+    jmp .ok
+.to_not_number:
+    mov rax, V(to)
+    cmp rax, [t_char]
+    jne .check_ok
+    mov rdi, V(from)                  ; a char converts from an integer
+    call type_is_int
+    test al, al
+    jz .check_ok
+.ok:
+    mov dword V(ok), 1
+.check_ok:
+    cmp dword V(ok), 0
+    jne .allowed
+    mov rax, V(from)
+    cmp rax, [t_string]
+    jne .plain_message
+    mov rdi, V(to)
+    call type_is_number
+    test al, al
+    jz .plain_message
+    mov rdi, V(to)                    ; "`T(...)` does not read text; use `parse_float(...)`/`parse_int(...)`..."
+    call type_is_float
+    LSTR r8, "int"
+    LSTR rdx, "float"
+    test al, al
+    cmovne r8, rdx
+    mov rdi, V(to)
+    mov V(lit), r8
+    call type_str
+    mov rcx, rax
+    mov r8, V(lit)
+    ERR_AT VA(loc), "`%s(...)` does not read text; use `parse_%s(...)`, which gives `none` when the text is not a number"
+    jmp .error
+.plain_message:
+    mov rdi, V(from)
+    call type_str
+    mov V(lit), rax
+    mov rdi, V(to)
+    call type_str
+    mov r8, rax
+    mov rcx, V(lit)
+    ERR_AT VA(loc), "a `%s` cannot be converted to `%s`"
+    jmp .error
+.allowed:
+    mov rdi, V(ctx)                   ; a literal that fits is simply of the new type
+    mov rsi, V(a)
+    mov rdx, V(to)
+    call try_coerce
+    mov V(lit), rax
+    test rax, rax
+    jz .not_literal
+    mov rcx, V(a)
+    mov edx, [rcx+CExpr.kind]
+    cmp edx, CE_INT
+    je .literal_kind
+    cmp edx, CE_FLOAT
+    jne .not_literal
+.literal_kind:
+    mov rcx, V(to)
+    cmp [rax+CExpr.type], rcx
+    jne .not_literal
+    jmp .ret
+.not_literal:
+    mov rax, V(a)
+    cmp dword [rax+CExpr.kind], CE_INT
+    jne .make_conv
+    mov rdi, V(from)
+    call type_is_int
+    test al, al
+    jz .make_conv
+    mov rdi, V(to)
+    call type_is_int
+    test al, al
+    jz .make_conv
+    mov rdi, V(to)                    ; "%lld does not fit in `%s`"
+    call type_str
+    mov r8, rax
+    mov rax, V(a)
+    mov rcx, [rax+CExpr.ival]
+    ERR_AT VA(loc), "%lld does not fit in `%s`"
+    jmp .error
+.make_conv:
+    mov edi, CE_CONV
+    mov rsi, V(to)
+    LOC_RDX VA(loc)
+    call ce_new
+    mov rcx, V(a)
+    mov [rax+CExpr.a], rcx
+    mov byte [rax+CExpr.checked], 1
+    jmp .ret
+.error:
+    CE_ERROR VA(loc)
+.ret:
+    LEAVE
+
+
+section .note.GNU-stack noexec
