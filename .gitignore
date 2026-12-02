@@ -1,3 +1,5 @@
 *.o
 .claude/
 build/
+bench/*.bin
+bench/*.cs
