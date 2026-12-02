@@ -576,7 +576,7 @@ static int release_to_loop(void) {
 
 static char *ex(CExpr *e);
 static void st_list(CStmt **ss, int n);
-static bool uq_is_fresh(CExpr *e);
+bool uq_is_fresh(CExpr *e);           // also used by the native code generator
 static void uq_place(CExpr *p);
 
 static const char *cv(CVar *v) { return v->is_ref ? xfmt("(*%s)", v->cname) : v->cname; }
@@ -1865,7 +1865,7 @@ static void uq_assigned(CVar *v, CExpr *e) {
     if (uq_fresh(e, &dep) && dep) { UqDep d = { v, dep }; vec_push(uq_deps, d); }
 }
 
-static bool uq_is_fresh(CExpr *e) {
+bool uq_is_fresh(CExpr *e) {
     CVar *dep;
     return uq_fresh(e, &dep);
 }
@@ -1900,7 +1900,7 @@ static void uq_stmts(CStmt **ss, int n) {
     }
 }
 
-static void find_unique_locals(Func *f) {
+void find_unique_locals(Func *f) {
     uq_cands.len = uq_bad.len = uq_deps.len = uq_written.len = 0;
     for (int i = 0; i < f->nparams; i++)
         if (f->params[i]->is_ref && f->params[i]->type->kind == TY_LIST) vec_push(uq_cands, f->params[i]);
