@@ -31,6 +31,7 @@ build/csafe build hello.csafe -o hello # compile a program
 build/csafe run hello.csafe            # compile and run
 build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
+CSAFE_FLAGS="--backend native" make test   # the same tests through the native back end
 
 make asm                               # builds build/csafe-asm: the same compiler, written in assembly
 make compare                           # checks that the two compilers give identical output

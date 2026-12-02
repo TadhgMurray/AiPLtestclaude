@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the conformance tests. Usage: tests/run_tests.sh [name-filter]
 #   CSAFE_TEST_SKIP=pattern leaves out tests whose path matches (for example `python` where Python is not installed)
+#   CSAFE_FLAGS="--backend native" runs them through the native code generator (programs with foreign imports are left out)
 #   tests/run/NAME.csafe + NAME.out            must build, and print exactly NAME.out
 #   tests/reject/NAME.csafe                    must be refused, with the error on the line marked `// ERROR`
 #   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
@@ -19,6 +20,8 @@ one() {
         name="$kind"; kind=$(basename "$(dirname "$dir")"); expected="$dir/expected.out"
     fi
     exe="$TMP/$kind-$name"
+    # the native code generator cannot link foreign code: those programs are left out when it is asked for
+    case " $CSAFE_FLAGS " in *" native "*) if grep -q -E '^import (c|cpp|python) ' "$f"; then echo "SKIP $kind/$name"; return; fi;; esac
     case "$kind" in
     run)
         if ! "$CS" build $CSAFE_FLAGS --quiet --opt "$OPT" "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
@@ -58,6 +61,6 @@ export -f one
   find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | grep -v -E -- "${CSAFE_TEST_SKIP:-^$}" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true
-p=$(grep -c '^PASS' "$TMP/results"); n=$(wc -l <"$TMP/results")
+p=$(grep -c '^PASS' "$TMP/results"); n=$(grep -c -v '^SKIP' "$TMP/results")
 echo "$p of $n tests pass"
 [ "$p" = "$n" ]
