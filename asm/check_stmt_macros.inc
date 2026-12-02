@@ -1,9 +1,9 @@
 ; Macros and layouts private to check_stmt.asm.
 ;
-; layouts.inc has the structures of the C headers, but not yet FnCtx and Scope (both are
-; declared in check.h and only used by the checker). They are given here, in exactly the
-; layout the C compiler gives them (unit tests: see the offsetof check in the work notes);
-; they stand behind %ifndef so that this file keeps working once layouts.inc has them.
+; layouts.inc has the structures of the C headers, but not (yet) FnCtx and Scope, which
+; check.h declares for the checker's files. They are given here with the offsets the C
+; compiler gives them (taken with offsetof from check.h); they stand behind %ifndef so
+; that this file keeps working once layouts.inc has them.
 
 %ifndef FnCtx_size
 %define FnCtx_size 320
