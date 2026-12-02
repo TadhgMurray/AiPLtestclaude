@@ -1539,7 +1539,13 @@ csafe check main.csafe             check and prove, build nothing
 | `--strict` | Treat the whole program as `strict` ([11.4](#114-strict)). |
 | `--explain` | Print the proof report ([11.9](#119-the-proof-report)). |
 | `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
+| `--no-prove` | Turn the prover off: every obligation is tested at run time. |
 | `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
+| `--emit-c PATH` | Keep the generated C. |
+| `--opt N` | The optimization level given to the C compiler. |
+| `--quiet` | Do not print warnings. |
+
+Options are written before the file name. With `run`, what follows the file name is passed to the program.
 
 ### 17.2 Messages
 
@@ -1551,8 +1557,10 @@ The compiler reads all of a program's CSafe source at once. Build time is not a 
 
 ### 17.4 Two code generators
 
-- **Through C.** The compiler writes one C file and has clang optimize it. Facts the prover established, such as ranges and the absence of overlap, are passed along so the optimizer can use them. This is the path for best speed, and the one that foreign code uses.
-- **Native.** The compiler writes x86-64 machine code and the executable file itself. It needs no other tool. It exists for independence and for comparison.
+- **Through C.** The compiler writes one C file and has clang optimize it. This is the path for best speed, and the one that foreign code uses.
+- **Native.** The compiler chooses the x86-64 instructions, encodes them, and writes the executable file itself. It needs no other tool when a program is built. The run-time library is the same one, kept as a ready-made image beside the compiler; the executable is that image plus the program's code and data. It exists for independence and for comparison, and makes no attempt at loop optimization.
+
+Both generators give programs that behave the same: the same output and the same stops, with the same messages and locations. Two differences: programs with foreign imports need the C path, and natively built programs run their parallel loops on one thread (the results are the same, because how a loop is cut into chunks never depends on the number of threads).
 
 A benchmark suite holds the same programs in CSafe and C++, and reports both generators against C++.
 
@@ -1563,6 +1571,7 @@ The compiler is written twice: once in C, and once in hand-written x86-64 assemb
 - Both accept exactly the language in this document.
 - For the same input, both must produce byte-for-byte identical output: the generated C, the native executable, and every message.
 - The C implementation is written first and is the reference while the language is still changing.
+- The assembly implementation replaces the C one part by part. Each part follows the same calling convention as the C it replaces, so that a compiler built from any mixture of the two can be tested against the reference at every step.
 
 ### 17.6 Tests
 
