@@ -427,12 +427,27 @@ Safety checks that cannot be proved are done at run time, so ordinary code is ne
 Three things are rejected: an unproved obligation in `strict` code, an `assert` that is not proved, and parallel code whose tasks could collide. For example:
 
 ```
-int total = 0;
-parallel for x in 0..10 {
-    total += x;
+int main() {
+    int total = 0;
+    parallel for x in 0..10 {
+        total += x;
+    }
+    print(total);
+    return 0;
 }
 ```
 
 ```
-error: every pass of this parallel loop would change `total`; give each pass its own variable inside the loop, or combine results with `reduce (total: ...)`
+sum.csafe:4:9: error: every pass of this parallel loop would change `total`
+  |
+4 |         total += x;
+  |         ^^^^^
+  = note: the passes run at the same time, so they cannot share a variable that changes
+  = help: give each pass its own variable inside the loop, or combine results with `reduce (total: ...)`
+sum.csafe:2:9: note: `total` is declared outside the loop, here
+  |
+2 |     int total = 0;
+  |         ^^^^^
 ```
+
+Every message has this shape: what is wrong and where, what the compiler knows about it (`note`), what to write instead (`help`), and the other place involved when there is one. A misspelled name gets a `did you mean`, and a proof that fails says what could not be shown, with values that nothing rules out. [ERRORS.md](ERRORS.md) describes them.

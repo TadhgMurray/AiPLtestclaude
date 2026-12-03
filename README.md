@@ -49,6 +49,8 @@ Options go before the file name:
 | `--leak-check` | Report class instances still alive when `main` returns |
 | `--backend native` | Write the executable directly, without clang (see below). The default is `--backend c`. |
 | `--quiet` | Hide warnings |
+| `--color WHEN` | Colour in messages: `auto` (only on a terminal; the default), `always`, `never` |
+| `--messages json` | Print each message as one JSON object per line, for editors and other tools |
 | `--opt N` | The C optimization level (default 2) |
 | `--emit-c PATH` | Keep the generated C |
 
@@ -60,11 +62,14 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 |---|---|
 | `SPEC.md` | The language specification |
 | `docs/TOUR.md` | A tour of the language in tested examples |
+| `docs/ERRORS.md` | The error messages: what they contain, the rules for writing them, how they are tested |
+| `docs/REVIEW.md` | Outside reviews of the language, as received, and what was done about each |
+| `docs/DESIGN_NOTES.md` | Proposals for after version 1 |
 | `src/` | The compiler, in C: lexer, parser, checker, prover, C code generator |
 | `asm/` | The second implementation of the compiler, in hand-written x86-64 assembly |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
-| `tests/` | Conformance tests: programs that must run, be refused, or stop, and expected proof reports |
+| `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, and expected messages |
 | `bench/` | Benchmarks, each in CSafe and C++ |
 
 ## Status
@@ -81,6 +86,29 @@ The specification describes eight build stages. This table says where the implem
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
 | 8 | The compiler again in assembly | Done: all 18 parts (20,096 lines of C) are also written by hand in x86-64 assembly (78,917 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 329 test and benchmark programs; see `asm/README.md` |
+
+### Messages
+
+```
+shop.csafe:14:14: error: cannot show that the index is inside the list
+   |
+14 |     return xs[len(xs) - 1];
+   |              ^
+   = note: `last` is strict, so this must be proved when compiling
+   = note: what could not be shown: `len(xs) > 0`
+   = note: for example, nothing here rules out `len(xs)` = 0
+   = help: add `requires len(xs) > 0` to `last`, or test it first with `if (len(xs) > 0)`
+```
+
+A message says what is wrong and where, what the compiler knows about it, and what to write instead; when the mistake lies between two places, it shows both.
+
+- A name that is not found gets the nearest one that would have been accepted (``did you mean `count`?``), and a name from another language gets its name here (`` `println` is called `print` in CSafe ``).
+- The parser knows the habits of other languages: `=` in a condition, `and`, `elif`, `new`, `let`, `const`, `def`, `switch`, `for (x in xs)`.
+- A proof that fails says what could not be shown, in the words of the program, with values that nothing rules out, and where a `requires`, a test or an `invariant` would settle it.
+- One mistake gives one message, and warnings are held back until there are no errors.
+- `--messages json` prints the same messages as one JSON object per line.
+
+Both compilers print them identically. Every program in `tests/reject` and 30 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 
