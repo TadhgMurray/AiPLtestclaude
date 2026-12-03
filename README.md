@@ -113,6 +113,29 @@ The specification describes eight build stages. This table says where the implem
 | 7 | Native x86-64 code generator | Done for the core language: see below |
 | 8 | The compiler again in assembly | Done, then frozen: all 19 parts were also written by hand in x86-64 assembly (84,804 lines), and at commit `130f0fe` that compiler gave the same messages, proof reports, generated C and native executables as the C one, byte for byte, on all 374 test and benchmark programs. Since then only the C compiler is kept up; see below and `asm/README.md` |
 
+### Arrays
+
+Next to the list `T[]` there is the array `T[N]`, in one and more dimensions (SPEC §4.4.1):
+
+```
+fixed int rows = 4;
+fixed int cols = 3;
+
+struct Body { float[3] pos; float[3] vel; float mass; }
+
+void clear(ref float[rows][cols] m) {
+    for i in 0..rows {
+        for j in 0..cols { m[i][j] = 0.0; }     // both indexes proved: no test when the program runs
+    }
+}
+```
+
+- The length is part of the type: a whole number or a `fixed` global. `float[4][3]` is 4 rows of 3; `float[][3]` is a list of `float[3]`.
+- An array is a value stored in place, in a local, a field, a list element or another array. Nothing is allocated. Assigning and passing copy it; `ref` does not.
+- `len(a)` is a constant. An index that is a constant is decided when compiling, and out of range is an error. Any other index is proved or tested against the length in the type.
+- It is made from a written list of the right length, a fill (`[0.0] * 16`) or a comprehension over a known range. `list(a)` and slices give lists; `int[3](xs)` makes an array from a list and tests the length.
+- It works with `for`, `==`, `in`, patterns, generics, map keys and parallel loops, and holds any type a list holds. Both code generators build it the same way.
+
 ### Messages
 
 ```
@@ -174,12 +197,14 @@ Other options: `--strict` makes every unproved obligation an error (as does `str
 |---|---|---|---|---|
 | sieve | A large list of flags | 109% | 92% | 7 of 7 |
 | nbody | Structs of floats in a list | 105% | 37% | 33 of 33 |
+| nbody_array | The same with `Body[5]` and `float[3]` fields | 134% | 40% | 38 of 38 |
 | matmul | Flat matrices, `i * n + j` indexing | 95% | 19% | 26 of 27 |
+| matmul_array | The same with `float[400][400]` | 112% | 24% | 20 of 20 |
 | fib | Function calls, small arithmetic | 58% | 42% | 2 of 3 |
 | collatz | Arithmetic that could overflow | 62% | 51% | 2 of 5 |
 | words | Short strings and a map | 59% | 46% | 4 of 13 |
 
-Through C, where everything is proved, CSafe matches C++. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+Through C, where everything is proved, CSafe matches C++. The two `_array` programs are the list programs with fixed-size arrays, each against a C++ program written with `std::array`. With arrays `nbody` takes 235 ms where the list version takes 302 ms (788 ms against 861 ms natively), and every index is proved because the lengths are in the types. `matmul` runs for about 25 ms either way, which is too short to tell the two apart. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
 
 The native generator is there for independence and for comparison, not for speed: it has no loop optimizations and no vectorization and keeps only a handful of variables in registers, which costs most in the floating-point loops of `matmul` and `nbody`.
 

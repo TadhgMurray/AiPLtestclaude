@@ -236,6 +236,7 @@ Every expression has one type, known when the program is compiled. In this docum
 | `char` | One character (a Unicode code point) | `'a'` |
 | `byte` | Whole number from 0 to 255: the unit raw file and network data is made of | |
 | `T[]` | List of `T`, which can grow | `[1, 2, 3]` |
+| `T[N]` | Array: exactly `N` values of `T`, stored in place ([4.4.1](#441-arrays)) | `float[3]` |
 | `map[K, V]` | Lookup table from keys to values | `{"ada": 36}` |
 | `set[T]` | Collection with no duplicates | `{1, 2, 3}` |
 | `(A, B)` | Tuple: a fixed group of values, possibly of different types | `(1, "a")` |
@@ -310,9 +311,71 @@ A `T[]` is an ordered, growable list. Positions start at 0.
 
 More operations are in the standard library ([16](#16-standard-library-provisional)).
 
+### 4.4.1 Arrays
+
+A `T[N]` is an array: exactly `N` values of type `T`. The length is part of the type. `float[3]` and `float[4]` are different types, and neither is a `float[]`.
+
+```
+float[3] v = [1.0, 2.0, 3.0];
+float[16] m = [0.0] * 16;                           // sixteen zeros
+int[5] squares = [i * i for i in 0..5];
+
+fixed int rows = 4;
+fixed int cols = 3;
+float[rows][cols] table = [[0.0] * cols] * rows;    // 4 rows of 3
+table[3][2] = 1.5;                                  // row 3, column 2
+```
+
+**The length.** `N` is a whole number, or the name of a `fixed` global whose value is known when compiling: a whole number, or `+`, `-`, `*`, `/`, `%` of whole numbers and of other such globals. A local, a parameter or a global that can change is an error. So is a length below 1 (a list can be empty; an array cannot), and so is an array that would take more than a gigabyte.
+
+**More dimensions.** The lengths are read in the order of the indexes. `float[4][3] m` is 4 rows of 3: `m[i]` is a `float[3]` for `0 <= i < 4`, and `m[i][j]` is a `float` for `0 <= j < 3`. `[]` and `[N]` mix by the same rule: `float[3][]` is an array of 3 lists, and `float[][3]` is a list of `float[3]`. With `?`, `int?[4]` is 4 values that may each be `none`, and `int[4]?` is an array or `none`.
+
+**Stored in place.** An array is a value ([4.10](#410-values-and-shared-objects)). Its elements lie one after the other inside whatever holds it: the local variable, the field of a struct or class, the element of a list, the outer array. Nothing is allocated and no length is stored. Assigning or passing an array copies its elements. A `ref` parameter takes it without a copy and may change it ([7.2](#72-parameters)); that is the way to pass a big one.
+
+A local array lives on the stack. One that does not fit stops the program with `out of stack` ([11.8](#118-stops)); the stack is usually 8 megabytes. A bigger table belongs in a field of a class instance or in a list, as in `float[][1000]`.
+
+**Elements.** An array holds any type a list holds: numbers, text, lists, structs, enums, class instances, maybe-nothing values, other arrays. A struct cannot hold an array of itself.
+
+| Operation | Does | Obligation |
+|---|---|---|
+| `len(a)` | `N`. Known when compiling. | |
+| `a[i]`, `a[i] = v;` | Read or replace an element | `0 <= i < N` |
+| `a[-1]`, `a[-2]` | Last element, second to last. Only with a literal number. | Decided when compiling |
+| `a == b`, `a != b`, `a < b` | Compare element by element. Both have the same type. | |
+| `v in a` | Whether `v` is an element | |
+| `for x in a`, `for i, x in a`, `for ref x in a` | Go through the elements ([8.4](#84-for)) | |
+| `a[lo..hi]` | A list of those elements | `0 <= lo <= hi <= N` |
+| `list(a)` | A list of all the elements | |
+| `T[N](xs)` | An array made from the list `xs`. Stops unless `len(xs) == N`. | |
+
+**Indexes.** An index known when compiling is decided then: a literal, a `fixed` global, or `+`, `-`, `*` of those. Inside the array it costs nothing; outside it is an error. Any other index is an obligation ([11.1](#111-obligations)) with the length a known number, so `for i in 0..len(a)` and `for i in 0..rows` prove theirs without a `requires`.
+
+```
+float[3] v = [1.0, 2.0, 3.0];
+print(v[3]);        // error: index 3 is out of range for `float[3]`
+```
+
+**Making one.** An array is made where an array type is expected: a declaration with its type, an argument, a field, a `return`, the other side of `==`.
+
+- A list written out, with exactly `N` elements: `[1.0, 2.0, 3.0]`.
+- A fill: `[0.0] * 16`, or `[1, 2] * 8`. The count is known when compiling. Each element is worked out once and then copied. Fills nest: `[[0.0] * cols] * rows`.
+- A comprehension with one `for` and no `if`, over a range between two known numbers or over an array: `[i * i for i in 0..5]`.
+
+A wrong count is an error. Without an expected array type, `[1, 2, 3]` is a list, so `var a = [1, 2, 3];` declares a list. An array gets its first value as a whole ([6.6](#66-assigned-before-use)): after `int[3] a;`, the statement `a[0] = 1;` is an error.
+
+**Arrays and lists.** Neither becomes the other by itself. `list(a)` or a slice gives a list. `T[N](xs)` gives an array from a list. It tests the length when the program runs, as a `check` would ([8.7](#87-assert-and-check)); a failure is a stop ([11.8](#118-stops)). An array has no methods, because its length never changes: make a list first, as in `var ys = list(a); ys.sort();`.
+
+```
+int[] xs = numbers();
+int[3] all = int[3](xs);                // stops unless len(xs) == 3
+int[3] first = int[3](xs[0..3]);        // the first three; the slice needs len(xs) >= 3
+```
+
+**With the rest of the language.** An array prints like a list. It can be a map key or a set element when its elements can ([4.5](#45-maps-and-sets)). A pattern `[p, q, r]` takes it apart ([10.1](#101-kinds-of-pattern)). It can be a type argument, as in `Pair[float[3], int]`, and a generic function may take `T[3]`. The length cannot be a placeholder: one function takes arrays of one length.
+
 ### 4.5 Maps and sets
 
-A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs or enums built from those.
+A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs, enums or arrays built from those.
 
 | Operation | Does | Obligation |
 |---|---|---|
@@ -402,7 +465,7 @@ In a declaration, a function type goes in parentheses: `(int => int) next`.
 
 This rule decides what assignment and passing to a function mean.
 
-- **Everything except a class instance is a value.** Assigning it or passing it gives the receiver its own independent copy. That covers numbers, text, lists, maps, sets, tuples, structs and enums.
+- **Everything except a class instance is a value.** Assigning it or passing it gives the receiver its own independent copy. That covers numbers, text, lists, arrays, maps, sets, tuples, structs and enums.
 - **A class instance is a shared object.** Assigning it or passing it gives the receiver another reference to the same object.
 
 ```
@@ -415,7 +478,7 @@ Account q = p;          // p and q are the same account
 q.deposit(5);           // p.balance is now 5
 ```
 
-Copies are cheap. The storage is shared behind the scenes and only really copied if one side changes it ([12](#12-memory)).
+Copies are cheap. The storage is shared behind the scenes and only really copied if one side changes it ([12](#12-memory)). An array is the exception: it has no storage of its own to share, so copying it copies its `N` elements ([4.4.1](#441-arrays)).
 
 This rule is what makes proofs and parallel code tractable: a list can only change through its own name.
 
@@ -867,6 +930,8 @@ print(label);           // error: label has no value when n != 0
 
 A `fixed` variable declared without a value must be assigned exactly once on every path.
 
+An array counts as one variable here. It is given a value as a whole, as in `a = [0] * 8;`. Assigning to an element reads the array, so it does not count as giving it a value ([4.4.1](#441-arrays)).
+
 ---
 
 ## 7. Functions
@@ -1074,8 +1139,8 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 
 | Form | Goes through |
 |---|---|
-| `for x in xs { }` | The elements of a list or set |
-| `for i, x in xs { }` | Position and element of a list |
+| `for x in xs { }` | The elements of a list, array or set |
+| `for i, x in xs { }` | Position and element of a list or array |
 | `for k, v in m { }` | Key and value of a map |
 | `for i in a..b { }` | The whole numbers from `a` up to but not including `b` |
 | `for i in a..b by s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
@@ -1083,10 +1148,10 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for x in stream { }` | The values of a stream |
 | `for x in mine { }` | The values of `mine.items()`, for a type that lists `Iterable` ([5.7](#57-operators-for-your-own-types)); with two names the first counts from 0 |
 | `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
-| `for ref x in xs { }` | The elements of a list, changeable in place |
+| `for ref x in xs { }` | The elements of a list or array, changeable in place |
 | `for (int i = 0; i < n; i++) { }` | C's classic form |
 
-- With two names, the first is always the position or key and the second the element or value. To take tuples apart, use a pattern in parentheses: `for (a, b) in zip(xs, ys)`. Two names work on lists, maps and strings (where the first is the byte position), not on sets or ranges.
+- With two names, the first is always the position or key and the second the element or value. To take tuples apart, use a pattern in parentheses: `for (a, b) in zip(xs, ys)`. Two names work on lists, arrays, maps and strings (where the first is the byte position), not on sets or ranges.
 - With one name, a map gives its keys.
 - The loop variables are fixed, except with `ref`, where assigning to `x` changes the element.
 - The collection being gone through cannot be changed inside the loop.
@@ -1250,7 +1315,9 @@ Account("ada")                 // class constructor
 
 ### 9.4 Indexing and slices
 
-See [4.3](#43-text), [4.4](#44-lists) and [4.5](#45-maps-and-sets). A slice is a value like any other: changing it does not change the list it came from.
+See [4.3](#43-text), [4.4](#44-lists), [4.4.1](#441-arrays) and [4.5](#45-maps-and-sets). A slice is a value like any other: changing it does not change the list it came from. A slice of an array is a list.
+
+An index into an array is tested against the length in its type. With more dimensions each index has its own length: in `m[i][j]` with `float[4][3] m`, `i` is tested against 4 and `j` against 3.
 
 A type of the program that lists `Indexed` is indexed with its `get` and `set` ([5.7](#57-operators-for-your-own-types)). The `requires` of `get` is then what the index must meet, in place of the built-in test that an index is inside a list.
 
@@ -1267,6 +1334,8 @@ A comprehension builds a collection from a loop written inside the brackets.
 ```
 
 The loop part accepts every `for ... in` form in [8.4](#84-for). Its variables exist only inside the comprehension.
+
+Where an array is expected, a comprehension makes the array, if how many values it gives is known when compiling: one `for`, no `if`, over a range between two known numbers or over an array ([4.4.1](#441-arrays)). Otherwise make a list and convert it, as in `int[3]([...])`.
 
 ### 9.6 Text with values in it
 
@@ -1328,7 +1397,7 @@ A pattern describes a shape a value might have, and names the parts to pull out.
 | `Type name` | A class instance of that class or a class derived from it | `Savings s` |
 | `(p, q)` | A tuple, part by part | `(0, y)` |
 | `[]` | The empty list | `[]` |
-| `[p, q]` | A list of exactly that length | `[a, b]` |
+| `[p, q]` | A list of exactly that length; or an array, with one pattern for each element and no `..` | `[a, b]` |
 | `[p, ..rest]` | A list with at least these leading elements; `rest` names the remainder | `[first, ..rest]` |
 | `[..init, p]` | The same from the end | `[.., last]` |
 | `p as name` | What `p` matches, and also names the whole value | `[_, ..] as whole` |
@@ -1392,6 +1461,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | Operation | Obligation |
 |---|---|
 | `xs[i]`, `s[i]` | `0 <= i < len(xs)` |
+| `a[i]` on an array `T[N]` | `0 <= i < N` |
 | `xs[a..b]` | `0 <= a <= b <= len(xs)`; for text, both ends fall between characters |
 | `xs[-k]`, `xs.pop()` | The list has at least `k` elements; is not empty |
 | `m[k]` when reading | `k in m` |
@@ -1508,6 +1578,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - loop invariants, written or worked out,
 - the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
 - the values of `fixed` variables and literals, including `fixed` global variables whose value is a constant, and the lengths of `fixed` global lists and strings,
+- the length of an array, which is the number in its type: `len(a)` is that number, and so is the bound of `for i, x in a`,
 - the limits of types: a `byte` is between 0 and 255, a length is never negative,
 - how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on,
 - a calculation that is tested while running: after the test, its result is known to fit its type,
@@ -1584,7 +1655,7 @@ shop.csafe:44:11: note: called from `main`
 
 | Cause | Message after `stop: ` |
 |---|---|
-| Index | `index 7 is out of range for a list of length 5` (or `a string of length 5`) |
+| Index | `index 7 is out of range for a list of length 5` (or `a string of length 5`, `an array of length 5`) |
 | Slice | `slice 2..9 is out of range for a list of length 5` (or `a string of length 5`) |
 | Slice inside a character | `slice 1..2 splits a character` |
 | `pop`, `xs[-k]` | `the list is empty`; `index -3 is out of range for a list of length 2` |
@@ -1596,6 +1667,7 @@ shop.csafe:44:11: note: called from `main`
 | `xs * n` | `cannot repeat a list -1 times` |
 | `s * n` on text, `s.repeat(n)` | `cannot repeat text -1 times` |
 | `s.char_at(i)` | `byte 2 is inside a character, not at its start` |
+| List to array | ``a list of length 2 cannot be converted to `int[3]` `` |
 | `check` | `check failed`, or the message given after `else` |
 | Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end`; the values follow in a note |
@@ -1708,7 +1780,7 @@ parallel {                             // each statement is a task
 
 Every form finishes all of its tasks before the program continues past it.
 
-- A parallel loop or comprehension goes through a list or a range. In a comprehension the first `for` runs in parallel and the rest of it runs inside each pass; the result keeps the order of the input.
+- A parallel loop or comprehension goes through a list, an array or a range. In a comprehension the first `for` runs in parallel and the rest of it runs inside each pass; the result keeps the order of the input.
 - `break` and `return` cannot leave a parallel body. `continue` ends the current pass.
 - A parallel form met while a task is already running does its work inside that task, in order.
 
@@ -1727,7 +1799,8 @@ Anything else is an error. This is decided entirely when compiling ([11.2](#112-
 What counts as proved for rule 3:
 
 - **A pass's own element.** In `parallel for i, x in xs` the position `i` is different in every pass, and so is the value in `parallel for i in a..b`. A pass may read and change `out[i]`, and anything inside it (`rows[i][j]`, `rows[i].push(v)`, `bump(ref out[i])`), and the same through fields of an outer struct (`grid.cells[i]`).
-- **A pass's own stripe.** For a table kept in one list, `m[i * w + j]` belongs to pass `i` when `w` is the same in every pass and the prover shows `0 <= j < w`. If it cannot show that, the program is rejected.
+- **A pass's own stripe.** For a table kept in one list, `m[i * w + j]` belongs to pass `i` when `w` is the same in every pass and the prover shows `0 <= j < w`. If it cannot show that, the program is rejected. A `fixed` global is the same in every pass.
+- **Arrays.** Both rules hold for an array as they do for a list. With `float[rows][cols] m`, pass `i` of `parallel for i in 0..rows` may read and change `m[i]` and every `m[i][j]`: a row of a two-dimensional array is the pass's own element. A table kept in one array follows the stripe rule.
 - **Different variables.** The statements of a `parallel { }` block may each change variables, or fields of an outer struct, that no other statement of the block uses. A variable that a statement always assigns counts as assigned after the block.
 - Reading the length of a list whose elements the passes change is allowed. Reading the list as a whole, or an element at some other position, is not.
 
@@ -2218,8 +2291,9 @@ enum        = "enum" Name [ generics ] [ ":" typelist ]
 enumcase    = Name [ "(" type name { "," type name } ")" ] ;
 typelist    = type { "," type } ;
 
-type        = simpletype { "[]" | "?" }
+type        = simpletype { "[]" | "[" size "]" | "?" }
             | "(" functype ")" ;
+size        = digits | name ;
 functype    = ( simpletype | "(" [ typelist ] ")" ) "=>" type ;
 simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64"
@@ -2300,6 +2374,7 @@ args        = arg { "," arg } ;
 arg         = [ "ref" ] expr ;
 index       = expr | [ expr ] ".." [ expr ] ;
 primary     = literal | name | "this" | "none"
+            | type "(" expr ")"
             | "(" expr ")"
             | "(" expr "," expr { "," expr } ")"
             | "[" [ expr { "," expr } ] "]"
@@ -2332,14 +2407,15 @@ text        = [ "r" ] '"' { textchar } '"'                 (on one line)
             | [ "r" ] '"""' lineend { line } '"""' ;      (on several lines)
 ```
 
-Five rules settle what the grammar alone leaves open:
+Seven rules settle what the grammar alone leaves open:
 
 1. A statement that can be read as a declaration is a declaration.
 2. A function body or `case` whose first token is `|` consists of arms.
 3. Inside an arm, a `|` before the `=>` separates alternative patterns; the first `|` after the arm's statement starts the next arm.
 4. A statement that starts with `case` is the `case` statement. A `case` that gives a value is one inside an expression, as in `fixed v = case ...;` or `return case ...;`.
 5. In a `case` that gives a value, a `{` after `=>` starts a block, and the `;` after the last arm's value may be left out.
-6. After a `Name`, `[` followed by `]` is the list suffix and `[` followed by a type starts type arguments. After a lowercase name, `[...]` is type arguments only when it reads as types and `(` follows; where it could also be an index, the name decides ([5.5](#55-generics)).
+6. After a type, `[` followed by `]` is the list suffix, and `[` followed by a whole number or a lowercase name and then `]` is the length of an array ([4.4.1](#441-arrays)). After a `Name`, `[` followed by a type starts type arguments. After a lowercase name, `[...]` is type arguments only when it reads as types and `(` follows; where it could also be an index, the name decides ([5.5](#55-generics)).
+7. `type "(" expr ")"` as an expression needs a type that ends in the length of an array, as in `int[3](xs)`: it makes an array from a list ([4.4.1](#441-arrays)). Conversions between numbers, such as `i32(n)`, are calls.
 
 ---
 
@@ -2392,6 +2468,7 @@ Writing this document required choices that had not been discussed. Each can be 
 - User-written code that runs when an object is released. What must be closed is closed by `using`, where the call can be seen ([8.9](#89-using)).
 - Catching a stop.
 - Named arguments at calls.
+- Functions generic in the length of an array ([4.4.1](#441-arrays)).
 - Building a CSafe library as a package that Python can import.
 - Sharing memory with Python without copying.
 - Platforms other than x86-64 Linux.

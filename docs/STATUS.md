@@ -45,6 +45,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Arithmetic | Overflow never wraps silently: it is proved impossible or it stops. Wrapping operators `+%` `-%` `*%` where wrapping is meant. Conversions only where nothing is lost; the others are written (`i32(n)`) and checked | §4.2 |
 | Text | UTF-8, immutable; `"{expr}"` with formats (`:.2`, `:8`, `:x`); text on several lines between `"""` (indentation removed); raw text `r"..."` and `r"""..."""` where `\` and `{` mean themselves; `len` and indexes count bytes, `for c in s` gives characters; a slice may not cut a character | §3.5, §4.3, §9.6 |
 | Collections | Lists `T[]`, `map[K,V]`, `set[T]` (insertion order, the same every run), tuples, ranges `a..b` and, in `for`, with a step (`10..0 by -1`), slices, comprehensions | §4.4–4.8, §9.5 |
+| Arrays | `T[N]` in one and more dimensions (`float[4][3]` is 4 rows of 3). The length is a whole number or a `fixed` global and is part of the type. A value stored in place: no allocation, no stored length; copied on assignment, passed without a copy by `ref`. Made from a written list, a fill or a comprehension of known count; `list(a)` and `T[N](xs)` go between arrays and lists. Any element type; works with `for`, `==`, `in`, patterns, generics, map keys and parallel loops | §4.4.1 |
 | Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
 | Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
 | Variables | Typed or `var`; `fixed` for what never changes (deep for values); both take patterns (`fixed (q, r) = div_mod(17, 5);`); tuples of targets (`(a, b) = (b, a + b);`); no reuse of a visible name; assigned on every path before use | §6 |
@@ -71,8 +72,8 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 
 | | |
 |---|---|
-| Proves | List and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
-| Works out by itself | Loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
+| Proves | List, array and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
+| Works out by itself | The length of an array from its type and the value of a `fixed` global, so `for i in 0..len(a)` and `for i in 0..rows` need no `requires`; loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
 | Knows | What holds on both sides where branches meet (a binary search as a loop is proved). A class invariant at the start of each method; the test there is proved for classes that only change their own fields. Values of `fixed` globals, fields at creation, what `ensures` says about fields. Whether an optional holds a value, and which (`ensures result == none || ...` is proved and used by callers) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
 | Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
@@ -90,7 +91,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
 | Tests | 612: 200 programs that must run and print exactly their output, 231 that must be refused with exactly their message, 102 that must stop (43 with their whole report), 49 message tests, 19 proof reports, 9 files whose `csafe test` output is compared whole, 2 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
-| Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
+| Benchmarks | Eight programs, each in CSafe and C++ (`bench/run.sh`) |
 
 ### 2.4 The standard library
 
@@ -118,12 +119,16 @@ development machine; about a tenth of noise):
 |---|---|---|---|
 | sieve | 109% | 92% | 7 of 7 |
 | nbody | 105% | 37% | 33 of 33 |
+| nbody_array | 134% | 40% | 38 of 38 |
 | matmul | 95% | 19% | 26 of 27 |
+| matmul_array | 112% | 24% | 20 of 20 |
 | fib | 58% | 42% | 2 of 3 |
 | collatz | 62% | 51% | 2 of 5 |
 | words | 59% | 46% | 4 of 13 |
 
-Where everything is proved, CSafe through C matches C++. The slower three have known
+Where everything is proved, CSafe through C matches C++. The `_array` rows are the same
+programs with fixed-size arrays in place of lists, each against C++ with `std::array`:
+`nbody` takes 235 ms with arrays and 302 ms with lists. The slower three have known
 causes: overflow tests that cannot be proved away (`fib`, `collatz`) and one
 allocation for every short string (`words`).
 
@@ -135,6 +140,7 @@ allocation for every short string (`words`).
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
+| For arrays: a function that takes every length (the length as a placeholder); a length written as an expression (`float[rows * cols]`: name it with a `fixed` global); passing a big array by value without the copy (use `ref`); proving the length test of `T[N](xs)` away | Not built | SPEC §4.4.1, §21 |
 | Overloading (also of operators by the type of the right side, and operators other than those of §5.7), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
@@ -216,5 +222,6 @@ on every test. It is frozen there, by decision of 3 December 2026. What it lacks
 - test blocks, `csafe test`, `///` comments and `csafe doc`.
 - the values in a stop's report: the note of a failed condition, the operands of arithmetic. Its generated C still calls the arithmetic macros of `runtime/csafe_rt.h` as they were, and no longer builds with the header as it is now.
 - `case` that gives a value, `x is P`, and methods and interfaces on enums.
+- fixed-size arrays, `T[N]`.
 
 Everything later will be added to this list rather than to `asm/`.
