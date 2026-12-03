@@ -82,6 +82,10 @@ const char *member_help(Type *t, const char *name);     // ends the search: the 
 Sym *mod_lookup(Module *m, const char *name);
 Sym *mod_lookup_own(Module *m, const char *name);
 Type *resolve_type(Module *m, TBind *tb, TypeExpr *te);
+bool core_const_int(CExpr *e, int64_t *out);                // a whole number known when compiling
+CExpr *array_to_list(FnCtx *ctx, CExpr *a, Loc loc);
+CExpr *list_to_array(FnCtx *ctx, CExpr *l, Type *arr, Loc loc);
+bool const_int_expr(Module *m, Expr *e, int64_t *out, int depth);
 TBind *type_tbinds(Type *t, TBind *next);
 TBind *func_tbinds(Func *f);
 Func *func_instance(FuncDecl *d, Type **targs, int n);
@@ -210,7 +214,8 @@ void note_ctor_this_use(Type *cls, Loc loc);
 void ctor_this_used(FnCtx *ctx, Loc loc);                // `this` used as a whole value: in a constructor the object must be complete
 void check_parallel_regions(void);       // after the whole program is checked: do tasks collide?
 CVar *capture_by_ref(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc);
-typedef struct { Expr *e; int k; CVar *out; CExpr *init; Type *want_elem, *want_val; bool failed; } CompState;
+typedef struct { Expr *e; int k; CVar *out, *pos; CExpr *init; Type *want_elem, *want_val; bool failed; } CompState;
+extern int64_t forin_count;       // set by lower_forin: how many times its loop runs when that is known when compiling, else -1
 void comp_body(FnCtx *ctx, void *arg);
 
 // ---- check_foreign.c

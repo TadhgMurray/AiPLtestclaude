@@ -423,11 +423,27 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
                 error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
             return ce_error(loc);
         }
+        if (t->kind == TY_ARRAY) {
+            // part of the type: a number, not a question asked when the program runs
+            if (!is_pure(a)) emit(ctx, cs_expr(a));
+            return ce_int(t->alen, t_int, loc);
+        }
         if (t->kind != TY_LIST && t->kind != TY_STRING && t->kind != TY_MAP && t->kind != TY_SET && t->kind != TY_RANGE) {
-            error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`", type_str(t));
+            error_at(call->items[0]->loc, "`len` needs a list, array, string, map, set or range, but this is `%s`", type_str(t));
             return ce_error(loc);
         }
         return ce_intr(I_LEN, t_int, loc, 1, a);
+    }
+    if (strcmp(name, "list") == 0) {
+        if (!arity(call, 1, name)) return ce_error(loc);
+        CExpr *a = check_expr(ctx, call->items[0], NULL);
+        if (a->type->kind == TY_ERROR) return a;
+        if (a->type->kind == TY_LIST) return a;
+        if (a->type->kind != TY_ARRAY) {
+            error_at(call->items[0]->loc, "`list` makes a list from an array, but this is `%s`", type_str(a->type));
+            return ce_error(loc);
+        }
+        return array_to_list(ctx, a, loc);
     }
     if (strcmp(name, "abs") == 0) {
         if (!arity(call, 1, name)) return ce_error(loc);
@@ -1583,9 +1599,69 @@ void comp_body(FnCtx *ctx, void *arg) {
     }
 }
 
+// `[value for x in ...]` where an array is wanted: each value goes straight into its place.
+// How many there are must be known when compiling, so the loop is over a range between two
+// known numbers or over an array, with no `if`.
+static void array_comp_body(FnCtx *ctx, void *arg) {
+    CompState *st = arg;
+    Expr *e = st->e;
+    Loc loc = e->loc;
+    Type *at = st->out->type;
+    CExpr *v = check_expr_to(ctx, e->a, at->elem, "the element");
+    if (v->type->kind == TY_ERROR) { st->failed = true; return; }
+    emit(ctx, cs_assign(ce_index(ce_var(st->out, loc), ce_var(st->pos, loc), at->elem, false, loc), v, loc));
+    CExpr *next = ce_bin(OP_ADD, ce_var(st->pos, loc), ce_int(1, t_int, loc), t_int, loc);
+    next->checked = false;
+    emit(ctx, cs_assign(ce_var(st->pos, loc), next, loc));
+}
+
+static CExpr *check_array_comp(FnCtx *ctx, Expr *e, Type *at) {
+    Loc loc = e->loc;
+    const char *help = xfmt("help: make a list and convert it, as in `%s([...])`, which tests the length", type_str(at));
+    if (e->ncomps != 1 || e->comps[0].cond) {
+        error_at(loc, "a comprehension makes a `%s` only with one `for` and no `if`, so that how many values it gives is known\n%s", type_str(at), help);
+        return ce_error(loc);
+    }
+    CompState st = {0};
+    st.e = e;
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    Flow f0 = ctx->flow;
+    ctx->out = &sv;
+    push_scope(ctx);
+    st.out = new_tmp(ctx, at);
+    st.pos = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(st.out, NULL, loc));
+    emit(ctx, cs_let(st.pos, ce_int(0, t_int, loc), loc));
+    StmtVec loopv = {0};
+    ctx->out = &loopv;
+    forin_count = -2;
+    lower_forin(ctx, &e->comps[0].vars, e->comps[0].iter, false, loc, array_comp_body, &st);
+    int64_t count = forin_count;
+    ctx->out = &sv;
+    CStmt *b = cs_new(CS_BLOCK, loc);
+    b->body = loopv.data;
+    b->nbody = loopv.len;
+    emit(ctx, b);
+    pop_scope(ctx);
+    ctx->out = save;
+    ctx->flow.dead = f0.dead;
+    if (st.failed || count == -2) return ce_error(loc);
+    if (count == -1) {
+        error_at(e->comps[0].iter->loc, "how many values this gives is not known when compiling, and a `%s` needs exactly %lld\nnote: a range between two known numbers, or an array, gives a known count\n%s", type_str(at), (long long)at->alen, help);
+        return ce_error(loc);
+    }
+    if (count != at->alen) {
+        error_at(loc, "this makes %lld element%s, but `%s` has exactly %lld", (long long)count, count == 1 ? "" : "s", type_str(at), (long long)at->alen);
+        return ce_error(loc);
+    }
+    return ce_block(sv, ce_var(st.out, loc), at, loc);
+}
+
 CExpr *check_comp(FnCtx *ctx, Expr *e, Type *expected) {
     Loc loc = e->loc;
     if (expected && expected->kind == TY_OPT) expected = expected->elem;
+    if (expected && expected->kind == TY_ARRAY && e->brace_kind == 0) return check_array_comp(ctx, e, expected);
     CompState st = {0};
     st.e = e;
     st.k = 0;
@@ -1686,9 +1762,22 @@ CExpr *check_try(FnCtx *ctx, Expr *e) {
 CExpr *check_conv(FnCtx *ctx, Expr *e) {
     Loc loc = e->loc;
     Type *to = resolve_type(ctx->mod, ctx->tbinds, e->texpr);
-    CExpr *v = check_expr(ctx, e->a, type_is_number(to) ? to : NULL);
+    if (to->kind == TY_ERROR) return ce_error(loc);
+    CExpr *v = check_expr(ctx, e->a, type_is_number(to) || to->kind == TY_ARRAY ? to : NULL);
     Type *from = v->type;
     if (from->kind == TY_ERROR) return v;
+    if (to->kind == TY_ARRAY) {
+        // a list becomes an array only here, where its length is tested
+        if (from == to) return v;
+        if (v->kind == CE_LIST || (v->kind == CE_INTR && v->op == I_LIST_REPEAT && v->args[0]->kind == CE_LIST)) return coerce(ctx, v, to, loc, NULL);
+        if (from->kind == TY_LIST && from->elem == to->elem) return list_to_array(ctx, v, to, loc);
+        if (from->kind == TY_ARRAY && from->elem == to->elem)
+            error_at(loc, "a `%s` cannot be converted to `%s`: they have different lengths\nhelp: take the part to keep as a list first, as in `%s(a[0..%lld])`", type_str(from), type_str(to), type_str(to), (long long)to->alen);
+        else if (from->kind == TY_LIST || from->kind == TY_ARRAY)
+            error_at(loc, "a `%s` cannot be converted to `%s`: the elements have different types", type_str(from), type_str(to));
+        else error_at(loc, "a `%s` cannot be converted to `%s`\nnote: `%s(...)` takes a list of `%s` and tests that it has %lld element%s", type_str(from), type_str(to), type_str(to), type_str(to->elem), (long long)to->alen, to->alen == 1 ? "" : "s");
+        return ce_error(loc);
+    }
     if (to == t_string) {
         if (from == t_void) { error_at(loc, "this gives no value to convert"); return ce_error(loc); }
         if (from->kind == TY_EMPTY_LIST) v = coerce(ctx, v, type_list(t_int), loc, NULL);

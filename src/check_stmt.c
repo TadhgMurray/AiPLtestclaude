@@ -413,6 +413,8 @@ static void declare_loop_var(FnCtx *ctx, const char *name, CExpr *value, Loc loc
     emit(ctx, cs_let(v, value, loc));
 }
 
+int64_t forin_count = -1;
+
 void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, void (*body_fn)(FnCtx *, void *), void *arg) {
     push_scope(ctx);                       // holds the loop's hidden variables
     CStmt *loop = cs_new(CS_LOOP, loc);
@@ -423,16 +425,17 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
 
     if (is_ref) {
         CExpr *place = check_place(ctx, iter_ast, true, "loop over with `for ref`");
-        if (place->type->kind != TY_LIST) {
-            if (place->type->kind != TY_ERROR) error_at(iter_ast->loc, "`for ref` needs a list, but this is `%s`", type_str(place->type));
+        if (place->type->kind != TY_LIST && place->type->kind != TY_ARRAY) {
+            if (place->type->kind != TY_ERROR) error_at(iter_ast->loc, "`for ref` needs a list or an array, but this is `%s`", type_str(place->type));
             pop_scope(ctx);
             return;
         }
+        bool arr = place->type->kind == TY_ARRAY;
         if (!fv->v1 || fv->v2) { error_at(fv->loc, "`for ref` takes one name: `for ref x in xs`"); pop_scope(ctx); return; }
         place = stabilize_place(ctx, place);
         CVar *root = place_root(place);
         CVar *n = new_tmp(ctx, t_int), *i = new_tmp(ctx, t_int);
-        emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_copy(place)), loc));
+        emit(ctx, cs_let(n, arr ? ce_int(place->type->alen, t_int, loc) : ce_intr(I_LEN, t_int, loc, 1, ce_copy(place)), loc));
         emit(ctx, cs_let(i, ce_int(0, t_int, loc), loc));
         loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(n, loc), loc);
         vec_push(step, cs_assign(ce_var(i, loc), unchecked_add(ce_var(i, loc), 1, loc), loc));
@@ -443,7 +446,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         ctx->out = &body;
         push_scope(ctx);
         CVar *x = declare_local(ctx, fv->v1, place->type->elem, fv->loc, false, true);
-        x->alias = ce_index(ce_copy(place), ce_var(i, loc), place->type->elem, true, loc);
+        x->alias = ce_index(ce_copy(place), ce_var(i, loc), place->type->elem, !arr, loc);      // (an array keeps its length: no test)
         x->used = true;
         if (root) root->mutated = true;
         body_fn(ctx, arg);
@@ -464,10 +467,16 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             it = iter->type;
             if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         }
-        if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
+        if (it->kind != TY_LIST && it->kind != TY_ARRAY && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
             if (!bi_broken(it, BI_ITERABLE)) error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
             pop_scope(ctx);
             return;
+        }
+        {
+            int64_t lo, hi;
+            forin_count = -1;
+            if (it->kind == TY_ARRAY) forin_count = it->alen;
+            else if (iter->kind == CE_RANGE && core_const_int(iter->a, &lo) && core_const_int(iter->b, &hi)) forin_count = hi > lo ? hi - lo : 0;
         }
         if (it->kind == TY_PY) {
             // whatever Python can go through with its own `for`
@@ -523,6 +532,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         CVar *lockvar = (iter->kind == CE_VAR && !iter->var->is_tmp && iter->var->fn == ctx->fn) ? iter->var : NULL;
         CVar *i = new_tmp(ctx, t_int);
         CVar *src = NULL, *n = new_tmp(ctx, t_int), *clen = NULL;
+        CExpr *asrc = NULL;        // an array: where its elements are read from
         if (it->kind == TY_RANGE) {
             CExpr *lo, *hi;
             if (iter->kind == CE_RANGE) { lo = iter->a; hi = iter->b; }
@@ -542,6 +552,18 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
                 range_step_parts(i, n, st, sign, &loop->e, &next, loc);
                 vec_push(step, cs_assign(ce_var(i, loc), next, loc));
             }
+        } else if (it->kind == TY_ARRAY) {
+            // An array that is a variable of this function is read in place: the loop locks it, so
+            // it cannot change while it is gone through. Any other array is copied first.
+            if (lockvar || (iter->kind == CE_VAR && iter->var->is_fixed && !iter->var->is_global)) asrc = iter;
+            else {
+                src = new_tmp(ctx, it);
+                src->is_snapshot = true;
+                emit(ctx, cs_let(src, iter, loc));
+                asrc = ce_var(src, loc);
+            }
+            emit(ctx, cs_let(i, ce_int(0, t_int, loc), loc));
+            emit(ctx, cs_let(n, ce_int(it->alen, t_int, loc), loc));
         } else {
             src = new_tmp(ctx, it);
             src->is_snapshot = true;
@@ -575,6 +597,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         switch (it->kind) {
         case TY_RANGE: elem = ce_var(i, loc); break;
         case TY_LIST: elem = ce_index(ce_var(src, loc), ce_var(i, loc), it->elem, false, loc); key = ce_var(i, loc); break;
+        case TY_ARRAY: elem = ce_index(ce_copy(asrc), ce_var(i, loc), it->elem, false, loc); key = ce_var(i, loc); break;
         case TY_STRING:
             emit(ctx, cs_assign(ce_var(clen, loc), ce_intr(I_STR_CHARLEN, t_int, loc, 2, ce_var(src, loc), ce_var(i, loc)), loc));
             elem = ce_intr(I_STR_DECODE, t_char, loc, 2, ce_var(src, loc), ce_var(i, loc));

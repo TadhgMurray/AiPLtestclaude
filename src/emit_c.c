@@ -97,7 +97,7 @@ static const char *ctype(Type *t);
 
 static bool is_struct_like(Type *t) {
     switch (t->kind) {
-    case TY_TUPLE: case TY_STRUCT: case TY_CLASS: return true;
+    case TY_TUPLE: case TY_STRUCT: case TY_CLASS: case TY_ARRAY: return true;
     case TY_OPT: return !type_opt_is_pointer(t);
     case TY_ENUM: return type_is_boxed_enum(t);
     default: return false;
@@ -137,7 +137,7 @@ static const char *ctype(Type *t) {
     case TY_MUTEX: return "cs_mutex *";
     case TY_ATOMIC: return "cs_atomic *";
     case TY_RANGE: return "cs_range";
-    case TY_TUPLE: case TY_STRUCT: need(t); return xfmt("T%d", t->id);
+    case TY_TUPLE: case TY_STRUCT: case TY_ARRAY: need(t); return xfmt("T%d", t->id);
     case TY_OPT: need(t); return type_opt_is_pointer(t) ? ctype(t->elem) : xfmt("T%d", t->id);
     case TY_CLASS: need(t); return xfmt("T%d *", t->id);
     case TY_ENUM: need(t); return type_is_boxed_enum(t) ? xfmt("T%d *", t->id) : "int32_t";
@@ -165,7 +165,7 @@ static char *release_s(Type *t, const char *v) { return managed(t) ? xfmt("%s(%s
 
 static const char *zero(Type *t) {
     if (is_scalar(t)) return "0";
-    if (t->kind == TY_RANGE || t->kind == TY_INTERFACE || t->kind == TY_TUPLE || t->kind == TY_STRUCT) return "{0}";
+    if (t->kind == TY_RANGE || t->kind == TY_INTERFACE || t->kind == TY_TUPLE || t->kind == TY_STRUCT || t->kind == TY_ARRAY) return "{0}";
     if (t->kind == TY_OPT && !type_opt_is_pointer(t)) return "{0}";
     return "NULL";
 }
@@ -191,7 +191,7 @@ static const char *uint_of(Type *t) {
 
 static void define_type(Type *t);
 static void define_dep(Type *t) {
-    if (t->kind == TY_TUPLE || t->kind == TY_STRUCT || (t->kind == TY_OPT && !type_opt_is_pointer(t))) define_type(t);
+    if (t->kind == TY_TUPLE || t->kind == TY_STRUCT || t->kind == TY_ARRAY || (t->kind == TY_OPT && !type_opt_is_pointer(t))) define_type(t);
     else (void)ctype(t);
 }
 
@@ -206,6 +206,11 @@ static void define_type(Type *t) {
         sb_printf(&b, "struct T%d {", t->id);
         for (int i = 0; i < t->nargs; i++) sb_printf(&b, " %s f%d;", ctype(t->args[i]), i);
         sb_puts(&b, " };\n");
+        break;
+    case TY_ARRAY:
+        // an array is its elements side by side, inside a struct so that C copies it as one value
+        define_dep(t->elem);
+        sb_printf(&b, "struct T%d { %s e[%lld]; };\n", t->id, ctype(t->elem), (long long)t->alen);
         break;
     case TY_OPT:
         if (type_opt_is_pointer(t)) { define_dep(t->elem); return; }
@@ -262,7 +267,7 @@ static bool has_cmp(Type *t) {
     case TY_TUPLE:
         for (int i = 0; i < t->nargs; i++) if (!has_cmp(t->args[i])) return false;
         return true;
-    case TY_LIST: return has_cmp(t->elem);
+    case TY_LIST: case TY_ARRAY: return has_cmp(t->elem);
     case TY_STRUCT: case TY_CLASS: case TY_ENUM: return order_func(t) != NULL;
     default: return type_is_number(t);
     }
@@ -358,6 +363,19 @@ static void gen_helpers(Type *t) {
         sb_printf(&hash, "return cs_list_hash(v, %s);", e);
         sb_printf(&show, "cs_list_show(b, v, %s);", e);
         if (cmp) sb_printf(&cm, "return cs_list_cmp(a, b, %s);", e);
+        break;
+    }
+    case TY_ARRAY: {
+        Type *et = t->elem;
+        long long n = (long long)t->alen;
+        if (managed(et)) {
+            sb_printf(&ret, "for (int64_t i = 0; i < %lld; i++) %s(v.e[i]); return v;", n, hname(et, "ret"));
+            sb_printf(&rel, "for (int64_t i = 0; i < %lld; i++) %s(v.e[i]);", n, hname(et, "rel"));
+        }
+        sb_printf(&eq, "for (int64_t i = 0; i < %lld; i++) if (!%s(a.e[i], b.e[i])) return false; return true;", n, hname(et, "eq"));
+        sb_printf(&hash, "uint64_t h = 0x9e3779b97f4a7c15ull; for (int64_t i = 0; i < %lld; i++) h = cs_hash_u64(h ^ %s(v.e[i])); return h;", n, hname(et, "hash"));
+        sb_printf(&show, "cs_buf_putc(b, '['); for (int64_t i = 0; i < %lld; i++) { if (i) cs_buf_puts(b, \", \"); %s(b, v.e[i], true); } cs_buf_putc(b, ']');", n, hname(et, "show"));
+        if (cmp) sb_printf(&cm, "for (int64_t i = 0; i < %lld; i++) { int c = %s(a.e[i], b.e[i]); if (c) return c; } return 0;", n, hname(et, "cmp"));
         break;
     }
     case TY_MAP: case TY_SET: {
@@ -755,6 +773,11 @@ static char *peek(CExpr *e) {
         bool is_str = e->a->type == t_string;
         char *i = peek(e->b), *idx;
         int loc = locid(e->loc);
+        if (e->a->type->kind == TY_ARRAY) {
+            idx = chk(e) ? xfmt("cs_idx(%s, %lld, %d, 2)", i, (long long)e->a->type->alen, loc) : i;
+            if (par_chk(e)) idx = xfmt("cs_stripe(%s, %s, %s, %d)", idx, cv(e->var), ex(e->c), loc);
+            return xfmt("%s.e[%s]", l, idx);
+        }
         if (e->index2) idx = chk(e) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("(%s->len - %s)", l, i);
         else idx = chk(e) ? xfmt("cs_idx(%s, %s->len, %d, %s)", i, l, loc, is_str ? "true" : "false") : i;
         if (par_chk(e)) idx = xfmt("cs_stripe(%s, %s, %s, %d)", idx, cv(e->var), ex(e->c), loc);
@@ -856,7 +879,7 @@ static void borrow_all(CExpr **es, int n, char **codes, Seq *q) {
         if (is_lit(e)) { codes[i] = lit_x(e); continue; }
         if (i > last) { codes[i] = peek(e); continue; }
         // nothing worked out later can change this, and reading it cannot stop: look at it in place
-        if (i > last_eff && managed(e->type) && is_quiet_path(e)) { codes[i] = peek(e); continue; }
+        if (i > last_eff && (managed(e->type) || e->type->kind == TY_ARRAY) && is_quiet_path(e)) { codes[i] = peek(e); continue; }
         char *t = tmpn();
         char *x = ex(e);
         sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
@@ -887,6 +910,56 @@ static char *addr_of(CExpr *e, Seq *q) {
     return xfmt("&%s", t);
 }
 
+// A value looked at where it lies, without copying it out: the way to one element of an array
+// that may be big. Indexes on the way are worked out, and tested, in q->pre. Nothing on the way
+// has an effect, so nothing can move what is looked at before it is read.
+static char *look(CExpr *e, Seq *q) {
+    if (is_path(e) && is_quiet_path(e)) return peek(e);
+    Type *bt = e->a ? e->a->type : NULL;
+    if (e->kind == CE_INDEX && (bt->kind == TY_ARRAY || bt->kind == TY_LIST) && !e->index2) {
+        int loc = locid(e->loc);
+        char *l, *i = tmpn();
+        if (has_effects(e->b) || can_leave(e->b)) {
+            // the index might change the array: the array is read first, as a value
+            l = tmpn();
+            char *bx = ex(e->a);
+            sb_printf(&q->pre, "%s %s = %s; ", ctype(bt), l, bx);
+            if (managed(bt)) { sb_printf(&q->post, "%s ", release_s(bt, l)); seq_own(q, l, bt); }
+            push_escope(0, 0);
+            scope_add(l, bt);
+            char *ix = ex(e->b);
+            pop_escope(false);
+            sb_printf(&q->pre, "int64_t %s = %s; ", i, ix);
+        } else {
+            l = bt->kind == TY_ARRAY ? look(e->a, q) : borrow1(e->a, q);
+            sb_printf(&q->pre, "int64_t %s = %s; ", i, ex(e->b));
+        }
+        if (bt->kind == TY_ARRAY) {
+            if (chk(e)) sb_printf(&q->pre, "cs_idx(%s, %lld, %d, 2); ", i, (long long)bt->alen, loc);
+        } else if (chk(e)) sb_printf(&q->pre, "cs_idx(%s, %s->len, %d, 0); ", i, l, loc);
+        if (par_chk(e)) sb_printf(&q->pre, "cs_stripe(%s, %s, %s, %d); ", i, cv(e->var), ex(e->c), loc);
+        if (bt->kind == TY_ARRAY) return xfmt("%s.e[%s]", l, i);
+        return xfmt("((%s *)%s->data)[%s]", ctype(e->type), l, i);
+    }
+    if ((e->kind == CE_FIELD && bt->kind == TY_STRUCT) || (e->kind == CE_TUPLE_GET && bt->kind == TY_TUPLE))
+        return xfmt("%s.f%d", look(e->a, q), e->index);
+    if (e->kind == CE_FIELD && bt->kind == TY_CLASS) return xfmt("%s->f%d", borrow1(e->a, q), e->index);
+    char *t = tmpn();
+    char *x = ex(e);
+    sb_printf(&q->pre, "%s %s = %s; ", ctype(e->type), t, x);
+    if (managed(e->type)) { sb_printf(&q->post, "%s ", release_s(e->type, t)); seq_own(q, t, e->type); }
+    return t;
+}
+
+// An array filled with nothing but zeros.
+static bool all_zero(CExpr *e) {
+    if (e->kind == CE_INT || e->kind == CE_BOOL) return e->ival == 0 && is_scalar(e->type);
+    if (e->kind == CE_FLOAT) return e->fval == 0 && !__builtin_signbit(e->fval);
+    if (e->kind != CE_ARRAY) return false;
+    for (int i = 0; i < e->nargs; i++) if (!all_zero(e->args[i])) return false;
+    return true;
+}
+
 static bool through_object(CExpr *p) {
     for (;;) {
         switch (p->kind) {
@@ -909,7 +982,7 @@ static bool is_place(CExpr *p) {
     case CE_FIELD:
         if (p->a->type->kind == TY_CLASS) return true;
         return is_place(p->a);
-    case CE_INDEX: return p->a->type->kind == TY_LIST && is_place(p->a);
+    case CE_INDEX: return (p->a->type->kind == TY_LIST || p->a->type->kind == TY_ARRAY) && is_place(p->a);
     case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: return is_place(p->a);
     default: return false;
     }
@@ -938,6 +1011,12 @@ static char *lv(CExpr *p, Seq *q) {
         char *bx = ex(p->b);
         pop_escope(false);
         sb_printf(&q->pre, "int64_t %s = %s; ", i, bx);
+        if (p->a->type->kind == TY_ARRAY) {
+            // the elements are right there: nothing to make private, and the length is a number
+            if (par_chk(p)) sb_printf(&q->pre, "cs_stripe(%s, %s, %s, %d); ", i, cv(p->var), ex(p->c), loc);
+            if (chk(p)) sb_printf(&q->pre, "cs_idx(%s, %lld, %d, 2); ", i, (long long)p->a->type->alen, loc);
+            return xfmt("%s.e[%s]", l, i);
+        }
         if (!(p->a->kind == CE_VAR && p->a->var->unique) && !p->no_cow) sb_printf(&q->pre, "cs_list_unique(&%s, %s); ", l, td(p->a->type->elem));
         if (par_chk(p)) sb_printf(&q->pre, "cs_stripe(%s, %s, %s, %d); ", i, cv(p->var), ex(p->c), loc);
         if (p->index2) sb_printf(&q->pre, "%s = %s; ", i, chk(p) ? xfmt("cs_idx_end(%s, %s->len, %d)", i, l, loc) : xfmt("%s->len - %s", l, i));
@@ -1923,6 +2002,7 @@ static char *ex(CExpr *e) {
         CExpr tmpv = *e;
         CVar fake = {0};
         char *b = tmpn();
+        if (e->kind == CE_INDEX && e->a->type->kind == TY_ARRAY) return wrap(t, &q, retain_x(t, look(e, &q)));
         if (e->kind == CE_INDEX) {
             CExpr *ops[2] = { e->a, e->b };
             borrow_all(ops, 2, c, &q);
@@ -2116,6 +2196,39 @@ static char *ex(CExpr *e) {
         }
         pop_escope(false);
         sb_printf(&s, "%s; })", m);
+        return xstrndup(s.data, s.len);
+    }
+    case CE_ARRAY: {
+        char *r = tmpn();
+        SB s = {0};
+        const char *ct = ctype(t);
+        if (!e->index) {
+            sb_printf(&s, "({ %s %s = {0}; ", ct, r);
+            push_escope(0, 0);
+            scope_add(r, t);
+            for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s.e[%d] = %s; ", r, i, ex(e->args[i]));
+            pop_escope(false);
+            sb_printf(&s, "%s; })", r);
+            return xstrndup(s.data, s.len);
+        }
+        if (all_zero(e)) return xfmt("((%s){0})", ct);
+        // the same few values over and over: worked out once, then copied into place
+        Type *et = t->elem;
+        sb_puts(&s, "({ ");
+        char **pv = xalloc(sizeof(char *) * (size_t)e->nargs);
+        push_escope(0, 0);
+        for (int i = 0; i < e->nargs; i++) {
+            pv[i] = tmpn();
+            sb_printf(&s, "%s %s = %s; ", ctype(et), pv[i], ex(e->args[i]));
+            scope_add(pv[i], et);
+        }
+        pop_escope(false);
+        char *k = tmpn();
+        sb_printf(&s, "%s %s; for (int64_t %s = 0; %s < %lld; %s += %d) { ", ct, r, k, k, (long long)t->alen, k, e->nargs);
+        for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s.e[%s + %d] = %s; ", r, k, i, retain_x(et, pv[i]));
+        sb_puts(&s, "} ");
+        for (int i = 0; i < e->nargs; i++) sb_printf(&s, "%s ", release_s(et, pv[i]));
+        sb_printf(&s, "%s; })", r);
         return xstrndup(s.data, s.len);
     }
     case CE_TUPLE: case CE_STRUCT: {

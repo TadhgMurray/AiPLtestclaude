@@ -303,8 +303,9 @@ static __attribute__((noreturn, cold)) void cs_stop_arith(int loc, int code, int
     }
 }
 static __attribute__((noreturn, cold)) void cs_stop_shift(int64_t n, int loc) { cs_stopf(loc, "shift by %" PRId64 " is out of range", n); }
-static __attribute__((noreturn, cold)) void cs_stop_index(int64_t i, int64_t n, int loc, bool is_str) {
-    cs_stopf(loc, "index %" PRId64 " is out of range for a %s of length %" PRId64, i, is_str ? "string" : "list", n);
+// what: 0 a list, 1 a string, 2 an array
+static __attribute__((noreturn, cold)) void cs_stop_index(int64_t i, int64_t n, int loc, int what) {
+    cs_stopf(loc, "index %" PRId64 " is out of range for %s of length %" PRId64, i, what == 1 ? "a string" : what == 2 ? "an array" : "a list", n);
 }
 static __attribute__((noreturn, cold)) void cs_stop_slice(int64_t a, int64_t b, int64_t n, int loc, bool is_str) {
     cs_stopf(loc, "slice %" PRId64 "..%" PRId64 " is out of range for a %s of length %" PRId64, a, b, is_str ? "string" : "list", n);
@@ -419,8 +420,8 @@ static __attribute__((noreturn, cold)) void cs_stop_fit(__int128 v, const char *
 }
 #define CS_CONV(T, LO, HI, v, ty, loc) ({ __int128 v_ = (__int128)(v); if (__builtin_expect(v_ < (__int128)(LO) || v_ > (__int128)(HI), 0)) cs_stop_fit(v_, ty, loc); (T)v_; })
 
-static inline int64_t cs_idx(int64_t i, int64_t n, int loc, bool is_str) {
-    if (__builtin_expect((uint64_t)i >= (uint64_t)n, 0)) cs_stop_index(i, n, loc, is_str);
+static inline int64_t cs_idx(int64_t i, int64_t n, int loc, int what) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)n, 0)) cs_stop_index(i, n, loc, what);
     return i;
 }
 static inline int64_t cs_idx_end(int64_t k, int64_t n, int loc) {

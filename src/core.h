@@ -26,12 +26,14 @@ typedef enum {
     TY_FOREIGN,        // a type from a C or C++ import; `decl` says which
     TY_PY,             // a value that lives in Python
     TY_WEAK,           // how a `weak C?` field is stored: a cell that forgets the object when it is gone
+    TY_ARRAY,          // T[N]: exactly `alen` elements of `elem`, stored inline
 } TyKind;
 
 struct Type {
     TyKind kind;
     int id;
-    Type *elem;               // list, set, optional, stream; key of a map
+    Type *elem;               // list, array, set, optional, stream; key of a map
+    int64_t alen;             // TY_ARRAY: how many elements
     Type *val;                // value of a map
     Type **args; int nargs;   // tuple parts, function parameters, generic arguments
     Type *ret;                // function result
@@ -128,7 +130,8 @@ typedef enum {
     CE_LIST, CE_MAP, CE_SET, CE_TUPLE, CE_STRUCT, CE_ENUM, CE_NEW,
     CE_CLOSURE, CE_FUNCREF,
     CE_CONV, CE_OPT_WRAP, CE_OPT_HAS, CE_ENUM_TAG, CE_IS, CE_DOWNCAST, CE_UPCAST, CE_TO_IFACE,
-    CE_BLOCK, CE_STRBUILD, CE_RANGE, CE_SLICE
+    CE_BLOCK, CE_STRBUILD, CE_RANGE, CE_SLICE,
+    CE_ARRAY               // an array made from its elements (`args`); with `index` 1, from `args` repeated to fill it
 } CEKind;
 
 typedef enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_SHL, OP_SHR, OP_BAND, OP_BOR, OP_BXOR,
@@ -301,6 +304,8 @@ extern Type *t_error, *t_void, *t_bool, *t_int, *t_float, *t_char, *t_string, *t
             *t_empty_list, *t_empty_braces, *t_range, *t_i8, *t_i16, *t_i32, *t_u16, *t_u32, *t_u64, *t_f32;
 void types_init(void);
 Type *type_list(Type *elem);
+Type *type_array(Type *elem, int64_t n);
+int64_t type_bytes(Type *t);      // about how many bytes a value of the type takes where it is stored
 Type *type_set(Type *elem);
 Type *type_map(Type *key, Type *val);
 Type *type_opt(Type *elem);

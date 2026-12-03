@@ -227,8 +227,8 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
     Type *it = iter->type;
     if (it->kind == TY_ERROR || !par_allowed(ctx, loc)) return NULL;
     if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
-    if (it->kind != TY_LIST && it->kind != TY_RANGE) {
-        error_at(iter_ast->loc, "a parallel loop goes through a list or a range, but this is `%s`%s", type_str(it),
+    if (it->kind != TY_LIST && it->kind != TY_ARRAY && it->kind != TY_RANGE) {
+        error_at(iter_ast->loc, "a parallel loop goes through a list, an array or a range, but this is `%s`%s", type_str(it),
                  type_provides(it, BI_ITERABLE) ? xfmt("\nnote: the values of a `%s` come one after the other from `items()`, so they cannot be shared out among the processors\nhelp: collect them first, as in `parallel for x in [y for y in ...]`", type_str(it)) : "");
         return NULL;
     }
@@ -239,11 +239,11 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
     CVar *src = NULL, *lo0 = NULL, *n = new_tmp(ctx, t_int);
     CExpr *st = NULL;           // the step of `a..b by s`
     int sign = 0;
-    if (it->kind == TY_LIST) {
+    if (it->kind == TY_LIST || it->kind == TY_ARRAY) {
         src = new_tmp(ctx, it);
         src->is_snapshot = true;
         emit(ctx, cs_let(src, iter, loc));
-        emit(ctx, cs_let(n, ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc)), loc));
+        emit(ctx, cs_let(n, it->kind == TY_ARRAY ? ce_int(it->alen, t_int, loc) : ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc)), loc));
     } else {
         CVar *hi0 = new_tmp(ctx, t_int);
         lo0 = new_tmp(ctx, t_int);
@@ -882,7 +882,8 @@ static void an_path(CExpr *p, int kind) {
         a.steps[a.nsteps++] = s;
     }
     while (a.nstatic < a.nsteps && is_static_step(a.steps[a.nstatic])) a.nstatic++;
-    if (reg->is_loop && a.nstatic < a.nsteps && a.steps[a.nstatic]->kind == CE_INDEX && a.steps[a.nstatic]->a->type->kind == TY_LIST)
+    if (reg->is_loop && a.nstatic < a.nsteps && a.steps[a.nstatic]->kind == CE_INDEX &&
+        (a.steps[a.nstatic]->a->type->kind == TY_LIST || a.steps[a.nstatic]->a->type->kind == TY_ARRAY))
         own_index(a.steps[a.nstatic], &a);
     if (a.kind == 1) a.inner->par_written = true;
     vec_push(accs, a);
@@ -1052,6 +1053,7 @@ static void analyze_region(Region *r) {
         if (a->width) { ix->par_check = true; ix->c = a->width; ix->var = a->own; }
         if (a->kind != 1) continue;
         ix->no_cow = true;
+        if (ix->a->type->kind == TY_ARRAY) continue;      // an array's storage is never shared
         bool seen = false;
         for (int k = 0; k < done.len; k++)
             if (done.data[k]->outer == a->outer && done.data[k]->nstatic == a->nstatic && !diverge(done.data[k], a)) seen = true;

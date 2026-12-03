@@ -69,6 +69,54 @@ void types_init(void) {
     t_py = mk(TY_PY);
 }
 
+// An array type is known by its element type and its length.
+Type *type_array(Type *elem, int64_t n) {
+    if (elem->kind == TY_ERROR) return elem;
+    static Type *abuckets[1024];
+    Type **b = &abuckets[(((uintptr_t)elem >> 4) * 31 + (uintptr_t)n) % 1024];
+    for (Type *t = *b; t; t = t->next) if (t->elem == elem && t->alen == n) return t;
+    Type *t = mk(TY_ARRAY);
+    t->elem = elem;
+    t->alen = n;
+    t->next = *b;
+    *b = t;
+    return t;
+}
+
+// About how many bytes a value takes where it is stored: used to refuse arrays too big to lay out.
+int64_t type_bytes(Type *t) {
+    switch (t->kind) {
+    case TY_BOOL: case TY_I8: case TY_U8: return 1;
+    case TY_I16: case TY_U16: return 2;
+    case TY_I32: case TY_U32: case TY_F32: case TY_CHAR: return 4;
+    case TY_RANGE: case TY_INTERFACE: return 16;
+    case TY_ARRAY: {
+        int64_t e = type_bytes(t->elem), r;
+        if (__builtin_mul_overflow(e, t->alen, &r)) return INT64_MAX;
+        return r;
+    }
+    case TY_TUPLE: {
+        int64_t r = 0;
+        for (int i = 0; i < t->nargs; i++) if (__builtin_add_overflow(r, type_bytes(t->args[i]), &r)) return INT64_MAX;
+        return r;
+    }
+    case TY_OPT: {
+        int64_t r;
+        if (__builtin_add_overflow(type_bytes(t->elem), 8, &r)) return INT64_MAX;
+        return r;
+    }
+    case TY_STRUCT: {
+        // (a struct whose fields are still being read is counted by its declaration)
+        if (!t->info || t->info->state != 2) return 8 * (int64_t)(t->decl->nfields ? t->decl->nfields : 1);
+        TypeInfo *ti = t->info;
+        int64_t r = 0;
+        for (int i = 0; i < ti->nfields; i++) if (__builtin_add_overflow(r, type_bytes(ti->fields[i].type), &r)) return INT64_MAX;
+        return r ? r : 1;
+    }
+    default: return 8;
+    }
+}
+
 Type *type_list(Type *elem) { return intern_type(TY_LIST, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_set(Type *elem) { return intern_type(TY_SET, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_map(Type *key, Type *val) { return intern_type(TY_MAP, key, val, NULL, 0, NULL, NULL, NULL); }
@@ -130,9 +178,18 @@ const char *type_str(Type *t) {
     case TY_EMPTY_LIST: s = "[]"; break;
     case TY_EMPTY_BRACES: s = "{}"; break;
     case TY_RANGE: s = "range"; break;
-    case TY_LIST:
-        s = t->elem->kind == TY_FUNC ? xfmt("(%s)[]", type_str(t->elem)) : xfmt("%s[]", type_str(t->elem));
+    case TY_LIST: case TY_ARRAY: {
+        // the suffixes are written in the order of the indexes: `float[4][3]` is 4 rows of 3
+        SB b = {0};
+        Type *base = t;
+        while (base->kind == TY_LIST || base->kind == TY_ARRAY) base = base->elem;
+        if (base->kind == TY_FUNC) sb_printf(&b, "(%s)", type_str(base)); else sb_puts(&b, type_str(base));
+        for (Type *d = t; d->kind == TY_LIST || d->kind == TY_ARRAY; d = d->elem) {
+            if (d->kind == TY_LIST) sb_puts(&b, "[]"); else sb_printf(&b, "[%lld]", (long long)d->alen);
+        }
+        s = xstrndup(b.data, b.len);
         break;
+    }
     case TY_SET: s = xfmt("set[%s]", type_str(t->elem)); break;
     case TY_MAP: s = xfmt("map[%s, %s]", type_str(t->elem), type_str(t->val)); break;
     case TY_OPT:
@@ -203,6 +260,7 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
     for (int i = 0; i < na; i++) args[i] = type_subst(t->args[i], from, to, n);
     switch (t->kind) {
     case TY_LIST: return type_list(type_subst(t->elem, from, to, n));
+    case TY_ARRAY: return type_array(type_subst(t->elem, from, to, n), t->alen);
     case TY_SET: return type_set(type_subst(t->elem, from, to, n));
     case TY_OPT: return type_opt(type_subst(t->elem, from, to, n));
     case TY_STREAM: return type_stream(type_subst(t->elem, from, to, n));
@@ -235,7 +293,7 @@ bool type_is_managed(Type *t) {
     case TY_ENUM:
         m = type_is_boxed_enum(t);
         break;
-    case TY_OPT:
+    case TY_OPT: case TY_ARRAY:
         m = type_is_managed(t->elem);
         break;
     case TY_TUPLE:

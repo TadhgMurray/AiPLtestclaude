@@ -1880,7 +1880,7 @@ static void par_oblige(State *st, CExpr *e, Val i) {
     e->par_proved = ok;
     cur_total++;
     if (ok) cur_proved++;
-    else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the list\nnote: this index must be at least `%s` times the stripe's width, and less than one width more", e->var->name);
+    else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the %s\nnote: this index must be at least `%s` times the stripe's width, and less than one width more", e->a->type->kind == TY_ARRAY ? "array" : "list", e->var->name);
     missing.set = false;
 }
 
@@ -2236,6 +2236,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         return fresh_val(st, t);
     case CE_INDEX: {
         Val l = ev(st, e->a, true), i = ev(st, e->b, true);
+        if (e->a->type->kind == TY_ARRAY) { l.has = true; l.lin = lin_const(e->a->type->alen); }     // its length is in its type
         if (e->checked) {
             bool ok = false;
             Need nd = {0};
@@ -2244,7 +2245,8 @@ static Val ev_node(State *st, CExpr *e, bool run) {
                 if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
                 else ok = ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd);
             }
-            const char *detail = e->a->type == t_string ? "cannot show that the index is inside the string" : "cannot show that the index is inside the list";
+            const char *detail = e->a->type == t_string ? "cannot show that the index is inside the string" :
+                                 e->a->type->kind == TY_ARRAY ? "cannot show that the index is inside the array" : "cannot show that the index is inside the list";
             if (ok && nd.ng) oblige_needing(e, &nd, "index", detail);
             else oblige(e, ok, "index", detail);
         }
@@ -2350,7 +2352,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         if (e->kind == CE_NEW && !recording_off && !st->dead) inv_created(st, e, vs);
         return fresh_val(st, t);
     }
-    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_ENUM: case CE_STRBUILD:
+    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_ENUM: case CE_STRBUILD: case CE_ARRAY:
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
         return fresh_val(st, t);
     case CE_FUNCREF:
@@ -2892,13 +2894,16 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         CExpr *t = s->target;
         // the target's own indexes are worked out (and tested) too
         if (t->kind == CE_INDEX) { Val l = ev(st, t->a, true), i = ev(st, t->b, true);
+            bool arr = t->a->type->kind == TY_ARRAY;
+            if (arr) { l.has = true; l.lin = lin_const(t->a->type->alen); }
             if (t->checked) {
                 bool ok = false;
                 Need nd = {0};
                 Lin zero = lin_const(0);
+                const char *detail = arr ? "cannot show that the index is inside the array" : "cannot show that the index is inside the list";
                 if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd));
-                if (ok && nd.ng) oblige_needing(t, &nd, "index", "cannot show that the index is inside the list");
-                else oblige(t, ok, "index", "cannot show that the index is inside the list");
+                if (ok && nd.ng) oblige_needing(t, &nd, "index", detail);
+                else oblige(t, ok, "index", detail);
             }
             par_oblige(st, t, i);
         } else if (t->kind == CE_MAP_GET) { ev(st, t->a, true); ev(st, t->b, true); }

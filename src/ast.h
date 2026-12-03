@@ -12,7 +12,7 @@ typedef struct Module Module;
 typedef struct TypeDecl TypeDecl;
 typedef struct FuncDecl FuncDecl;
 
-typedef enum { TE_NAME, TE_LIST, TE_OPT, TE_TUPLE, TE_FUNC } TEKind;
+typedef enum { TE_NAME, TE_LIST, TE_OPT, TE_TUPLE, TE_FUNC, TE_ARRAY } TEKind;
 struct TypeExpr {
     TEKind kind;
     Loc loc;
@@ -21,7 +21,10 @@ struct TypeExpr {
     const char *qual;     // TE_NAME: module it is qualified with, or NULL
     TypeExpr **args;      // generic arguments, tuple parts, function parameters
     int nargs;
-    TypeExpr *elem;       // TE_LIST, TE_OPT
+    TypeExpr *elem;       // TE_LIST, TE_OPT, TE_ARRAY
+    int64_t size;         // TE_ARRAY: the length as written, when `size_name` is NULL
+    const char *size_name; // TE_ARRAY: the `fixed` global that gives the length
+    Loc size_loc;
     TypeExpr *ret;        // TE_FUNC
 };
 

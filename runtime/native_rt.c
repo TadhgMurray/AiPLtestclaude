@@ -146,7 +146,7 @@ CSN void csn_stop_mulu(uint64_t lo, uint64_t hi, uint64_t b, int loc, int swap) 
     cs_stop_arith(loc, CS_K_U64 | CS_OP_MUL << 3 | swap, (int64_t)(uint64_t)((((unsigned __int128)hi << 64) | lo) / b), (int64_t)b);
 }
 CSN void csn_stop_shift(int64_t n, int loc) { cs_stop_shift(n, loc); }
-CSN void csn_stop_index(int64_t i, int64_t n, int loc, int is_str) { cs_stop_index(i, n, loc, is_str != 0); }
+CSN void csn_stop_index(int64_t i, int64_t n, int loc, int what) { cs_stop_index(i, n, loc, what); }
 CSN void csn_stop_index_end(int64_t k, int64_t n, int loc) { cs_stop_index(-k, n, loc, false); }
 CSN void csn_unreachable(int loc) { cs_unreachable(loc); }
 CSN void csn_stop_check(int loc, int kind) { cs_stop_check(loc, kind); }

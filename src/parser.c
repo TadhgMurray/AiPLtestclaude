@@ -36,6 +36,7 @@ static Expr *parse_expr(Parser *p);
 static Stmt *parse_stmt(Parser *p);
 static Stmt *parse_block(Parser *p);
 static TypeExpr *parse_type(Parser *p);
+static bool at_array_size(Parser *p);
 static Pat *parse_pattern(Parser *p);
 static Expr *parse_unary(Parser *p);
 typedef VEC(Arm) ArmVec;
@@ -560,8 +561,8 @@ static TypeExpr *parse_type_primary(Parser *p) {
         if (t->kind == T_IDENT) { te->qual = t->text; p->pos += 2; }
         te->name = cur(p)->text;
         p->pos++;
-        // `Tree[T]` has a type argument; `Tree[]` is a list of trees
-        if (at(p, T_LBRACKET) && peekn(p, 1)->kind != T_RBRACKET) parse_type_args(p, &te->args, &te->nargs);
+        // `Tree[T]` has a type argument; `Tree[]` is a list of trees; `Tree[3]` is an array of three
+        if (at(p, T_LBRACKET) && peekn(p, 1)->kind != T_RBRACKET && !at_array_size(p)) parse_type_args(p, &te->args, &te->nargs);
         else if (at(p, T_LT)) old_generics(p, false);
         return te;
     }
@@ -616,15 +617,39 @@ static TypeExpr *parse_type_primary(Parser *p) {
     perr(p, loc, "expected a type, but found %s", found_text(t));
 }
 
+// `[` whole number `]`, `[` name `]` or `[` `-` whole number `]`: the length of an array, not type arguments.
+static bool at_array_size(Parser *p) {
+    if (!at(p, T_LBRACKET)) return false;
+    Tok k = peekn(p, 1)->kind;
+    if ((k == T_INT || k == T_IDENT) && peekn(p, 2)->kind == T_RBRACKET) return true;
+    return k == T_MINUS && peekn(p, 2)->kind == T_INT && peekn(p, 3)->kind == T_RBRACKET;
+}
+
 static TypeExpr *parse_type(Parser *p) {
     TypeExpr *t = parse_type_primary(p);
     for (;;) {
-        if (at(p, T_LBRACKET) && peekn(p, 1)->kind == T_RBRACKET) {
-            Loc loc = loc_here(p);
-            p->pos += 2;
-            TypeExpr *l = mk_te(TE_LIST, loc);
-            l->elem = t;
-            t = l;
+        if (at(p, T_LBRACKET) && (peekn(p, 1)->kind == T_RBRACKET || at_array_size(p))) {
+            // A run of `[]` and `[N]` is read in the order of the indexes, as in C: `float[4][3]` is
+            // 4 rows of 3, so the suffix written last belongs to the innermost type.
+            VEC(TypeExpr *) dims = {0};
+            while (at(p, T_LBRACKET) && (peekn(p, 1)->kind == T_RBRACKET || at_array_size(p))) {
+                Loc loc = loc_here(p);
+                p->pos++;
+                TypeExpr *d;
+                if (at(p, T_RBRACKET)) d = mk_te(TE_LIST, loc);
+                else {
+                    d = mk_te(TE_ARRAY, loc);
+                    d->size_loc = loc_here(p);
+                    bool neg = accept(p, T_MINUS);
+                    if (at(p, T_IDENT)) d->size_name = cur(p)->text;
+                    else d->size = neg ? -(int64_t)cur(p)->ival : (int64_t)cur(p)->ival;
+                    if (at(p, T_INT) && cur(p)->ival > (uint64_t)INT64_MAX) d->size = INT64_MAX;
+                    p->pos++;
+                }
+                p->pos++;
+                vec_push(dims, d);
+            }
+            for (int i = dims.len - 1; i >= 0; i--) { dims.data[i]->elem = t; t = dims.data[i]; }
         } else if (at(p, T_QUESTION)) {
             Loc loc = loc_here(p);
             p->pos++;
@@ -1276,6 +1301,24 @@ static void call_targs(Parser *p, Expr *e) {
     p->pos = end;
 }
 
+// `float[3](xs)`: a type that ends in an array length, then `(`: the conversion of a list to an
+// array, which tests the length. Nothing is consumed when this is not one.
+static Expr *array_conversion(Parser *p) {
+    int save = p->pos;
+    Loc loc = loc_here(p);
+    TypeExpr *te = try_type(p);
+    if (!te || te->kind != TE_ARRAY || !at(p, T_LPAREN)) { p->pos = save; return NULL; }
+    p->pos++;
+    Expr *e = mk_expr(E_CONVCALL, loc);
+    e->texpr = te;
+    bool keep = p->no_struct_lit;
+    p->no_struct_lit = false;
+    e->a = parse_expr(p);
+    expect(p, T_RPAREN, "to close the conversion");
+    p->no_struct_lit = keep;
+    return e;
+}
+
 static Expr *parse_primary(Parser *p) {
     Token *t = cur(p);
     Loc loc = t->loc;
@@ -1315,6 +1358,7 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     case T_TYPENAME: {
+        if (peekn(p, 1)->kind == T_LBRACKET) { Expr *conv = array_conversion(p); if (conv) return conv; }
         p->pos++;
         TypeExpr **targs = NULL;
         int ntargs = 0;
@@ -1436,6 +1480,7 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     default:
+        if (is_basic_type_tok(t->kind) && t->kind != K_VOID && peekn(p, 1)->kind == T_LBRACKET) { Expr *conv = array_conversion(p); if (conv) return conv; }
         if (is_basic_type_tok(t->kind) && t->kind != K_VOID && peekn(p, 1)->kind == T_LPAREN) {
             p->pos += 2;
             Expr *e = mk_expr(E_CONVCALL, loc);

@@ -173,7 +173,7 @@ bool type_is_hashable(Type *t) {
     case TY_TUPLE:
         for (int i = 0; i < t->nargs; i++) if (!type_is_hashable(t->args[i])) return false;
         return true;
-    case TY_OPT: return type_is_hashable(t->elem);
+    case TY_OPT: case TY_ARRAY: return type_is_hashable(t->elem);
     case TY_STRUCT: {
         TypeInfo *ti = type_info(t);
         for (int i = 0; i < ti->nfields; i++) if (!type_is_hashable(ti->fields[i].type)) return false;
@@ -197,7 +197,7 @@ bool type_is_ordered(Type *t) {
     case TY_TUPLE:
         for (int i = 0; i < t->nargs; i++) if (!type_is_ordered(t->args[i])) return false;
         return true;
-    case TY_LIST: return type_is_ordered(t->elem);
+    case TY_LIST: case TY_ARRAY: return type_is_ordered(t->elem);
     case TY_STRUCT: case TY_CLASS: case TY_ENUM: return type_provides(t, BI_ORDERED);
     default: return type_is_number(t);
     }
@@ -433,8 +433,76 @@ bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, con
     return ok;
 }
 
+// The value of a whole number that is known when compiling: a literal, a `fixed` global whose
+// starting value is one, or `+ - * / %` of those. (This is what the length of an array may be.)
+bool const_int_expr(Module *m, Expr *e, int64_t *out, int depth) {
+    if (!e || depth > 32) return false;
+    switch (e->kind) {
+    case E_INT:
+        if (e->ival > (uint64_t)INT64_MAX) return false;
+        *out = (int64_t)e->ival;
+        return true;
+    case E_UNARY: {
+        int64_t a;
+        if (e->op != T_MINUS || !const_int_expr(m, e->a, &a, depth + 1)) return false;
+        return !__builtin_sub_overflow((int64_t)0, a, out);
+    }
+    case E_BINARY: {
+        int64_t a, b;
+        if (!const_int_expr(m, e->a, &a, depth + 1) || !const_int_expr(m, e->b, &b, depth + 1)) return false;
+        switch (e->op) {
+        case T_PLUS: return !__builtin_add_overflow(a, b, out);
+        case T_MINUS: return !__builtin_sub_overflow(a, b, out);
+        case T_STAR: return !__builtin_mul_overflow(a, b, out);
+        case T_SLASH: if (b == 0 || (a == INT64_MIN && b == -1)) return false; *out = a / b; return true;
+        case T_PERCENT: if (b == 0 || (a == INT64_MIN && b == -1)) return false; *out = a % b; return true;
+        default: return false;
+        }
+    }
+    case E_IDENT: {
+        Sym *s = mod_lookup(m, e->name);
+        if (!s || s->kind != SYM_GLOBAL || !s->global->gdecl) return false;
+        GlobalDecl *g = s->global->gdecl;
+        if (!g->is_fixed) return false;
+        if (g->type && !(g->type->kind == TE_NAME && (g->type->tok == K_INT || g->type->tok == K_BYTE || (g->type->tok >= K_I8 && g->type->tok <= K_U64)))) return false;
+        return const_int_expr(g->module, g->init, out, depth + 1);
+    }
+    default: return false;
+    }
+}
+
 Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     switch (te->kind) {
+    case TE_ARRAY: {
+        Type *e = resolve_type(m, tb, te->elem);
+        if (e == t_void) { error_at(te->loc, "an array cannot hold `void`"); return t_error; }
+        int64_t n = te->size;
+        if (te->size_name) {
+            Expr name = { 0 };
+            name.kind = E_IDENT;
+            name.name = te->size_name;
+            name.loc = te->size_loc;
+            if (!const_int_expr(m, &name, &n, 0)) {
+                Sym *s = mod_lookup(m, te->size_name);
+                const char *why = !s || s->kind != SYM_GLOBAL ? "is not a global"
+                                : !s->global->gdecl || !s->global->gdecl->is_fixed ? "is a global that can change"
+                                : "does not have a whole number known when compiling as its value";
+                error_at(te->size_loc, "the length of an array must be known when compiling, but `%s` %s\nhelp: write a whole number, or the name of a `fixed` global such as `fixed int size = 16;`", te->size_name, why);
+                return t_error;
+            }
+        }
+        if (e->kind == TY_ERROR) return e;
+        if (n < 1) {
+            error_at(te->size_loc, "an array has at least one element, but this length is %lld\nhelp: a list, `%s[]`, can be empty", (long long)n, type_str(e));
+            return t_error;
+        }
+        Type *a = type_array(e, n);
+        if (type_bytes(a) > ((int64_t)1 << 30)) {
+            error_at(te->size_loc, "`%s` is too big for an array: it would take more than a gigabyte\nhelp: hold that many values in a list, `%s[]`", type_str(a), type_str(e));
+            return t_error;
+        }
+        return a;
+    }
     case TE_LIST: {
         Type *e = resolve_type(m, tb, te->elem);
         if (e == t_void) { error_at(te->loc, "a list cannot hold `void`"); return t_error; }
@@ -850,6 +918,12 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
             }
             check_value_cycle(root, t->args[i], depth + 1);
         }
+    } else if (t->kind == TY_ARRAY) {
+        if (t->elem == root) {
+            error_at(root->decl->loc, "the struct `%s` contains an array of itself, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name);
+            return;
+        }
+        check_value_cycle(root, t->elem, depth + 1);
     } else if (t->kind == TY_OPT && !type_opt_is_pointer(t)) {
         if (t->elem == root) {
             error_at(root->decl->loc, "the struct `%s` contains `%s?` directly, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name, root->decl->name);

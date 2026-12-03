@@ -258,6 +258,155 @@ Type *unify_types(Type *a, Type *b) {
     return NULL;
 }
 
+// ---------------------------------------------------------------- arrays
+
+// A whole number the checker knows: a literal, a `fixed` global whose starting value is one,
+// or sums and products of those.
+bool core_const_int(CExpr *e, int64_t *out) {
+    if (!e) return false;
+    switch (e->kind) {
+    case CE_INT:
+        if (!type_is_int(e->type) || (e->type == t_u64 && e->ival < 0)) return false;
+        *out = e->ival;
+        return true;
+    case CE_VAR:
+        if (!e->var->is_global || !e->var->is_fixed || !e->var->gdecl || !type_is_int(e->var->type)) return false;
+        return const_int_expr(e->var->gdecl->module, e->var->gdecl->init, out, 1);
+    case CE_CONV:
+        return type_is_int(e->type) && core_const_int(e->a, out);
+    case CE_UNOP: {
+        int64_t a;
+        if (e->op != OP_NEG || !core_const_int(e->a, &a)) return false;
+        return !__builtin_sub_overflow((int64_t)0, a, out);
+    }
+    case CE_BINOP: {
+        int64_t a, b;
+        if (e->wrapping || !core_const_int(e->a, &a) || !core_const_int(e->b, &b)) return false;
+        if (e->op == OP_ADD) return !__builtin_add_overflow(a, b, out);
+        if (e->op == OP_SUB) return !__builtin_sub_overflow(a, b, out);
+        if (e->op == OP_MUL) return !__builtin_mul_overflow(a, b, out);
+        return false;
+    }
+    default: return false;
+    }
+}
+
+static CExpr *unchecked_inc(CVar *i, Loc loc) {
+    CExpr *e = ce_bin(OP_ADD, ce_var(i, loc), ce_int(1, t_int, loc), t_int, loc);
+    e->checked = false;
+    return e;
+}
+
+// for (i = 0; i < n; i++) { body }, with `i` a new temporary
+static CStmt *count_loop(FnCtx *ctx, CVar **i, int64_t n, Loc loc) {
+    *i = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(*i, ce_int(0, t_int, loc), loc));
+    CStmt *loop = cs_new(CS_LOOP, loc);
+    loop->e = ce_cmp(OP_LT, ce_var(*i, loc), ce_int(n, t_int, loc), loc);
+    loop->step = xalloc(sizeof(CStmt *));
+    loop->step[0] = cs_assign(ce_var(*i, loc), unchecked_inc(*i, loc), loc);
+    loop->nstep = 1;
+    loop->body = xalloc(sizeof(CStmt *));
+    loop->nbody = 1;
+    return loop;
+}
+
+// A list with the elements of the array `a`, in order.
+CExpr *array_to_list(FnCtx *ctx, CExpr *a, Loc loc) {
+    Type *at = a->type, *lt = type_list(at->elem);
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    if (!is_pure(a)) {
+        CVar *src = new_tmp(ctx, at);
+        emit(ctx, cs_let(src, a, loc));
+        a = ce_var(src, loc);
+    }
+    CVar *out = new_tmp(ctx, lt), *i;
+    emit(ctx, cs_let(out, ce_new(CE_LIST, lt, loc), loc));
+    CStmt *loop = count_loop(ctx, &i, at->alen, loc);
+    loop->body[0] = cs_expr(ce_intr(I_LIST_PUSH, t_void, loc, 2, ce_var(out, loc), ce_index(ce_copy(a), ce_var(i, loc), at->elem, false, loc)));
+    emit(ctx, loop);
+    ctx->out = save;
+    return ce_block(sv, ce_var(out, loc), lt, loc);
+}
+
+// The array `arr` with the elements of the list `l`. The list must have exactly that many
+// elements: that is tested when the program runs, unless the compiler can show it.
+CExpr *list_to_array(FnCtx *ctx, CExpr *l, Type *arr, Loc loc) {
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    CVar *src = new_tmp(ctx, l->type);
+    emit(ctx, cs_let(src, l, loc));
+    CExpr *len = ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc));
+    CExpr *msg = ce_new(CE_STRBUILD, t_string, loc);
+    const char *tail = xfmt(" cannot become a `%s`", type_str(arr));
+    msg->nargs = 3;
+    msg->args = xalloc(sizeof(CExpr *) * 3);
+    msg->fmts = xalloc(sizeof(char *) * 3);
+    msg->args[0] = ce_str("a list of length ", 17, loc);
+    msg->args[1] = ce_copy(len);
+    msg->args[2] = ce_str(tail, (int)strlen(tail), loc);
+    emit(ctx, cs_check(ce_cmp(OP_EQ, len, ce_int(arr->alen, t_int, loc), loc), STOP_CHECK, msg, loc));
+    CVar *out = new_tmp(ctx, arr), *i;
+    emit(ctx, cs_let(out, NULL, loc));
+    CStmt *loop = count_loop(ctx, &i, arr->alen, loc);
+    loop->body[0] = cs_assign(ce_index(ce_var(out, loc), ce_var(i, loc), arr->elem, false, loc),
+                              ce_index(ce_var(src, loc), ce_var(i, loc), arr->elem, false, loc), loc);
+    emit(ctx, loop);
+    ctx->out = save;
+    return ce_block(sv, ce_var(out, loc), arr, loc);
+}
+
+// What is written where an array is wanted: a list literal with exactly that many elements,
+// or one repeated a number of times known when compiling. NULL when `e` is neither, or does not fit.
+static CExpr *array_from_literal(FnCtx *ctx, CExpr *e, Type *to) {
+    CExpr *pat = e;
+    int64_t times = 1;
+    bool fill = false;
+    if (e->kind == CE_INTR && e->op == I_LIST_REPEAT && e->nargs == 2) {
+        pat = e->args[0];
+        fill = true;
+        if (!core_const_int(e->args[1], &times) || times < 1) return NULL;
+    }
+    if (pat->kind != CE_LIST || pat->nargs < 1) return NULL;
+    if (to->alen % pat->nargs != 0 || to->alen / pat->nargs != times) return NULL;
+    CExpr *c = ce_new(CE_ARRAY, to, e->loc);
+    c->index = fill && times > 1;
+    c->nargs = pat->nargs;
+    c->args = xalloc(sizeof(CExpr *) * (size_t)(pat->nargs + 1));
+    for (int i = 0; i < pat->nargs; i++) {
+        c->args[i] = try_coerce(ctx, pat->args[i], to->elem);
+        if (!c->args[i] || c->args[i]->type != to->elem) return NULL;
+    }
+    return c;
+}
+
+// Why `e` does not fit the array type `to`: said about the literal itself where it is one.
+static bool array_literal_error(FnCtx *ctx, CExpr *e, Type *to, Loc loc) {
+    CExpr *pat = e;
+    int64_t times = 1;
+    if (e->kind == CE_INTR && e->op == I_LIST_REPEAT && e->nargs == 2 && e->args[0]->kind == CE_LIST) {
+        pat = e->args[0];
+        if (!core_const_int(e->args[1], &times)) {
+            error_at(e->args[1]->loc, "how many times the list is repeated must be known when compiling to make a `%s`\nhelp: write a whole number, or the name of a `fixed` global", type_str(to));
+            return true;
+        }
+        if (times < 0) times = 0;
+    } else if (e->kind != CE_LIST) return false;
+    int64_t made = (int64_t)pat->nargs * times;
+    if (made != to->alen) {
+        error_at(loc, "this makes %lld element%s, but `%s` has exactly %lld", (long long)made, made == 1 ? "" : "s", type_str(to), (long long)to->alen);
+        return true;
+    }
+    for (int i = 0; i < pat->nargs; i++) {
+        CExpr *c = try_coerce(ctx, pat->args[i], to->elem);
+        if (!c || c->type != to->elem) { coerce(ctx, pat->args[i], to->elem, pat->args[i]->loc, "an element of the array"); return true; }
+    }
+    return false;
+}
+
 CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     Type *from = e->type;
     if (from == to || from->kind == TY_ERROR || to->kind == TY_ERROR) return e;
@@ -317,6 +466,7 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
         c->a = e;
         return c;
     }
+    if (to->kind == TY_ARRAY) return array_from_literal(ctx, e, to);
     // a literal collection whose parts convert
     if (e->kind == CE_LIST && to->kind == TY_LIST) {
         CExpr *c = ce_new(CE_LIST, to, e->loc);
@@ -368,6 +518,7 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     if (c) return c;
     Type *from = e->type;
     const char *hint = "";
+    if (to->kind == TY_ARRAY && array_literal_error(ctx, e, to, loc)) return ce_error(loc);
     if (e->kind == CE_INT && type_is_int(from) && type_is_int(to)) {
         error_at(loc, "%lld does not fit in `%s`", (long long)e->ival, type_str(to));
         return ce_error(loc);
@@ -380,6 +531,9 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     else if (from == t_string && to == t_char) hint = "\nhelp: a character is written between single quotes, as in `'a'`";
     else if (from == t_string && type_is_number(to) && e->kind != CE_STR) hint = xfmt("\nhelp: `parse_%s(...)` reads a number from text, and gives `none` when the text is not a number", type_is_float(to) ? "float" : "int");
     else if (to == t_string) hint = "\nhelp: convert it with `string(...)`, or put it in text, as in `\"{value}\"`";
+    else if (to->kind == TY_LIST && from->kind == TY_ARRAY && from->elem == to->elem) hint = "\nnote: an array is not a list: its length is part of its type\nhelp: `list(...)` gives a list with the same elements";
+    else if (to->kind == TY_ARRAY && from->kind == TY_LIST && from->elem == to->elem) hint = xfmt("\nnote: a list can have any length, and this needs exactly %lld elements\nhelp: convert it with `%s(...)`, which tests the length", (long long)to->alen, type_str(to));
+    else if (to->kind == TY_ARRAY && from->kind == TY_ARRAY && from->elem == to->elem) hint = "\nnote: the length is part of an array's type";
     else if (to->kind == TY_LIST && to->elem == from) hint = "\nhelp: a list with one element is written `[value]`";
     if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
     else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
@@ -851,6 +1005,21 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             if (pk->type->kind == TY_ERROR) return pk;
             return ce_intr(I_PY_GETITEM, t_py, loc, 2, base, pk);
         }
+        if (bt->kind == TY_ARRAY) {
+            // the length is part of the type: an index known when compiling is settled here
+            int64_t k;
+            CExpr *i = neg_literal(e->b, &k) ? ce_int(bt->alen - k, t_int, e->b->loc) : check_expr_to(ctx, e->b, t_int, "an index");
+            if (i->type->kind == TY_ERROR) return i;
+            if (core_const_int(i, &k)) {
+                if (k < 0 || k >= bt->alen) {
+                    if (neg_literal(e->b, &k)) error_at(e->b->loc, "index -%lld is out of range for `%s`\nnote: `-1` is its last element and `-%lld` its first", (long long)k, type_str(bt), (long long)bt->alen);
+                    else error_at(e->b->loc, "index %lld is out of range for `%s`\nnote: its elements are numbered 0 to %lld", (long long)k, type_str(bt), (long long)bt->alen - 1);
+                    return ce_error(loc);
+                }
+                return ce_index(base, ce_int(k, t_int, e->b->loc), bt->elem, false, loc);
+            }
+            return ce_index(base, i, bt->elem, true, loc);
+        }
         if (bt->kind == TY_LIST || bt->kind == TY_STRING) {
             Type *et = bt->kind == TY_LIST ? bt->elem : t_byte;
             int64_t k;
@@ -1051,6 +1220,7 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
     Type *rt = r->type;
     switch (rt->kind) {
     case TY_LIST: return ce_intr(I_LIST_CONTAINS, t_bool, loc, 2, r, coerce(ctx, l, rt->elem, loc, "the value before `in`"));
+    case TY_ARRAY: return ce_intr(I_LIST_CONTAINS, t_bool, loc, 2, array_to_list(ctx, r, loc), coerce(ctx, l, rt->elem, loc, "the value before `in`"));
     case TY_SET: case TY_MAP: return ce_intr(I_MAP_HAS, t_bool, loc, 2, r, coerce(ctx, l, rt->elem, loc, "the value before `in`"));
     case TY_STRING:
         if (l->type == t_char) l = ce_intr(I_STR_FROM_CHAR, t_string, loc, 1, l);
@@ -1377,9 +1547,9 @@ static CExpr *check_string(FnCtx *ctx, Expr *e) {
 static CExpr *check_list_lit(FnCtx *ctx, Expr *e, Type *expected) {
     Loc loc = e->loc;
     if (expected && expected->kind == TY_OPT) expected = expected->elem;
-    Type *want = expected && expected->kind == TY_LIST ? expected->elem : NULL;
+    Type *want = expected && (expected->kind == TY_LIST || expected->kind == TY_ARRAY) ? expected->elem : NULL;
     if (e->nitems == 0) {
-        if (want) return ce_new(CE_LIST, expected, loc);
+        if (want && expected->kind == TY_LIST) return ce_new(CE_LIST, expected, loc);
         return ce_new(CE_LIST, t_empty_list, loc);
     }
     CExpr *l = ce_new(CE_LIST, NULL, loc);
@@ -1602,8 +1772,9 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     case E_SLICE: {
         CExpr *base = check_expr(ctx, e->a, NULL);
         if (base->type->kind == TY_ERROR) return base;
+        if (base->type->kind == TY_ARRAY) base = array_to_list(ctx, base, loc);      // a slice of an array is a list
         if (base->type->kind != TY_LIST && base->type != t_string) {
-            error_at(loc, "only a list or a string can be sliced, but this is `%s`", type_str(base->type));
+            error_at(loc, "only a list, an array or a string can be sliced, but this is `%s`", type_str(base->type));
             return ce_error(loc);
         }
         CExpr *s = ce_new(CE_SLICE, base->type, loc);
