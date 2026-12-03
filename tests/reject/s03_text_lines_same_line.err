@@ -1,0 +1,7 @@
+s03_text_lines_same_line.csafe:3:15: error: this text is not closed before the end of the line
+  |
+3 |     fixed t = """Dear ada, // ERROR
+  |               ^^^
+  = help: text that starts on the line of its `"""` ends on that line; text on several lines starts on the line after the `"""`
+
+csafe: 1 error

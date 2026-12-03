@@ -193,6 +193,12 @@ static int mark_width(const char *p, const char *e) {
         // digits, a point with a digit after it, and the sign of an exponent, as in `1.5e-3`
         while (q < e && (word_char(*q) || (q + 1 < e && q[1] >= '0' && q[1] <= '9' &&
                (*q == '.' || ((*q == '-' || *q == '+') && (q[-1] == 'e' || q[-1] == 'E') && !(p[0] == '0' && p + 1 < e && (p[1] == 'x' || p[1] == 'X'))))))) q++;
+    } else if (p + 2 < e && p[0] == '"' && p[1] == '"' && p[2] == '"') {   // the start of text on several lines
+        q = p + 3;
+    } else if (*p == 'r' && p + 1 < e && p[1] == '"') {          // raw text: `\` means itself
+        q = p + 2;
+        while (q < e && *q != '"') q++;
+        if (q < e) q++;
     } else if (word_char(*p)) {
         while (q < e && word_char(*q)) q++;
     } else if (*p == '"' || *p == '\'') {

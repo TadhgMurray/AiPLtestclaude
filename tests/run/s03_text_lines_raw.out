@@ -1,0 +1,18 @@
+Dear ada,
+  you have 3 new messages.
+
+Bye.
+[no line end at the end]
+  keep
+two
+[]
+C:\path\{x}\n
+^\d+(\.\d*)?$
+2
+{"name": "ada", "tags": ["a", "b"]}
+{"name": "alan"}
+2
+{"name": "ada", "path": "C:\tmp"}
+say "hi" to ada
+tab:	and 6 and "quotes" and {braces}
+{"a": 1}

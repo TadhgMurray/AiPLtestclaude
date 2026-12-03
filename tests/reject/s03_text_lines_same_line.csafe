@@ -1,0 +1,8 @@
+// Breaks 3.5: text that starts on the line of its `"""` ends on that line; text on several lines starts on the next.
+int main() {
+    fixed t = """Dear ada, // ERROR
+        welcome.
+        """;
+    print(t);
+    return 0;
+}

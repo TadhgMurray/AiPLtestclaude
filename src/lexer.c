@@ -131,16 +131,17 @@ int64_t decode_char(const char *s, const char *end, int *advance, bool *is_byte)
 
 // Skip over a text literal starting at the opening quote; returns pointer just
 // past the closing quote. Handles {expressions} that themselves contain text.
-// NULL if the text is not closed: that has been reported then.
-static const char *skip_string(Lexer *lx, const char *s, Loc start);
+// NULL if the text is not closed; then `*brace` is the outermost `{` of it that has
+// no `}` on its line, or stays NULL when the text itself is what is not closed.
+static const char *skip_string(Lexer *lx, const char *s, const char **brace);
 
-static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
+static const char *skip_interp(Lexer *lx, const char *s) {
     // s points just after '{'
     int depth = 1;
     while (s < lx->end) {
         char c = *s;
-        if (c == '\n') { lex_error(start, "this text is not closed before the end of the line"); return NULL; }
-        if (c == '"') { s = skip_string(lx, s, start); if (!s) return NULL; continue; }
+        if (c == '\n') return NULL;
+        if (c == '"') { const char *b = NULL; s = skip_string(lx, s, &b); if (!s) return NULL; continue; }
         if (c == '\'') {
             s++;
             while (s < lx->end && *s != '\'' && *s != '\n') { if (*s == '\\') s++; s++; }
@@ -151,21 +152,109 @@ static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
         if (c == '}') { depth--; if (depth == 0) return s + 1; }
         s++;
     }
-    lex_error(start, "this text is not closed");
     return NULL;
 }
 
-static const char *skip_string(Lexer *lx, const char *s, Loc start) {
+static const char *skip_string(Lexer *lx, const char *s, const char **brace) {
     s++;   // opening quote
     while (s < lx->end) {
         char c = *s;
         if (c == '\n') break;
         if (c == '\\') { s += 2; continue; }
-        if (c == '{') { s = skip_interp(lx, s + 1, start); if (!s) return NULL; continue; }
+        if (c == '{') {
+            const char *r = skip_interp(lx, s + 1);
+            if (!r) { *brace = s; return NULL; }
+            s = r;
+            continue;
+        }
         if (c == '"') return s + 1;
         s++;
     }
-    lex_error(start, "this text is not closed before the end of the line");
+    return NULL;
+}
+
+// The place of `q`, a byte of the token that starts where the lexer is.
+static Loc loc_of(Lexer *lx, const char *q) {
+    Loc l = { lx->file, lx->line, lx->col };
+    for (const char *r = lx->p; r < q; r++) {
+        if (*r == '\n') { l.line++; l.col = 1; }
+        else if (((unsigned char)*r & 0xC0) != 0x80) l.col++;
+    }
+    return l;
+}
+
+static void brace_error(Lexer *lx, const char *brace) {
+    lex_error(loc_of(lx, brace), "`{` in text starts a value to put in it, and this one has no `}` on its line"
+              "\nhelp: for a brace itself write `\\{` (and `\\}`), or use raw text, in which `{` and `\\` mean themselves: `r\"{...}\"`");
+}
+
+// A text literal at lx->p: `"..."`, `"""` on several lines `"""`, `r"..."` or `r"""` ... `"""`.
+// Returns its end (just past the closing quotes) and sets *flags (TEXT_RAW, TEXT_LINES),
+// *body and *body_len to the text between the quotes. NULL if it is not closed: that has been reported.
+static const char *lex_text(Lexer *lx, int *flags, const char **body, int *body_len) {
+    const char *s = lx->p;
+    Loc loc = here(lx);
+    bool raw = *s == 'r';
+    if (raw) s++;
+    bool lines = s + 2 < lx->end && s[1] == '"' && s[2] == '"';
+    *flags = (raw ? TEXT_RAW : 0) | (lines ? TEXT_LINES : 0);
+    if (!lines) {
+        if (raw) {
+            const char *q = s + 1;
+            while (q < lx->end && *q != '"' && *q != '\n') q++;
+            if (q >= lx->end || *q != '"') {
+                lex_error(loc, "this text is not closed before the end of the line"
+                          "\nhelp: raw text cannot hold a `\"`; raw text on several lines is written between `r\"\"\"` and `\"\"\"`");
+                return NULL;
+            }
+            *body = s + 1;
+            *body_len = (int)(q - s - 1);
+            return q + 1;
+        }
+        const char *brace = NULL;
+        const char *e = skip_string(lx, s, &brace);
+        if (!e) {
+            if (brace) brace_error(lx, brace);
+            else lex_error(loc, "this text is not closed before the end of the line"
+                           "\nhelp: the closing `\"` is missing; text on several lines is written between `\"\"\"` and `\"\"\"`");
+            return NULL;
+        }
+        *body = s + 1;
+        *body_len = (int)(e - s - 2);
+        return e;
+    }
+    const char *q = s + 3;
+    while (q < lx->end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+    bool one_line = q < lx->end && *q != '\n';      // `"""say "hi""""`: ends on its line, as it is
+    if (one_line) { *flags = (raw ? TEXT_RAW : 0) | TEXT_TRIPLE; q = s + 3; }
+    while (q < lx->end) {
+        if (one_line && *q == '\n') {
+            lex_error(loc, "this text is not closed before the end of the line"
+                      "\nhelp: text that starts on the line of its `\"\"\"` ends on that line; text on several lines starts on the line after the `\"\"\"`");
+            // reported: when a `"""` comes later, the text was meant to go on to it
+            one_line = false;
+            continue;
+        }
+        if (q + 2 < lx->end && q[0] == '"' && q[1] == '"' && q[2] == '"') {
+            *body = s + 3;
+            *body_len = (int)(q - s - 3);
+            return q + 3;
+        }
+        if (!raw && *q == '\\') { q += 2; continue; }
+        if (!raw && *q == '{') {
+            const char *r = skip_interp(lx, q + 1);
+            if (!r) {                // reported; the text goes on after the line
+                brace_error(lx, q);
+                if (one_line) return NULL;
+                while (q < lx->end && *q != '\n') q++;
+                continue;
+            }
+            q = r;
+            continue;
+        }
+        q++;
+    }
+    lex_error(loc, "this text is never closed: the `\"\"\"` that ends it is missing");
     return NULL;
 }
 
@@ -295,6 +384,20 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
         if (lx->p >= lx->end) { push(lx, T_EOF, loc, "", 0); break; }
         const char *s = lx->p;
         int c = (unsigned char)*s;
+        if (c == '"' || (c == 'r' && s + 1 < lx->end && s[1] == '"')) {
+            int flags = 0, blen = 0;
+            const char *body = NULL;
+            const char *e = lex_text(lx, &flags, &body, &blen);
+            if (!e) {                // not closed: the rest of the line goes with it, or the rest of the file
+                if (flags & TEXT_LINES) { while (lx->p < lx->end) adv(lx, 1); continue; }
+                while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
+                continue;
+            }
+            push(lx, T_STRING, loc, body, blen);
+            lx->toks.data[lx->toks.len - 1].ival = (uint64_t)flags;
+            adv(lx, (int)(e - s));
+            continue;
+        }
         if (is_ident_start(c)) {
             const char *q = s;
             while (q < lx->end && is_ident_char(*q)) q++;
@@ -310,16 +413,6 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
             continue;
         }
         if (is_digit(c)) { lex_number(lx); continue; }
-        if (c == '"') {
-            const char *e = skip_string(lx, s, loc);
-            if (!e) {                // not closed: the rest of the line goes with it
-                while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
-                continue;
-            }
-            push(lx, T_STRING, loc, s + 1, (int)(e - s - 2));
-            adv(lx, (int)(e - s));
-            continue;
-        }
         if (c == '\'') {
             int a = 0;
             bool is_byte = false;

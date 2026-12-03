@@ -2,6 +2,7 @@ syntax_characters.csafe:4:16: error: this text is not closed before the end of t
   |
 4 |     string a = "not closed;
   |                ^^^^^^^^^^^^
+  = help: the closing `"` is missing; text on several lines is written between `"""` and `"""`
 
 syntax_characters.csafe:5:13: error: a name cannot start with a digit
   |

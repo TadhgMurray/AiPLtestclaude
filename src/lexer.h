@@ -35,6 +35,11 @@ typedef struct {
     const char *doc;      // the `///` lines just before it (one per line, without the `///`), or NULL
 } Token;
 
+// The `ival` of a T_STRING token: how its text is written.
+enum { TEXT_RAW = 1,      // r"...": `\` and `{` mean themselves
+       TEXT_LINES = 2,    // """ on several lines """: the first line end and the common indentation go
+       TEXT_TRIPLE = 4 }; // """ on one line """: between three quotes, as it is
+
 typedef struct { Token *data; int len; } TokenList;
 
 // Lex `len` bytes of `text`. Locations start at (line, col) in `file`.

@@ -1,0 +1,42 @@
+// 3.5 and 9.6: text on several lines between `"""`, and raw text, in which `\` and `{` mean themselves.
+int main() {
+    fixed name = "ada";
+    fixed n = 3;
+    // the first line end and the indentation every line shares go
+    fixed text = """
+        Dear {name},
+          you have {n} new messages.
+
+        Bye.
+        """;
+    print(text);
+    // the closing quotes on the last line of text: no line end at the end
+    print("[" + """
+        no line end at the end""" + "]");
+    // the closing quotes count toward the shared indentation
+    print("""
+            keep
+          two
+          """);
+    print("[" + """
+        """ + "]");
+    // raw text
+    print(r"C:\path\{x}\n");
+    print(r"^\d+(\.\d*)?$");
+    print(len(r"\n"));
+    fixed json = r"""
+        {"name": "ada", "tags": ["a", "b"]}
+        {"name": "alan"}
+        """;
+    print(json);
+    print(len(json.split("\n")));
+    // between three quotes on one line: the text as it is, and it may hold `"`
+    print(r"""{"name": "ada", "path": "C:\tmp"}""");
+    print("""say "hi" to {name}""");
+    // escapes and values still work in text on several lines
+    print("""
+        tab:\tand {n * 2} and "quotes" and \{braces\}
+        """);
+    print("\{\"a\": 1\}");
+    return 0;
+}

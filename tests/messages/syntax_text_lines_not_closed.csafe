@@ -1,0 +1,8 @@
+// Text on several lines needs the `"""` that ends it.
+int main() {
+    fixed t = """
+        Dear ada,
+        welcome.
+    print(t);
+    return 0;
+}

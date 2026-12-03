@@ -2,5 +2,6 @@ syntax_unclosed_text.csafe:3:11: error: this text is not closed before the end o
   |
 3 |     print("hello);
   |           ^^^^^^^^
+  = help: the closing `"` is missing; text on several lines is written between `"""` and `"""`
 
 csafe: 1 error

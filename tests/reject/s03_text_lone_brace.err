@@ -1,0 +1,7 @@
+s03_text_lone_brace.csafe:3:12: error: `{` in text starts a value to put in it, and this one has no `}` on its line
+  |
+3 |     print("{\"name\": \"ada\"}"); // ERROR
+  |            ^
+  = help: for a brace itself write `\{` (and `\}`), or use raw text, in which `{` and `\` mean themselves: `r"{...}"`
+
+csafe: 1 error

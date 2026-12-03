@@ -199,7 +199,17 @@ static Token *expect(Parser *p, Tok k, const char *where) {
             Token *prev = &p->toks[p->pos - 1];
             Loc l = prev->loc;
             l.col += prev->len > 0 ? prev->len : 1;
-            if (prev->kind == T_STRING) l.col += 2;
+            if (prev->kind == T_STRING) {                  // after the closing quotes, which may be on a later line
+                int flags = (int)prev->ival;
+                int quotes = flags & (TEXT_LINES | TEXT_TRIPLE) ? 3 : 1;
+                l = prev->loc;
+                l.col += (flags & TEXT_RAW ? 1 : 0) + quotes;
+                for (int i = 0; i < prev->len; i++) {
+                    if (prev->text[i] == '\n') { l.line++; l.col = 1; }
+                    else if (((unsigned char)prev->text[i] & 0xC0) != 0x80) l.col++;
+                }
+                l.col += quotes;
+            }
             if (p->spec == 0 && p->rec && (t->kind == T_EOF || t->loc.line > prev->loc.line ||
                                            (t->kind == T_RBRACE && (t[1].kind == T_EOF || t[1].loc.line > t->loc.line)))) {
                 // what comes next starts on a new line, or is a `}` that ends its line: read on as if the `;` were there
@@ -965,26 +975,102 @@ static const char *skip_nested(const char *s, const char *end) {
     return end;
 }
 
+static bool blank_line(const char *s, const char *e) {
+    for (; s < e; s++) if (*s != ' ' && *s != '\t' && *s != '\r') return false;
+    return true;
+}
+
+// Text on several lines, as it is meant: the line of the opening `"""` and that of the
+// closing one (when nothing else is on it) go, and so does the indentation that all lines
+// share, the closing `"""` included. A line with only blanks becomes empty. `at` gives the
+// place of each byte of `src`; *out and *out_at are the same for the result.
+static int dedent(const char *src, int n, const Loc *at, char **out, Loc **out_at) {
+    const char *end = src + n;
+    const char *first = memchr(src, '\n', (size_t)n);
+    first = first ? first + 1 : end;                  // the lexer saw only blanks before it
+    const char *last = end;                           // the start of the line of the closing `"""`
+    while (last > first && last[-1] != '\n') last--;
+    bool own_line = blank_line(last, end);
+    const char *pre = NULL;                           // the shared indentation
+    int npre = 0;
+    for (const char *l = first; l <= end; ) {
+        const char *le = memchr(l, '\n', (size_t)(end - l));
+        if (!le) le = end;
+        if (!blank_line(l, le) || l == last) {
+            int w = 0;
+            while (l + w < le && (l[w] == ' ' || l[w] == '\t')) w++;
+            if (!pre) { pre = l; npre = w; }
+            else {
+                int k = 0;
+                while (k < npre && k < w && pre[k] == l[k]) k++;
+                npre = k;
+            }
+        }
+        if (le == end) break;
+        l = le + 1;
+    }
+    char *o = xalloc((size_t)n + 1);
+    Loc *oat = xalloc(sizeof(Loc) * ((size_t)n + 1));
+    int on = 0;
+    const char *stop = own_line ? (last > first ? last - 1 : first) : end;   // the line end before the closing line goes too
+    for (const char *l = first; l < stop; ) {
+        const char *le = memchr(l, '\n', (size_t)(stop - l));
+        if (!le) le = stop;
+        if (!blank_line(l, le)) {
+            const char *q = l + npre;
+            const char *qe = le;
+            if (qe > q && qe[-1] == '\r') qe--;
+            for (; q < qe; q++) { o[on] = *q; oat[on] = at[q - src]; on++; }
+        }
+        if (le >= stop) break;
+        o[on] = '\n'; oat[on] = at[le - src]; on++;
+        l = le + 1;
+    }
+    oat[on] = at[n];
+    *out = o;
+    *out_at = oat;
+    return on;
+}
+
 static Expr *parse_string(Parser *p, Token *t) {
     Expr *e = mk_expr(E_STR, t->loc);
     VEC(StrPart) parts = {0};
     SB lit = {0};
-    const char *s = t->text, *end = t->text + t->len;
-    int col = t->loc.col + 1;
+    int flags = (int)t->ival;
+    bool raw = flags & TEXT_RAW;
+    // the text between the quotes, and the place of each of its bytes
+    Loc *at = xalloc(sizeof(Loc) * ((size_t)t->len + 1));
+    Loc l = t->loc;
+    l.col += (raw ? 1 : 0) + ((flags & (TEXT_LINES | TEXT_TRIPLE)) ? 3 : 1);
+    for (int i = 0; i < t->len; i++) {
+        at[i] = l;
+        if (t->text[i] == '\n') { l.line++; l.col = 1; }
+        else if (((unsigned char)t->text[i] & 0xC0) != 0x80) l.col++;
+    }
+    at[t->len] = l;
+    const char *text = t->text;
+    int n = t->len;
+    if (flags & TEXT_LINES) {
+        char *o;
+        n = dedent(t->text, t->len, at, &o, &at);
+        text = o;
+    }
+    const char *s = text, *end = text + n;
     while (s < end) {
-        if (*s == '{') {
+        if (*s == '{' && !raw) {
             const char *close = skip_nested(s + 1, end);
-            if (close >= end) perr(p, t->loc, "`{` in text has no matching `}`; write `\\{` for a brace");
+            if (close >= end) perr(p, at[s - text], "`{` in text has no matching `}`; write `\\{` for a brace");
             if (lit.len > 0) {
                 StrPart sp = { false, xstrndup(lit.data, lit.len), (int)lit.len, NULL, NULL };
                 vec_push(parts, sp);
                 lit.len = 0;
             }
             int lex_before = lex_errors;
-            TokenList sub = lex(t->loc.file, s + 1, (size_t)(close - s - 1), t->loc.line, col + 1);
+            Loc in = at[s + 1 - text];
+            TokenList sub = lex(t->loc.file, s + 1, (size_t)(close - s - 1), in.line, in.col);
             if (lex_errors != lex_before) pfail(p);          // reported by the lexer
             Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, false, p->mod, p->rec, p->member_rec, p->top_rec, p->quiet };
-            if (sub.len <= 1) perr(p, t->loc, "`{}` in text is empty; write `\\{` for a brace");
+            if (sub.len <= 1) perr(p, at[s - text], "`{}` in text is empty; write `\\{` for a brace");
             StrPart part = { true, NULL, 0, NULL, NULL };
             part.e = parse_expr(&sp_);
             if (sp_.toks[sp_.pos].kind == T_COLON) {
@@ -994,24 +1080,25 @@ static Expr *parse_string(Parser *p, Token *t) {
                 while (fe > f && fe[-1] == ' ') fe--;
                 part.fmt = xstrndup(f, (size_t)(fe - f));
             } else if (sp_.toks[sp_.pos].kind != T_EOF) {
-                perr(p, sp_.toks[sp_.pos].loc, "unexpected %s inside `{...}` in text", found_text(&sp_.toks[sp_.pos]));
+                perr(p, sp_.toks[sp_.pos].loc, "unexpected %s inside `{...}` in text"
+                     "\nhelp: `{...}` in text holds a value to put in it; for a brace itself write `\\{` and `\\}`, or use raw text: `r\"...\"`",
+                     found_text(&sp_.toks[sp_.pos]));
             }
             vec_push(parts, part);
-            for (const char *q = s; q <= close; q++) if (((unsigned char)*q & 0xC0) != 0x80) col++;
             s = close + 1;
             continue;
         }
+        if (raw && *s == '\\') { sb_putc(&lit, '\\'); s++; continue; }
         int a = 0;
         bool is_byte = false;
         int64_t c = decode_char(s, end, &a, &is_byte);
         if (c < 0) {
-            Loc l = t->loc;
-            l.col = col;
-            perr(p, l, "this text contains an escape that is not valid");
+            if (*s == '\\') perr(p, at[s - text], "this text contains an escape that is not valid"
+                                 "\nhelp: the escapes are \\n \\t \\r \\0 \\\\ \\\" \\' \\{ \\} \\xNN and \\u{NNNN}; in raw text, `r\"...\"`, `\\` means itself");
+            perr(p, at[s - text], "this text contains bytes that are not UTF-8");
         }
         if (is_byte) sb_putc(&lit, (char)c); else utf8_put(&lit, c);
         s += a;
-        col += 1 + (*(s - a) == '\\' ? a - 1 : 0);
     }
     if (lit.len > 0 || parts.len == 0) {
         StrPart sp = { false, xstrndup(lit.data ? lit.data : "", lit.len), (int)lit.len, NULL, NULL };

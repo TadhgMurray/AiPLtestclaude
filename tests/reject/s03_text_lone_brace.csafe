@@ -1,0 +1,5 @@
+// Breaks 9.6: `{` in text starts a value; a brace itself is written `\{`, or the text is raw.
+int main() {
+    print("{\"name\": \"ada\"}"); // ERROR
+    return 0;
+}

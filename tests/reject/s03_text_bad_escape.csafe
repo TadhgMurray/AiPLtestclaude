@@ -1,0 +1,6 @@
+// Breaks 3.5: `\d` is not an escape; in raw text, r"\d+", `\` means itself.
+int main() {
+    fixed pattern = "\d+"; // ERROR
+    print(pattern);
+    return 0;
+}

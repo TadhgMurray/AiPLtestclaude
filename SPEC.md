@@ -183,13 +183,33 @@ A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.
 | Truth value | `true`, `false` | |
 | Character | `'a'`, `'\n'`, `'é'` | Type `char`. |
 | Text | `"hello"`, `"total: {n}"` | `{expression}` inserts a value ([9.6](#96-text-with-values-in-it)). |
+| Text on several lines | `"""` ... `"""` | See below. |
+| Raw text | `r"\d+"`, `r"""` ... `"""` | `\` and `{` mean themselves. |
 | Nothing | `none` | Only for `T?` types. |
 | List | `[1, 2, 3]`, `[]` | |
 | Map | `{"ada": 36, "alan": 41}` | |
 | Set | `{1, 2, 3}` | |
 | Tuple | `(1, "a")` | |
 
-Escapes inside text and characters: `\n`, `\t`, `\\`, `\"`, `\'`, `\{`, `\0`, `\xNN`, `\u{NNNN}`.
+Escapes inside text and characters: `\n`, `\t`, `\r`, `\\`, `\"`, `\'`, `\{`, `\}`, `\0`, `\xNN`, `\u{NNNN}`. `\{` and `\}` are braces themselves, so `"\{\"a\": 1\}"` is the text `{"a": 1}`.
+
+**Text on several lines** starts with `"""` at the end of a line and ends with `"""`.
+
+```
+fixed letter = """
+    Dear {name},
+      you have {n} new messages.
+    """;
+```
+
+- The text starts on the line after the opening `"""`. Nothing but blanks may follow the opening `"""` on its line.
+- The indentation that all the lines share is removed. The line of the closing `"""` counts too, so moving it left keeps more indentation. Lines with only blanks do not count, and become empty.
+- When the closing `"""` is on a line of its own, the text ends with the last line before it, without a line end. `letter` above is two lines, the second starting with two spaces.
+- Escapes and `{expression}` work as in ordinary text. A `{expression}` is on one line.
+
+Text may also be written between `"""` on one line, as in `"""say "hi" to {name}"""`. It is then taken as it is, and may hold a `"`. It ends at the first `"""`, which must be on the same line.
+
+**Raw text** starts with `r`: `r"..."`, `r"""..."""` on one line, or `r"""` on several lines `"""`. Inside it, `\` and `{` mean themselves: there are no escapes and no values put in. Otherwise the rules are those of the same form without the `r`. Raw text is for regular expressions, Windows paths and samples of JSON: `r"^\d+(\.\d*)?$"`, `r"""{"a": [1, 2]}"""`.
 
 `[]` and `{}` take their type from where they are used. If nothing says what type they are, it is an error.
 
@@ -1053,7 +1073,7 @@ Inside a text literal, `{expression}` is replaced by the text form of the expres
 print("{name} is {age} years old, {price * qty:.2} due");
 ```
 
-A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width (numbers are pushed right, text left), `:x` for lowercase hexadecimal. Width and decimal places combine, as in `:8.2`. Write `\{` for a literal brace.
+A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum width (numbers are pushed right, text left), `:x` for lowercase hexadecimal. Width and decimal places combine, as in `:8.2`. Write `\{` and `\}` for the braces themselves, or use raw text ([3.5](#35-literals)), where `{` means itself. A `{expression}` must end on its line.
 
 **Text forms.** `print`, `string(x)` and `{x}` all use the same text form:
 
@@ -2039,7 +2059,13 @@ literal     = wholenumber | decimalnumber | character | text | "true" | "false" 
 digits      = wholenumber ;
 ```
 
-The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals).
+The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals). In short:
+
+```
+text        = [ "r" ] '"' { textchar } '"'                 (on one line)
+            | [ "r" ] '"""' { textchar } '"""'             (on one line)
+            | [ "r" ] '"""' lineend { line } '"""' ;      (on several lines)
+```
 
 Five rules settle what the grammar alone leaves open:
 

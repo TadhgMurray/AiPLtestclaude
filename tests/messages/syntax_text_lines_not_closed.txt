@@ -1,0 +1,6 @@
+syntax_text_lines_not_closed.csafe:3:15: error: this text is never closed: the `"""` that ends it is missing
+  |
+3 |     fixed t = """
+  |               ^^^
+
+csafe: 1 error

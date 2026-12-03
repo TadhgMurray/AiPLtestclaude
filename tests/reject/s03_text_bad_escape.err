@@ -1,0 +1,7 @@
+s03_text_bad_escape.csafe:3:22: error: this text contains an escape that is not valid
+  |
+3 |     fixed pattern = "\d+"; // ERROR
+  |                      ^
+  = help: the escapes are \n \t \r \0 \\ \" \' \{ \} \xNN and \u{NNNN}; in raw text, `r"..."`, `\` means itself
+
+csafe: 1 error
