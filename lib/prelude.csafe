@@ -20,6 +20,23 @@ T max(T a, T b) where T: Ordered {
     return a;
 }
 
+// What the run-time library calls for a type of the program that provides `Ordered` or
+// `Printable`, where a value of it is ordered or printed inside another value. (The values are
+// copied into variables so that a `less` or `to_text` that wrongly changes its own value is
+// reported where it is written, not here.)
+private int __order(T a, T b) where T: Ordered {
+    T x = a;
+    T y = b;
+    if (x < y) { return -1; }
+    if (y < x) { return 1; }
+    return 0;
+}
+
+private string __text(T a) where T: Printable {
+    T x = a;
+    return x.to_text();
+}
+
 stream[(A, B)] zip(A[] xs, B[] ys) {
     fixed n = min(len(xs), len(ys));
     for i in 0..n {

@@ -295,6 +295,37 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
     return c;
 }
 
+// An operator on a value of a user's type is a call of the method the type wrote for it:
+// `recv.name(args)`, with arguments that are checked already.
+CExpr *call_method_values(FnCtx *ctx, CExpr *recv, const char *name, CExpr **args, int nargs, Loc loc) {
+    Method *m = find_method(recv->type, intern(name));
+    if (!m) return ce_error(loc);
+    Expr *call = xalloc(sizeof *call);
+    call->kind = E_CALL;
+    call->loc = loc;
+    call->nitems = nargs;
+    call->items = xalloc(sizeof(Expr *) * (size_t)(nargs + 1));
+    for (int i = 0; i < nargs; i++) {
+        Expr *a = xalloc(sizeof *a);
+        a->kind = E_CORE;
+        a->loc = args[i]->loc;
+        a->core = args[i];
+        call->items[i] = a;
+    }
+    CExpr *c = call_function(ctx, m->decl, m->owner, recv, NULL, false, call, NULL, NULL, 0);
+    CExpr *k = c->kind == CE_BLOCK && c->index == DEC_WRAP ? c->a : c;
+    if (k && (k->kind == CE_CALL || k->kind == CE_CALL_VIRT)) k->use_note = true;
+    return c;
+}
+
+// Such a call notes its place while it runs, even without `--trace`, when the method has a
+// `requires` that is tested as the program runs: a stop there can then say which use led to it.
+bool use_noted(CExpr *e) {
+    if (!e->use_note || !e->fn) return false;
+    for (int i = 0; i < e->fn->nreq; i++) if (!e->fn->req[i]->proved) return true;
+    return false;
+}
+
 static CExpr *call_closure(FnCtx *ctx, CExpr *callee, Expr *call) {
     Loc loc = call->loc;
     Type *ft = callee->type;
@@ -386,6 +417,11 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         if (t->kind == TY_ERROR) return a;
         if (t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) return ce_int(0, t_int, loc);
         if (t->kind == TY_PY) return ce_intr(I_PY_LEN, t_int, loc, 1, a);
+        if (type_provides(t, BI_SIZED)) return call_method_values(ctx, a, "len", NULL, 0, loc);
+        if (type_is_user(t)) {
+            error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
+            return ce_error(loc);
+        }
         if (t->kind != TY_LIST && t->kind != TY_STRING && t->kind != TY_MAP && t->kind != TY_SET && t->kind != TY_RANGE) {
             error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`", type_str(t));
             return ce_error(loc);
@@ -1222,6 +1258,8 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         for (FnCtx *c = ctx; c; c = c->outer) {
             if (!c->this_type) continue;
             Method *m = find_method(c->this_type, name);
+            // inside a type that has its own `len()`, `len(items)` with an argument is still the built-in one
+            if (m && strcmp(name, "len") == 0 && e->nitems == 1 && m->decl->nparams == 0) break;
             if (m) {
                 ctor_this_used(ctx, loc);
                 CExpr *self = read_var(ctx, c->this_var, c, loc);

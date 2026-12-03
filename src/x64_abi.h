@@ -29,11 +29,12 @@ enum {
 #define CSN_T_FIELDS    96    // csn_field[]: { off, type, name }
 #define CSN_T_NCASES    104
 #define CSN_T_CASES     112   // csn_case[]: { name, nfields, fields }
-#define CSN_T_CMPFN     120   // user `compare` method
+#define CSN_T_CMPFN     120   // a type that lists `Ordered`: its order, `int f(T a, T b)` (the prelude's `__order` for the type)
 #define CSN_T_CLS       128   // cs_class of a class, or of a struct's interface box
 #define CSN_T_VOFF      136   // optional held by value: offset of the value
 #define CSN_T_OBJSIZE   144   // boxed enum: size of the block
-#define CSN_T_WORDS     19
+#define CSN_T_SHOWFN    152   // a type that lists `Printable`: its text, `string f(T x)` (the prelude's `__text` for the type)
+#define CSN_T_WORDS     20
 
 // the program header the image's main() reads (symbol `csn_prog`)
 #define CSN_P_ENTRY     0     // int64_t (*)(void): runs the program, gives the exit status

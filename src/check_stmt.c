@@ -458,8 +458,14 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         Type *it = iter->type;
         if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
+        if (type_provides(it, BI_ITERABLE)) {
+            // `for x in mine` goes through the stream that `mine.items()` gives
+            iter = call_method_values(ctx, iter, "items", NULL, 0, iter_ast->loc);
+            it = iter->type;
+            if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
+        }
         if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
-            error_at(iter_ast->loc, "cannot loop over a `%s`", type_str(it));
+            error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
             pop_scope(ctx);
             return;
         }
@@ -724,6 +730,23 @@ static void assign_tuple(FnCtx *ctx, Stmt *s) {
     store_parts(ctx, s->targets[0], ce_var(tmp, loc), places.data, &k, loc);
 }
 
+// `x[key] = value` where the type of `x` provides `Indexed`: the method `set` that stores, or NULL with the mistake reported.
+static Func *index_setter(CExpr *recv, Loc loc) {
+    Func *set = bi_func(recv->type, BI_INDEXED, true);
+    if (!set) {
+        Func *get = bi_func(recv->type, BI_INDEXED, false);
+        error_at(loc, "cannot assign into a `%s`: it has `get` but no `set`\nnote: `x[key] = value` is `x.set(key, value)`\nhelp: add `void set(%s key, %s value)` to `%s`",
+                 type_str(recv->type), type_str(get->params[0]->type), type_str(get->ret), type_str(recv->type));
+    }
+    return set;
+}
+
+static void emit_set(FnCtx *ctx, CExpr *recv, CExpr *key, CExpr *val, Loc loc) {
+    CExpr *args[2] = { key, val };
+    CExpr *c = call_method_values(ctx, recv, "set", args, 2, loc);
+    if (c->type->kind != TY_ERROR) emit(ctx, cs_expr(c));
+}
+
 static void check_assign(FnCtx *ctx, Stmt *s) {
     Loc loc = s->loc;
     if (s->kind == S_ASSIGN && s->ntargets == 1 && s->targets[0]->kind == E_TUPLE) { assign_tuple(ctx, s); return; }
@@ -731,20 +754,71 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
         // work out every right side first, then store
         CVar **tmps = xalloc(sizeof(CVar *) * (size_t)s->ntargets);
         CExpr **places = xalloc(sizeof(CExpr *) * (size_t)s->ntargets);
-        for (int i = 0; i < s->ntargets; i++) places[i] = check_place(ctx, s->targets[i], true, "assign to");
+        CExpr **recvs = xalloc(sizeof(CExpr *) * (size_t)s->ntargets), **keys = xalloc(sizeof(CExpr *) * (size_t)s->ntargets);
+        Type **types = xalloc(sizeof(Type *) * (size_t)s->ntargets);
         for (int i = 0; i < s->ntargets; i++) {
-            CExpr *v = check_expr_to(ctx, s->values[i], places[i]->type, "the assignment");
-            tmps[i] = new_tmp(ctx, places[i]->type);
+            Expr *rest;
+            if (user_index_target(ctx, s->targets[i], &recvs[i], &keys[i], &rest)) {
+                Func *set = index_setter(recvs[i], s->targets[i]->loc);
+                places[i] = NULL;
+                types[i] = set && keys[i]->type->kind != TY_ERROR ? set->params[1]->type : t_error;
+            } else {
+                places[i] = check_place(ctx, rest, true, "assign to");
+                types[i] = places[i]->type;
+            }
+        }
+        for (int i = 0; i < s->ntargets; i++) {
+            CExpr *v = check_expr_to(ctx, s->values[i], types[i], "the assignment");
+            tmps[i] = new_tmp(ctx, types[i]);
             emit(ctx, cs_let(tmps[i], v, loc));
         }
         for (int i = 0; i < s->ntargets; i++) {
+            if (types[i]->kind == TY_ERROR) continue;
+            if (!places[i]) { emit_set(ctx, recvs[i], keys[i], ce_var(tmps[i], loc), loc); continue; }
             emit(ctx, cs_assign(places[i], ce_var(tmps[i], loc), loc));
             note_assigned(ctx, places[i], loc);
         }
         return;
     }
     if (program_uses_python && py_assign(ctx, s)) return;
-    CExpr *place = check_place(ctx, s->targets[0], true, "assign to");
+    CExpr *recv, *key;
+    Expr *target;
+    if (user_index_target(ctx, s->targets[0], &recv, &key, &target)) {
+        // `m[k] = v` is `m.set(k, v)`, and `m[k] += v` is `m.set(k, m.get(k) + v)`
+        Func *set = index_setter(recv, s->targets[0]->loc);
+        if (!set || key->type->kind == TY_ERROR) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
+        Type *vt = set->params[1]->type;
+        if (s->kind == S_INCDEC || s->op != T_ASSIGN) {
+            int bop = s->kind == S_INCDEC ? (s->op == T_INC ? T_PLUS : T_MINUS) : binop_of_assign(s->op);
+            // the object and the key are mentioned twice and worked out once
+            if (recv->type->kind == TY_STRUCT) recv = stabilize_place(ctx, recv);
+            else if (!is_pure(recv)) recv = to_tmp(ctx, recv);
+            if (!is_pure(key)) key = to_tmp(ctx, key);
+            CExpr *read = call_method_values(ctx, ce_copy(recv), "get", (CExpr *[]){ ce_copy(key) }, 1, loc);
+            if (read->type->kind == TY_ERROR) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
+            CExpr *rhs;
+            if (s->kind == S_INCDEC) {
+                if (!type_is_number(read->type)) { error_at(loc, "`%s` works on numbers, but this is `%s`", tok_name((Tok)s->op), type_str(read->type)); return; }
+                rhs = type_is_float(read->type) ? ce_new(CE_FLOAT, read->type, loc) : ce_int(1, read->type, loc);
+                if (type_is_float(read->type)) rhs->fval = 1.0;
+            } else {
+                Type *want = (bop == T_SHL || bop == T_SHR) ? NULL : (read->type->kind == TY_LIST && bop == T_STAR) ? t_int : read->type;
+                if (user_operand_type(read->type, bop)) want = user_operand_type(read->type, bop);
+                rhs = check_expr(ctx, s->values[0], want);
+            }
+            CExpr *val = binary_values(ctx, bop, read, rhs, loc);
+            val = coerce(ctx, val, vt, loc, "the assignment");
+            if (val->type->kind != TY_ERROR) emit_set(ctx, recv, key, val, loc);
+            return;
+        }
+        // the right side first, as in every assignment
+        CExpr *val = check_expr_to(ctx, s->values[0], vt, "the assignment");
+        if (val->type->kind == TY_ERROR) return;
+        if (!(is_pure(recv) && is_pure(key)) && !is_pure(val)) val = to_tmp(ctx, val);
+        emit_set(ctx, recv, key, val, loc);
+        return;
+    }
+    CExpr *place = check_place(ctx, target, true, "assign to");
     if (place->type->kind == TY_ERROR) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
     if (s->kind == S_INCDEC || s->op != T_ASSIGN) {
         int bop = s->kind == S_INCDEC ? (s->op == T_INC ? T_PLUS : T_MINUS) : binop_of_assign(s->op);
@@ -760,6 +834,7 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
         } else {
             Type *want = (bop == T_SHL || bop == T_SHR) ? NULL :
                          (place->type->kind == TY_LIST && bop == T_STAR) ? t_int : place->type;
+            if (user_operand_type(place->type, bop)) want = user_operand_type(place->type, bop);
             rhs = check_expr(ctx, s->values[0], want);
         }
         CExpr *read = ce_copy(place);

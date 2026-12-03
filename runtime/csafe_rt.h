@@ -176,6 +176,16 @@ static void cs_stop_rest(const cs_loc *l) {
         cs_errs("\n");
     }
     if (!cs_trace_on) {
+        if (cs_tr.depth) {
+            // An operator on a type of the program is a call of the type's method (`m[k]` is `m.get(k)`).
+            // Such a call notes its place when the method has a `requires` that is still tested,
+            // so the report can show the use that the stop came from.
+            const cs_loc *c = &cs_locp[cs_tr.at[(cs_tr.depth - 1) & (CS_TRACE_KEPT - 1)]];
+            cs_errf("%s%s:%d:%d: %s%snote:%s reached from this use", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+            if (c->fn && *c->fn) { cs_errs(", in `"); cs_errs(c->fn); cs_errs("`"); }
+            cs_errs("\n");
+            w = cs_show_source(c, CS_C_NOTE);
+        }
         cs_errf("%s%*s =%s %shelp%s: build with `--trace` to see the calls that led here\n", CS_C_EDGE, w, "", CS_C_RESET, CS_C_HELP, CS_C_RESET);
         return;
     }

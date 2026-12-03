@@ -76,7 +76,15 @@ struct TypeInfo {
     Func *compare;
     Type **subclasses; int nsubclasses;
     bool body_checked;
+    unsigned builtins;        // bit per BI_*: the built-in interfaces the type provides (a class also its parents')
+    unsigned own_builtins;    // the ones this declaration lists itself
+    Func *order_fn;           // provides Ordered: the library's `__order` for this type, giving -1, 0 or 1
+    Func *text_fn;            // provides Printable: the library's `__text` for this type, giving its `to_text()`
 };
+
+// The built-in interfaces a struct, class or enum can list to take part in the operators,
+// `for`, `len`, `in` and printing. Each has methods with fixed names (bi_method).
+enum { BI_ORDERED, BI_ADD, BI_SUB, BI_MUL, BI_DIV, BI_REM, BI_NEG, BI_INDEXED, BI_ITERABLE, BI_SIZED, BI_CONTAINER, BI_PRINTABLE, BI_COUNT };
 
 struct CVar {
     const char *name;
@@ -206,6 +214,7 @@ struct CExpr {
     bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
     bool place_read;          // the read of the target inside `target op= value`
     bool no_cow;              // CE_INDEX in a parallel task: the list was made private before the tasks started
+    bool use_note;            // a call that an operator on a user's type stands for: a stop in it can name this use
     bool par_check;           // CE_INDEX in a parallel task: must lie in the task's own stripe, var * c <= index < var * c + c
     bool par_proved;
 };
@@ -282,6 +291,8 @@ struct Func {
     Type *yield_type;
     int nyields;
 };
+
+bool use_noted(CExpr *e);     // check_call.c
 
 // ---- types.c
 extern Type *t_error, *t_void, *t_bool, *t_int, *t_float, *t_char, *t_string, *t_byte, *t_none,

@@ -639,7 +639,7 @@ static int32_t trace_tpoff(void) {
     }
     return (int32_t)off;
 }
-static void trace_call(CExpr *e) { if (opt_trace && !(fn && fn == test_runner)) trace_at = locid(e->loc); }    // a test is where the calls start
+static void trace_call(CExpr *e) { if ((opt_trace || use_noted(e)) && !(fn && fn == test_runner)) trace_at = locid(e->loc); }    // a test is where the calls start
 
 static void do_call(Args *a, int label, VL ind) {
     int ng = 0, nx = 0, ns = 0;

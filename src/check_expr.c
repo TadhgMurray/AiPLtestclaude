@@ -864,7 +864,16 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             g->checked = true;
             return g;
         }
+        if (type_provides(bt, BI_INDEXED)) {
+            // `m[k]` is `m.get(k)`
+            Func *g = bi_func(bt, BI_INDEXED, false);
+            if (!g) { check_expr(ctx, e->b, NULL); return ce_error(loc); }
+            CExpr *k = check_expr_to(ctx, e->b, g->params[0]->type, xfmt("the index of a `%s`", type_str(bt)));
+            if (k->type->kind == TY_ERROR) return k;
+            return call_method_values(ctx, base, "get", &k, 1, loc);
+        }
         check_expr(ctx, e->b, NULL);
+        if (type_is_user(bt)) { error_at(loc, "a `%s` cannot be indexed%s", type_str(bt), bi_hint(bt, BI_INDEXED, "`[ ]`")); return ce_error(loc); }
         if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`, so it cannot be indexed yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt));
         else if (bt->kind == TY_SET) error_at(loc, "a set has no positions, so it cannot be indexed\nhelp: use `x in s` to test whether a value is in it");
         else if (bt->kind == TY_TUPLE) error_at(loc, "a tuple is not indexed with `[...]`\nhelp: use `.0`, `.1`, ... to pick a part of a tuple");
@@ -911,8 +920,16 @@ static CExpr *adapt_literal(FnCtx *ctx, CExpr *e, Type *other) {
 static const char *op_text(int tok) { return tok_name((Tok)tok); }
 
 CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc) {
-    (void)ctx;
     if (e->type == t_string || e->type->kind == TY_ERROR) return e;
+    if (type_provides(e->type, BI_PRINTABLE)) {
+        // the text the type gives itself
+        if (e->kind == CE_VAR && e->var->is_this && ctx->fn && ctx->fn->is_method && ctx->fn->decl && strcmp(ctx->fn->decl->name, "to_text") == 0 &&
+            bi_func(e->type, BI_PRINTABLE, false) == ctx->fn) {
+            error_at(loc, "`to_text` cannot turn its own value into text: that would call `to_text` again, without end\nhelp: build the text from the parts of the value");
+            return ce_error(loc);
+        }
+        return call_method_values(ctx, e, "to_text", NULL, 0, loc);
+    }
     CExpr *s = ce_new(CE_STRBUILD, t_string, loc);
     s->nargs = 1;
     s->args = xalloc(sizeof(CExpr *));
@@ -951,13 +968,65 @@ static CExpr *equality(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     return ce_cmp(ne ? OP_NE : OP_EQ, l, r, loc);
 }
 
+// The two operands of an operator are about to be handed on in the other order (`a > b` is
+// `b.less(a)`). They are still worked out in the order they are written.
+static void in_written_order(FnCtx *ctx, CExpr **l, CExpr **r, StmtVec *sv) {
+    if (is_pure(*l) && is_pure(*r)) return;
+    StmtVec *save = ctx->out;
+    ctx->out = sv;
+    *l = to_tmp(ctx, *l);
+    *r = to_tmp(ctx, *r);
+    ctx->out = save;
+}
+
+Type *user_operand_type(Type *lt, int tok) {
+    int bi = bi_of_operator(tok);
+    Func *f = bi >= 0 ? bi_func(lt, bi, false) : NULL;
+    return f ? f->params[0]->type : NULL;
+}
+
+// `base[key]` on the left of an assignment, where `base` is of a user's type that provides
+// `Indexed`: gives the receiver and the key, both checked. Otherwise `*rest` is the target to
+// check in the usual way (its base, if it was looked at here, is not checked a second time).
+bool user_index_target(FnCtx *ctx, Expr *target, CExpr **recv, CExpr **key, Expr **rest) {
+    *rest = target;
+    if (target->kind != E_INDEX) return false;
+    CExpr *base = place_expr(ctx, target->a, false);
+    Func *g = bi_func(base->type, BI_INDEXED, false);
+    if (!g) {
+        Expr *done = xalloc(sizeof *done), *again = xalloc(sizeof *again);
+        done->kind = E_CORE;
+        done->loc = target->a->loc;
+        done->core = base;
+        *again = *target;
+        again->a = done;
+        *rest = again;
+        return false;
+    }
+    *recv = base;
+    *key = check_expr_to(ctx, target->b, g->params[0]->type, xfmt("the index of a `%s`", type_str(base->type)));
+    return true;
+}
+
 static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     l = adapt_literal(ctx, l, r->type);
     r = adapt_literal(ctx, r, l->type);
     Type *u = unify_types(l->type, r->type);
+    if (u && type_provides(u, BI_ORDERED)) {
+        // all four come from `less`: a < b is a.less(b), a > b is b.less(a), a <= b is !b.less(a), a >= b is !a.less(b)
+        l = coerce(ctx, l, u, loc, NULL);
+        r = coerce(ctx, r, u, loc, NULL);
+        bool swap = tok == T_GT || tok == T_LE, neg = tok == T_LE || tok == T_GE;
+        StmtVec sv = {0};
+        if (swap) in_written_order(ctx, &l, &r, &sv);
+        CExpr *c = call_method_values(ctx, swap ? r : l, "less", swap ? &l : &r, 1, loc);
+        if (c->type->kind == TY_ERROR) return ce_bool(false, loc);
+        if (neg) c = ce_not(c);
+        return sv.len ? ce_block(sv, c, t_bool, loc) : c;
+    }
     if (!u || !type_is_ordered(u) || u->kind == TY_PARAM) {
         if (l->type->kind != TY_ERROR && r->type->kind != TY_ERROR) {
-            if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order", op_text(tok), type_str(u));
+            if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order%s", op_text(tok), type_str(u), bi_hint(u, BI_ORDERED, "`<`, `>`, `<=` and `>=`"));
             else error_at(loc, "cannot compare `%s` with `%s`\nnote: only two values of the same type can be compared", type_str(l->type), type_str(r->type));
         }
         return ce_bool(false, loc);
@@ -965,17 +1034,7 @@ static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     l = coerce(ctx, l, u, loc, NULL);
     r = coerce(ctx, r, u, loc, NULL);
     int op = tok == T_LT ? OP_LT : tok == T_LE ? OP_LE : tok == T_GT ? OP_GT : OP_GE;
-    CExpr *c = ce_cmp(op, l, r, loc);
-    if (u->kind == TY_STRUCT || u->kind == TY_CLASS) {
-        Method *m = find_method(u, intern("compare"));
-        Func *f = m->impl ? m->impl : method_instance(u, m->decl, NULL, 0);
-        if (f->ret != t_int || f->params[0]->type != u) {
-            error_at(loc, "to compare `%s` values, its `compare` method must be `int compare(%s other)`", type_str(u), type_str(u));
-            return ce_bool(false, loc);
-        }
-        c->fn = f;
-    }
-    return c;
+    return ce_cmp(op, l, r, loc);
 }
 
 static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
@@ -990,7 +1049,19 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
     case TY_EMPTY_LIST: case TY_EMPTY_BRACES: return ce_bool(false, loc);
     case TY_ERROR: return ce_bool(false, loc);
     default:
-        error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`", type_str(rt));
+        if (type_provides(rt, BI_CONTAINER)) {
+            // `x in c` is `c.contains(x)`
+            Func *f = bi_func(rt, BI_CONTAINER, false);
+            if (!f) return ce_bool(false, loc);
+            l = coerce(ctx, l, f->params[0]->type, loc, "the value before `in`");
+            if (l->type->kind == TY_ERROR) return ce_bool(false, loc);
+            StmtVec sv = {0};
+            in_written_order(ctx, &l, &r, &sv);
+            CExpr *c = call_method_values(ctx, r, "contains", &l, 1, loc);
+            if (c->type->kind == TY_ERROR) return ce_bool(false, loc);
+            return sv.len ? ce_block(sv, c, t_bool, loc) : c;
+        }
+        error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`%s", type_str(rt), bi_hint(rt, BI_CONTAINER, "`in`"));
         return ce_bool(false, loc);
     }
 }
@@ -1005,6 +1076,29 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     default: break;
     }
     Type *lt = l->type, *rt = r->type;
+    int bi = bi_of_operator(tok);
+    if (bi >= 0 && type_provides(lt, bi)) {
+        // `a + b` is `a.add(b)`: the left side decides, and the right side is what its method takes
+        Func *f = bi_func(lt, bi, false);
+        if (!f) return ce_error(loc);
+        CExpr *arg = try_coerce(ctx, r, f->params[0]->type);
+        if (!arg) {
+            error_at(loc, "`%s` on a `%s` needs `%s` on its right, but this is `%s`\nnote: `%s` on a `%s` is its method `%s`", op_text(tok), type_str(lt),
+                     type_str(f->params[0]->type), type_str(rt), op_text(tok), type_str(lt), bi_method(bi));
+            if (f->decl) note_at(f->decl->loc, "`%s` is declared here", bi_method(bi));
+            return ce_error(loc);
+        }
+        return call_method_values(ctx, l, bi_method(bi), &arg, 1, loc);
+    }
+    if (bi >= 0 && (type_is_user(lt) || type_is_user(rt)) && !(tok == T_PLUS && (lt == t_string || rt == t_string))) {
+        Func *rf = bi_func(rt, bi, false);
+        const char *more = bi_hint(lt, bi, xfmt("`%s`", op_text(tok)));
+        if (rf && !type_is_user(lt))
+            more = xfmt("\nnote: the left side decides what `%s` does, and a `%s` has no `%s` for a `%s`%s", op_text(tok), type_str(lt), op_text(tok), type_str(rt),
+                        try_coerce(ctx, l, rf->params[0]->type) ? xfmt("\nhelp: put the `%s` first", type_str(rt)) : "");
+        error_at(loc, "`%s` cannot be used on `%s` and `%s`%s", op_text(tok), type_str(lt), type_str(rt), more);
+        return ce_error(loc);
+    }
     if (tok == T_PLUS) {
         if (lt == t_string && rt == t_string) return ce_intr(I_STR_CONCAT, t_string, loc, 2, l, r);
         if (lt == t_string || rt == t_string) {
@@ -1042,7 +1136,11 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     bool bitop = tok == T_AMP || tok == T_PIPE || tok == T_CARET;
     if (!type_is_number(lt) || !type_is_number(rt)) {
         Type *opt = lt->kind == TY_OPT && type_is_number(lt->elem) ? lt : rt->kind == TY_OPT && type_is_number(rt->elem) ? rt : NULL;
-        if (opt)
+        Type *uopt = lt->kind == TY_OPT && bi >= 0 && type_provides(lt->elem, bi) ? lt : NULL;
+        if (uopt)
+            error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the left side is `%s`: a `%s`, or `none`\nhelp: test it against `none` first, as in `if (x != none) { ... }`",
+                     op_text(tok), type_str(uopt), type_str(uopt->elem));
+        else if (opt)
             error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the %s side is `%s`: a number, or `none`\nhelp: test it against `none` first, or give a fallback, as in `(x ?? 0)`",
                      op_text(tok), opt == lt ? "left" : "right", type_str(opt));
         else error_at(loc, "`%s` cannot be used on `%s` and `%s`\nnote: it works on two numbers of the same kind", op_text(tok), type_str(lt), type_str(rt));
@@ -1150,6 +1248,7 @@ static CExpr *check_binary(FnCtx *ctx, Expr *e, Type *expected) {
     else if (l->type->kind == TY_OPT || l->type->kind == TY_LIST || l->type->kind == TY_ENUM || l->type->kind == TY_STRUCT ||
              l->type->kind == TY_MAP || l->type->kind == TY_SET || l->type->kind == TY_TUPLE || l->type->kind == TY_CLASS)
         want = (e->op == T_STAR) ? NULL : l->type;
+    if (user_operand_type(l->type, e->op)) want = user_operand_type(l->type, e->op);
     CExpr *r = check_expr(ctx, e->b, want);
     if (e->op == T_EQ || e->op == T_NE) {
         // let an enum case or empty literal on the left take its type from the right
@@ -1172,7 +1271,8 @@ static CExpr *check_unary(FnCtx *ctx, Expr *e, Type *expected) {
     CExpr *a = check_expr(ctx, e->a, expected && type_is_number(expected) ? expected : NULL);
     if (a->type->kind == TY_ERROR) return a;
     if (e->op == T_MINUS) {
-        if (!type_is_number(a->type)) { error_at(loc, "`-` needs a number, but this is `%s`", type_str(a->type)); return ce_error(loc); }
+        if (type_provides(a->type, BI_NEG)) return call_method_values(ctx, a, "neg", NULL, 0, loc);     // `-a` is `a.neg()`
+        if (!type_is_number(a->type)) { error_at(loc, "`-` needs a number, but this is `%s`%s", type_str(a->type), bi_hint(a->type, BI_NEG, "`-` in front of a value")); return ce_error(loc); }
         if (a->kind == CE_FLOAT) { CExpr *f = ce_new(CE_FLOAT, a->type, loc); f->fval = -a->fval; return f; }
         if (type_is_int(a->type) && !type_is_signed(a->type)) { error_at(loc, "`-` cannot be used on `%s`, which has no negative values", type_str(a->type)); return ce_error(loc); }
         CExpr *u = ce_new(CE_UNOP, a->type, loc);
@@ -1252,6 +1352,7 @@ static CExpr *check_string(FnCtx *ctx, Expr *e) {
         if (v->type->kind == TY_EMPTY_BRACES) v = coerce(ctx, v, type_set(t_int), p->e->loc, NULL);
         if (v->type->kind == TY_NONE) v = coerce(ctx, v, type_opt(t_int), p->e->loc, NULL);
         if (p->fmt && *p->fmt && v->type->kind != TY_ERROR && fmt_ok(p->fmt, v->type, p->e->loc)) s->fmts[i] = p->fmt;
+        if (type_provides(v->type, BI_PRINTABLE)) v = show_expr(ctx, v, p->e->loc);
         s->args[i] = v;
     }
     return s;

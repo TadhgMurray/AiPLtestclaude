@@ -98,10 +98,12 @@ struct csn_type {
     const cs_class *cls;
     int64_t voff;
     int64_t objsize;
+    void *showfn;
 };
 _Static_assert(sizeof(csn_type) == CSN_T_WORDS * 8, "csn_type layout");
 _Static_assert(__builtin_offsetof(csn_type, kind) == CSN_T_KIND, "csn_type layout");
 _Static_assert(__builtin_offsetof(csn_type, objsize) == CSN_T_OBJSIZE, "csn_type layout");
+_Static_assert(__builtin_offsetof(csn_type, cmpfn) == CSN_T_CMPFN && __builtin_offsetof(csn_type, showfn) == CSN_T_SHOWFN, "csn_type layout");
 _Static_assert(sizeof(cs_buf) == CSN_BUF_SIZE, "cs_buf layout");
 _Static_assert(sizeof(cs_gen) == CSN_GEN_HDR, "cs_gen layout");
 _Static_assert(__builtin_offsetof(cs_gen, state) == CSN_GEN_STATE, "cs_gen layout");
@@ -352,7 +354,27 @@ static void show_fields(cs_buf *b, const csn_field *f, int64_t n, const char *ba
         g_show(f[i].t, b, base + f[i].off, true);
     }
 }
+// A type that lists `Printable` gives its own text: the program's function for it takes the
+// value (which it owns: a struct by the address of a copy) and gives a string.
+static void show_own(const csn_type *t, cs_buf *b, const void *a) {
+    cs_str *s;
+    if (t->kind == CSN_STRUCT) {
+        int64_t n = t->td.size;
+        char x[n ? n : 1];
+        memcpy(x, a, (size_t)n);
+        g_retain(t, x);
+        s = ((cs_str *(*)(void *))t->showfn)(x);
+    } else if (t->kind == CSN_ENUM) {
+        s = ((cs_str *(*)(int64_t))t->showfn)(*(const int32_t *)a);
+    } else {
+        g_retain(t, (void *)a);
+        s = ((cs_str *(*)(void *))t->showfn)(*(void **)a);
+    }
+    cs_show_str(b, s, false);
+    cs_str_release(s);
+}
 static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
+    if (t->showfn && t->kind != CSN_CLASS) { show_own(t, b, a); return; }
     switch (t->kind) {
     case CSN_BOOL: cs_show_bool(b, *(const bool *)a); return;
     case CSN_U64: cs_show_u64(b, *(const uint64_t *)a); return;
@@ -398,21 +420,22 @@ static int g_cmp(const csn_type *t, const void *a, const void *b) {
             if (c) return c;
         }
         return 0;
+    // A type that lists `Ordered`: the program's function for it takes the two values, which it owns.
     case CSN_STRUCT: {
-        // compare(&copy of a, retained copy of b): the method owns its argument
         int64_t n = t->td.size;
-        char x[n], y[n];
+        char x[n ? n : 1], y[n ? n : 1];
         memcpy(x, a, (size_t)n);
         memcpy(y, b, (size_t)n);
+        g_retain(t, x);
         g_retain(t, y);
         return sign64(((int64_t (*)(void *, void *))t->cmpfn)(x, y));
     }
-    case CSN_CLASS: {
-        cs_obj *x = *(cs_obj **)a, *y = *(cs_obj **)b;
-        cs_obj_retain(x);
-        cs_obj_retain(y);
-        return sign64(((int64_t (*)(void *, void *))t->cmpfn)(x, y));
-    }
+    case CSN_CLASS: case CSN_BENUM:
+        g_retain(t, (void *)a);
+        g_retain(t, (void *)b);
+        return sign64(((int64_t (*)(void *, void *))t->cmpfn)(*(void **)a, *(void **)b));
+    case CSN_ENUM:
+        return sign64(((int64_t (*)(int64_t, int64_t))t->cmpfn)(*(const int32_t *)a, *(const int32_t *)b));
     default: { int64_t x = ival(t, a), y = ival(t, b); return (x > y) - (x < y); }
     }
 }
@@ -446,6 +469,7 @@ CSN void csn_obj_drop(const csn_type *t, void *p) {
     if (tail >= 0) cs_obj_tail = *(cs_obj **)((char *)p + t->fields[tail].off);
 }
 CSN void csn_obj_show(const csn_type *t, cs_buf *b, void *o) {
+    if (t->showfn) { show_own(t, b, &o); return; }
     cs_buf_puts(b, t->name);
     cs_buf_putc(b, '{');
     show_fields(b, t->fields, t->nfields, o, true);

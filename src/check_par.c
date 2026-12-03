@@ -228,7 +228,8 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
     if (it->kind == TY_ERROR || !par_allowed(ctx, loc)) return NULL;
     if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
     if (it->kind != TY_LIST && it->kind != TY_RANGE) {
-        error_at(iter_ast->loc, "a parallel loop goes through a list or a range, but this is `%s`", type_str(it));
+        error_at(iter_ast->loc, "a parallel loop goes through a list or a range, but this is `%s`%s", type_str(it),
+                 type_provides(it, BI_ITERABLE) ? xfmt("\nnote: the values of a `%s` come one after the other from `items()`, so they cannot be shared out among the processors\nhelp: collect them first, as in `parallel for x in [y for y in ...]`", type_str(it)) : "");
         return NULL;
     }
     if (fv->v2 && it->kind == TY_RANGE) { error_at(fv->loc, "a range has no positions or keys; use one name: `for x in ...`"); return NULL; }
@@ -296,8 +297,10 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
         if (!require_writable(ctx, place, r->loc, "combine results into", false)) return NULL;
         Type *t = place->type;
         if (!rd_type_ok(r->op, t)) {
-            error_at(r->loc, "`reduce (%s: %s)` does not work on `%s`: `%s` combines %s", r->name, rd_name(r->op), type_str(t), rd_name(r->op),
-                     r->op == T_ANDAND || r->op == T_OROR ? "`bool` values" : r->op == T_PLUS ? "numbers or lists" : "numbers");
+            error_at(r->loc, "`reduce (%s: %s)` does not work on `%s`: `%s` combines %s%s", r->name, rd_name(r->op), type_str(t), rd_name(r->op),
+                     r->op == T_ANDAND || r->op == T_OROR ? "`bool` values" : r->op == T_PLUS ? "numbers or lists" : "numbers",
+                     bi_of_operator(r->op) >= 0 && type_provides(t, bi_of_operator(r->op))
+                         ? xfmt("\nnote: each processor starts from the value that changes nothing under `%s`, and the parts are joined in any grouping; for the `%s` of a `%s` neither is known\nhelp: let each pass store its value in a list at its own position, and combine them after the loop", rd_name(r->op), bi_method(bi_of_operator(r->op)), type_str(t)) : "");
             return NULL;
         }
         Red *d = &reds[nred++];
@@ -1284,6 +1287,23 @@ static void check_ctor_this_uses(void) {
     }
 }
 
+// `less` and `to_text` of a type that lists `Ordered` or `Printable` are also called from inside
+// sorting, comparing and printing, which are in the middle of going through the values. So
+// they may not change a global, an object or the value they are called on.
+static void check_builtin_methods(void) {
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (f->state != 2 || !f->is_method || !f->decl || !f->owner) continue;
+        int bi = strcmp(f->decl->name, "less") == 0 ? BI_ORDERED : strcmp(f->decl->name, "to_text") == 0 ? BI_PRINTABLE : -1;
+        if (bi < 0 || !type_provides(f->owner, bi) || bi_func(f->owner, bi, false) != f) continue;
+        const char *why = "\nnote: sorting, comparing and printing call it while they are going through the values";
+        if (f->mutates_this)
+            error_at(f->decl->loc, "`%s` of `%s`, which lists `%s`, must not change the value it is called on%s", f->decl->name, type_str(f->owner), bi_name(bi), why);
+        else if (f->effects & (EFF_GLOBAL | EFF_HEAP))
+            error_at(f->eff_loc, "`%s` of `%s`, which lists `%s`, must not change anything, but this %s%s", f->decl->name, type_str(f->owner), bi_name(bi), f->eff_what, why);
+    }
+}
+
 static void check_contract_conditions(void) {
     for (int i = 0; i < conds.len; i++) {
         cond_locals.len = 0;
@@ -1298,6 +1318,7 @@ void check_parallel_regions(void) {
     check_ctor_this_uses();
     compute_effects();
     effects_known = true;
+    check_builtin_methods();
     check_contract_conditions();
     for (int i = 0; i < regions.len; i++) {
         Region *r = &regions.data[i];

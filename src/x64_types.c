@@ -207,14 +207,15 @@ int const_label(uint64_t bits, int size) {
 
 static TypeVec td_queue;
 
-static Func *compare_method(Type *t) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return NULL;
-    TypeInfo *ti = type_info(t);
-    for (int i = 0; i < ti->nmethods; i++)
-        if (strcmp(ti->methods[i].name, "compare") == 0 && ti->methods[i].impl && ti->methods[i].impl->nparams == 1 &&
-            ti->methods[i].impl->ret == t_int && ti->methods[i].impl->params[0]->type == t)
-            return ti->methods[i].impl;
-    return NULL;
+// The order and the text that a type of the program gives itself by listing `Ordered` or
+// `Printable`: functions of the program (instances of `__order` and `__text` in the prelude)
+// that call its `less` and `to_text`. The run-time library calls them when it compares or
+// prints a value of the type inside a list, a tuple or a field.
+static Func *order_func(Type *t) {
+    return t->kind == TY_STRUCT || t->kind == TY_CLASS || t->kind == TY_ENUM ? type_info(t)->order_fn : NULL;
+}
+static Func *text_func(Type *t) {
+    return t->kind == TY_STRUCT || t->kind == TY_CLASS || t->kind == TY_ENUM ? type_info(t)->text_fn : NULL;
 }
 
 bool has_cmp(Type *t) {
@@ -224,7 +225,7 @@ bool has_cmp(Type *t) {
         for (int i = 0; i < t->nargs; i++) if (!has_cmp(t->args[i])) return false;
         return true;
     case TY_LIST: return has_cmp(t->elem);
-    case TY_STRUCT: case TY_CLASS: return compare_method(t) != NULL;
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: return order_func(t) != NULL;
     default: return type_is_number(t);
     }
 }
@@ -433,7 +434,8 @@ static void emit_td(Type *t) {
     int th_hash = thunk(td, 1, "csn_g_hash");
     int th_show = thunk(td, 3, "csn_g_show");
     int th_cmp = cmp ? thunk(td, 2, "csn_g_cmp") : -1;
-    int elem = -1, val = -1, name = -1, fields = -1, cases = -1, cmpfn = -1;
+    int elem = -1, val = -1, name = -1, fields = -1, cases = -1;
+    int cmpfn = order_func(t) ? func_label_of(order_func(t)) : -1, showfn = text_func(t) ? func_label_of(text_func(t)) : -1;
     int64_t nfields = 0, ncases = 0;
     switch (t->kind) {
     case TY_LIST: case TY_SET: case TY_STREAM: elem = td_label(t->elem); break;
@@ -448,8 +450,6 @@ static void emit_td(Type *t) {
         nfields = ti->nfields;
         fields = fields_table(ti->nfields, l->foff, ft, nm);
         name = name_label(t->decl->name);
-        Func *cf = cmp ? compare_method(t) : NULL;
-        if (cf) cmpfn = func_label_of(cf);
         if (t->kind == TY_CLASS) { cls_label(t); class_info(t, td); }
         else if (ti->nifaces) { cls_label(t); box_info(t, td); }
         break;
@@ -505,6 +505,7 @@ static void emit_td(Type *t) {
     put_addr(SEG_RO, l->cls);
     put64(d, (uint64_t)l->voff);
     put64(d, (uint64_t)l->objsize);
+    put_addr(SEG_RO, showfn);
 }
 
 // A record descriptor for fields at the given offsets (closure captures).
@@ -519,7 +520,7 @@ int record_td(int n, int *off, Type **ft) {
     put64(d, 0); put64(d, 0); put64(d, 0);
     put64(d, (uint64_t)n);
     put_addr(SEG_RO, fields);
-    for (int i = 0; i < 6; i++) put64(d, 0);
+    for (int i = 0; i < 7; i++) put64(d, 0);
     return l;
 }
 

@@ -3003,8 +3003,11 @@ void prove_program(void) {
     }
     for (int i = 0; i < all_types.len; i++) {
         Type *t = all_types.data[i];
-        if ((t->kind != TY_CLASS && t->kind != TY_STRUCT) || !t->info || t->info->state != 2 || type_has_param(t)) continue;
+        if ((t->kind != TY_CLASS && t->kind != TY_STRUCT && t->kind != TY_ENUM) || !t->info || t->info->state != 2 || type_has_param(t)) continue;
         TypeInfo *ti = t->info;
+        // sorting, comparing and printing in the run-time library call these
+        if (ti->order_fn) ti->order_fn->unknown_callers = true;
+        if (ti->text_fn) ti->text_fn->unknown_callers = true;
         for (int k = 0; k < ti->nifaces; k++) {
             TypeInfo *ii = type_info(ti->ifaces[k]);
             for (int m = 0; m < ii->nmethods; m++)

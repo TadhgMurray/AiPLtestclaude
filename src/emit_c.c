@@ -61,7 +61,7 @@ static const char *ctype(Type *t);
 // can say which calls led to it. The arguments are worked out before the note is made: a call
 // among them is not a call made from inside this one.
 static char *traced(Type *rt, CExpr *e, char *call) {
-    if (!opt_trace || (fn && fn == test_runner)) return call;      // a test is where the calls start, as `main` is
+    if (!(opt_trace || use_noted(e)) || (fn && fn == test_runner)) return call;      // a test is where the calls start, as `main` is
     int loc = locid(e->loc);
     if (rt == t_void) return xfmt("({ CS_TRACE_IN(%d); %s; CS_TRACE_OUT(); })", loc, call);
     char *r = tmpn();
@@ -245,14 +245,15 @@ static void define_type(Type *t) {
 
 // ---------------------------------------------------------------- per-type helper functions
 
-static Func *compare_method(Type *t) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return NULL;
-    TypeInfo *ti = type_info(t);
-    for (int i = 0; i < ti->nmethods; i++)
-        if (strcmp(ti->methods[i].name, "compare") == 0 && ti->methods[i].impl && ti->methods[i].impl->nparams == 1 &&
-            ti->methods[i].impl->ret == t_int && ti->methods[i].impl->params[0]->type == t)
-            return ti->methods[i].impl;
-    return NULL;
+// The order and the text that a type of the program gives itself by listing `Ordered` or
+// `Printable`: functions of the program (instances of `__order` and `__text` in the prelude)
+// that call its `less` and `to_text`. Comparing and printing a list, a tuple or a field of the
+// type goes through them.
+static Func *order_func(Type *t) {
+    return t->kind == TY_STRUCT || t->kind == TY_CLASS || t->kind == TY_ENUM ? type_info(t)->order_fn : NULL;
+}
+static Func *text_func(Type *t) {
+    return t->kind == TY_STRUCT || t->kind == TY_CLASS || t->kind == TY_ENUM ? type_info(t)->text_fn : NULL;
 }
 
 static bool has_cmp(Type *t) {
@@ -262,7 +263,7 @@ static bool has_cmp(Type *t) {
         for (int i = 0; i < t->nargs; i++) if (!has_cmp(t->args[i])) return false;
         return true;
     case TY_LIST: return has_cmp(t->elem);
-    case TY_STRUCT: case TY_CLASS: return compare_method(t) != NULL;
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: return order_func(t) != NULL;
     default: return type_is_number(t);
     }
 }
@@ -448,10 +449,6 @@ static void gen_helpers(Type *t) {
         sb_puts(&hash, " return h;");
         sb_puts(&show, ti ? " cs_buf_putc(b, '}');" : " cs_buf_putc(b, ')');");
         if (cmp && !ti) sb_puts(&cm, "return 0;");
-        if (cmp && ti) {
-            Func *cf = compare_method(t);
-            sb_printf(&cm, "%s x = a; int64_t r = %s(&x, %s); return (r > 0) - (r < 0);", CT, cf->cname, retain_x(t, "b"));
-        }
         break;
     }
     case TY_OPT: {
@@ -482,12 +479,6 @@ static void gen_helpers(Type *t) {
         sb_puts(&eq, "return a == b;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
         sb_puts(&show, "((cs_obj *)v)->cls->show(b, v);");
-        if (cmp) {
-            Func *cf = compare_method(t);
-            char *rb = retain_x(t, "b");
-            char *ra = retain_x(t, "a");
-            sb_printf(&cm, "int64_t r = %s(%s, %s); return (r > 0) - (r < 0);", cf->cname, ra, rb);
-        }
         // the class's own description: how to drop and show an instance, its method table, its interfaces
         sb_printf(p, "static const cs_class cls_%d;\n", N);
         if (opt_leak_check) {
@@ -505,12 +496,18 @@ static void gen_helpers(Type *t) {
         // a long chain of objects is released link by link in cs_obj_release's loop, not by a call per link
         if (tail_f >= 0) sb_printf(h, " cs_obj_tail = (cs_obj *)o->f%d;", tail_f);
         sb_puts(h, " }\n");
-        sb_printf(h, "static void showobj_%d(cs_buf *b, void *o_) { %so = o_; (void)o; cs_buf_puts(b, \"%s{\");", N, CT, t->decl->name);
-        for (int i = 0; i < ti->nfields; i++) {
-            if (i) sb_puts(h, " cs_buf_puts(b, \", \");");
-            sb_printf(h, " cs_buf_puts(b, \"%s: \"); %s(b, o->f%d, true);", ti->fields[i].name, hname(ti->fields[i].type, "show"), i);
+        if (ti->text_fn) {
+            // the text the class gives itself
+            sb_printf(h, "static void showobj_%d(cs_buf *b, void *o_) { %so = o_; cs_str *s_ = %s(%s); cs_show_str(b, s_, false); cs_str_release(s_); }\n",
+                      N, CT, ti->text_fn->cname, retain_x(t, "o"));
+        } else {
+            sb_printf(h, "static void showobj_%d(cs_buf *b, void *o_) { %so = o_; (void)o; cs_buf_puts(b, \"%s{\");", N, CT, t->decl->name);
+            for (int i = 0; i < ti->nfields; i++) {
+                if (i) sb_puts(h, " cs_buf_puts(b, \", \");");
+                sb_printf(h, " cs_buf_puts(b, \"%s: \"); %s(b, o->f%d, true);", ti->fields[i].name, hname(ti->fields[i].type, "show"), i);
+            }
+            sb_puts(h, " cs_buf_putc(b, '}'); }\n");
         }
-        sb_puts(h, " cs_buf_putc(b, '}'); }\n");
         sb_printf(h, "static const void *const vtable_%d[] = {", N);
         for (int i = 0; i < ti->nvtable; i++) sb_printf(h, " (const void *)%s,", ti->vtable[i] ? ti->vtable[i]->cname : "0");
         sb_puts(h, " 0 };\n");
@@ -599,6 +596,16 @@ static void gen_helpers(Type *t) {
         sb_puts(&hash, "return 0;");
         sb_puts(&show, "cs_buf_puts(b, \"?\");");
         break;
+    }
+    if (order_func(t)) {
+        cm.len = 0;
+        char *rb = retain_x(t, "b");
+        char *ra = retain_x(t, "a");
+        sb_printf(&cm, "return (int)%s(%s, %s);", order_func(t)->cname, ra, rb);
+    }
+    if (text_func(t) && t->kind != TY_CLASS) {
+        show.len = 0;
+        sb_printf(&show, "cs_str *s_ = %s(%s); cs_show_str(b, s_, false); cs_str_release(s_);", text_func(t)->cname, retain_x(t, "v"));
     }
     if (m) {
         sb_printf(h, "static %s ret_%d(%s v) { %s }\n", CT, N, CT, sb_str(&ret));

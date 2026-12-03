@@ -3,14 +3,14 @@ interface Named {
     string name();
 }
 
-struct City : Named {
+struct City : Named, Ordered {
     string title;
     int people;
     string name() {
         return title;
     }
-    int compare(City other) {
-        return people - other.people;
+    bool less(City other) {
+        return people < other.people;
     }
 }
 

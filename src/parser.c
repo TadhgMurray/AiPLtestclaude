@@ -2501,9 +2501,14 @@ static void member_item(Parser *p, void *arg) {
             if (d->cases[i].name == name->text)
                 perr(p, name->loc, "the method `%s` has the name of a case of `%s`\nnote: a case is written with a capital letter and a method with a lowercase one, so the two never share a name\nhelp: give the method a lowercase name", name->text, d->name);
     if (name->kind == T_TYPENAME) perr(p, name->loc, "the name `%s` must start with a lowercase letter", name->text);
-    expect(p, T_IDENT, "as the member's name");
+    const char *member = name->text;
+    if (name->kind == K_SET && peekn(p, 1)->kind == T_LPAREN) {
+        // `void set(K key, V value)`: the one method that has the name of a reserved word (it is what `x[key] = value` calls)
+        member = intern("set");
+        p->pos++;
+    } else expect(p, T_IDENT, "as the member's name");
     if (at(p, T_LPAREN) || at(p, T_LBRACKET) || at(p, T_LT)) {
-        FuncDecl *f = new_func(p, name->text, name->loc, t, d);
+        FuncDecl *f = new_func(p, member, name->loc, t, d);
         f->is_private = is_private;
         f->is_override = is_override;
         f->is_strict = is_strict;

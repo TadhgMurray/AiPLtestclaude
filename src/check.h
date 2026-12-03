@@ -102,6 +102,15 @@ void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Ty
 bool type_is_ordered(Type *t);
 bool type_is_hashable(Type *t);
 bool type_implements(Type *t, Type *iface);
+int builtin_iface(const char *name);                 // BI_* for `Ordered`, `Add`, ..., or -1
+const char *bi_name(int bi);
+const char *bi_method(int bi);                       // `less`, `add`, ..., `get`, `items`, `len`, `contains`, `to_text`
+const char *bi_form(Type *t, int bi);                // how the method is written, as in `bool less(Money other)`
+bool type_is_user(Type *t);                          // a struct, class or enum of the program
+bool type_provides(Type *t, int bi);
+Func *bi_func(Type *t, int bi, bool setter);         // the method behind the interface (`set` of Indexed with setter), or NULL
+const char *bi_hint(Type *t, int bi, const char *gives);   // a help line for a use the type does not provide, or ""
+int bi_of_operator(int tok);                         // BI_ADD for `+`, ..., or -1
 bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what);
 int next_id(void);
 
@@ -167,6 +176,8 @@ bool is_pure(CExpr *e);
 CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc);            // text form of a value
 
 CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc);
+Type *user_operand_type(Type *lt, int tok);                // the type the right side of `lt tok ...` must have, when `lt` is a user's type that provides the operator
+bool user_index_target(FnCtx *ctx, Expr *target, CExpr **recv, CExpr **key, Expr **rest);
 CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to);
 bool require_writable(FnCtx *ctx, CExpr *place, Loc loc, const char *what, bool direct);
 CExpr *place_expr(FnCtx *ctx, Expr *e, bool final);
@@ -175,6 +186,7 @@ CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx);
 bool expr_mentions(Expr *e, const char *name);
 
 // ---- check_call.c
+CExpr *call_method_values(FnCtx *ctx, CExpr *recv, const char *name, CExpr **args, int nargs, Loc loc);
 CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected);
