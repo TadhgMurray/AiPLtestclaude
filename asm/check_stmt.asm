@@ -20,7 +20,7 @@
 default rel
 bits 64
 
-extern xalloc, xgrow, xfmt, error_at, warn_at, strcmp
+extern xalloc, xgrow, xfmt, error_at, warn_at, note_at, error_count, strcmp
 extern tok_name, type_str, type_is_number, type_is_float
 extern type_info, type_tuple, type_list, type_stream, type_opt
 extern next_id, func_tbinds, find_field, find_method, mod_lookup_own, resolve_type
@@ -88,10 +88,12 @@ fmt_global:     db "the global `%s`", 0
 fmt_cases_of:   db "the cases of `%s`", 0
 
 fmt_never_changes:  db "`%s` never changes; declare it `fixed`", 0
-fmt_already_declared: db "`%s` is already declared (line %d); a name that is visible cannot be declared again", 0
+fmt_already_declared: db "`%s` is already declared", 10, "note: a name that is visible cannot be declared again, not even in an inner block", 10, "help: give this one another name", 0
+fmt_declared_here:  db "`%s` is declared here", 0
+fmt_declared_ret:   db "`%s` is declared to return `%s`", 0
 fmt_already_field:  db "`%s` is already the name of a field of `%s`", 0
 fmt_already_method: db "`%s` is already the name of a method of `%s`", 0
-fmt_already_name_of: db "`%s` is already the name of %s; a name that is visible cannot be declared again", 0
+fmt_already_name_of: db "`%s` is already the name of %s", 10, "note: a name that is visible cannot be declared again", 10, "help: give this one another name", 0
 fmt_too_many_da:    db "too many variables declared without a value in one function", 0
 fmt_fixed_field_again: db "the fixed field `%s` may already have a value here", 0
 fmt_fixed_var_again: db "the fixed variable `%s` may already have a value here", 0
@@ -108,32 +110,32 @@ fmt_ctor_no_value:  db "a constructor does not return a value", 0
 fmt_gen_return:     db "a generator hands back values with `yield`; its `return` cannot have a value", 0
 fmt_return_needs:   db "this function returns `%s`, so `return` needs a value", 0
 fmt_return_void:    db "this function returns nothing (`void`), so `return` cannot have a value", 0
-fmt_lambda_ret:     db "cannot work out what this lambda returns; give its parameters and use types", 0
+fmt_lambda_ret:     db "cannot work out what this lambda returns", 10, "help: write the types of its parameters, as in `(int x) => ...`", 0
 fmt_tail_call:      db "`tail return` must return a call directly, such as `tail return f(x);`", 0
 fmt_tail_conv:      db "this is not a tail call: the result of the call is converted from `%s` to `%s` afterwards", 0
 fmt_tail_ens:       db "this is not a tail call: the function's `ensures`%s checked after the call returns", 0
 fmt_tail_same:      db "this version of the compiler can only guarantee a tail call to the function itself, or to a function with the same parameter types", 0
 fmt_var_void:       db "a variable cannot be `void`", 0
-fmt_var_type_unknown: db "cannot work out the type of `%s` from this value; write the type instead of `%s`", 0
+fmt_var_type_unknown: db "cannot work out the type of `%s` from this value", 10, "help: write the type instead of `%s`", 0
 fmt_var_no_value:   db "this gives no value, so `%s` cannot be set from it", 0
 str_fixed:          db "fixed", 0
 str_var:            db "var", 0
 fmt_outside_loop:   db "`%s` outside a loop", 0
 fmt_break_parallel: db "`break` cannot leave a `parallel for`: the other passes are already running", 0
 fmt_yield_where:    db "`yield` can only be used in a function whose return type is `stream<T>`", 0
-fmt_yield_lock:     db "`yield` cannot be used inside `lock`: the lock would stay held while the generator is paused", 0
+fmt_yield_lock:     db "`yield` cannot be used inside `lock`", 10, "note: the lock would stay held while the generator is paused", 0
 fmt_scrut_type:     db "cannot work out the type of the value being matched", 0
-fmt_not_used:       db "this expression's value is not used; a statement must do something", 0
-fmt_super_args:     db "this constructor must start with `super(...);` because `%s` has a constructor that takes arguments", 0
+fmt_not_used:       db "the value of this expression is not used", 10, "help: a statement must do something: keep the value in a variable, pass it on, or remove the line", 0
+fmt_super_args:     db "this constructor must start with `super(...);`", 10, "note: `%s` has a constructor that takes arguments", 0
 fmt_super_noparent: db "`super(...)` is only for a class that has a parent class", 0
 fmt_gen_ensures:    db "a generator has no single result, so it cannot have `ensures`", 0
-fmt_gen_ref:        db "a generator cannot take a `ref` parameter: it keeps running after the call returns", 0
+fmt_gen_ref:        db "a generator cannot take a `ref` parameter", 10, "note: it keeps running after the call returns", 0
 fmt_old_one:        db "`old(...)` takes one expression", 0
 fmt_old_known:      db "`old(...)` needs an expression with a value of a known type", 0
 fmt_no_param:       db "`%s` is written by cases but has no parameter to match", 0
 fmt_ctor_field:     db "the constructor of `%s` does not give the field `%s` a value on every path", 0
 fmt_gen_mutates:    db "a generator cannot change the struct it is called on: it works on its own copy", 0
-fmt_no_return:      db "`%s` returns `%s`, but this point can be reached without returning a value", 0
+fmt_no_return:      db "`%s` returns `%s`, but its end can be reached without returning a value", 10, "help: add a `return` here, or make sure every path before it returns", 0
 
 ; `x op= y` and `x++`: the binary operator of each compound assignment token, T_PLUSEQ on
 align 4
@@ -491,9 +493,15 @@ check_name_free:
     call lookup_local
     test rax, rax
     je .fields
+    mov r13, rax                      ; r13 = the first declaration
     mov rcx, r12
-    mov r8d, [rax+CVar.loc+Loc.line]
     ERRAT rbp+.v_loc, fmt_already_declared
+    mov rdi, [r13+CVar.loc]           ; note_at(v->loc, "`%s` is declared here", name)
+    mov esi, [r13+CVar.loc+8]
+    lea rdx, [fmt_declared_here]
+    mov rcx, r12
+    xor eax, eax
+    call note_at
     jmp .out
 .fields:
     mov r13, rbx
@@ -3276,6 +3284,7 @@ check_return:
     LOCAL .v_save, 8
     LOCAL .v_is_call, 8
     LOCAL .v_self, 8
+    LOCAL .v_nerr, 8                   ; error_count before the value is converted
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -3629,8 +3638,30 @@ check_return:
     mov rsi, r13
     mov rdx, [rbx+FnCtx.ret_type]
     lea r9, [str_what_ret]
+    mov eax, [error_count]            ; nerr = error_count
+    mov [rbp+.v_nerr], eax
     call coerce
     mov r13, rax
+    mov eax, [error_count]            ; a mismatch was reported: show the declared return type
+    cmp eax, [rbp+.v_nerr]
+    je .ret_noted
+    mov rax, [r14+Func.decl]
+    test rax, rax
+    je .ret_noted
+    cmp qword [rax+FuncDecl.ret], 0
+    je .ret_noted
+    mov rdi, [rbx+FnCtx.ret_type]
+    call type_str
+    mov r8, rax
+    mov rcx, [r14+Func.name]
+    mov rax, [r14+Func.decl]
+    mov rax, [rax+FuncDecl.ret]
+    mov rdi, [rax+TypeExpr.loc]
+    mov esi, [rax+TypeExpr.loc+8]
+    lea rdx, [fmt_declared_ret]
+    xor eax, eax
+    call note_at
+.ret_noted:
     cmp qword [rbp+.v_nens], 0
     je .plain_return
     mov rdi, rbx                      ; the value is kept in a variable while the tests run
