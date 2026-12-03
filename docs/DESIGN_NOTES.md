@@ -20,7 +20,7 @@ In the order I would do them:
 | Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
 | C2 | Threads in natively built programs | Row 5 | Medium | Do |
 | T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
-| S3 | Drop `ptr<T>` from the specification | Row 1 | Negative | Do |
+| S3 | Drop `ptr[T]` from the specification | Row 1 | Negative | Do |
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
 | C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
 | N1 | Types with a range or a condition | Shorter contracts | Large | Design first |
@@ -160,9 +160,9 @@ in CSafe is also the first large CSafe program outside the test suite.
 - **T5. Debugger.** The generated C carries no `#line` directives. Adding them makes
   gdb and lldb step through CSafe source lines with the C back end. Small.
 
-### S3. Drop `ptr<T>`
+### S3. Drop `ptr[T]`
 
-**Problem.** The review counts `ptr<T>` as CSafe's missing escape hatch. As specified
+**Problem.** The review counts `ptr[T]` as CSafe's missing escape hatch. As specified
 (§12.4) it is not one: every use is proved or checked, and "there is no unchecked way
 to use a pointer in CSafe code". It is a checked pointer that the compiler does not
 have.
@@ -173,7 +173,7 @@ have.
 > guarantee is foreign code, every use of it is an `import` line at the top of a
 > file, and `--explain` lists them.
 
-- What `ptr<T>` was for is covered: foreign code is given lists and its own types;
+- What `ptr[T]` was for is covered: foreign code is given lists and its own types;
   linked structures are built from classes and `weak`.
 - The escape from the *prover* already exists and is safe: `check`. It tests the
   fact once, and from there on the prover has it.
@@ -272,7 +272,7 @@ The specification is 15,600 words. Counted in the repository:
 | Class inheritance (`: Parent`, `override`, `super`) | part of 343 | 11 |
 | Interfaces | 125 | 7 |
 | Generics | 146 | 7 |
-| Generators (`yield`, `stream<T>`) | 281 | 9 |
+| Generators (`yield`, `stream[T]`) | 281 | 9 |
 | Function bodies by cases | 123 | 35 |
 | `tail return` | with 7.4 | 7 |
 | Parallel code | 784 | 20 |
@@ -389,7 +389,7 @@ from outside, leaves nothing half-done when it stops. For such a task, and only 
 such a task, a stop could be turned into an `Err` at the task's edge:
 
 ```
-Result<Reply, Stopped> r = isolated handle(request);
+Result[Reply, Stopped] r = isolated handle(request);
 ```
 
 That is not catching a stop inside the code that failed; the failed code is gone. It

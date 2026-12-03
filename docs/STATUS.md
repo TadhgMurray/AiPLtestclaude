@@ -44,21 +44,21 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Basic types | `int` (64 bits), `float`, `bool`, `string`, `char` (a code point), `byte`; sized `i8`…`u64`, `f32`, `f64` | §4.1 |
 | Arithmetic | Overflow never wraps silently: it is proved impossible or it stops. Wrapping operators `+%` `-%` `*%` where wrapping is meant. Conversions only where nothing is lost; the others are written (`i32(n)`) and checked | §4.2 |
 | Text | UTF-8, immutable; `"{expr}"` with formats (`:.2`, `:8`, `:x`); `len` and indexes count bytes, `for c in s` gives characters; a slice may not cut a character | §4.3, §9.6 |
-| Collections | Lists `T[]`, `map<K,V>`, `set<T>` (insertion order, the same every run), tuples, ranges `a..b`, slices, comprehensions | §4.4–4.8, §9.5 |
+| Collections | Lists `T[]`, `map[K,V]`, `set[T]` (insertion order, the same every run), tuples, ranges `a..b`, slices, comprehensions | §4.4–4.8, §9.5 |
 | Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
 | Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
 | Variables | Typed or `var`; `fixed` for what never changes (deep for values); no reuse of a visible name; assigned on every path before use | §6 |
 | Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness, as a statement or giving a value; `x is P` in conditions | §8, §10 |
 | Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`, also from the arms of `return case`), no overloading | §7 |
 | Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |
-| Generics | On functions, structs, enums, interfaces; bounds such as `T: Ordered`; one copy per type used | §5.5 |
+| Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
 | Data types | Structs (values), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
-| Errors | `Result<T, E>` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
-| Streams | `stream<T>` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
+| Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
+| Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
 | Contracts | `requires`, `ensures` (with `result` and `old(e)`), loop `invariant`, `decreases`, class `invariant`, `assert` (must be proved), `check` (tested at run time), `forall`/`exists` | §11.3, §8.7 |
-| Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex<T>` with `lock`, `Atomic<int>`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |
+| Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex[T]` with `lock`, `Atomic[int]`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |
 | Foreign code | `import c` (headers, libraries, inline expressions), `import cpp` (through a generated wrapper), `import python` (any module or pip package; the interpreter is built in). Foreign code is trusted and listed by `--explain` | §15 |
 | Modules | One file is one module; `import m`, `import a, B from m`, `private`; cycles allowed | §14 |
 | Tests | `test "name" { ... }` next to the code, checked and proved but left out of the program; `stops` for a test that must stop; `for (int[] xs, int x)` for made-up inputs, with the `requires` of what the test calls deciding which inputs are used | §17.6 |
@@ -127,7 +127,7 @@ allocation for every short string (`words`).
 | Missing | State | Where |
 |---|---|---|
 | The prover learning about one element from a known `forall`; proving `exists`; facts about map keys; what a result satisfies without `ensures`; `decreases` across functions that call each other; a hand-off to Z3 | Not built (the rest of stage 6) | SPEC §11.7, §21 |
-| `ptr<T>` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
+| `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Not in the language; proposal R1 | SPEC §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
 | Overloading, named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
@@ -161,7 +161,7 @@ none of the others is started or decided.
 | Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
 | C2 | Threads in natively built programs | The two generators would differ only in speed | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
-| S3 | Drop `ptr<T>` from the specification | Foreign code is the one way out; say so | Negative |
+| S3 | Drop `ptr[T]` from the specification | Foreign code is the one way out; say so | Negative |
 | L1 | ~~Cut class inheritance and `import cpp`~~ | Decided: both stay. The reason to cut was the size of the language, and size is not a goal here | — |
 | C1 | `parallel for … tasks N` for many waiting tasks; no `async` | Input and output in parallel | Medium |
 | N1 | Types with a condition: `type Index = int where value >= 0;` | Shorter contracts | Large; design first |

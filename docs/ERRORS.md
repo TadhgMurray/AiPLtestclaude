@@ -161,6 +161,16 @@ words around that place for a habit it knows:
 | `retunr 7;`, `strcut P {`, `whlie (x)` | did you mean `return`? (`struct`, `while`): a reserved word with a slip in it, where a statement or declaration starts |
 | `money x = 3;` | if `money` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter |
 | `int Count = 0;` | the name `Count` must start with a lowercase letter; only types and enum cases are capitalized |
+| `map<string, int> m`, `first<int>(xs)`, `Tree<int>.Leaf` | type arguments are written between `[` and `]`, not `<` and `>`; write `map[string, int]` |
+| `struct Pair<A, B>` | the type placeholders of `Pair` are listed between `[` and `]`, not `<` and `>`; write `Pair[A, B]` |
+| `T largest<T: Ordered>(T[] xs)` | the type placeholders of a function are not listed between `<` and `>`; write `T largest(T[] xs) where T: Ordered`: a type named by one capital letter is a placeholder without being listed |
+| `Value get<Key, Value>(map<Key, Value> m, Key k)` | the type placeholders of `get` are listed between `[` and `]`, not `<` and `>`; write `Value get[Key, Value](map[Key, Value] m, Key k)` |
+
+The last four are the earlier way of writing type arguments, which is also how C++, Java
+and Rust write them. The help shows the whole new form, taken from what was written, and
+the parser reads on after the list, so every such place in a file is reported in one run
+(`tests/messages/syntax_angle_generics.csafe`). A comparison is never taken for a list:
+`a < b && c > d` and `1 << 2 >> 1` are read as before.
 
 ## 6. Proofs that fail
 
@@ -453,9 +463,9 @@ Messages are tested on their own:
 - Every program in `tests/reject` has a `NAME.err` holding everything the compiler
   prints for it. The test passes when the expected error is given **and** the whole
   output is exactly that file.
-- `tests/messages` holds 45 programs written to make mistakes on purpose, by kind
+- `tests/messages` holds 46 programs written to make mistakes on purpose, by kind
   (`names`, `types`, `declarations`, `cases`, `classes`, `strict`, `parallel`,
-  `warnings`, `marker`, `extent`, 31 `syntax_*` and others), each with the expected
+  `warnings`, `marker`, `extent`, 32 `syntax_*` and others), each with the expected
   output as text, and five also as JSON. Eleven of the `syntax_*` programs are about
   going on after an error: several errors in one file, a missing and an extra `}` in
   a function, a method and a type, a function inside a function, statements outside

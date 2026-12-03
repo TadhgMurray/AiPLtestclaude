@@ -22,7 +22,7 @@ void main() {
     print(primes);
     print(more);
 
-    map<string, int> ages = {"ada": 36, "alan": 41};
+    map[string, int] ages = {"ada": 36, "alan": 41};
     ages["grace"] = 85;
     print(ages);
 
@@ -132,7 +132,7 @@ class Dog : Animal {
     override string sound() { return "woof"; }
 }
 
-T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     T best = xs[0];
     for x in xs { if (x > best) { best = x; } }
     return best;
@@ -217,14 +217,14 @@ There are no exceptions. A function that can fail returns a `Result`, and `try` 
 ```
 import fs;
 
-Result<int, string> parse_positive(string text) {
+Result[int, string] parse_positive(string text) {
     fixed n = parse_int(text.trim());
     if (n == none) { return Err("`{text}` is not a number"); }
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
 
-Result<int, string> total(string[] items) {
+Result[int, string] total(string[] items) {
     int sum = 0;
     for item in items {
         sum += try parse_positive(item);
@@ -319,10 +319,10 @@ total: 11 obligations, 11 proved, 0 checked at run time
 
 ## Generators
 
-A function that returns `stream<T>` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless.
+A function that returns `stream[T]` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless.
 
 ```
-stream<int> naturals() {
+stream[int] naturals() {
     int n = 0;
     while (true) {
         yield n;
@@ -330,7 +330,7 @@ stream<int> naturals() {
     }
 }
 
-stream<int> primes() {
+stream[int] primes() {
     for n in naturals() {
         if (n < 2) { continue; }
         bool prime = true;
@@ -343,7 +343,7 @@ stream<int> primes() {
     }
 }
 
-stream<T> take<T>(stream<T> s, int count) {
+stream[T] take(stream[T] s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
         yield x;

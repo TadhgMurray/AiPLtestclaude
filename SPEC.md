@@ -166,7 +166,7 @@ import    in        int       interface invariant is        lock
 map       none      override  parallel  private   ptr       reduce
 ref       requires  return    set       stream    strict    string
 struct    super     tail      this      true      try       var
-void      weak      while     yield
+void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
@@ -216,12 +216,12 @@ Every expression has one type, known when the program is compiled. In this docum
 | `char` | One character (a Unicode code point) | `'a'` |
 | `byte` | Whole number from 0 to 255: the unit raw file and network data is made of | |
 | `T[]` | List of `T`, which can grow | `[1, 2, 3]` |
-| `map<K, V>` | Lookup table from keys to values | `{"ada": 36}` |
-| `set<T>` | Collection with no duplicates | `{1, 2, 3}` |
+| `map[K, V]` | Lookup table from keys to values | `{"ada": 36}` |
+| `set[T]` | Collection with no duplicates | `{1, 2, 3}` |
 | `(A, B)` | Tuple: a fixed group of values, possibly of different types | `(1, "a")` |
 | `T?` | Either a `T` or `none` | |
 | `A => B` | Function value taking an `A` and giving a `B` | `x => x * 2` |
-| `stream<T>` | Values produced one at a time ([7.6](#76-generators)) | |
+| `stream[T]` | Values produced one at a time ([7.6](#76-generators)) | |
 | `void` | No value. Only allowed as a return type. | |
 
 Sized number types exist for raw data and foreign code: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` (signed and unsigned whole numbers of that many bits) and `f32`, `f64`. `int` is another name for `i64`, `float` for `f64`, and `byte` for `u8`.
@@ -290,7 +290,7 @@ More operations are in the standard library ([16](#16-standard-library-provision
 
 ### 4.5 Maps and sets
 
-A `map<K, V>` looks values up by key. A `set<T>` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs or enums built from those.
+A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs or enums built from those.
 
 | Operation | Does | Obligation |
 |---|---|---|
@@ -539,14 +539,14 @@ Built-in interfaces: `Equal` (has `==`), `Ordered` (has `<`), `Hashable` (can be
 
 ### 5.5 Generics
 
-A function or type can be written once for any type, using a placeholder in `< >`.
+A function or type can be written once for any type, using a placeholder that stands for the type.
 
 ```
-T first<T>(T[] xs) requires len(xs) > 0 {
+T first(T[] xs) requires len(xs) > 0 {
     return xs[0];
 }
 
-T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     T best = xs[0];
     for x in xs {
         if (x > best) { best = x; }
@@ -554,19 +554,61 @@ T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
     return best;
 }
 
-struct Pair<A, B> {
+struct Pair[A, B] {
     A first;
     B second;
 }
 
-enum Tree<T> {
+enum Tree[T] {
     Leaf,
-    Node(Tree<T> left, T value, Tree<T> right)
+    Node(Tree[T] left, T value, Tree[T] right)
 }
 ```
 
-- `T: Ordered` means "any type `T` that provides `Ordered`".
-- At a call the placeholder is worked out from the arguments: `first([1, 2])`. It can be written out: `first<int>([1, 2])`.
+Type arguments are written between `[` and `]`: `Pair[int, string]`, `Tree[int]`, `map[string, int[]]`. A list of `T` is still `T[]`, so `Tree[int][]` is a list of trees and `Tree[int[]]` is a tree of lists.
+
+**Placeholders of a type.** A struct, class, enum or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`.
+
+**Placeholders of a function.** In the return type and the parameter types of a function, a type named by one capital letter is a placeholder of that function, unless a type of that name is in scope or the function is a method of a type that has a placeholder of that name. Nothing has to be listed. The placeholders are ordered by where they first appear, reading the signature from the return type on: `U[] each(T[] xs, (T => U) f)` has `U` first, then `T`.
+
+```
+struct Stack[T] {
+    T[] items;
+
+    // `T` is the stack's placeholder; `U` belongs to the method.
+    U[] mapped((T => U) f) {
+        return [f(x) for x in items];
+    }
+}
+```
+
+**`where`.** What a function's placeholder must provide is said in a `where` clause, right after the parameters and before any `requires`, `ensures` or `decreases`. Several are separated by commas:
+
+```
+V[] sorted_values(map[K, V] m) where K: Hashable, V: Ordered {
+    ...
+}
+```
+
+`T: Ordered` means "any type `T` that provides `Ordered`". The name after `:` is an interface or one of the built-in `Ordered`, `Hashable`, `Equal` and `Printable`. Naming something in `where` that is not a placeholder of the function is an error.
+
+**A list on a function.** A function may list its placeholders after its name instead, which is needed when they have longer names or when their order should differ from the order of first appearance:
+
+```
+Value lookup[Key, Value](map[Key, Value] m, Key k) requires k in m {
+    return m[k];
+}
+```
+
+A function with a list has exactly the placeholders it lists; no other name is taken as one. What they must provide is written in the list (`[Key: Hashable, Value]`) or in `where`.
+
+A constructor and a method declared in an interface have no placeholders of their own.
+
+**Calls.**
+
+- At a call the placeholders are worked out from the arguments: `first([1, 2])`.
+- They can be written out, in order: `first[int]([1, 2])`, `stack.mapped[string](f)`, `Pair[int, string]{first: 1, second: "one"}`, `Tree[int].Leaf` or `Leaf[int]`.
+- After a lowercase name, `[...]` is a list of type arguments only when what is inside reads as types and `(` follows; otherwise it is an index. Where both readings fit, as in `steps[Red](10)`, the name decides: after a function it is type arguments, after a variable or field it is an index.
 - The compiler builds a separate, fully specialized copy for each type actually used, so generic code runs as fast as code written for one type.
 
 ### 5.6 Errors as values
@@ -574,7 +616,7 @@ enum Tree<T> {
 Failures that a program is expected to handle, such as a missing file, are ordinary values of the built-in type:
 
 ```
-enum Result<T, E> {
+enum Result[T, E] {
     Ok(T value),
     Err(E error)
 }
@@ -583,7 +625,7 @@ enum Result<T, E> {
 `try` is the shortcut for passing a failure up to the caller:
 
 ```
-Result<int, string> read_number(string path) {
+Result[int, string] read_number(string path) {
     string text = try fs.read_file(path); // on Err, return that Err from read_number
     int? n = parse_int(text.trim());
     if (n == none) { return Err("not a number: {text}"); }
@@ -686,7 +728,7 @@ int add(int a, int b) {
 }
 ```
 
-The parts in order: return type, name, parameters, optional contracts ([11.3](#113-contracts)), body. A function that gives nothing back has return type `void`.
+The parts in order: return type, name, parameters, optional `where` clause ([5.5](#55-generics)), optional contracts ([11.3](#113-contracts)), body. A function that gives nothing back has return type `void`.
 
 There is one function per name. CSafe does not have overloading (several functions with the same name and different parameters).
 
@@ -765,10 +807,10 @@ A named function can be used as a value by its name: `xs.map(twice)`.
 
 ### 7.6 Generators
 
-A function whose return type is `stream<T>` produces values one at a time with `yield`.
+A function whose return type is `stream[T]` produces values one at a time with `yield`.
 
 ```
-stream<int> countdown(int from) {
+stream[int] countdown(int from) {
     int n = from;
     while (n > 0) {
         yield n;            // hand back n, pause here, resume on the next request
@@ -1023,8 +1065,8 @@ A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum wi
 | `string` | The text itself | `hello` |
 | `char` | The character itself | `a` |
 | `T[]` | | `[1, 2, 3]`, `[]` |
-| `map<K, V>` | | `{"ada": 36, "alan": 41}`, `{}` |
-| `set<T>` | | `{1, 2, 3}`, `{}` |
+| `map[K, V]` | | `{"ada": 36, "alan": 41}`, `{}` |
+| `set[T]` | | `{1, 2, 3}`, `{}` |
 | tuple | | `(1, "a")` |
 | `T?` | `none`, or the value's form | `none`, `5` |
 | struct, class | Name and fields in declared order | `Point{x: 1, y: 2}` |
@@ -1141,7 +1183,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | A class `invariant` | True after construction and after every non-private method |
 | `assert (c)` | `c` |
 | Writes inside `parallel` code | No two tasks write the same place, and none reads what another writes |
-| Using a `ptr<T>` | It points at live memory of the right type and size |
+| Using a `ptr[T]` | It points at live memory of the right type and size |
 
 The following are not obligations. They are always decided when compiling, and a failure is always an error: types, `fixed`, assigned-before-use ([6.6](#66-assigned-before-use)), complete patterns ([10.2](#102-rules)), the `ref` rules ([7.2](#72-parameters)), and using a `T?` as a `T` ([4.7](#47-maybe-nothing-types)).
 
@@ -1390,7 +1432,7 @@ The build option `--leak-check` reports, when `main` returns, how many class ins
 
 *Not in this version of the compiler. Foreign code is given memory through lists of numbers and its own types ([15.3](#153-c)).*
 
-A `ptr<T>` is the address of a `T`, or of a run of them. It exists for foreign code and for hand-built data structures.
+A `ptr[T]` is the address of a `T`, or of a run of them. It exists for foreign code and for hand-built data structures.
 
 - Every use of a pointer has the obligation that it points at live memory of the right type and size.
 - Like any obligation it is proved, or else checked: an unproved pointer carries its bounds and a liveness tag, and is tested when used.
@@ -1461,7 +1503,7 @@ A loop of *n* passes is cut into chunks, and a task is one chunk. The cut and th
 ### 13.4 Locks
 
 ```
-Mutex<int[]> results = Mutex([]);
+Mutex[int[]] results = Mutex([]);
 
 parallel for x in xs {
     fixed r = slow(x);
@@ -1471,7 +1513,7 @@ parallel for x in xs {
 }
 ```
 
-A `Mutex<T>` holds a value that only one task at a time can reach, through `lock`. Inside the body the name stands for the value itself and can be changed. An `Atomic<int>` is a counter: `Atomic(0)`, then `add(n)` (which gives the new value), `get()` and `set(v)`, all safe to call from any task. Both are shared like class instances: copying one gives another name for the same thing.
+A `Mutex[T]` holds a value that only one task at a time can reach, through `lock`. Inside the body the name stands for the value itself and can be changed. An `Atomic[int]` is a counter: `Atomic(0)`, then `add(n)` (which gives the new value), `get()` and `set(v)`, all safe to call from any task. Both are shared like class instances: copying one gives another name for the same thing.
 
 Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever. `yield` is not allowed inside `lock`.
 
@@ -1528,7 +1570,7 @@ string name = doc["name"];
 - A value from Python has the type `Py`. Reading an attribute of it (`m.shape`), calling it (`f(x)`), calling a method (`m.sum()`), indexing it (`doc["name"]`), and `+ - * / %` on it give another `Py`. Comparisons give a `bool`, `len(x)` gives an `int`, and `for x in p` goes through anything Python can loop over. `p[k] = v` and `p.name = v` store into it. `/` here is Python's division.
 - Using a `Py` where a CSafe type is wanted converts it and checks it: numbers, `bool`, `string`, `char`, lists, maps, tuples, and `none` for `T?`. A Python list, tuple, array or other sequence becomes a list. A value of the wrong kind is a stop, and so is a whole number that does not fit. As a condition, a `Py` is true or false by Python's own rules. `int(p)`, `float(p)` and `string(p)` convert explicitly.
 - CSafe values passed to Python are converted the other way. Lists, maps and tuples are copied in both directions.
-- A Python error is a stop that shows the Python error. To handle it instead, `Py.attempt(() => ...)` runs the function and gives a `Result<T, string>`: `Ok` with its value, or `Err` with the error's text.
+- A Python error is a stop that shows the Python error. To handle it instead, `Py.attempt(() => ...)` runs the function and gives a `Result[T, string]`: `Ok` with its value, or `Err` with the error's text.
 - Calls into Python from parallel code run one at a time, because Python itself allows only one.
 - Python functions cannot be given keyword arguments or CSafe functions.
 
@@ -1874,12 +1916,14 @@ declaration = [ "private" ] ( function | struct | class | enum | interface | glo
 global      = [ "fixed" ] type name "=" expr ";" ;
 test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" params ")" ) block ;
 
-function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" { contract } body ;
+function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" [ where ] { contract } body ;
 params      = param { "," param } ;
 param       = [ "ref" ] type name [ "=" expr ] ;
 contract    = ( "requires" | "ensures" | "decreases" ) expr ;
 body        = block | "{" arm { arm } "}" ;
-generics    = "<" Name [ ":" Name ] { "," Name [ ":" Name ] } ">" ;
+generics    = "[" bound { "," bound } "]" ;
+where       = "where" bound { "," bound } ;
+bound       = Name [ ":" Name ] ;
 
 struct      = "struct" Name [ generics ] [ ":" typelist ] "{" { field | function } "}" [ ";" ] ;
 class       = "class" Name [ generics ] [ ":" typelist ]
@@ -1897,10 +1941,10 @@ type        = simpletype { "[]" | "?" }
 functype    = ( simpletype | "(" [ typelist ] ")" ) "=>" type ;
 simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64"
-            | "map" "<" type "," type ">"
-            | "set" "<" type ">"
-            | "stream" "<" type ">"
-            | Name [ "<" typelist ">" ]
+            | "map" "[" type "," type "]"
+            | "set" "[" type "]"
+            | "stream" "[" type "]"
+            | Name [ typeargs ]
             | "(" type "," typelist ")" ;
 
 block       = "{" { statement } "}" ;
@@ -1963,7 +2007,8 @@ shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" | "+%" | "-%" ) product } ;
 product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
 unary       = ( "-" | "!" | "~" | "try" ) unary | postfix ;
-postfix     = primary { "(" [ args ] ")" | "[" index "]" | "." name | "." digits } ;
+postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits } ;
+typeargs    = "[" typelist "]" ;
 args        = arg { "," arg } ;
 arg         = [ "ref" ] expr ;
 index       = expr | [ expr ] ".." [ expr ] ;
@@ -1974,8 +2019,8 @@ primary     = literal | name | "this" | "none"
             | "[" expr comp { comp } "]"
             | "{" [ entry { "," entry } ] "}"
             | "{" entry comp { comp } "}"
-            | Name [ "<" typelist ">" ] "{" [ name ":" expr { "," name ":" expr } ] "}"
-            | Name [ "<" typelist ">" ] [ "(" [ args ] ")" ]
+            | Name [ typeargs ] "{" [ name ":" expr { "," name ":" expr } ] "}"
+            | Name [ typeargs ] [ "(" [ args ] ")" | "." Name [ "(" [ args ] ")" ] ]
             | "parallel" "[" expr comp { comp } "]"
             | ( "forall" | "exists" ) "(" name "in" expr ")" expr
             | "case" "(" expr ")" "{" valuearm { valuearm } "}" ;
@@ -2001,6 +2046,7 @@ Five rules settle what the grammar alone leaves open:
 3. Inside an arm, a `|` before the `=>` separates alternative patterns; the first `|` after the arm's statement starts the next arm.
 4. A statement that starts with `case` is the `case` statement. A `case` that gives a value is one inside an expression, as in `fixed v = case ...;` or `return case ...;`.
 5. In a `case` that gives a value, a `{` after `=>` starts a block, and the `;` after the last arm's value may be left out.
+6. After a `Name`, `[` followed by `]` is the list suffix and `[` followed by a type starts type arguments. After a lowercase name, `[...]` is type arguments only when it reads as types and `(` follows; where it could also be an index, the name decides ([5.5](#55-generics)).
 
 ---
 
@@ -2035,11 +2081,12 @@ Writing this document required choices that had not been discussed. Each can be 
 8. **Whole numbers convert to `float` by themselves; nothing else lossy does ([4.2](#42-numbers)).**
 9. **Lambdas copy what they capture and cannot assign to it ([7.5](#75-lambdas-and-closures)).**
 10. **Errors are `Result` values with `try`; stops cannot be caught ([5.6](#56-errors-as-values)).**
-11. **A generator's return type is `stream<T>` ([7.6](#76-generators)).**
+11. **A generator's return type is `stream[T]` ([7.6](#76-generators)).**
 12. **Bit operators bind tighter than comparisons, and comparisons chain ([9.1](#91-operators)).**
 13. **No function overloading ([7.1](#71-declaring)).**
 14. **Ranges never include their end ([4.8](#48-ranges)).**
 15. **A parameter or local cannot share a name with a field of its class ([5.3](#53-classes)).**
+16. **Type arguments are written in `[ ]`, and a type named by one capital letter in a signature is a placeholder without being listed ([5.5](#55-generics)).** `<` and `>` are comparisons only. The price is that `name[X](...)` can be a call with a type argument or a call of an element; the name decides.
 
 ---
 
@@ -2057,7 +2104,7 @@ Writing this document required choices that had not been discussed. Each can be 
 
 Described in this document but not in the present compiler:
 
-- Pointers, `ptr<T>` ([12.4](#124-pointers-provisional-stage-6)).
+- Pointers, `ptr[T]` ([12.4](#124-pointers-provisional-stage-6)).
 - Handing leftover obligations to the Z3 solver ([11.7](#117-reach-of-the-prover)).
 - Learning about single elements from a `forall` that is known to hold, and proving `exists`; both are tested at run time.
 - Working out what a function's result satisfies when it has no `ensures`.
