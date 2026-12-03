@@ -990,6 +990,9 @@ static void cond_locals_in(CStmt **ss, int n);
 static void cond_locals_expr(CExpr *e) {
     if (!e) return;
     if (e->kind == CE_BLOCK) cond_locals_in(e->stmts, e->nstmts);
+    if (e->kind == CE_BLOCK && e->index == PAT_BIND)     // the names `x is P` gives belong to the test
+        for (int i = 0; i < e->nstmts; i++)
+            if (e->stmts[i]->kind == CS_ASSIGN && e->stmts[i]->target->kind == CE_VAR) vec_push(cond_locals, e->stmts[i]->target->var);
     cond_locals_expr(e->a);
     cond_locals_expr(e->b);
     for (int i = 0; i < e->nargs; i++) cond_locals_expr(e->args[i]);

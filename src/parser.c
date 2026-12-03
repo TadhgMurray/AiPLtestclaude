@@ -21,7 +21,14 @@ typedef struct {
     int item_start;           // the first token of the member or declaration being read
     bool eof_err;             // an error at the end of the file was reported already
     FuncDecl *cur_fn;         // the function whose body is being read
+    int masked;               // 1 + the position of a `|` that ends an arm's value, hidden as the end of the file
+    int mask_spec;            // `spec` when it was hidden
 } Parser;
+
+// Gives the hidden `|` back when an error leaves the arm whose value it ends.
+static void unmask(Parser *p) {
+    if (p->masked && p->spec <= p->mask_spec) { p->toks[p->masked - 1].kind = T_PIPE; p->masked = 0; }
+}
 
 typedef void ItemFn(Parser *p, void *arg);
 
@@ -31,6 +38,8 @@ static Stmt *parse_block(Parser *p);
 static TypeExpr *parse_type(Parser *p);
 static Pat *parse_pattern(Parser *p);
 static Expr *parse_unary(Parser *p);
+typedef VEC(Arm) ArmVec;
+static void value_arm_item(Parser *p, void *arg);
 
 static Token *cur(Parser *p) { return &p->toks[p->pos < p->ntoks ? p->pos : p->ntoks - 1]; }
 static Token *peekn(Parser *p, int n) { int i = p->pos + n; return &p->toks[i < p->ntoks ? i : p->ntoks - 1]; }
@@ -141,12 +150,14 @@ static void vsay(Parser *p, Loc loc, const char *fmt, va_list ap) {
 // Gives up on what is being read. While trying something out, that is all; otherwise the
 // parser goes on with the next statement, member or declaration (see `guarded`).
 static _Noreturn void pfail(Parser *p) {
+    unmask(p);
     if (p->spec > 0) longjmp(*p->spec_jmp, 1);
     if (p->rec) longjmp(*p->rec, 1);
     exit(1);
 }
 
 static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
+    unmask(p);
     if (p->spec > 0) longjmp(*p->spec_jmp, 1);
     va_list ap;
     va_start(ap, fmt);
@@ -973,6 +984,25 @@ static Expr *parse_primary(Parser *p) {
     case K_TRUE: case K_FALSE: { p->pos++; Expr *e = mk_expr(E_BOOL, loc); e->ival = t->kind == K_TRUE; return e; }
     case K_NONE: p->pos++; return mk_expr(E_NONE, loc);
     case K_THIS: p->pos++; return mk_expr(E_THIS, loc);
+    case K_CASE: {
+        // `case` that gives a value
+        p->pos++;
+        Expr *e = mk_expr(E_CASE, loc);
+        bool save = p->no_struct_lit;
+        p->no_struct_lit = false;
+        expect(p, T_LPAREN, "after `case`");
+        e->a = parse_expr(p);
+        expect(p, T_RPAREN, "to close `case (...)`");
+        expect(p, T_LBRACE, "to start the arms");
+        if (!at(p, T_PIPE)) perr(p, loc_here(p), "each arm of a `case` starts with `|`");
+        ArmVec arms = {0};
+        while (at(p, T_PIPE)) guarded(p, 0, value_arm_item, &arms);
+        e->arms = arms.data;
+        e->narms = arms.len;
+        expect(p, T_RBRACE, "to close the `case`");
+        p->no_struct_lit = save;
+        return e;
+    }
     case K_SUPER: p->pos++; return mk_expr(E_SUPER, loc);
     case T_IDENT: {
         p->pos++;
@@ -1292,6 +1322,22 @@ static bool is_cmp_tok(Tok k) {
 static Expr *parse_compare(Parser *p) {
     int start = p->pos;
     Expr *first = parse_range(p);
+    if (at(p, K_IS)) {
+        // `value is pattern`
+        Loc loc = loc_here(p);
+        p->pos++;
+        Expr *e = mk_expr(E_IS, loc);
+        e->a = first;
+        e->pat = parse_pattern(p);
+        VEC(Pat *) alts = {0};
+        vec_push(alts, e->pat);
+        while (accept(p, T_PIPE)) vec_push(alts, parse_pattern(p));
+        e->alts = alts.data;
+        e->nalts = alts.len;
+        if (is_cmp_tok(cur(p)->kind) || at(p, K_IS))
+            perr(p, loc_here(p), "a pattern test cannot be compared further\nhelp: put the test in parentheses, as in `(x is P) == b`");
+        return spanned(p, e, start);
+    }
     if (!is_cmp_tok(cur(p)->kind)) return first;
     VEC(Expr *) operands = {0};
     VEC(int) ops = {0};
@@ -1302,6 +1348,7 @@ static Expr *parse_compare(Parser *p) {
         p->pos++;
         vec_push(operands, parse_range(p));
     }
+    if (at(p, K_IS)) perr(p, loc_here(p), "`is` tests one value against a pattern\nhelp: put the comparison in parentheses, as in `(a < b) is true`");
     if (ops.len == 1) return spanned(p, mk_binary(ops.data[0], operands.data[0], operands.data[1], loc), start);
     Expr *e = mk_expr(E_CMPCHAIN, loc);
     e->items = operands.data;
@@ -1442,8 +1489,12 @@ static Stmt *parse_simple(Parser *p, bool need_semi) {
         s->op = cur(p)->kind;
         p->pos++;
         do { vec_push(values, parse_expr(p)); } while (accept(p, T_COMMA));
-        for (int i = 0; i < targets.len; i++)
-            if (!is_target(targets.data[i])) perr(p, targets.data[i]->loc, "this cannot be assigned to");
+        for (int i = 0; i < targets.len; i++) {
+            Expr *t = targets.data[i];
+            if (t->kind == E_THIS && p->cur_fn && p->cur_fn->owner && p->cur_fn->owner->kind == D_ENUM)
+                perr(p, t->loc, "a method of an enum cannot change `this`\nnote: an enum has no fields to change, and `this` itself cannot be assigned\nhelp: return the new value, and assign it where the method is called: `x = x.%s(...);`", p->cur_fn->name);
+            if (!is_target(t)) perr(p, t->loc, "this cannot be assigned to");
+        }
         if (targets.len != values.len)
             perr(p, s->loc, "%d target%s on the left but %d value%s on the right", targets.len, targets.len == 1 ? "" : "s", values.len, values.len == 1 ? "" : "s");
         if (targets.len > 1 && s->op != T_ASSIGN) perr(p, s->loc, "only `=` can assign several targets at once");
@@ -1482,7 +1533,6 @@ static void parse_loop_clauses(Parser *p, Stmt *s) {
     s->ninvariants = inv.len;
 }
 
-typedef VEC(Arm) ArmVec;
 
 static void arm_item(Parser *p, void *arg) {
     ArmVec *arms = arg;
@@ -1500,6 +1550,56 @@ static void arm_item(Parser *p, void *arg) {
     expect(p, T_ARROW, "after the pattern");
     a.body = parse_stmt(p);
     if (a.body->kind == S_VARDECL) perr(p, a.body->loc, "a declaration cannot be the whole arm; put it in `{ }`");
+    vec_push(*arms, a);
+}
+
+// An arm of a `case` that gives a value: `| pattern [if (cond)] => value;`, or a statement
+// that leaves instead of giving one (`return`, `check`, a `{ }` block).
+static void value_arm_item(Parser *p, void *arg) {
+    ArmVec *arms = arg;
+    Arm a = {0};
+    a.loc = loc_here(p);
+    VEC(Pat *) pats = {0};
+    while (accept(p, T_PIPE)) vec_push(pats, parse_pattern(p));
+    a.pats = pats.data;
+    a.npats = pats.len;
+    if (accept(p, K_IF)) {
+        expect(p, T_LPAREN, "after `if` in the arm");
+        a.guard = parse_expr(p);
+        expect(p, T_RPAREN, "to close the arm's condition");
+    }
+    expect(p, T_ARROW, "after the pattern");
+    Tok k = cur(p)->kind;
+    if (k == T_LBRACE || k == K_RETURN || k == K_TAIL || k == K_BREAK || k == K_CONTINUE || k == K_CHECK || k == K_ASSERT || k == K_YIELD) {
+        a.body = parse_stmt(p);
+    } else {
+        // a `|` that starts a line and is followed by `=>` starts the next arm: the `;` before it is missing
+        int stop = -1;
+        for (int i = p->pos, depth = 0; i < p->ntoks; i++) {
+            Tok k = p->toks[i].kind;
+            if (k == T_EOF || (depth == 0 && (k == T_SEMI || k == T_RBRACE))) break;
+            if (k == T_LPAREN || k == T_LBRACKET || k == T_LBRACE) depth++;
+            else if (k == T_RPAREN || k == T_RBRACKET || k == T_RBRACE) depth--;
+            else if (k == T_PIPE && depth == 0 && i > p->pos && p->toks[i].loc.line > p->toks[i - 1].loc.line) {
+                for (int j = i + 1, d2 = 0; j < p->ntoks; j++) {
+                    Tok kj = p->toks[j].kind;
+                    if (kj == T_EOF || (d2 == 0 && (kj == T_SEMI || kj == T_RBRACE))) break;
+                    if (kj == T_LPAREN || kj == T_LBRACKET || kj == T_LBRACE) d2++;
+                    else if (kj == T_RPAREN || kj == T_RBRACKET || kj == T_RBRACE) d2--;
+                    else if (kj == T_ARROW && d2 == 0) { stop = i; break; }
+                }
+                if (stop >= 0) break;
+            }
+        }
+        if (p->masked) stop = -1;       // (one at a time: an error inside gives it back)
+        if (stop >= 0) { p->toks[stop].kind = T_EOF; p->masked = stop + 1; p->mask_spec = p->spec; }
+        a.value = parse_expr(p);
+        if (stop >= 0) { p->toks[stop].kind = T_PIPE; p->masked = 0; }
+        if (!at(p, T_RBRACE)) {
+            if (at(p, T_PIPE) && cur(p)->loc.line == p->toks[p->pos - 1].loc.line) perr(p, loc_here(p), "expected `;` after the arm's value\nnote: in a `case` that gives a value, each arm ends with `;`\nhelp: if `|` is meant as bitwise or, end the arm with `;` after it");
+            expect(p, T_SEMI, "after the arm's value");
+        }
+    }
     vec_push(*arms, a);
 }
 
@@ -1906,6 +2006,13 @@ typedef struct {
     VEC(Expr *) invs;
 } Members;
 
+// In an enum: a case starts here, not a method (whose return type may also be a capitalized name).
+static bool enum_case_ahead(Token *t) {
+    if (t->kind != T_TYPENAME) return false;
+    Tok n = t[1].kind;
+    return n != T_IDENT && n != T_LT && n != T_LBRACKET && n != T_QUESTION && n != T_DOT;
+}
+
 // One member of a type: a field, a method, a constructor or an invariant.
 static void member_item(Parser *p, void *arg) {
     Members *ms = arg;
@@ -1923,6 +2030,8 @@ static void member_item(Parser *p, void *arg) {
         p->resume = p->pos;
         longjmp(*p->top_rec, 2);
     }
+    if (d->kind == D_ENUM && enum_case_ahead(tk))
+        perr(p, loc, "the cases of an enum come before its methods\nhelp: move `%s` up to the other cases", tk->text);
     if (at_stmt(p)) { stray_stmts(p, ms->methods.len + ms->ctors.len > 0); return; }
     if (at(p, K_INVARIANT)) {
         if (d->kind != D_CLASS) perr(p, loc, "only a class can have an `invariant`");
@@ -1954,6 +2063,10 @@ static void member_item(Parser *p, void *arg) {
     }
     TypeExpr *t = parse_type(p);
     Token *name = cur(p);
+    if (name->kind == T_TYPENAME && d->kind == D_ENUM)
+        for (int i = 0; i < d->ncases; i++)
+            if (d->cases[i].name == name->text)
+                perr(p, name->loc, "the method `%s` has the name of a case of `%s`\nnote: a case is written with a capital letter and a method with a lowercase one, so the two never share a name\nhelp: give the method a lowercase name", name->text, d->name);
     if (name->kind == T_TYPENAME) perr(p, name->loc, "the name `%s` must start with a lowercase letter", name->text);
     expect(p, T_IDENT, "as the member's name");
     if (at(p, T_LPAREN) || at(p, T_LT)) {
@@ -1969,6 +2082,7 @@ static void member_item(Parser *p, void *arg) {
         vec_push(ms->methods, f);
     } else {
         if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
+        if (d->kind == D_ENUM) perr(p, name->loc, "an enum cannot have fields\nnote: the data of an enum is carried by its cases\nhelp: give the cases the data, as in `Circle(float r)`");
         if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
         FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak, doc, loc, loc };
         if (accept(p, T_ASSIGN)) fd.def = parse_expr(p);
@@ -2011,7 +2125,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     d->name = name->text;
     d->loc = name->loc;
     if (at(p, T_LT)) d->tparams = parse_tparams(p, &d->ntparams);
-    if (d->kind != D_ENUM && accept(p, T_COLON)) {
+    if (accept(p, T_COLON)) {
         VEC(TypeExpr *) v = {0};
         do { vec_push(v, parse_type(p)); } while (accept(p, T_COMMA));
         d->supers = v.data;
@@ -2023,6 +2137,8 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
         expect(p, T_LBRACE, "to start the cases");
         while (!at(p, T_RBRACE)) {
             Token *c = cur(p);
+            // a method after the cases: it starts with its return type
+            if (cases.len && !enum_case_ahead(c) && !(c->kind == T_IDENT && c[1].kind != T_DOT)) break;
             if (c->kind == T_IDENT) perr(p, c->loc, "the case name `%s` must start with a capital letter", c->text);
             if (c->kind != T_TYPENAME) perr(p, c->loc, "expected a case name");
             p->pos++;
@@ -2045,13 +2161,27 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
             vec_push(cases, cd);
             if (!accept(p, T_COMMA)) break;
         }
-        expect(p, T_RBRACE, "to close the enum");
-        d->sig_end = p->toks[p->pos - 1].loc;       // an enum is shown with its cases
-        d->sig_end.col++;
-        accept(p, T_SEMI);
         d->cases = cases.data;
         d->ncases = cases.len;
         if (cases.len == 0) perr(p, d->loc, "an enum needs at least one case");
+        bool has_methods = !at(p, T_RBRACE);
+        if (has_methods) {
+            // methods follow the cases, as in a struct
+            d->sig_end = loc_here(p);                   // an enum is shown with its cases; its methods are listed after it
+            Members ms = { d, {0}, {0}, {0}, {0} };
+            while (!at(p, T_RBRACE)) {
+                if (at(p, T_EOF)) perr(p, d->loc, "`%s` is never closed with `}`", d->name);
+                guarded(p, 1, member_item, &ms);
+            }
+            d->methods = ms.methods.data;
+            d->nmethods = ms.methods.len;
+        }
+        expect(p, T_RBRACE, "to close the enum");
+        if (!has_methods) {                             // an enum is shown with its cases
+            d->sig_end = p->toks[p->pos - 1].loc;
+            d->sig_end.col++;
+        }
+        accept(p, T_SEMI);
     } else {
         parse_members(p, d);
     }

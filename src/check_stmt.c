@@ -36,7 +36,7 @@ CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner) {
     for (FnCtx *c = ctx; c; c = c->outer) {
         for (Scope *s = c->scope; s; s = s->parent) {
             for (int i = s->vars.len - 1; i >= 0; i--) {
-                if (s->vars.data[i]->name == name) {
+                if (s->vars.data[i]->name == name && !s->vars.data[i]->hidden) {
                     if (owner) *owner = c;
                     return s->vars.data[i];
                 }
@@ -159,7 +159,7 @@ void da_assign(FnCtx *ctx, CVar *v, Loc loc) {
 }
 
 void push_narrow(FnCtx *ctx, CVar *v, Type *t) {
-    Narrow n = { v, v->narrowed };
+    Narrow n = { v, v->narrowed, false };
     vec_push(ctx->narrows, n);
     v->narrowed = t;
 }
@@ -167,7 +167,8 @@ void push_narrow(FnCtx *ctx, CVar *v, Type *t) {
 void pop_narrows(FnCtx *ctx, int mark) {
     while (ctx->narrows.len > mark) {
         Narrow n = ctx->narrows.data[--ctx->narrows.len];
-        n.var->narrowed = n.prev;
+        if (n.unhide) n.var->hidden = true;
+        else n.var->narrowed = n.prev;
     }
 }
 
@@ -196,6 +197,7 @@ void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth) {
         return;
     }
     if (cond->kind == E_UNARY && cond->op == T_BANG) { narrow_from_cond(ctx, cond->a, !truth); return; }
+    if (cond->kind == E_IS) { narrow_is(ctx, cond, truth); return; }
     if (cond->kind != E_BINARY) return;
     if (cond->op == T_ANDAND) {
         if (truth) { narrow_from_cond(ctx, cond->a, true); narrow_from_cond(ctx, cond->b, true); }
@@ -234,6 +236,7 @@ static void collect_ref_args(Expr *e, NameVec *out) {
     }
     for (int i = 0; i < e->nparts; i++) if (e->parts[i].is_expr) collect_ref_args(e->parts[i].e, out);
     for (int i = 0; i < e->ncomps; i++) { collect_ref_args(e->comps[i].iter, out); collect_ref_args(e->comps[i].cond, out); }
+    for (int i = 0; i < e->narms; i++) { collect_ref_args(e->arms[i].guard, out); collect_ref_args(e->arms[i].value, out); }
 }
 
 // The names of the variables that running a statement may give a new value.
@@ -724,6 +727,41 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     FuncDecl *d = f->decl;
     int nens = d ? d->nensures : 0;
     int ninv = ctx->nclass_inv;
+    if (f->is_generator && ctx->case_loops) {
+        error_at(loc, "a generator cannot `return` from inside a `case` that gives a value\nhelp: use a `case` statement");
+        ctx->flow.dead = true;
+        return;
+    }
+    if (s->expr && s->expr->kind == E_CASE && !ctx->ret_unknown && !f->is_generator && ctx->ret_type != t_void) {
+        // `return case (x) { | P => v; ... };` is `case (x) { | P => return v; ... }`, so that a call
+        // that gives an arm's value is a tail call
+        Expr *ce = s->expr;
+        Stmt *cs = xalloc(sizeof *cs);
+        cs->kind = S_CASE;
+        cs->loc = ce->loc;
+        cs->scrut = ce->a;
+        cs->narms = ce->narms;
+        cs->arms = xalloc(sizeof(Arm) * (size_t)(ce->narms + 1));
+        bool any_call = false;
+        for (int i = 0; i < ce->narms; i++) {
+            Arm a = ce->arms[i];
+            if (a.value) {
+                Stmt *r = xalloc(sizeof *r);
+                r->kind = S_RETURN;
+                r->loc = a.value->loc;
+                r->expr = a.value;
+                r->tail_if_call = s->is_tail;
+                if (a.value->kind == E_CALL) any_call = true;
+                a.body = r;
+                a.value = NULL;
+            } else a.must_leave = true;
+            cs->arms[i] = a;
+        }
+        if (s->is_tail && !any_call)
+            error_at(loc, "`tail return case` needs an arm whose value is a call\nhelp: write `return case`; a call that gives an arm's value is a tail call there");
+        check_stmt(ctx, cs);
+        return;
+    }
     if (f->is_generator && s->expr) {
         error_at(loc, "a generator hands back values with `yield`; its `return` cannot have a value");
         check_expr(ctx, s->expr, NULL);
@@ -776,7 +814,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         ctx->flow.dead = true;
         return;
     }
-    if (s->is_tail) {
+    if (s->is_tail || (s->tail_if_call && is_call)) {
         if (!is_call) error_at(loc, "`tail return` must return a call directly, such as `tail return f(x);`");
         else if (e->type != ctx->ret_type) error_at(loc, "this is not a tail call: the result of the call is converted from `%s` to `%s` afterwards", type_str(e->type), type_str(ctx->ret_type));
         else if (nens) error_at(loc, "this is not a tail call: the function's `ensures`%s checked after the call returns", ninv ? " or its class's `invariant` is" : " is");
@@ -986,7 +1024,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
                 emit(ctx, cs_let(tmp, v, loc));
                 subj = ce_var(tmp, loc);
             }
-            check_arms(ctx, subj, s->arms, s->narms, loc, "this `case`");
+            check_arms(ctx, subj, s->arms, s->narms, loc, "this `case`", NULL);
         }
         pop_scope(ctx);
         ctx->out = save;
@@ -1001,6 +1039,11 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         return;
     case S_BREAK: case S_CONTINUE:
         if (ctx->loop_depth == 0) { error_at(loc, "`%s` outside a loop", s->kind == S_BREAK ? "break" : "continue"); return; }
+        if (ctx->case_loops && ctx->loop_depth < ctx->case_loops) {
+            error_at(loc, "`%s` cannot leave a `case` that gives a value\nnote: an arm of such a `case` gives a value, or leaves the function with `return`, or stops the program\nhelp: use a `case` statement, which can `%s`", s->kind == S_BREAK ? "break" : "continue", s->kind == S_BREAK ? "break" : "continue");
+            ctx->flow.dead = true;
+            return;
+        }
         if (ctx->is_task && s->kind == S_BREAK && ctx->loop_depth == ctx->task_loop_depth) {
             error_at(loc, "`break` cannot leave a `parallel for`: the other passes are already running");
             return;
@@ -1028,6 +1071,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             return;
         }
         if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }
+        if (ctx->case_loops) { error_at(loc, "`yield` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `yield` it"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
         y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
         f->nyields++;
@@ -1239,8 +1283,11 @@ void check_func(Func *f) {
     }
     if (f->is_ctor) ctor_prologue(&ctx, f);
     if (d->arms) {
-        if (f->nparams == 0) error_at(d->loc, "`%s` is written by cases but has no parameter to match", f->name);
-        else {
+        if (f->nparams == 0) {
+            error_at(d->loc, "`%s` is written by cases but has no parameter to match%s", f->name,
+                     f->owner && f->owner->kind == TY_ENUM ? "\nnote: the cases of a method match its parameters, not `this`\nhelp: match `this` with `case (this) { ... }`" : "");
+            ctx.flow.dead = true;     // (and no second error about the end)
+        } else {
             push_scope(&ctx);
             CExpr *subj;
             if (f->nparams == 1) subj = read_var(&ctx, f->params[0], &ctx, d->loc);
@@ -1255,7 +1302,7 @@ void check_func(Func *f) {
                 }
                 subj->type = type_tuple(parts, f->nparams);
             }
-            check_arms(&ctx, subj, d->arms, d->narms, d->loc, xfmt("the cases of `%s`", f->name));
+            check_arms(&ctx, subj, d->arms, d->narms, d->loc, xfmt("the cases of `%s`", f->name), NULL);
             pop_scope(&ctx);
         }
     } else if (d->body) {

@@ -43,7 +43,7 @@ void near_cases(Module *m) {
 
 // The fields (`what` & 1) and methods (`what` & 2) of a struct, class or interface.
 void near_members(Type *t, int what) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE) return;
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE && t->kind != TY_ENUM) return;
     TypeInfo *ti = type_info(t);
     if (what & 1) for (int i = 0; i < ti->nfields; i++) near_try(ti->fields[i].name);
     if (what & 2) for (int i = 0; i < ti->nmethods; i++) near_try(ti->methods[i].name);

@@ -25,7 +25,7 @@ typedef struct Scope {
 } Scope;
 
 typedef struct { uint64_t assigned[4]; uint64_t maybe[4]; bool dead; } Flow;
-typedef struct { CVar *var; Type *prev; } Narrow;
+typedef struct { CVar *var; Type *prev; bool unhide; } Narrow;   // unhide: a name from `is` made visible
 typedef VEC(CStmt *) StmtVec;
 
 typedef struct FnCtx {
@@ -63,6 +63,7 @@ typedef struct FnCtx {
     CVar *dec0;                // the `decreases` measure as it was on entry
     Expr **class_inv;          // method of a class: the class's invariants, tested on the way in and out
     int nclass_inv;
+    int case_loops;            // in an arm of a `case` that gives a value: 1 + the loop depth outside it, else 0
 } FnCtx;
 
 extern Module *prelude;
@@ -197,8 +198,14 @@ bool py_assign(FnCtx *ctx, Stmt *s);
 bool py_starts_in(FnCtx *ctx, Expr *e);
 
 // ---- check_pat.c
-// Match `subject` (already evaluated; a variable) against the arms.
-void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what);
+// Match `subject` (already evaluated; a variable) against the arms. `cv` is NULL for a
+// `case` statement, and describes where the value goes for a `case` that gives one.
+typedef struct CaseValue CaseValue;
+void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what, CaseValue *cv);
+CExpr *check_case_expr(FnCtx *ctx, Expr *e, Type *expected);      // `case (x) { | P => value; ... }`
+CExpr *check_is(FnCtx *ctx, Expr *e);                              // `x is P`
+void narrow_is(FnCtx *ctx, Expr *e, bool truth);                   // what `x is P` being `truth` makes known
+CVar *lookup_hidden(FnCtx *ctx, const char *name);                 // a name from `is` that is not known here
 // A pattern that must always match, used in declarations and `for`.
 void bind_pattern(FnCtx *ctx, Pat *p, CExpr *value, bool fixed);
 #endif

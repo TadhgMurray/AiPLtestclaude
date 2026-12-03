@@ -934,7 +934,7 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
     Loc loc = call->loc;
     Type *bt = recv->type;
     if (bt->kind == TY_ERROR) { check_refused_args(ctx, call->items, call->nitems); return recv; }
-    if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS && bt->kind != TY_INTERFACE)
+    if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS && bt->kind != TY_INTERFACE && bt->kind != TY_ENUM)
         return builtin_method(ctx, recv, recv_ast, name, call, expected);
     Method *m = find_method(bt, name);
     if (!m) {

@@ -183,6 +183,8 @@ bool expr_mentions(Expr *e, const char *name) {
     if (e->body_expr && expr_mentions(e->body_expr, name)) return true;
     for (int i = 0; i < e->ncomps; i++)
         if (expr_mentions(e->comps[i].iter, name) || expr_mentions(e->comps[i].cond, name)) return true;
+    for (int i = 0; i < e->narms; i++)
+        if (expr_mentions(e->arms[i].guard, name) || expr_mentions(e->arms[i].value, name)) return true;
     return false;
 }
 
@@ -567,6 +569,12 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
     FnCtx *owner = NULL;
     CVar *v = lookup_local(ctx, name, &owner);
     if (v) return read_var(ctx, v, owner, loc);
+    CVar *h = lookup_hidden(ctx, name);
+    if (h) {
+        error_at(loc, "`%s` is named by a pattern test that is not known to be true here\nnote: a name from `x is P` can be used where the test has passed: after `&&`, in the body of the `if` or `while`, and after an `if` or `check` that leaves when the test fails; not after `||` or under `!`\nhelp: test it first, as in `if (x is P) { ... }`", name);
+        note_at(h->loc, "`%s` is named here", name);
+        return ce_new(CE_INT, t_error, loc);
+    }
     CExpr *f = field_of_this(ctx, name, loc, reading);
     if (f) return f;
     Sym *s = mod_lookup(ctx->mod, name);
@@ -1499,6 +1507,8 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     }
     case E_TRY: return check_try(ctx, e);
     case E_CONVCALL: return check_conv(ctx, e);
+    case E_CASE: return check_case_expr(ctx, e, expected);
+    case E_IS: return check_is(ctx, e);
     }
     error_at(loc, "this expression is not understood");
     return ce_error(loc);

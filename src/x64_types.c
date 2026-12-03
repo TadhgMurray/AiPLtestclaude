@@ -376,7 +376,7 @@ static void class_info(Type *t, int td) {
     put64(d, (uint64_t)l->objsize);
 }
 
-// A struct held in an interface value lives in a counted box { cs_obj hdr; T v; }.
+// A struct or enum held in an interface value lives in a counted box { cs_obj hdr; T v; }.
 static void box_info(Type *t, int td) {
     TL *l = tl(t);
     TypeInfo *ti = type_info(t);
@@ -478,6 +478,7 @@ static void emit_td(Type *t) {
             put64(d, boxed ? (uint64_t)ti->cases[i].nfields : 0);
             put_addr(SEG_RO, cf[i]);
         }
+        if (ti->nifaces) { cls_label(t); box_info(t, td); }
         break;
     }
     default: break;

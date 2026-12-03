@@ -7,6 +7,7 @@ typedef struct TypeExpr TypeExpr;
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
 typedef struct Pat Pat;
+typedef struct Arm Arm;
 typedef struct Module Module;
 typedef struct TypeDecl TypeDecl;
 typedef struct FuncDecl FuncDecl;
@@ -29,6 +30,8 @@ typedef enum {
     E_UNARY, E_BINARY, E_CMPCHAIN, E_COND, E_CALL, E_INDEX, E_SLICE, E_FIELD, E_TUPLE_FIELD,
     E_LIST, E_BRACES, E_TUPLE, E_STRUCT_LIT, E_LAMBDA, E_COMP, E_RANGE, E_TRY, E_CONVCALL,
     E_QUANT,
+    E_CASE,                         // `case (a) { arms }` giving a value
+    E_IS,                           // `a is pat`
     E_CORE                          // checker only: an expression that is already checked (in `core`)
 } EKind;
 
@@ -60,6 +63,10 @@ struct Expr {
     bool open_lo, open_hi;          // slice
     bool is_parallel;               // E_COMP written `parallel [...]`
     void *core;                     // E_CORE
+    Pat *pat;                       // E_IS: the pattern, or the first of its alternatives
+    Pat **alts; int nalts;          // E_IS: every alternative, `x is 1 | 2`
+    Arm *arms; int narms;           // E_CASE
+    void *info;                     // E_IS: checker, what the test names (see check_pat.c)
 };
 
 typedef enum {
@@ -89,7 +96,9 @@ typedef enum {
 // `reduce (name: op)`: op is T_PLUS, T_STAR, T_ANDAND, T_OROR, RD_MIN or RD_MAX
 enum { RD_MIN = -1, RD_MAX = -2 };
 typedef struct { const char *name; int op; Loc loc; } ReduceVar;
-typedef struct { Pat **pats; int npats; Expr *guard; Stmt *body; Loc loc; } Arm;
+// An arm of a `case`. In a `case` that gives a value, `value` is what the arm gives, or NULL
+// when the arm is a statement that leaves (`body`).
+struct Arm { Pat **pats; int npats; Expr *guard; Stmt *body; Loc loc; Expr *value; bool must_leave; };
 struct Stmt {
     SKind kind;
     Loc loc;
@@ -101,6 +110,7 @@ struct Stmt {
     Stmt *init_s, *step_s;                                                           // S_FORC
     Expr *scrut; Arm *arms; int narms;                                               // S_CASE
     Expr *expr; bool is_tail;                                                        // S_RETURN, S_EXPR, S_YIELD
+    bool tail_if_call;                                                               // S_RETURN made from an arm of `tail return case`
     Expr *msg;                                                                       // S_CHECK
     Stmt **stmts; int nstmts;                                                        // S_BLOCK
     Loc end_loc;                                                                     // S_BLOCK closing brace

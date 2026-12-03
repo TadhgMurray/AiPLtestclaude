@@ -1539,6 +1539,7 @@ static void assume(State *st, CExpr *c, bool truth) {
         return;
     case CE_BLOCK:
         if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;       // what a quantifier says about each element is not kept (yet)
+        if (c->index == PAT_BIND && truth) ex_stmts(st, c->stmts, c->nstmts, NULL);     // the names of `x is P` hold their parts
         assume(st, c->a, truth);
         return;
     case CE_CMP: {

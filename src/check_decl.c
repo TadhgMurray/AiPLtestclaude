@@ -213,7 +213,7 @@ bool class_is_subclass(Type *sub, Type *sup) {
 }
 
 bool type_implements(Type *t, Type *iface) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return false;
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_ENUM) return false;
     TypeInfo *ti = type_info(t);
     for (int i = 0; i < ti->nifaces; i++) if (ti->ifaces[i] == iface) return true;
     return false;
@@ -548,7 +548,7 @@ void ensure_checked(Func *f) {
 // ---------------------------------------------------------------- declared types
 
 Method *find_method(Type *t, const char *name) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE) return NULL;
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE && t->kind != TY_ENUM) return NULL;
     TypeInfo *ti = type_info(t);
     for (int i = 0; i < ti->nmethods; i++) if (ti->methods[i].name == name) return &ti->methods[i];
     return NULL;
@@ -691,7 +691,26 @@ TypeInfo *type_info(Type *t) {
             if (cd->nfields) ti->has_payload = true;
             ti->cases[i] = c;
         }
+        // interfaces and methods, as for a struct
+        VEC(Type *) ifs = {0};
+        for (int i = 0; i < d->nsupers; i++) {
+            Type *s = resolve_type(d->module, tb, d->supers[i]);
+            if (s->kind == TY_ERROR) continue;
+            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "an enum can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
+            vec_push(ifs, s);
+        }
+        ti->ifaces = ifs.data;
+        ti->nifaces = ifs.len;
+        ti->nmethods = d->nmethods;
+        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
+        for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
+        check_method_names(t, ti);
         ti->state = 2;
+        if (concrete) {
+            for (int i = 0; i < ti->nmethods; i++)
+                if (d->methods[i]->ntparams == 0) ti->methods[i].impl = method_instance(t, d->methods[i], NULL, 0);
+            check_iface_conformance(t, ti);
+        }
         break;
     }
     case TY_INTERFACE: {

@@ -267,6 +267,41 @@ static bool has_cmp(Type *t) {
     }
 }
 
+// A struct or enum that provides interfaces: held in an interface variable, it lives in a counted
+// box, whose methods pass the value on (a struct by its address, an enum as a value of its own).
+static void gen_box(Type *t, TypeInfo *ti, SB *p, SB *h, int N, const char *CT) {
+    sb_printf(p, "struct B%d { cs_obj hdr; %s v; };\nstatic const cs_class cls_%d;\n", N, CT, N);
+    if (opt_leak_check) {
+        sb_printf(p, "static int64_t cs_live_%d;\n", N);
+        sb_printf(&s_leaks, "    { \"%s (as an interface value)\", &cs_live_%d },\n", type_str(t), N);
+    }
+    sb_printf(h, "static void dropbox_%d(void *o_) { struct B%d *x = o_; (void)x; %s }\n", N, N, release_s(t, "x->v"));
+    sb_printf(h, "static void showbox_%d(cs_buf *b, void *o_) { struct B%d *x = o_; show_%d(b, x->v, true); }\n", N, N, N);
+    for (int i = 0; i < ti->nifaces; i++) {
+        Type *it = ti->ifaces[i];
+        TypeInfo *ii = type_info(it);
+        for (int k = 0; k < ii->nmethods; k++) {
+            Func *impl = NULL;
+            for (int q = 0; q < ti->nmethods; q++) if (ti->methods[q].name == ii->methods[k].name) impl = ti->methods[q].impl;
+            if (!impl) continue;
+            sb_printf(h, "static %s bthunk_%d_%d_%d(void *o_", ctype(impl->ret), N, it->id, k);
+            for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", %s %sa%d", ctype(impl->params[a]->type), impl->params[a]->is_ref ? "*" : "", a);
+            sb_printf(h, ") { struct B%d *x = o_; ", N);
+            if (impl->ret != t_void) sb_printf(h, "%s r = ", ctype(impl->ret));
+            sb_printf(h, "%s(%s", impl->cname, t->kind == TY_STRUCT ? "&x->v" : retain_x(t, "x->v"));
+            for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", a%d", a);
+            sb_printf(h, "); cs_obj_release(o_); %s }\n", impl->ret != t_void ? "return r;" : "");
+        }
+        sb_printf(h, "static const void *const itab_%d_%d[] = {", N, it->id);
+        for (int k = 0; k < ii->nmethods; k++) sb_printf(h, " (const void *)bthunk_%d_%d_%d,", N, it->id, k);
+        sb_puts(h, " 0 };\n");
+    }
+    sb_printf(h, "static const cs_itab_entry itabs_%d[] = {", N);
+    for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
+    sb_puts(h, " { 0, 0 } };\n");
+    sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d)%s };\n", N, t->decl->name, N, N, N, ti->nifaces, N, opt_leak_check ? xfmt(", &cs_live_%d", N) : "");
+}
+
 static void gen_helpers(Type *t) {
     int N = t->id;
     const char *CT = ctype(t);
@@ -407,39 +442,7 @@ static void gen_helpers(Type *t) {
             sb_printf(&show, " %s(b, v.f%d, true);", hname(ft, "show"), i);
             if (cmp && !ti) sb_printf(&cm, "{ int c = %s(a.f%d, b.f%d); if (c) return c; } ", hname(ft, "cmp"), i, i);
         }
-        if (ti && ti->nifaces) {
-            // a struct held in an interface variable lives in a counted box
-            sb_printf(p, "struct B%d { cs_obj hdr; %s v; };\nstatic const cs_class cls_%d;\n", N, CT, N);
-            if (opt_leak_check) {
-                sb_printf(p, "static int64_t cs_live_%d;\n", N);
-                sb_printf(&s_leaks, "    { \"%s (as an interface value)\", &cs_live_%d },\n", type_str(t), N);
-            }
-            sb_printf(h, "static void dropbox_%d(void *o_) { struct B%d *x = o_; (void)x; %s }\n", N, N, release_s(t, "x->v"));
-            sb_printf(h, "static void showbox_%d(cs_buf *b, void *o_) { struct B%d *x = o_; show_%d(b, x->v, true); }\n", N, N, N);
-            for (int i = 0; i < ti->nifaces; i++) {
-                Type *it = ti->ifaces[i];
-                TypeInfo *ii = type_info(it);
-                for (int k = 0; k < ii->nmethods; k++) {
-                    Func *impl = NULL;
-                    for (int q = 0; q < ti->nmethods; q++) if (ti->methods[q].name == ii->methods[k].name) impl = ti->methods[q].impl;
-                    if (!impl) continue;
-                    sb_printf(h, "static %s bthunk_%d_%d_%d(void *o_", ctype(impl->ret), N, it->id, k);
-                    for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", %s %sa%d", ctype(impl->params[a]->type), impl->params[a]->is_ref ? "*" : "", a);
-                    sb_printf(h, ") { struct B%d *x = o_; ", N);
-                    if (impl->ret != t_void) sb_printf(h, "%s r = ", ctype(impl->ret));
-                    sb_printf(h, "%s(&x->v", impl->cname);
-                    for (int a = 0; a < impl->nparams; a++) sb_printf(h, ", a%d", a);
-                    sb_printf(h, "); cs_obj_release(o_); %s }\n", impl->ret != t_void ? "return r;" : "");
-                }
-                sb_printf(h, "static const void *const itab_%d_%d[] = {", N, it->id);
-                for (int k = 0; k < ii->nmethods; k++) sb_printf(h, " (const void *)bthunk_%d_%d_%d,", N, it->id, k);
-                sb_puts(h, " 0 };\n");
-            }
-            sb_printf(h, "static const cs_itab_entry itabs_%d[] = {", N);
-            for (int i = 0; i < ti->nifaces; i++) sb_printf(h, " { %d, itab_%d_%d },", ti->ifaces[i]->id, N, ti->ifaces[i]->id);
-            sb_puts(h, " { 0, 0 } };\n");
-            sb_printf(h, "static const cs_class cls_%d = { NULL, \"%s\", dropbox_%d, showbox_%d, NULL, itabs_%d, %d, sizeof(struct B%d)%s };\n", N, t->decl->name, N, N, N, ti->nifaces, N, opt_leak_check ? xfmt(", &cs_live_%d", N) : "");
-        }
+        if (ti && ti->nifaces) gen_box(t, ti, p, h, N, CT);
         sb_puts(&ret, "return v;");
         sb_puts(&eq, ";");
         sb_puts(&hash, " return h;");
@@ -547,8 +550,10 @@ static void gen_helpers(Type *t) {
             sb_puts(&show, "switch (v) {");
             for (int i = 0; i < ti->ncases; i++) sb_printf(&show, " case %d: cs_buf_puts(b, \"%s\"); break;", i, ti->cases[i].name);
             sb_puts(&show, " }");
+            if (ti->nifaces) gen_box(t, ti, p, h, N, CT);
             break;
         }
+        if (ti->nifaces) gen_box(t, ti, p, h, N, CT);
         sb_puts(&ret, "if (v && CS_RC(v) >= 0) CS_RC_INC(v); return v;");
         sb_printf(&rel, "while (v && CS_RC(v) > 0 && CS_RC_DEC0(v)) { %s next_ = NULL; switch (v->tag) {", CT);
         sb_puts(&eq, "if (a == b) return true; if (a->tag != b->tag) return false; switch (a->tag) {");
@@ -2145,7 +2150,7 @@ static char *ex(CExpr *e) {
     }
     case CE_TO_IFACE: {
         char *v = tmpn();
-        if (e->a->type->kind == TY_STRUCT) {
+        if (e->a->type->kind == TY_STRUCT || e->a->type->kind == TY_ENUM) {
             int sid = e->a->type->id;
             need(e->a->type);
             if (can_leave(e->a)) {
@@ -2699,7 +2704,8 @@ static char *signature(Func *f) {
     if (f->is_lambda) { sb_puts(&b, "cs_closure *self_"); first = false; }
     if (f->this_var) {
         Type *ot = f->owner;
-        sb_printf(&b, "%s%sv_this", ot->kind == TY_STRUCT ? xfmt("T%d *", ot->id) : ctype(ot), "");
+        const char *tt = ot->kind == TY_STRUCT ? xfmt("T%d *", ot->id) : ctype(ot);
+        sb_printf(&b, "%s%sv_this", tt, tt[strlen(tt) - 1] == '*' ? "" : " ");
         (void)ctype(ot);
         first = false;
     }
@@ -2794,7 +2800,7 @@ static void emit_func(Func *f) {
         for (int i = 0; i < f->ncaptures; i++) f->captures[i]->cname = xfmt("env_->c%d", f->captures[i]->id);
         if (f->ncaptures) line("struct Clo_%d *env_ = (struct Clo_%d *)self_;", f->id, f->id);
     }
-    if (f->this_var && f->owner->kind == TY_CLASS && !f->is_ctor) scope_add("v_this", f->owner);
+    if (f->this_var && (f->owner->kind == TY_CLASS || f->owner->kind == TY_ENUM) && !f->is_ctor) scope_add("v_this", f->owner);
     for (int i = 0; i < f->nparams; i++)
         if (!f->params[i]->is_ref) scope_add(f->params[i]->cname, f->params[i]->type);
     for (int i = 0; i < f->nparams; i++) {

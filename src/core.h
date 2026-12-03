@@ -97,6 +97,7 @@ struct CVar {
     bool unique;              // code generator: its storage is never shared, so changing it needs no copy test
     bool par_written;         // parallel task: its copy of an outer variable that the task changes
     bool fresh_stream;        // holds a stream made right here, which nothing else can reach
+    bool hidden;              // named by `x is P`, where that test is not known to be true: cannot be used
     int da;                   // assigned-before-use slot, or -1
     int loop_depth;           // how many loops enclose its declaration
     Type *narrowed;           // T when a T? is known not to be none
@@ -167,6 +168,9 @@ typedef enum {
 enum { QUANT_ALL = 1, QUANT_ANY = 2 };
 // A CE_BLOCK with this in `index` wraps a recursive call: its statements test `decreases`, its value is the call.
 enum { DEC_WRAP = 3 };
+// A CE_BLOCK with this in `index` gives the names of `x is P` their values; its statements only
+// read parts of the value matched, so the prover may take them as known wherever the test holds.
+enum { PAT_BIND = 4 };
 
 struct CExpr {
     CEKind kind;

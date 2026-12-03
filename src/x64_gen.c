@@ -2566,7 +2566,7 @@ static void funcref_x(CExpr *e) {
 static void to_iface_x(CExpr *e, VL *dst) {
     Type *t = e->type;
     VL d = *dst;
-    if (e->a->type->kind == TY_STRUCT) {
+    if (e->a->type->kind == TY_STRUCT || e->a->type->kind == TY_ENUM) {
         Type *st = e->a->type;
         TL *s = L(st);
         bool pre = has_block(e->a);     // can leave early: worked out before the box exists
@@ -3740,7 +3740,7 @@ static void emit_func(Func *f) {
         for (int i = 0; i < lambdas_seen.len; i++) if (lambdas_seen.data[i] == f) seen = true;
         if (!seen) vec_push(lambdas_seen, f);
     }
-    if (f->this_var && f->owner->kind == TY_CLASS && !f->is_ctor) sc_add(var_loc(f->this_var), f->owner);
+    if (f->this_var && (f->owner->kind == TY_CLASS || f->owner->kind == TY_ENUM) && !f->is_ctor) sc_add(var_loc(f->this_var), f->owner);
     for (int i = 0; i < f->nparams; i++)
         if (!f->params[i]->is_ref) sc_add(var_loc(f->params[i]), f->params[i]->type);
     for (int i = 0; i < f->nparams; i++) {
@@ -3758,7 +3758,8 @@ static void emit_func(Func *f) {
 // A function with the closure calling convention (self first) that calls `target`
 // (mode 0, for a named function used as a value), or a struct method reached
 // through an interface box (mode 1: the box comes first; the method gets a pointer
-// to the struct inside it, and the box is released afterwards).
+// to the struct inside it, and the box is released afterwards), or an enum method
+// reached the same way (mode 3: the method gets its own count of the enum inside).
 static int forwarder_at(int l, Func *target, int mode) {
     Func *saved = fn;
     begin_function(target);
@@ -3771,7 +3772,8 @@ static int forwarder_at(int l, Func *target, int mode) {
     if (ret_in_mem(target)) vec_push(in, ia.data[k++]);
     InArg first = { VC_INT, NULL, IN_SELF };
     vec_push(in, first);
-    if (mode == 1) k++;    // the target's `this` is the box's content
+    bool boxed = mode == 1 || mode == 3;
+    if (boxed) k++;    // the target's `this` is the box's content
     for (; k < ia.len; k++) vec_push(in, ia.data[k]);
     int ng = 0, nx = 0, ns = 0;
     int *slots = xalloc(sizeof(int) * (size_t)(in.len + 1));
@@ -3792,21 +3794,25 @@ static int forwarder_at(int l, Func *target, int mode) {
             box_slot = slots[i];
             VL p = tmp8();
             x_load(RAX, mb(RBP, slots[i]), 8, false);
-            x_lea(RAX, mb(RAX, CSN_OBJ_HDR));
+            if (mode == 3) {
+                Type *et = target->owner;
+                x_load(RAX, mb(RAX, CSN_OBJ_HDR), L(et)->size, false);
+                if (managed(et)) retain_rax();
+            } else x_lea(RAX, mb(RAX, CSN_OBJ_HDR));
             x_store(mb(RBP, p.off), RAX, 8);
             a.src = p;
         }
         vec_push(out, a);
     }
     do_call(&out, func_label(target), (VL){ 0 });
-    if (mode == 1) {
+    if (boxed) {
         Type *rt_ = target->ret;
         VL save = { 0 };
         int k2 = vc(rt_);
         if (k2 == VC_INT || k2 == VC_F64 || k2 == VC_F32) save = save_v(rt_);
         else if (k2 == VC_AGG) { save = tmp8(); x_store(mb(RBP, save.off), RAX, 8); }
         x_load(RAX, mb(RBP, box_slot), 8, false);
-        release_rax(target->owner);
+        release_rax(mode == 1 ? target->owner : t_error);     // the box: a counted object
         if (k2 == VC_INT || k2 == VC_F64 || k2 == VC_F32) load_v(save, rt_);
         else if (k2 == VC_AGG) x_load(RAX, mb(RBP, save.off), 8, false);
     }
@@ -3824,7 +3830,7 @@ int box_thunk(Func *impl) {
     if (p) return *p;
     p = xalloc(sizeof(int));
     // generated now: we are between functions
-    *p = forwarder_at(new_label(), impl, 1);
+    *p = forwarder_at(new_label(), impl, impl->owner->kind == TY_ENUM ? 3 : 1);
     pmap_put(&box_thunks, impl, p);
     return *p;
 }

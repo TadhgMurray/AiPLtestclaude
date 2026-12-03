@@ -777,7 +777,50 @@ static void declare_loosely(FnCtx *ctx, Pat *p) {
     for (int i = 0; i < p->nsubs; i++) declare_loosely(ctx, p->subs[i]);
 }
 
-void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what) {
+// Where the value of a `case` that gives one goes: each arm's value is assigned to `result`,
+// and converted to the type of all of them once every arm is checked.
+struct CaseValue {
+    CVar *result;
+    Type *expected;           // what the place the value goes to wants, or NULL
+    Type *first;              // the type of the first arm's value
+    VEC(CStmt *) assigns;     // `result = value`, one per arm that gives a value
+    VEC(Loc) locs;
+};
+
+static const char *leave_help(Stmt *body) {
+    if (body->kind == S_BLOCK) return "\nnote: a `{` after `=>` starts a block of statements; a map or set given as the value goes in parentheses";
+    return "";
+}
+
+// The body of an arm: statements, or in a `case` that gives a value, the value or a statement that leaves.
+static void arm_body(FnCtx *ctx, Arm *arm, StmtVec *out, CaseValue *cv) {
+    if (cv && arm->value) {
+        StmtVec *save = ctx->out;
+        ctx->out = out;
+        push_scope(ctx);
+        Loc vl = arm->value->loc;
+        CExpr *v = check_expr(ctx, arm->value, cv->expected ? cv->expected : cv->first);
+        if (!cv->first && v->type->kind != TY_ERROR && v->type != t_void && v->type->kind != TY_NONE &&
+            v->type->kind != TY_EMPTY_LIST && v->type->kind != TY_EMPTY_BRACES) cv->first = v->type;
+        CStmt *a = cs_assign(ce_var(cv->result, vl), v, vl);
+        emit(ctx, a);
+        vec_push(cv->assigns, a);
+        vec_push(cv->locs, vl);
+        pop_scope(ctx);
+        ctx->out = save;
+        return;
+    }
+    if (!cv && !arm->must_leave) { check_body_stmts(ctx, arm->body, out); return; }
+    // a statement that leaves instead of giving a value
+    int save_loops = ctx->case_loops;
+    ctx->case_loops = ctx->loop_depth + 1;
+    check_body_stmts(ctx, arm->body, out);
+    ctx->case_loops = save_loops;
+    if (!ctx->flow.dead)
+        error_at(arm->body->loc, "this arm neither gives a value nor leaves\nnote: an arm of a `case` that gives a value is a value and `;`, or a statement that leaves with `return` or stops the program%s\nhelp: write the value after `=>`, as in `| _ => 0;`", leave_help(arm->body));
+}
+
+void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what, CaseValue *cv) {
     Type *st = subject->type;
     Matrix rows = { xalloc(sizeof(TPat **) * (size_t)(narms * 4 + 4)), 0, 1 };
     int rows_cap = narms * 4 + 4;
@@ -880,7 +923,7 @@ void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const
             int mark = ctx->narrows.len;
             if (arm->guard) narrow_from_cond(ctx, arm->guard, true);
             vec_push(bodyv, cs_assign(ce_var(done, arm->loc), ce_bool(true, arm->loc), arm->loc));
-            check_body_stmts(ctx, arm->body, &bodyv);
+            arm_body(ctx, arm, &bodyv, cv);
             pop_narrows(ctx, mark);
             mif->e = g ? ce_and(ce_var(m, arm->loc), g) : ce_var(m, arm->loc);
             mif->body = bodyv.data;
@@ -894,7 +937,7 @@ void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const
             int mark = ctx->narrows.len;
             if (arm->guard) narrow_from_cond(ctx, arm->guard, true);
             vec_push(bodyv, cs_assign(ce_var(done, arm->loc), ce_bool(true, arm->loc), arm->loc));
-            check_body_stmts(ctx, arm->body, &bodyv);
+            arm_body(ctx, arm, &bodyv, cv);
             pop_narrows(ctx, mark);
             if (g) {
                 CStmt *gif = cs_new(CS_IF, arm->loc);
@@ -1025,4 +1068,235 @@ void bind_pattern(FnCtx *ctx, Pat *p, CExpr *value, bool fixed) {
         if (!fixed) v->mutated = false;
         emit(ctx, cs_let(v, binds.data[b].value, binds.data[b].loc));
     }
+}
+
+// ---------------------------------------------------------------- `case` that gives a value
+
+// The type every arm's value is converted to: what the place wants if every value fits it;
+// otherwise the values' common type, where whole-number literals take the type of the others.
+static Type *case_value_type(FnCtx *ctx, CaseValue *cv) {
+    int n = cv->assigns.len;
+    for (int i = 0; i < n; i++) if (cv->assigns.data[i]->e->type->kind == TY_ERROR) return NULL;
+    for (int i = 0; i < n; i++)
+        if (cv->assigns.data[i]->e->type == t_void) {
+            error_at(cv->locs.data[i], "this arm gives no value, but the `case` must give one");
+            return NULL;
+        }
+    if (n == 0) return t_void;
+    if (cv->expected) {
+        bool all = true;
+        for (int i = 0; i < n && all; i++) if (!try_coerce(ctx, cv->assigns.data[i]->e, cv->expected)) all = false;
+        if (all) return cv->expected;
+    }
+    // first without the whole-number literals, which then only need to fit
+    Type *u = NULL;
+    for (int i = 0; i < n; i++) {
+        CExpr *v = cv->assigns.data[i]->e;
+        if (v->kind == CE_INT) continue;
+        Type *nu = u ? unify_types(u, v->type) : v->type;
+        if (!nu) { u = NULL; break; }
+        u = nu;
+    }
+    if (u) for (int i = 0; i < n; i++) if (!try_coerce(ctx, cv->assigns.data[i]->e, u)) { u = NULL; break; }
+    if (!u) {
+        int from = 0;
+        for (int i = 0; i < n; i++) {
+            CExpr *v = cv->assigns.data[i]->e;
+            Type *nu = u ? unify_types(u, v->type) : v->type;
+            if (!nu) {
+                error_at(cv->locs.data[i], "this arm gives `%s`, but an earlier arm gives `%s`\nnote: every arm of a `case` that gives a value must give the same type",
+                         type_str(v->type), type_str(u));
+                note_at(cv->locs.data[from], "that arm is here");
+                return NULL;
+            }
+            if (!u || nu != u) from = i;
+            u = nu;
+        }
+    }
+    if (u && (u->kind == TY_NONE || u->kind == TY_EMPTY_LIST || u->kind == TY_EMPTY_BRACES)) {
+        error_at(cv->locs.data[0], "cannot work out the type this `case` gives\nhelp: give the variable a type, as in `int? x = case ...`");
+        return NULL;
+    }
+    return u;
+}
+
+CExpr *check_case_expr(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    push_scope(ctx);
+    CExpr *v = check_expr(ctx, e->a, NULL);
+    CExpr *r = ce_new(CE_INT, t_error, loc);
+    if (v->type->kind == TY_NONE || v->type->kind == TY_EMPTY_LIST || v->type->kind == TY_EMPTY_BRACES) {
+        error_at(e->a->loc, "cannot work out the type of the value being matched");
+    } else if (v->type->kind != TY_ERROR) {
+        CExpr *subj = v;
+        if (!(v->kind == CE_VAR && !v->var->alias)) {
+            CVar *tmp = new_tmp(ctx, v->type);
+            emit(ctx, cs_let(tmp, v, loc));
+            subj = ce_var(tmp, loc);
+        }
+        CaseValue cv = {0};
+        cv.expected = expected && expected->kind != TY_PARAM && expected != t_void ? expected : NULL;
+        cv.result = new_tmp(ctx, t_error);
+        emit(ctx, cs_let(cv.result, NULL, loc));
+        int nerr = error_count;
+        check_arms(ctx, subj, e->arms, e->narms, loc, "this `case`", &cv);
+        Type *u = nerr == error_count ? case_value_type(ctx, &cv) : NULL;
+        if (u == t_void) u = cv.expected ? cv.expected : t_int;      // every arm leaves: there is never a value
+        if (u) {
+            for (int i = 0; i < cv.assigns.len; i++) {
+                cv.assigns.data[i]->e = coerce(ctx, cv.assigns.data[i]->e, u, cv.locs.data[i], "the arm's value");
+                cv.assigns.data[i]->target->type = u;
+            }
+            cv.result->type = u;
+            r = ce_block(sv, ce_var(cv.result, loc), u, loc);
+        }
+    }
+    pop_scope(ctx);
+    ctx->out = save;
+    return r;
+}
+
+// ---------------------------------------------------------------- `x is P`
+
+// What a pattern test names, kept on the test so that the conditions around it can make the
+// names visible where the test is known to be true.
+typedef struct {
+    CVar **vars; int nvars;
+    CVar *opt;          // the variable tested, when it is a T? that the test tells about
+    int opt_when;       // 1: it is not none when the test is true; 2: when it is false
+} IsInfo;
+
+CVar *lookup_hidden(FnCtx *ctx, const char *name) {
+    for (FnCtx *c = ctx; c; c = c->outer)
+        for (Scope *s = c->scope; s; s = s->parent)
+            for (int i = s->vars.len - 1; i >= 0; i--)
+                if (s->vars.data[i]->name == name && s->vars.data[i]->hidden) return s->vars.data[i];
+    return NULL;
+}
+
+void narrow_is(FnCtx *ctx, Expr *e, bool truth) {
+    IsInfo *info = e->info;
+    if (!info) return;
+    if (truth)
+        for (int i = 0; i < info->nvars; i++) {
+            CVar *v = info->vars[i];
+            if (!v->hidden) continue;
+            Narrow n = { v, NULL, true };
+            vec_push(ctx->narrows, n);
+            v->hidden = false;
+        }
+    if (info->opt && info->opt_when == (truth ? 1 : 2)) {
+        CVar *v = info->opt;
+        Type *cur = v->narrowed ? v->narrowed : v->type;
+        if (cur->kind == TY_OPT) push_narrow(ctx, v, cur->elem);
+    }
+}
+
+static void declare_alts_loosely(FnCtx *ctx, Expr *e) {
+    for (int k = 0; k < e->nalts; k++) declare_loosely(ctx, e->alts[k]);
+}
+
+CExpr *check_is(FnCtx *ctx, Expr *e) {
+    Loc loc = e->loc;
+    e->info = NULL;
+    CExpr *v;
+    if (e->a->kind == E_UNARY && e->a->op == T_BANG) {
+        // `!x is P` is `(!x) is P`: almost always meant as `!(x is P)`
+        CExpr *in = check_expr(ctx, e->a->a, NULL);
+        if (in->type->kind == TY_ERROR) { declare_alts_loosely(ctx, e); return in; }
+        if (in->type != t_bool) {
+            error_at(e->a->loc, "`!` applies only to the value after it, and that is a `%s`, not a `bool`\nhelp: to test that the pattern does not match, write `!(x is ...)`", type_str(in->type));
+            declare_alts_loosely(ctx, e);
+            return ce_new(CE_INT, t_error, loc);
+        }
+        v = ce_not(in);
+    } else v = check_expr(ctx, e->a, NULL);
+    if (v->type->kind == TY_ERROR) { declare_alts_loosely(ctx, e); return v; }
+    if (v->type->kind == TY_NONE || v->type->kind == TY_EMPTY_LIST || v->type->kind == TY_EMPTY_BRACES) {
+        error_at(e->a->loc, "cannot work out the type of the value being tested");
+        declare_alts_loosely(ctx, e);
+        return ce_new(CE_INT, t_error, loc);
+    }
+    TPat **tps = xalloc(sizeof(TPat *) * (size_t)e->nalts);
+    bool failed = false;
+    for (int k = 0; k < e->nalts; k++) {
+        tps[k] = lower_pat(ctx, e->alts[k], v->type, false);
+        if (tps[k]->failed) failed = true;
+    }
+    if (failed) { declare_alts_loosely(ctx, e); return ce_new(CE_INT, t_error, loc); }
+    IsInfo *info = xalloc(sizeof *info);
+    if (e->nalts == 1 && e->a->kind == E_IDENT && v->kind == CE_VAR && v->var->type && v->var->type->kind == TY_OPT && !v->var->alias &&
+        (tps[0]->kind == TP_SOME || tps[0]->kind == TP_NONE)) {
+        info->opt = v->var;
+        info->opt_when = tps[0]->kind == TP_SOME ? 1 : 2;
+    }
+    StmtVec pre = {0};
+    CExpr *subj = v;
+    if (!(v->kind == CE_VAR && !v->var->alias)) {
+        CVar *tmp = new_tmp(ctx, v->type);
+        vec_push(pre, cs_let(tmp, v, loc));
+        subj = ce_var(tmp, loc);
+    }
+    // the names are declared where the test is, and known only where it is true
+    Binds first = {0};
+    CExpr *c0 = NULL;
+    gen_pat(tps[0], subj, &c0, &first);
+    info->vars = xalloc(sizeof(CVar *) * (size_t)(first.len + 1));
+    for (int b = 0; b < first.len; b++) {
+        CVar *bv = declare_local(ctx, first.data[b].name, first.data[b].type, first.data[b].loc, true, true);
+        bv->cname = xfmt("v_%s_%d", bv->name, bv->id);
+        bv->used = true;
+        bv->hidden = true;
+        emit(ctx, cs_let(bv, NULL, first.data[b].loc));
+        info->vars[info->nvars++] = bv;
+    }
+    // with alternatives, the first one that matches gives the names: `c0 && {sets} || c1 && {sets} ...`
+    CExpr *r = NULL;
+    for (int k = 0; k < e->nalts; k++) {
+        Binds bk = first;
+        CExpr *ck = c0;
+        if (k > 0) {
+            bk = (Binds){0};
+            ck = NULL;
+            gen_pat(tps[k], subj, &ck, &bk);
+            bool same = bk.len == first.len;
+            for (int b = 0; same && b < first.len; b++) {
+                bool found = false;
+                for (int j = 0; j < bk.len; j++)
+                    if (bk.data[j].name == first.data[b].name) { found = bk.data[j].type == first.data[b].type; break; }
+                if (!found) same = false;
+            }
+            if (!same) {
+                error_at(e->alts[k]->loc, "every alternative of a pattern test must name the same variables, with the same types");
+                continue;
+            }
+        }
+        StmtVec sets = {0};
+        for (int b = 0; b < first.len; b++)
+            for (int j = 0; j < bk.len; j++)
+                if (bk.data[j].name == first.data[b].name)
+                    vec_push(sets, cs_assign(ce_var(info->vars[b], bk.data[j].loc), bk.data[j].value, bk.data[j].loc));
+        CExpr *t = ck;
+        if (sets.len) {
+            CExpr *blk = ce_block(sets, ce_bool(true, loc), t_bool, loc);
+            blk->index = PAT_BIND;
+            t = t ? ce_and(t, blk) : blk;
+        }
+        if (!t) t = ce_bool(true, loc);
+        if (!r) r = t;
+        else {
+            CExpr *o = ce_new(CE_OR, t_bool, loc);
+            o->a = r;
+            o->b = t;
+            r = o;
+        }
+    }
+    if (!r) r = ce_bool(false, loc);
+    if (pre.len) r = ce_block(pre, r, t_bool, loc);
+    r->loc = loc;
+    e->info = info;
+    return r;
 }
