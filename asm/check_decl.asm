@@ -16,7 +16,9 @@ default rel
 bits 64
 
 extern xalloc, xgrow, xstrndup, xfmt, intern, sb_putc, sb_puts, sb_str
-extern src_add, read_file, error_at, fatal, error_count
+extern src_add, read_file, error_at, note_at, fatal, error_count
+extern near_start, near_try, near_word, near_help
+extern near_syms, near_cases
 extern parse_file, tok_name
 extern types_init, type_list, type_set, type_map, type_opt, type_stream, type_weak
 extern type_foreign, type_mutex, type_atomic, type_tuple, type_func, type_nominal, type_param
@@ -56,9 +58,11 @@ str_dir_rel:        db "%s/%s", 0
 str_csafe_ext:      db ".csafe", 0
 str_dot:            db ".", 0
 str_no_module:      db "cannot find the module `%s` (looked for %s and in the standard library)", 0
-str_already:        db "`%s` is already declared in this file", 0
+str_already:        db "`%s` is already declared in this file", 10
+                    db "help: there is no overloading: every function, type and global needs its own name", 0
+str_first_here:     db "`%s` is first declared here", 0
 str_global_name:    db "g_%s_%s", 0
-str_nothing_named:  db "the module `%s` has nothing named `%s`", 0
+str_nothing_named:  db "the module `%s` has nothing named `%s`%s", 0
 str_private_to:     db "`%s` is private to the module `%s`", 0
 
 section .data
@@ -354,6 +358,45 @@ load_module:
     UNFRAME
 
 ; ---------------------------------------------------------------------------
+; static Loc sym_loc(Sym *s)      rdi = s
+;   Where a name of a module was declared: the place of its function, type or global,
+;   or { 0, 0, 0 }. The Loc is returned the way C returns it: file and line in rax,
+;   the column in edx.
+; ---------------------------------------------------------------------------
+sym_loc:
+    mov eax, [rdi+Sym.kind]
+    cmp eax, SYM_FUNC
+    jne .not_func
+    mov rcx, [rdi+Sym.func]
+    test rcx, rcx
+    je .not_func
+    mov rax, [rcx+FuncDecl.loc]
+    mov edx, [rcx+FuncDecl.loc+8]
+    ret
+.not_func:
+    cmp eax, SYM_TYPE
+    jne .not_type
+    mov rcx, [rdi+Sym.type]
+    test rcx, rcx
+    je .not_type
+    mov rax, [rcx+TypeDecl.loc]
+    mov edx, [rcx+TypeDecl.loc+8]
+    ret
+.not_type:
+    cmp eax, SYM_GLOBAL
+    jne .nowhere
+    mov rcx, [rdi+Sym.global]
+    test rcx, rcx
+    je .nowhere
+    mov rax, [rcx+CVar.loc]
+    mov edx, [rcx+CVar.loc+8]
+    ret
+.nowhere:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+; ---------------------------------------------------------------------------
 ; static void declare_sym(Module *m, Sym s, Loc loc)
 ;   The callback handed to register_foreign. By the C convention a Sym (56 bytes) is
 ;   passed by copying it onto the stack: it is at [rsp+8] on entry. rdi = m, rsi:rdx = loc.
@@ -385,11 +428,20 @@ declare_sym_p:
     mov rcx, [r12+Sym.name]
     cmp [rax+Sym.name], rcx
     jne .next
+    mov r15, rax                      ; the earlier symbol (the index is not needed any more)
     mov rdi, r13
     mov esi, r14d
     lea rdx, [str_already]
     xor eax, eax
     call error_at                     ; rcx still holds s.name
+    mov rdi, r15
+    call sym_loc
+    mov rdi, rax
+    mov esi, edx
+    lea rdx, [str_first_here]
+    mov rcx, [r12+Sym.name]
+    xor eax, eax
+    call note_at
     jmp .out
 .next:
     inc r15d
@@ -641,6 +693,15 @@ resolve_imports:
     call declare_sym_p
     jmp .names_next
 .nothing:
+    mov rax, [r13+ImportDecl.names]   ; the closest name the module offers
+    mov rdi, [rax+r15*8]
+    call near_start
+    mov rdi, r14
+    mov esi, 15
+    mov edx, 1
+    call near_syms
+    call near_help
+    mov r9, rax
     LOADLOC r13, ImportDecl.loc
     lea rdx, [str_nothing_named]
     mov rcx, [r14+Module.name]
@@ -1099,7 +1160,7 @@ str_opt_void:       db "`void?` is not a type", 0
 str_tuple_void:     db "a tuple cannot hold `void`", 0
 str_param_void:     db "a parameter cannot be `void`", 0
 str_map_void:       db "a map cannot hold `void`", 0
-str_bad_key:        db "`%s` cannot be a %s: only numbers, bool, char, string and tuples, structs or enums made of those can", 0
+str_bad_key:        db "`%s` cannot be a %s", 10, "note: only numbers, bool, char, string and tuples, structs or enums made of those can", 0
 str_map_key:        db "map key", 0
 str_set_elem:       db "set element", 0
 str_not_available:  db "`%s` is not available yet in this version of the compiler", 0
@@ -1114,7 +1175,7 @@ str_mutex_eg:       db "Mutex<int[]>", 0
 str_atomic_eg:      db "Atomic<int>", 0
 str_void_targ:      db "`void` cannot be a type argument", 0
 str_atomic_int:     db "an `Atomic` holds an `int`", 0
-str_no_type:        db "there is no type named `%s`", 0
+str_no_type:        db "there is no type named `%s`%s", 0
 str_no_targs:       db "`%s` does not take type arguments", 0
 str_needs_n:        db "`%s` needs %d type argument%s, as in `%s<...>`", 0
 str_empty:          db 0
@@ -1613,7 +1674,24 @@ resolve_type:
     mov edx, [r13+TypeExpr.nargs]
     call type_nominal
     jmp .out
-.no_type:
+.no_type:                             ; the closest type or placeholder name (r14 = b)
+    mov rdi, [r13+TypeExpr.name]
+    call near_start
+    mov rdi, rbx
+    mov esi, 2
+    xor edx, edx
+    call near_syms
+    mov r14, r12
+.no_type_binds:
+    test r14, r14
+    je .no_type_report
+    mov rdi, [r14+TBind.name]
+    call near_try
+    mov r14, [r14+TBind.next]
+    jmp .no_type_binds
+.no_type_report:
+    call near_help
+    mov r8, rax
     LOADLOC r13, TypeExpr.loc
     lea rdx, [str_no_type]
     mov rcx, [r13+TypeExpr.name]
@@ -2426,7 +2504,8 @@ section .rodata
 str_dup_field:      db "`%s` already has a field named `%s`", 0
 str_void_field:     db "a field cannot be `void`", 0
 str_weak_class:     db "only a class can have `weak` fields", 0
-str_weak_type:      db "a `weak` field refers to a class instance that may be gone, so its type must be `SomeClass?`, not `%s`", 0
+str_weak_type:      db "the type of a `weak` field must be `SomeClass?`, not `%s`", 10
+                    db "note: a `weak` field refers to a class instance that may be gone, and reads as `none` once it is", 0
 section .text
 
 resolve_fields:
@@ -2667,9 +2746,9 @@ sig_matches:
 ;   rbx = root, r12 = t, r13d = depth, r14 = ti, r15d = i
 ; ---------------------------------------------------------------------------
 section .rodata
-str_cycle_struct:   db "the struct `%s` contains itself directly, which would need endless space; hold it in a list, or make it a class", 0
+str_cycle_struct:   db "the struct `%s` contains itself directly, which would need endless space", 10, "help: hold it in a list, or make it a class", 0
 str_cycle_tuple:    db "the struct `%s` contains itself directly, which would need endless space", 0
-str_cycle_opt:      db "the struct `%s` contains `%s?` directly, which would need endless space; hold it in a list, or make it a class", 0
+str_cycle_opt:      db "the struct `%s` contains `%s?` directly, which would need endless space", 10, "help: hold it in a list, or make it a class", 0
 section .text
 
 check_value_cycle:
@@ -2780,7 +2859,10 @@ cf_a        equ -88
 
 section .rodata
 str_no_method:      db "`%s` says it provides `%s` but has no method `%s`", 0
-str_mismatch:       db "the method `%s` does not match the one listed in the interface `%s`", 0
+str_lists_name:     db "the interface lists `%s` here", 0
+str_mismatch:       db "the method `%s` does not match the one listed in the interface `%s`", 10
+                    db "help: it must take the same parameters and return the same type", 0
+str_lists_it:       db "the interface lists it here", 0
 section .text
 
 check_iface_conformance:
@@ -2832,6 +2914,12 @@ check_iface_conformance:
     mov rcx, [rcx+TypeDecl.name]
     xor eax, eax
     call error_at
+    mov rcx, [rbp+cf_sig]
+    LOADLOC rcx, FuncDecl.loc
+    lea rdx, [str_lists_name]
+    mov rcx, [rcx+FuncDecl.name]
+    xor eax, eax
+    call note_at
     jmp .method_next
 .have_impl:                           ; ok = same count and result type, then each parameter
     mov rcx, [rax+Method.impl]
@@ -2896,6 +2984,11 @@ check_iface_conformance:
     lea rdx, [str_mismatch]
     xor eax, eax
     call error_at
+    mov rcx, [rbp+cf_sig]
+    LOADLOC rcx, FuncDecl.loc
+    lea rdx, [str_lists_it]
+    xor eax, eax
+    call note_at
 .method_next:
     inc r14d
     jmp .method_loop
@@ -2937,10 +3030,13 @@ str_one_parent:     db "a class has at most one parent class, and it is listed f
 str_own_parent:     db "a class cannot be its own parent", 0
 str_not_class_iface: db "`%s` is neither a class nor an interface", 0
 str_own_ancestor:   db "the class `%s` is its own ancestor", 0
-str_mark_override:  db "`%s` replaces a method inherited from `%s`; mark it `override`", 0
+str_mark_override:  db "`%s` replaces a method inherited from `%s`", 10
+                    db "help: if that is meant, mark it `override`; if not, give it another name", 0
+str_inherited_here: db "the inherited method is declared here", 0
 str_cannot_replace: db "the inherited method `%s` is private or generic and cannot be replaced", 0
-str_no_parent_meth: db "`%s` is marked `override` but no parent class has a method with that name", 0
+str_no_parent_meth: db "`%s` is marked `override` but no parent class has a method with that name%s", 0
 str_same_params:    db "`%s` must take the same parameters and return the same type as the method it overrides", 0
+str_overrides_here: db "the method it overrides is declared here", 0
 str_one_ctor:       db "a class can have only one constructor (there is no overloading)", 0
 section .text
 
@@ -3422,6 +3518,14 @@ type_info:
     lea rdx, [str_mark_override]
     xor eax, eax
     call error_at
+    mov rdx, [rbp+ti_found]           ; note_at(ti->methods[found].decl->loc, ...)
+    imul rdx, rdx, Method_size
+    add rdx, [r12+TypeInfo.methods]
+    mov rax, [rdx+Method.decl]
+    LOADLOC rax, FuncDecl.loc
+    lea rdx, [str_inherited_here]
+    xor eax, eax
+    call note_at
 .cl_has_override:
     mov rdx, [rbp+ti_found]
     imul rdx, rdx, Method_size
@@ -3447,6 +3551,23 @@ type_info:
     mov rax, [rbp+ti_m]
     cmp byte [rax+FuncDecl.is_override], 0
     je .cl_slot
+    mov rdi, [rax+FuncDecl.name]      ; the closest inherited method name
+    call near_start
+    mov qword [rbp+ti_k], 0
+.cl_near:
+    mov rcx, [rbp+ti_k]
+    cmp ecx, [rbp+ti_ninh]
+    jge .cl_near_done
+    imul rcx, rcx, Method_size
+    add rcx, [r12+TypeInfo.methods]
+    mov rdi, [rcx+Method.name]
+    call near_try
+    inc qword [rbp+ti_k]
+    jmp .cl_near
+.cl_near_done:
+    call near_help
+    mov r8, rax
+    mov rax, [rbp+ti_m]
     LOADLOC rax, FuncDecl.loc
     lea rdx, [str_no_parent_meth]
     mov rcx, [rax+FuncDecl.name]
@@ -3577,6 +3698,16 @@ type_info:
     mov rcx, [rcx+Method.name]
     xor eax, eax
     call error_at
+    mov rcx, [rbp+ti_m]               ; base is m->impl->overridden; if (base->decl) note_at(...)
+    mov rax, [rcx+Method.impl]
+    mov rax, [rax+Func.overridden]
+    mov rax, [rax+Func.decl]
+    test rax, rax
+    je .cl_set_slot
+    LOADLOC rax, FuncDecl.loc
+    lea rdx, [str_overrides_here]
+    xor eax, eax
+    call note_at
 .cl_set_slot:
     mov rcx, [rbp+ti_m]
     movsxd rdx, dword [rcx+Method.slot]
@@ -3704,11 +3835,15 @@ fc_loc      equ 16                    ; [rbp+16], [rbp+24]
 fc_quiet    equ 32
 
 section .rodata
-str_enum_no_case:   db "the enum `%s` has no case `%s`", 0
+str_enum_no_case:   db "the enum `%s` has no case `%s`%s", 0
+str_declared_here:  db "`%s` is declared here", 0
 str_mod_no_case:    db "the module `%s` has no enum case `%s`", 0
 str_neither:        db "`%s` is neither an enum nor an imported module", 0
-str_many_enums:     db "more than one enum has a case `%s`; write it as `%s.%s`", 0
-str_no_case_type:   db "there is no enum case or type named `%s`", 0
+str_many_enums:     db "more than one enum has a case `%s`", 10, "help: say which enum is meant, as in `%s.%s`", 0
+str_no_case_type:   db "there is no enum case or type named `%s`%s", 0
+str_none:           db "none", 0
+str_true:           db "true", 0
+str_false:          db "false", 0
 section .text
 
 ; FC_LOC: load the Loc argument of find_case for error_at
@@ -3759,12 +3894,33 @@ find_case:
 .enum_missing:
     cmp byte [rbp+fc_quiet], 0
     jne .false
+    mov rdi, r12                      ; the closest case of that enum
+    call near_start
+    xor r15d, r15d
+.enum_near:
+    cmp r15d, [r14+TypeDecl.ncases]
+    jge .enum_near_done
+    movsxd rax, r15d
+    imul rax, rax, CaseDecl_size
+    add rax, [r14+TypeDecl.cases]
+    mov rdi, [rax+CaseDecl.name]
+    call near_try
+    inc r15d
+    jmp .enum_near
+.enum_near_done:
+    call near_help
+    mov r9, rax
     FC_LOC
     lea rdx, [str_enum_no_case]
     mov rcx, r13
     mov r8, r12
     xor eax, eax
     call error_at
+    LOADLOC r14, TypeDecl.loc
+    lea rdx, [str_declared_here]
+    mov rcx, r13
+    xor eax, eax
+    call note_at
     jmp .false
 .not_enum:
     cmp dword [r14+Sym.kind], SYM_MODULE
@@ -3924,15 +4080,32 @@ find_case:
 .not_unique:
     cmp byte [rbp+fc_quiet], 0
     jne .false
-    FC_LOC
     cmp qword [rbp+fc_count], 1
     jg .several
+    mov rdi, r12                      ; the closest case, type or reserved value
+    call near_start
+    mov rdi, rbx
+    call near_cases
+    mov rdi, rbx
+    mov esi, 2
+    xor edx, edx
+    call near_syms
+    lea rdi, [str_none]
+    call near_word
+    lea rdi, [str_true]
+    call near_word
+    lea rdi, [str_false]
+    call near_word
+    call near_help
+    mov r8, rax
+    FC_LOC
     lea rdx, [str_no_case_type]
     mov rcx, r12
     xor eax, eax
     call error_at
     jmp .false
 .several:
+    FC_LOC
     mov rax, [rbp+fc_found]
     lea rdx, [str_many_enums]
     mov rcx, r12
@@ -3974,7 +4147,7 @@ str_var_void:       db "a variable cannot be `void`", 0
 str_globals:        db "<globals>", 0
 str_init_globals:   db "cs_init_globals", 0
 str_main:           db "main", 0
-str_no_main:        db "the program has no `main` function", 0
+str_no_main:        db "the program has no `main` function", 10, "help: a program starts at `int main() { ... }`", 0
 str_main_tparams:   db "`main` cannot have type placeholders", 0
 str_main_shape:     db "`main` must be `int main()`, `void main()` or `int main(string[] args)`", 0
 section .text
