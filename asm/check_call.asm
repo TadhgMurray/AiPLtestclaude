@@ -20,7 +20,9 @@
 default rel
 bits 64
 
-extern xalloc, xgrow, xfmt, intern, error_at, strcmp
+extern xalloc, xgrow, xfmt, intern, error_at, note_at, strcmp
+extern near_start, near_help
+extern near_syms, near_members, near_builtin_methods, near_locals, member_help
 extern ce_new, ce_int, ce_str, ce_var, ce_intr, ce_cmp, ce_block
 extern check_expr, check_expr_to, coerce, check_place, check_cond, read_var, place_root
 extern is_pure, show_expr, try_coerce, require_writable, place_expr, field_access
@@ -643,7 +645,7 @@ infer_generic:
     mov rcx, [rdx+rax+TParam.name]
     mov r8, V(name)
     mov r9, r8
-    ERR_AT VA(loc), "cannot work out the type for `%s` in `%s` from this use; write it out, as in `%s<...>`"
+    ERR_AT VA(loc), "cannot work out the type for `%s` in `%s` from this use", 10, "help: write it out, as in `%s<...>(...)`"
     jmp .false
 .have:
     mov rdx, V(tdecls)                ; what = xfmt("the type used for `%s`", tdecls[i].name)
@@ -795,7 +797,7 @@ check_ref_exclusive:
     je .not_global
     mov rcx, [rax+CVar.name]
     mov rax, V(arg)
-    ERR_AT rax+CExpr.loc, "the global `%s` cannot be passed with `ref`; copy it into a local variable first"
+    ERR_AT rax+CExpr.loc, "the global `%s` cannot be passed with `ref`", 10, "help: copy it into a local variable first"
     jmp .next_arg
 .not_global:
     mov rax, V(root)
@@ -901,6 +903,64 @@ check_ref_exclusive:
     LEAVE
 
 ; ---------------------------------------------------------------------------
+; static CExpr *arg_fit(FnCtx *ctx, FuncDecl *d, int i, CExpr *v, Type *pt, Loc loc,
+;                       const char *pname)
+;   rdi = ctx, rsi = d, edx = i, rcx = v, r8 = pt, r9 = pname; loc on the stack.
+;   Fits an argument to its parameter. When it does not fit, the message is followed by
+;   where the parameter is declared.
+;   Slots: nerr = error_count before, r = the fitted argument
+; ---------------------------------------------------------------------------
+FRAME arg_fit
+LOCAL ctx
+LOCAL d
+LOCAL i
+LOCAL v
+LOCAL pt
+LOCAL pname
+ARGSTK loc, 0
+LOCAL nerr
+LOCAL r
+arg_fit:
+    ENTER
+    mov V(ctx), rdi
+    mov V(d), rsi
+    mov V(i), rdx
+    mov V(v), rcx
+    mov V(pt), r8
+    mov V(pname), r9
+    mov eax, [error_count]
+    mov V(nerr), rax
+    mov rsi, V(pname)                 ; coerce(ctx, v, pt, loc, xfmt("the argument for `%s`", pname))
+    LSTR rdi, "the argument for `%s`"
+    xor eax, eax
+    call xfmt
+    mov r9, rax
+    mov rdi, V(ctx)
+    mov rsi, V(v)
+    mov rdx, V(pt)
+    LOC_RCX VA(loc)
+    call coerce
+    mov V(r), rax
+    mov eax, [error_count]
+    cmp eax, V(nerr)
+    je .ret
+    mov rax, V(d)
+    test rax, rax
+    jz .ret
+    mov rax, [rax+FuncDecl.params]    ; note_at(d->params[i].loc, ...)
+    mov edx, V(i)
+    imul rdx, rdx, Param_size
+    add rax, rdx
+    mov rcx, V(pname)
+    LOC_RDI rax+Param.loc
+    LSTR rdx, "the parameter `%s` is declared here"
+    xor eax, eax
+    call note_at
+.ret:
+    mov rax, V(r)
+    LEAVE
+
+; ---------------------------------------------------------------------------
 ; static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, Expr *ast,
 ;                          bool given_ref, CExpr *pre, Loc loc)
 ;   rdi = ctx, rsi = d, edx = i, rcx = pt, r8d = isref, r9 = ast; given_ref, pre and loc on
@@ -921,7 +981,7 @@ ARGSTK loc, 2
 LOCAL pname
 LOCAL t
 finish_arg:
-    ENTER
+    ENTER 16
     mov V(ctx), rdi
     mov V(d), rsi
     mov V(i), rdx
@@ -948,14 +1008,14 @@ finish_arg:
     jne .no_ast_checks
     mov rcx, V(pname)
     mov rax, V(ast)
-    ERR_AT rax+Expr.loc, "`%s` is a `ref` parameter, so write `ref` before this argument to show it may be changed"
+    ERR_AT rax+Expr.loc, "`%s` is a `ref` parameter", 10, "help: write `ref` before this argument, to show at the call that it may be changed"
     jmp .no_ast_checks
 .not_ref_param:
     cmp byte V(given_ref), 0          ; and `ref` is only for `ref` parameters
     je .no_ast_checks
     mov rcx, V(pname)
     mov rax, V(ast)
-    ERR_AT rax+Expr.loc, "`%s` is not a `ref` parameter; remove `ref`"
+    ERR_AT rax+Expr.loc, "`%s` is not a `ref` parameter", 10, "help: remove `ref`"
 .no_ast_checks:
     cmp qword V(pre), 0
     je .no_pre
@@ -981,16 +1041,15 @@ finish_arg:
     mov rax, V(pre)
     jmp .ret
 .coerce_pre:
-    mov rsi, V(pname)
-    LSTR rdi, "the argument for `%s`"
-    xor eax, eax
-    call xfmt
-    mov r9, rax
-    mov rsi, V(pre)
+    mov rcx, V(pre)                   ; arg_fit(ctx, d, i, pre, pt, pre->loc, pname)
+    COPY_LOC rsp, rcx+CExpr.loc
+.fit:
     mov rdi, V(ctx)
-    mov rdx, V(pt)
-    LOC_RCX rsi+CExpr.loc
-    call coerce
+    mov rsi, V(d)
+    mov edx, V(i)
+    mov r8, V(pt)
+    mov r9, V(pname)
+    call arg_fit
     jmp .ret
 
 .no_pre:
@@ -1028,16 +1087,14 @@ finish_arg:
     mov rax, V(t)
     jmp .ret
 .plain_ast:
-    mov rsi, V(pname)
-    LSTR rdi, "the argument for `%s`"
-    xor eax, eax
-    call xfmt
-    mov rcx, rax
-    mov rdi, V(ctx)
+    mov rdi, V(ctx)                   ; arg_fit(ctx, d, i, check_expr(ctx, ast, pt), pt, ast->loc, pname)
     mov rsi, V(ast)
     mov rdx, V(pt)
-    call check_expr_to
-    jmp .ret
+    call check_expr
+    mov rcx, rax
+    mov rdx, V(ast)
+    COPY_LOC rsp, rdx+Expr.loc
+    jmp .fit
 .no_ast:
     mov rax, V(d)                     ; the parameter's default value, checked in its own module
     test rax, rax
@@ -1213,6 +1270,12 @@ call_function:
     mov r9d, eax
     ERR_AT VA(loc), "`%s` takes %d to %d arguments, but %d %s given"
 .count_checked:
+    mov rax, V(d)                     ; note_at(d->loc, "`%s` is declared here", d->name)
+    mov rcx, [rax+FuncDecl.name]
+    LOC_RDI rax+FuncDecl.loc
+    LSTR rdx, "`%s` is declared here"
+    xor eax, eax
+    call note_at
     mov rdi, V(ctx)
     mov rsi, V(call)
     call check_call_items
@@ -2874,9 +2937,17 @@ builtin_method:
     call call_function
     jmp .ret
 .no_method:
+    mov rdi, V(name)                  ; the closest method of this kind of value, or `len(...)`
+    call near_start
+    mov rdi, V(kind)
+    call near_builtin_methods
+    mov rdi, V(t)
+    mov rsi, V(name)
+    call member_help
+    mov r9, rax
     mov rcx, V(kind)
     mov r8, V(name)
-    ERR_AT VA(loc), "a %s has no method named `%s`"
+    ERR_AT VA(loc), "a %s has no method named `%s`%s"
     jmp .items_error
 
 .no_kind:
@@ -2892,7 +2963,7 @@ builtin_method:
     jmp .items_error
 .optional:
     mov r8, V(name)
-    ERR_AT VA(loc), "this `%s` may be `none`; test it against `none` before calling `%s` on it"
+    ERR_AT VA(loc), "this `%s` may be `none`, so `%s` cannot be called on it yet", 10, "help: test it against `none` first, as in `if (x != none) { ... }`"
 .items_error:
     mov rdi, V(ctx)
     mov rsi, V(call)
@@ -2996,12 +3067,12 @@ construct_case:
     jne .has_parens
     cmp dword [rax+CaseDecl.nfields], 0
     je .shape_ok
-    ERR_AT VA(loc), "the case `%s` carries data; write `%s(...)`"
+    ERR_AT VA(loc), "the case `%s` carries data", 10, "help: write `%s(...)` with its values"
     jmp .error
 .has_parens:
     cmp dword [rax+CaseDecl.nfields], 0
     jne .shape_ok
-    ERR_AT VA(loc), "the case `%s` carries no data; write it without parentheses"
+    ERR_AT VA(loc), "the case `%s` carries no data", 10, "help: write it without parentheses"
     jmp .error
 .shape_ok:
     mov rax, V(cd)
@@ -3335,12 +3406,12 @@ check_typename:
     mov r9, rcx
     cmp edx, D_STRUCT
     jne .not_struct
-    ERR_AT VA(loc), "`%s` is a type; create one with `%s{...}`"
+    ERR_AT VA(loc), "`%s` is a type, not a value", 10, "help: create one with `%s{...}`"
     jmp .error
 .not_struct:
     cmp edx, D_CLASS
     jne .interface
-    ERR_AT VA(loc), "`%s` is a type; create one with `%s{...}` or `%s(...)`"
+    ERR_AT VA(loc), "`%s` is a type, not a value", 10, "help: create one with `%s{...}` or `%s(...)`"
     jmp .error
 .interface:
     ERR_AT VA(loc), "`%s` is an interface, not a value"
@@ -3355,7 +3426,7 @@ check_typename:
     mov r9, [rax+CaseDecl.name]
     mov rcx, V(name)
     mov r8, rcx
-    ERR_AT VA(loc), "`%s` is an enum, not a value; name one of its cases, as in `%s.%s`"
+    ERR_AT VA(loc), "`%s` is an enum, not a value", 10, "help: name one of its cases, as in `%s.%s`"
     jmp .error
 .construct:
                                       ; construct_case(ctx, name, qual, qt, nqt, NULL, 0, false, expected, loc)
@@ -3441,7 +3512,8 @@ class_needs_ctor:
 ;   values, pre = values checked while inferring, T = the type made, ti = its members,
 ;   c = the result, where[i] = the field value i goes to (-1: none), in_order/bad/last =
 ;   bookkeeping of the loop over the values, missing = names of the fields without value,
-;   sv = temporaries made to keep the written order of evaluation
+;   sv = temporaries made to keep the written order of evaluation, misnamed = a field name
+;   that does not exist was written, help = the "did you mean" line of a message
 ; ---------------------------------------------------------------------------
 FRAME check_struct_lit
 LOCAL ctx
@@ -3474,6 +3546,8 @@ LOCAL missing, 24
 LOCAL sv, 16
 LOCAL v
 LOCAL tmp
+LOCAL misnamed
+LOCAL help
 check_struct_lit:
     ENTER 96
     mov V(ctx), rdi
@@ -3539,8 +3613,18 @@ check_struct_lit:
     je .is_type
 .no_type:
     mov rax, V(te)
+    mov rdi, [rax+TypeExpr.name]
+    call near_start
+    mov rdi, V(ctx)                   ; near_syms(ctx->mod, 2, false): the types
+    mov rdi, [rdi+FnCtx.mod]
+    mov esi, 2
+    xor edx, edx
+    call near_syms
+    call near_help
+    mov r8, rax
+    mov rax, V(te)
     mov rcx, [rax+TypeExpr.name]
-    ERR_AT VA(loc), "there is no type named `%s`"
+    ERR_AT VA(loc), "there is no type named `%s`%s"
     jmp .error
 .is_type:
     mov rax, [rax+Sym.type]
@@ -3698,7 +3782,7 @@ check_struct_lit:
     cmp rax, V(T)
     jne .parent_ctor
     mov r8, rcx
-    ERR_AT VA(loc), "`%s` has a constructor; create it with `%s(...)`"
+    ERR_AT VA(loc), "`%s` has a constructor, so it cannot be created by naming its fields", 10, "help: create it with `%s(...)`"
     jmp .ctor_error
 .parent_ctor:
     mov rdi, rax
@@ -3736,6 +3820,7 @@ check_struct_lit:
     mov V(where), rax
     mov dword V(in_order), 1
     mov dword V(bad), 0
+    mov dword V(misnamed), 0
     mov dword V(last), -1
     mov dword V(i), 0
 .values:
@@ -3751,15 +3836,32 @@ check_struct_lit:
     mov V(f), rax
     test rax, rax
     jnz .field_found
-    mov rdi, V(T)                     ; "`%s` has no field named `%s`"
+    mov eax, V(i)                     ; the closest field name
+    mov rdx, V(e)
+    mov rdx, [rdx+Expr.names]
+    mov rdi, [rdx+rax*8]
+    call near_start
+    mov rdi, V(T)
+    mov esi, 1
+    call near_members
+    call near_help
+    mov V(help), rax
+    mov rdi, V(T)                     ; "`%s` has no field named `%s`%s"
     call type_str
     mov rcx, rax
     mov eax, V(i)
     mov rdx, V(e)
     mov rdx, [rdx+Expr.names]
     mov r8, [rdx+rax*8]
+    mov r9, V(help)
     call .value_loc
-    ERR_AT rax+Expr.loc, "`%s` has no field named `%s`"
+    ERR_AT rax+Expr.loc, "`%s` has no field named `%s`%s"
+    mov rax, V(d)                     ; note_at(d->loc, "`%s` is declared here", d->name)
+    mov rcx, [rax+TypeDecl.name]
+    LOC_RDI rax+TypeDecl.loc
+    LSTR rdx, "`%s` is declared here"
+    xor eax, eax
+    call note_at
     mov eax, V(i)                     ; the value is still looked at, unless it is checked already
     mov rdx, V(pre)
     cmp qword [rdx+rax*8], 0
@@ -3771,6 +3873,7 @@ check_struct_lit:
     call check_expr
 .no_field_checked:
     mov dword V(bad), 1
+    mov dword V(misnamed), 1
     mov eax, V(i)
     mov rdx, V(where)
     mov dword [rdx+rax*4], -1
@@ -3918,7 +4021,7 @@ check_struct_lit:
     mov rax, V(f)
     mov rcx, [rax+Field.name]
     mov rax, [rax+Field.decl]
-    ERR_AT rax+FieldDecl.loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end; make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made"
+    ERR_AT rax+FieldDecl.loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end", 10, "help: make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made"
     mov rdi, [VA(loc)]                ; c->args[i] = ce_error(loc); bad = true
     mov esi, [VA(loc)+8]
     call ce_error
@@ -3977,12 +4080,14 @@ check_struct_lit:
 .fields_done:
     cmp qword [VA(missing)+8], 0
     je .none_missing
+    cmp dword V(misnamed), 0          ; after a field name that does not exist, the field it was
+    jne .error                        ; meant to be is of course missing
     lea rdi, V(missing)
     call sb_str
     mov r8, rax
     mov rax, V(d)
     mov rcx, [rax+TypeDecl.name]
-    ERR_AT VA(loc), "`%s{...}` must give a value for every field that has no default; missing: %s"
+    ERR_AT VA(loc), "`%s{...}` does not give every field a value", 10, "note: missing: %s", 10, "help: give each a value here, or a default where the field is declared"
     jmp .error
 .none_missing:
     cmp dword V(bad), 0
@@ -4202,7 +4307,7 @@ construct_class:
     jne .has_ctor
     mov rcx, [rsi+TypeDecl.name]
     mov r8, rcx
-    ERR_AT VA(loc), "`%s` has no constructor; create it with `%s{...}`"
+    ERR_AT VA(loc), "`%s` has no constructor", 10, "help: create it by naming its fields: `%s{...}`"
     jmp .error
 .has_ctor:
     mov rax, [rsi+TypeDecl.ctors]     ; cd = d->ctors[0]
@@ -4390,7 +4495,7 @@ construct_class:
     mov rax, V(d)
     mov rcx, [rax+TypeDecl.name]
     mov r8, rcx
-    ERR_AT VA(loc), "`%s` has no constructor; create it with `%s{...}`"
+    ERR_AT VA(loc), "`%s` has no constructor", 10, "help: create it by naming its fields: `%s{...}`"
     mov rdi, V(ctx)
     mov rsi, V(call)
     call check_call_items
@@ -4438,7 +4543,8 @@ construct_class:
 ;   rdi = ctx, rsi = recv, rdx = recv_ast, rcx = name, r8 = call, r9 = expected; targs and
 ;   ntargs on the stack. `recv.name(args)`: a method of a struct, class or interface, a
 ;   field that holds a function, or a method of a built-in type.
-;   Slots: bt = the receiver's type, m = the method, f = a field of that name
+;   Slots: bt = the receiver's type, m = the method, f = a field of that name, help = the
+;   "did you mean" line of a message
 ; ---------------------------------------------------------------------------
 FRAME method_call
 LOCAL ctx
@@ -4453,6 +4559,7 @@ LOCAL loc, 16
 LOCAL bt
 LOCAL m
 LOCAL idx
+LOCAL help
 method_call:
     ENTER 48
     mov V(ctx), rdi
@@ -4514,11 +4621,28 @@ method_call:
     call call_closure
     jmp .ret
 .no_method:
+    mov rdi, V(name)                  ; the closest method name
+    call near_start
+    mov rdi, V(bt)
+    mov esi, 2
+    call near_members
+    call near_help
+    mov V(help), rax
     mov rdi, V(bt)
     call type_str
     mov rcx, rax
     mov r8, V(name)
-    ERR_AT VA(loc), "`%s` has no method named `%s`"
+    mov r9, V(help)
+    ERR_AT VA(loc), "`%s` has no method named `%s`%s"
+    mov rdi, V(bt)                    ; note_at(bt->decl->loc, "`%s` is declared here", type_str(bt))
+    call type_str
+    mov rcx, rax
+    mov rax, V(bt)
+    mov rax, [rax+Type.decl]
+    LOC_RDI rax+TypeDecl.loc
+    LSTR rdx, "`%s` is declared here"
+    xor eax, eax
+    call note_at
     mov rdi, V(ctx)
     mov rsi, V(call)
     call check_call_items
@@ -4561,7 +4685,8 @@ method_call:
 ;   decides what is being called and hands over to the function for it.
 ;   Slots: callee = e->a, name = its name, owner = the context a local belongs to,
 ;   c = the context being looked at, m/f = a method/field found, s = a symbol, self = `this`
-;   as a value, ia = arguments of ce_intr, tmp = the declaration to call
+;   as a value, ia = arguments of ce_intr, tmp = the declaration to call, ms = the module
+;   named before the dot, help = the "did you mean" line of a message
 ; ---------------------------------------------------------------------------
 FRAME check_call
 LOCAL ctx
@@ -4587,6 +4712,8 @@ LOCAL exp
 LOCAL ia, 24
 LOCAL ret
 LOCAL is_mutex
+LOCAL ms
+LOCAL help
 
 ; CALLFN decl, owner, first, recv_ast, static: call_function(ctx, decl, owner, first, recv_ast,
 ; static, e, expected, callee->targs, callee->ntargs); the first four are source operands
@@ -4805,7 +4932,7 @@ check_call:
     jne .no_function
     mov rcx, V(name)
     mov r8, rcx
-    ERR_AT VA(loc), "`%s` is a module, not a function; call something from it, as in `%s.name(...)`"
+    ERR_AT VA(loc), "`%s` is a module, not a function", 10, "help: call something from it, as in `%s.name(...)`"
     jmp .items_error
 .no_function:
     mov rdi, V(name)
@@ -4838,8 +4965,19 @@ check_call:
     ERR_AT VA(loc), "`old(...)` can only be used in a function's `ensures`"
     jmp .items_error
 .no_such:
+    mov rdi, V(name)                  ; the closest name that can be called
+    call near_start
+    mov rdi, V(ctx)
+    call near_locals
+    mov rdi, V(ctx)                   ; near_syms(ctx->mod, 9, false): functions and modules
+    mov rdi, [rdi+FnCtx.mod]
+    mov esi, 9
+    xor edx, edx
+    call near_syms
+    call near_help
+    mov r8, rax
     mov rcx, V(name)
-    ERR_AT VA(loc), "there is no function named `%s`"
+    ERR_AT VA(loc), "there is no function named `%s`%s"
 .items_error:
     mov rdi, V(ctx)
     mov rsi, V(e)
@@ -4955,7 +5093,7 @@ check_call:
     jne .holder_known
 .holder_unknown:
     mov rcx, V(name)
-    ERR_AT VA(loc), "cannot work out what this `%s` holds; write the variable's type, as in `Mutex<int[]> m = Mutex([]);`"
+    ERR_AT VA(loc), "cannot work out what this `%s` holds", 10, "help: write the variable's type, as in `Mutex<int[]> m = Mutex([]);`"
     jmp .error
 .holder_known:
     cmp dword V(is_mutex), 0
@@ -5027,7 +5165,7 @@ check_call:
     je .cpp_new
     mov rcx, V(name)
     mov r8, rcx
-    ERR_AT VA(loc), "`%s()` makes an empty `%s`; to build one from values, declare a function for it in the import"
+    ERR_AT VA(loc), "`%s()` makes an empty `%s` and takes no arguments", 10, "help: to build one from values, declare a function for it in the import"
     jmp .error
 .cpp_new:
     mov rdi, rax
@@ -5051,7 +5189,7 @@ check_call:
     mov rcx, V(name)
     cmp edx, D_STRUCT
     jne .cannot_be_called
-    ERR_AT VA(loc), "a struct is created by naming its fields: `%s{...}`"
+    ERR_AT VA(loc), "a struct is not created with `(...)`", 10, "help: name its fields: `%s{...}`"
     jmp .items_error
 .cannot_be_called:
     ERR_AT VA(loc), "`%s` cannot be called"
@@ -5264,6 +5402,7 @@ check_call:
     cmp dword [rax+Sym.kind], SYM_MODULE
     jne .receiver
     mov rdi, [rax+Sym.module]
+    mov V(ms), rdi                    ; ms->module
     mov rsi, V(name)
     call mod_lookup_own
     mov V(s), rax
@@ -5345,10 +5484,18 @@ check_call:
     call construct_case
     jmp .ret
 .module_missing:
+    mov rdi, V(name)                  ; the closest function of that module
+    call near_start
+    mov rdi, V(ms)                    ; near_syms(ms->module, 1, true)
+    mov esi, 1
+    mov edx, 1
+    call near_syms
+    call near_help
+    mov r9, rax
     mov rax, V(base)
     mov rcx, [rax+Expr.name]
     mov r8, V(name)
-    ERR_AT VA(loc), "the module `%s` has no function named `%s`"
+    ERR_AT VA(loc), "the module `%s` has no function named `%s`%s"
     jmp .items_error
 
 .receiver:                            ; an ordinary method call on a value
@@ -5405,11 +5552,19 @@ check_call:
     call find_method
     test rax, rax
     jnz .parent_method
+    mov rdi, V(name)                  ; the closest method of the parent
+    call near_start
+    mov rdi, V(m)
+    mov esi, 2
+    call near_members
+    call near_help
+    mov V(help), rax
     mov rdi, V(m)
     call type_str
     mov rcx, rax
     mov r8, V(name)
-    ERR_AT VA(loc), "`%s` has no method named `%s`"
+    mov r9, V(help)
+    ERR_AT VA(loc), "`%s` has no method named `%s`%s"
     jmp .error
 .parent_method:
     mov rcx, [rax+Method.decl]
@@ -5550,7 +5705,7 @@ check_lambda:
     mov rax, V(p)
     mov rcx, [rax+Param.name]
     mov r8, rcx
-    ERR_AT rax+Param.loc, "cannot work out the type of the parameter `%s`; write it, as in `(int %s) => ...`"
+    ERR_AT rax+Param.loc, "cannot work out the type of the parameter `%s`", 10, "help: write it, as in `(int %s) => ...`"
     mov rax, [t_error]
     mov V(pt), rax
     mov dword V(bad), 1
@@ -5722,7 +5877,7 @@ check_lambda:
 .value_unknown:
     mov rax, V(e)
     mov rax, [rax+Expr.body_expr]
-    ERR_AT rax+Expr.loc, "cannot work out what this lambda gives back; write out the types where it is used"
+    ERR_AT rax+Expr.loc, "cannot work out what this lambda gives back", 10, "help: write out the types where it is used"
     CE_ERROR VA(loc)
     mov V(v), rax
 .value_known:
@@ -6058,7 +6213,7 @@ comp_body:
 .unknown:
     mov rax, V(e)
     mov rax, [rax+Expr.a]
-    ERR_AT rax+Expr.loc, "cannot work out what this comprehension holds; write the variable's type"
+    ERR_AT rax+Expr.loc, "cannot work out what this comprehension holds", 10, "help: write the variable's type"
     jmp .failed
 .known:
     mov rax, V(e)
@@ -6398,7 +6553,7 @@ check_try:
     cmp [rcx+Type.decl], rdx
     je .in_result
 .not_in_result:
-    ERR_AT VA(loc), "`try` passes a failure back to the caller, so the enclosing function must return a `Result`"
+    ERR_AT VA(loc), "`try` can only be used in a function that returns a `Result`", 10, "note: `try` passes a failure back to the caller", 10, "help: make this function return a `Result`, or take the value apart with `case`"
     jmp .error
 .in_result:
     mov rax, V(v)
@@ -6658,7 +6813,7 @@ check_conv:
     call type_str
     mov rcx, rax
     mov r8, V(lit)
-    ERR_AT VA(loc), "`%s(...)` does not read text; use `parse_%s(...)`, which gives `none` when the text is not a number"
+    ERR_AT VA(loc), "`%s(...)` does not read text", 10, "help: use `parse_%s(...)`, which gives `none` when the text is not a number"
     jmp .error
 .plain_message:
     mov rdi, V(from)
