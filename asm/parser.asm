@@ -560,6 +560,58 @@ psoft:
     add rsp, 56
     ret
 
+; const char *found_text(Token *t)
+;   rdi = t; rbx = t.
+; How a token is named after "but found": a word or a sign as it is written, a number
+; or a character as it is written (the t->len bytes at t->text), and otherwise what
+; it is.
+found_text:
+    push rbx
+    mov rbx, rdi
+    mov eax, [rbx + Token.kind]
+    cmp eax, T_EOF
+    je .end
+    cmp eax, T_STRING
+    je .text
+    cmp eax, T_INT
+    je .written
+    cmp eax, T_FLOAT
+    je .written
+    cmp eax, T_CHAR
+    je .written
+    cmp eax, T_IDENT
+    je .word
+    cmp eax, T_TYPENAME
+    je .word
+    mov edi, eax
+    call tok_name
+    mov rsi, rax
+    jmp .quote
+.word:
+    mov rsi, [rbx + Token.text]
+.quote:
+    STRLIT rdi, "`%s`"
+    xor eax, eax
+    call xfmt
+    pop rbx
+    ret
+.written:
+    STRLIT rdi, "`%.*s`"
+    mov esi, [rbx + Token.len]
+    mov rdx, [rbx + Token.text]
+    xor eax, eax
+    call xfmt
+    pop rbx
+    ret
+.end:
+    STRLIT rax, "the end of the file"
+    pop rbx
+    ret
+.text:
+    STRLIT rax, "a text"
+    pop rbx
+    ret
+
 ; bool accept(Parser *p, Tok k)
 ;   rdi = p, esi = k. Leaf. If the current token is k, steps over it and returns 1.
 accept:
@@ -647,18 +699,9 @@ expect:
     mov rdi, rbx
     call perr
 .not_semi:
-    mov eax, [r14 + Token.kind]
-    cmp eax, T_IDENT
-    je .found_text
-    cmp eax, T_TYPENAME
-    je .found_text
-    mov edi, eax
-    call tok_name
+    mov rdi, r14
+    call found_text
     mov r15, rax
-    jmp .have_found
-.found_text:
-    mov r15, [r14 + Token.text]
-.have_found:
     mov edi, r12d
     call tok_name
     mov r8, rax                     ; tok_name(k)
@@ -676,7 +719,7 @@ expect:
     jg .no_kw
     STRLIT r11, ", which is a reserved word"
 .no_kw:
-    PERR "expected %s %s, but found `%s`%s"
+    PERR "expected %s %s, but found %s%s"
 .punct:
     cmp r12d, T_RPAREN
     jne .plain
@@ -687,7 +730,7 @@ expect:
     mov rdi, rbx
     call perr
 .plain:
-    PERR "expected `%s` %s, but found `%s`"
+    PERR "expected `%s` %s, but found %s"
 
 ; void rewind_to(Parser *p, int pos, int nsplits)
 ;   rdi = p, esi = pos, edx = nsplits. Leaf. Undoes the `>>` splits made since the
@@ -1590,18 +1633,12 @@ parse_type_primary:
     mov [rax + TypeExpr.nargs], ecx
     FLEAVE
 .bad:
-    mov edi, [r12 + Token.kind]
-    cmp edi, T_IDENT
-    jne .bad_name
-    mov r8, [r12 + Token.text]
-    jmp .bad_report
-.bad_name:
-    call tok_name
+    mov rdi, r12
+    call found_text
     mov r8, rax
-.bad_report:
     mov rsi, r13
     mov edx, r14d
-    PERR "expected a type, but found `%s`"
+    PERR "expected a type, but found %s"
 
 ; TypeExpr *parse_type(Parser *p)
 ;   rbx = p, r12 = the type so far. A primary type followed by `[]` and `?` suffixes.
@@ -2019,12 +2056,12 @@ parse_pattern_primary:
     je .paren
     cmp eax, T_LBRACKET
     je .list
-    mov edi, eax
-    call tok_name
+    mov rdi, r12
+    call found_text
     mov r8, rax
     mov rsi, r13
     mov edx, r14d
-    PERR "expected a pattern, but found `%s`"
+    PERR "expected a pattern, but found %s"
 
 .ident:
     PEEKKIND 1
@@ -2714,15 +2751,13 @@ parse_string:
 .no_format:
     cmp ecx, T_EOF
     je .push_part
-    mov [rsp + PSR_A], ecx
-    mov r13, [rax + Token.loc]      ; s is reloaded below, so r13/r14 may be used
-    mov r14d, [rax + Token.loc + 8]
-    mov edi, ecx
-    call tok_name
+    mov r13, rax                    ; the token (s is not needed after the error)
+    mov rdi, rax
+    call found_text
     mov r8, rax
-    mov rsi, r13
-    mov edx, r14d
-    PERR "unexpected `%s` inside `{...}` in text"
+    mov rsi, [r13 + Token.loc]
+    mov edx, [r13 + Token.loc + 8]
+    PERR "unexpected %s inside `{...}` in text"
 .push_part:
     lea rdi, [rsp + PSR_PARTS]
     lea rsi, [rsp + PSR_PART]
@@ -3520,12 +3555,12 @@ parse_primary:
     je .quant
     cmp dword [r12 + Token.kind], K_EXISTS
     je .quant
-    mov edi, [r12 + Token.kind]
-    call tok_name
+    mov rdi, r12
+    call found_text
     mov r8, rax
     mov rsi, r13
     mov edx, r14d
-    PERR "expected an expression, but found `%s`"
+    PERR "expected an expression, but found %s"
 .quant:
     ; forall (x in range) body, exists (x in range) body
     NEXT
@@ -6506,12 +6541,12 @@ parse_foreign_block:
     cmp eax, K_F64
     jle .name_ok
 .bad_name:
-    mov edi, eax
-    call tok_name
+    mov rdi, r15
+    call found_text
     mov r8, rax
     mov rsi, [r15 + Token.loc]
     mov edx, [r15 + Token.loc + 8]
-    PERR "expected the name of a foreign function, but found `%s`"
+    PERR "expected the name of a foreign function, but found %s"
 .name_ok:
     NEXT
     mov rsi, [r15 + Token.text]
