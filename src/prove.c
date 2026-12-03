@@ -1471,7 +1471,7 @@ static Val ev_loc(State *st, CExpr *e, bool run) {
     bool heap = false;
     Type *t = e->type;
     if (!int_like(t) && !seq_like(t)) return NOVAL;
-    if (!key_of(e, &k, &heap)) return NOVAL;
+    if (!key_of(e, &k, &heap)) return natural(e)->cdecl ? fresh_val(st, natural(e)) : NOVAL;     // a global: each read is a new value, but one that meets its type
     Bind *b = bind_find(st, &k);
     if (b) { Val v = { true, b->val }; return v; }
     (void)run;      // naming a value that is not known yet is harmless, and lets later reads agree with this one
