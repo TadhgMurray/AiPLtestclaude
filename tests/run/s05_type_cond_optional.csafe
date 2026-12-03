@@ -1,0 +1,27 @@
+// 5.6: an optional has at most one part, so `int?` converts to `Index?`: the value is tested
+// when there is one, and `none` stays `none`.
+type Index = int where value >= 0;
+type Digit = Index where value <= 9;
+
+int at(int[] xs, Index? i) {
+    if (i == none) { return -1; }
+    return i < len(xs) ? xs[i] : -2;
+}
+
+void main() {
+    fixed xs = [10, 20, 30];
+    for text in ["1", "x", "7"] {
+        fixed Index? i = parse_int(text);
+        print(at(xs, i));
+    }
+    fixed int? two = 2;
+    print(at(xs, two));                     // the argument is converted the same way
+    fixed Index? big = 8;
+    fixed Digit? d = big;                   // and from one condition to another
+    print(d);
+    fixed Index? nothing = none;
+    fixed Digit? still = nothing;
+    print(still);
+    fixed int? back = d;                    // out again is free
+    print(back);
+}

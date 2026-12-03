@@ -533,6 +533,27 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     if (from->kind == TY_EMPTY_LIST && to->kind == TY_LIST) return ce_new(CE_LIST, to, e->loc);
     if (from->kind == TY_EMPTY_BRACES && to->kind == TY_MAP) return ce_new(CE_MAP, to, e->loc);
     if (from->kind == TY_EMPTY_BRACES && to->kind == TY_SET) return ce_new(CE_SET, to, e->loc);
+    if (from->kind == TY_OPT && to->kind == TY_OPT && type_has_cond(to->elem)) {
+        // an optional has at most one part: it is tested if it is there
+        StmtVec sv = {0};
+        StmtVec *save = ctx->out;
+        ctx->out = &sv;
+        CExpr *t = to_tmp(ctx, e);
+        ctx->out = save;
+        CExpr *g = ce_new(CE_OPT_GET, from->elem, e->loc);
+        g->a = ce_copy(t);
+        CExpr *inner = try_coerce(ctx, g, to->elem);
+        if (!inner || inner->type != to->elem) return NULL;
+        CExpr *w = ce_new(CE_OPT_WRAP, to, e->loc);
+        w->a = inner;
+        CExpr *has = ce_new(CE_OPT_HAS, t_bool, e->loc);
+        has->a = t;
+        CExpr *c = ce_new(CE_COND, to, e->loc);
+        c->a = has;
+        c->b = w;
+        c->c = ce_new(CE_NONE, to, e->loc);
+        return ce_block(sv, c, to, e->loc);
+    }
     if (to->kind == TY_OPT) {
         CExpr *inner = try_coerce(ctx, e, to->elem);
         if (!inner || inner->type != to->elem) return NULL;
