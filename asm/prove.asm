@@ -146,6 +146,14 @@ bits 64
 %define Diff.vb         144
 %define Diff_size       272
 
+; Missing: { bool set, ne; Lin goal; State *st; }   the last question the facts
+; could not answer: goal >= 0, or (ne) goal != 0, asked in state st
+%define Missing.set     0
+%define Missing.ne      1
+%define Missing.goal    16
+%define Missing.st      144
+%define Missing_size    160
+
 ; VEC(T) from util.h: { T *data; int len; int cap; }
 %define V.data          0
 %define V.len           8
@@ -155,8 +163,13 @@ bits 64
 %define CMAX_BITS       60          ; a coefficient must stay within +-2^60
 %define KMAX_HI         (1 << 36)   ; a constant must stay within +-2^100 (2^100 = hi 2^36)
 %define LEN_MAX         (1 << 48)   ; upper bound of every length
+%define EX_SYMS         5           ; an example is only looked for among this many values
+%define EX_COEF         (1 << 30)   ; ... whose coefficients stay within +-(CMAX >> 30)
+%define EX_NTRIES       19          ; how many values are tried for each (ex_tries)
+%define TEXT_BIG        (1 << 40)   ; a number this large is not worth showing in a message
 
-extern xalloc, xgrow, xfmt, fatal, error_at, warn_at
+extern xalloc, xgrow, xfmt, fatal, error_at, warn_at, note_at
+extern sb_puts, sb_printf, sb_str
 extern malloc, calloc, realloc, free, memcpy, printf, qsort, exit, strcmp
 extern type_is_int, type_is_signed, type_bits, type_str, type_info, type_has_param
 extern class_is_subclass, expr_effects
@@ -188,6 +201,11 @@ recording_off:  resd 1
 cur_strict:     resb 1
 alignb 16
 cond_scratch:   resb CVar_size      ; `static CVar scratch` of ev's CE_COND: only its address is used
+alignb 16
+missing:        resb Missing_size   ; the last question the facts could not answer. It is kept
+                                    ; from the question to the obligation it was asked for, so
+                                    ; that a message about the obligation can say what was
+                                    ; missing. Finishing any expression forgets it.
 
 section .text
 
@@ -1714,10 +1732,28 @@ entails_raw:
     xor eax, eax
     PLEAVE
 
-; bool entails(State *st, const Lin *goal)      rdi = st, rsi = goal
+; bool entails(State *st, const Lin *goal)
+;   Is goal >= 0 certain here? A question the facts cannot answer is remembered
+;   in `missing`.   rdi = st, rsi = goal;  rbx = st, r12 = goal
 entails:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
     mov edx, 1
-    jmp entails_raw
+    call entails_raw
+    test al, al
+    jne .ret
+    mov word [missing+Missing.set], 0x0001      ; set = true, ne = false
+    COPYB missing+Missing.goal, r12, Lin_size
+    mov [missing+Missing.st], rbx
+    xor eax, eax
+.ret:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
 
 ; bool ent_ge(State *st, const Lin *a, const Lin *b, __int128 k)     a - b >= k ?
 ;   rdi = st, rsi = a, rdx = b, rcx:r8 = k
@@ -1777,6 +1813,7 @@ ent_le_c:
     ret
 
 ; bool prove_ne0(State *st, const Lin *d)       d != 0 ?
+;   A question left open is remembered in `missing`, as d != 0.
 ;   rdi = st, rsi = d;  rbx = st, r12 = d, r13 = diseq node; frame: [rsp] m = -d
 prove_ne0:
     PENTER 128
@@ -1825,12 +1862,16 @@ prove_ne0:
     mov edx, 1
     xor ecx, ecx
     call ent_ge_c
+    test al, al
+    jne .true
+    mov word [missing+Missing.set], 0x0101      ; set = true, ne = true
+    COPYB missing+Missing.goal, r12, Lin_size
+    mov [missing+Missing.st], rbx
+.false:
+    xor eax, eax
     PLEAVE
 .true:
     mov eax, 1
-    PLEAVE
-.false:
-    xor eax, eax
     PLEAVE
 
 ; ======================================================================== joining two ways of getting here
@@ -2488,9 +2529,955 @@ owner_name:
     mov rax, [rdi+Func.name]
     ret
 
+; ======================================================================== saying what was missing
+
+; Bind *sym_bind(State *st, int sym)
+;   The entry of the state that holds exactly this value under a name the
+;   programmer wrote, or NULL.   rdi = st, esi = sym
+;   rax = b, ecx = i, rdx = the variable / its name, r8d = the name's first letter
+sym_bind:
+    mov rax, [rdi+St.env]
+    xor ecx, ecx
+.loop:
+    cmp ecx, [rdi+St.nenv]
+    jge .none
+    cmp dword [rax+Bind.val+Lin.n], 1 ; the value is the symbol itself: 1 * sym + 0
+    jne .next
+    cmp [rax+Bind.val+Lin.sym], esi
+    jne .next
+    cmp qword [rax+Bind.val+Lin.coef], 1
+    jne .next
+    mov rdx, [rax+Bind.val+Lin.c]
+    or rdx, [rax+Bind.val+Lin.c+8]
+    jne .next
+    mov rdx, [rax+Bind.key+Key.root]
+    cmp byte [rdx+CVar.is_tmp], 0
+    jne .next
+    mov rdx, [rdx+CVar.name]
+    test rdx, rdx
+    je .next
+    movzx r8d, byte [rdx]             ; a name starts with a letter
+    lea r9d, [r8-'a']
+    cmp r9d, 'z' - 'a'
+    jbe .found
+    lea r9d, [r8-'A']
+    cmp r9d, 'Z' - 'A'
+    ja .next
+.found:
+    ret
+.next:
+    add rax, Bind_size
+    inc ecx
+    jmp .loop
+.none:
+    xor eax, eax
+    ret
+
+; const char *sym_text(State *st, int sym)
+;   How the source writes a value the prover follows: `i`, `p.x`, `len(xs)`.
+;   NULL if it has no name here.   rdi = st, esi = sym
+;   rbx = b, r12 = s (the text so far, NULL for `this`), r13 = t (the type reached),
+;   r14d = i, r15d = f (the step)
+sym_text:
+    PENTER 8
+    call sym_bind
+    test rax, rax
+    je .null
+    mov rbx, rax
+    mov rax, [rbx+Bind.key+Key.root]  ; v
+    xor r12d, r12d
+    cmp byte [rax+CVar.is_this], 0
+    jne .typed
+    mov r12, [rax+CVar.name]
+.typed:
+    mov r13, [rax+CVar.type]
+    xor r14d, r14d
+.loop:
+    cmp r14d, [rbx+Bind.key+Key.nf]
+    jge .named
+    mov r15d, [rbx+Bind.key+Key.f+r14*4]
+    test r13, r13
+    je .null
+    cmp r15d, -2
+    jne .unwrap
+    cmp dword [r13+Type.kind], TY_OPT ; the value inside an optional
+    jne .next
+    mov r13, [r13+Type.elem]
+    jmp .next
+.unwrap:
+    cmp dword [r13+Type.kind], TY_OPT
+    jne .unwrapped
+    mov r13, [r13+Type.elem]
+    jmp .unwrap
+.unwrapped:
+    cmp r15d, 1000
+    jl .field
+    cmp dword [r13+Type.kind], TY_TUPLE
+    jne .null
+    sub r15d, 1000                    ; a tuple's part: s.N
+    cmp r15d, [r13+Type.nargs]
+    jge .null
+    lea rdi, [fmt_tuple_part]
+    mov rsi, r12
+    test rsi, rsi
+    jne .part
+    lea rsi, [str_this]
+.part:
+    mov edx, r15d
+    xor eax, eax
+    call xfmt
+    mov r12, rax
+    mov rax, [r13+Type.args]
+    mov r13, [rax+r15*8]
+    jmp .next
+.field:
+    mov eax, [r13+Type.kind]
+    cmp eax, TY_CLASS
+    je .info
+    cmp eax, TY_STRUCT
+    jne .null
+.info:
+    mov rdi, r13
+    call type_info
+    test r15d, r15d
+    js .null
+    cmp r15d, [rax+TypeInfo.nfields]
+    jge .null
+    movsxd rcx, r15d
+    imul rcx, rcx, Field_size
+    add rcx, [rax+TypeInfo.fields]
+    mov r13, [rcx+Field.type]
+    mov rdx, [rcx+Field.name]
+    test r12, r12
+    jne .dotted
+    mov r12, rdx                      ; a field of `this` is written by its name alone
+    jmp .next
+.dotted:
+    lea rdi, [fmt_field]
+    mov rsi, r12
+    xor eax, eax
+    call xfmt
+    mov r12, rax
+.next:
+    inc r14d
+    jmp .loop
+.named:
+    test r12, r12
+    jne .has_name
+    lea r12, [str_this]
+.has_name:
+    mov rax, r12
+    cmp byte [rbx+Bind.is_len], 0
+    je .done
+    lea rdi, [fmt_len]
+    mov rsi, r12
+    xor eax, eax
+    call xfmt
+.done:
+    PLEAVE
+.null:
+    xor eax, eax
+    PLEAVE
+
+; const char *side_text(State *st, const Lin *g, int sign, __int128 c)
+;   One side of a comparison: the terms of g whose sign is `sign`, and a constant
+;   if there is one.   rdi = st, rsi = g, edx = sign, rcx:r8 = c
+;   rbx = st, r12 = g, r13d = i, r14 = s, r15 = sign
+;   frame: [rsp] c (low, high), [rsp+16] k
+side_text:
+    PENTER 24
+    mov rbx, rdi
+    mov r12, rsi
+    movsxd r15, edx
+    mov [rsp], rcx
+    mov [rsp+8], r8
+    xor r13d, r13d
+    xor r14d, r14d
+.loop:
+    cmp r13d, [r12+Lin.n]
+    jge .constant
+    mov rax, [r12+Lin.coef+r13*8]     ; k = g->coef[i] * sign
+    imul rax, r15
+    test rax, rax
+    jle .next
+    mov [rsp+16], rax
+    mov rdi, rbx
+    mov esi, [r12+Lin.sym+r13*4]
+    call sym_text                     ; n
+    cmp qword [rsp+16], 1
+    je .term                          ; t = n
+    lea rdi, [fmt_times]              ; t = "k * n"
+    mov rsi, [rsp+16]
+    mov rdx, rax
+    xor eax, eax
+    call xfmt
+.term:                                ; rax = t
+    test r14, r14
+    jne .add
+    mov r14, rax
+    jmp .next
+.add:
+    lea rdi, [fmt_plus]
+    mov rsi, r14
+    mov rdx, rax
+    xor eax, eax
+    call xfmt
+    mov r14, rax
+.next:
+    inc r13d
+    jmp .loop
+.constant:                            ; if (c > 0 || !s)
+    mov rax, [rsp+8]
+    test rax, rax
+    js .c_not_above
+    jne .with_c
+    cmp qword [rsp], 0
+    jne .with_c
+.c_not_above:
+    test r14, r14
+    jne .done
+.with_c:
+    test r14, r14
+    je .only_c
+    lea rdi, [fmt_plus_c]
+    mov rsi, r14
+    mov rdx, [rsp]
+    xor eax, eax
+    call xfmt
+    mov r14, rax
+    jmp .done
+.only_c:
+    lea rdi, [fmt_lld]
+    mov rsi, [rsp]
+    xor eax, eax
+    call xfmt
+    mov r14, rax
+.done:
+    mov rax, r14
+    PLEAVE
+
+; const char *goal_text(State *st, const Lin *g, bool ne)
+;   `g >= 0` (or `g != 0`) the way a programmer would write it: `i < len(xs)`.
+;   NULL if a value in it has no name, or a number in it is too large to be worth
+;   showing.   rdi = st, rsi = g, edx = ne
+;   rbx = st, r12 = g, r13 = c (once within the limit it fits 64 bits),
+;   r14 = i, then the text of the first side, r15d = right (a term is negative)
+;   frame: [rsp] ne
+goal_text:
+    PENTER 8
+    mov rbx, rdi
+    mov r12, rsi
+    movzx edx, dl
+    mov [rsp], edx
+    mov r13, [r12+Lin.c]
+    mov rdx, [r12+Lin.c+8]
+    mov rcx, TEXT_BIG
+    mov rax, r13                      ; c >= big ?
+    mov r8, rdx
+    sub rax, rcx
+    sbb r8, 0
+    jge .null
+    mov rax, rcx                      ; -big >= c ?
+    neg rax
+    mov r8, -1
+    cmp rax, r13
+    sbb r8, rdx
+    jge .null
+    xor r15d, r15d
+    xor r14d, r14d
+.syms:
+    cmp r14d, [r12+Lin.n]
+    jge .write
+    mov rdi, rbx
+    mov esi, [r12+Lin.sym+r14*4]
+    call sym_text
+    test rax, rax
+    je .null
+    mov rax, [r12+Lin.coef+r14*8]
+    mov rcx, TEXT_BIG
+    cmp rax, rcx
+    jge .null
+    neg rcx
+    cmp rax, rcx
+    jle .null
+    test rax, rax
+    jns .sym_next
+    mov r15d, 1
+.sym_next:
+    inc r14d
+    jmp .syms
+.write:
+    cmp dword [rsp], 0
+    je .order
+    ; left + max(c, 0) != right + max(-c, 0)
+    xor ecx, ecx
+    test r13, r13
+    cmovg rcx, r13
+    mov edx, 1
+    call .side
+    mov r14, rax
+    xor ecx, ecx
+    mov rax, r13
+    neg rax
+    test r13, r13
+    cmovl rcx, rax
+    mov edx, -1
+    call .side
+    lea rdi, [fmt_goal_ne]
+    mov rsi, r14
+    mov rdx, rax
+    jmp .format
+.order:                               ; left + c >= right
+    cmp r13, -1
+    jne .not_strict
+    test r15d, r15d
+    jne .less
+    mov edx, 1                        ; left > 0
+    xor ecx, ecx
+    call .side
+    lea rdi, [fmt_goal_gt0]
+    mov rsi, rax
+    jmp .format
+.less:                                ; right < left
+    mov edx, -1
+    xor ecx, ecx
+    call .side
+    mov r14, rax
+    mov edx, 1
+    xor ecx, ecx
+    call .side
+    lea rdi, [fmt_goal_lt]
+    mov rsi, r14
+    mov rdx, rax
+    jmp .format
+.not_strict:
+    test r15d, r15d
+    je .at_least
+    test r13, r13
+    js .at_least
+    mov edx, -1                       ; right <= left + c
+    xor ecx, ecx
+    call .side
+    mov r14, rax
+    mov edx, 1
+    mov rcx, r13
+    call .side
+    lea rdi, [fmt_goal_le]
+    mov rsi, r14
+    mov rdx, rax
+    jmp .format
+.at_least:                            ; left >= right - c
+    mov edx, 1
+    xor ecx, ecx
+    call .side
+    mov r14, rax
+    mov edx, -1
+    mov rcx, r13
+    neg rcx
+    call .side
+    lea rdi, [fmt_goal_ge]
+    mov rsi, r14
+    mov rdx, rax
+.format:
+    xor eax, eax
+    call xfmt
+    PLEAVE
+.null:
+    xor eax, eax
+    PLEAVE
+
+; goal_text's helper (rsp = goal_text's rsp - 8): rax = side_text(st, g, edx, rcx),
+; the constant being a 64-bit number
+.side:
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, r12
+    mov r8, rcx
+    sar r8, 63
+    call side_text
+    add rsp, 8
+    ret
+
+; __int128 lin_value(const Lin *l, const int *syms, const __int128 *vals, int n)
+;   The value of l when syms[k] is vals[k].   rdi = l, rsi = syms, rdx = vals, ecx = n
+;   Returns rax:rdx.
+;   rbx = l, r12 = syms, r13 = vals, r14d = i, r15d = k
+;   frame: [rsp] r (low, high), [rsp+16] n
+lin_value:
+    PENTER 24
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov [rsp+16], ecx
+    mov rax, [rbx+Lin.c]
+    mov [rsp], rax
+    mov rax, [rbx+Lin.c+8]
+    mov [rsp+8], rax
+    xor r14d, r14d
+.term:
+    cmp r14d, [rbx+Lin.n]
+    jge .done
+    xor r15d, r15d
+.find:
+    cmp r15d, [rsp+16]
+    jge .term_next
+    mov eax, [r12+r15*4]
+    cmp eax, [rbx+Lin.sym+r14*4]
+    jne .find_next
+    mov rdi, [rbx+Lin.coef+r14*8]     ; r += (i128)l->coef[i] * vals[k]
+    mov rsi, rdi
+    sar rsi, 63
+    mov rax, r15
+    shl rax, 4
+    mov rdx, [r13+rax]
+    mov rcx, [r13+rax+8]
+    call mul128
+    add [rsp], rax
+    adc [rsp+8], rdx
+.find_next:
+    inc r15d
+    jmp .find
+.term_next:
+    inc r14d
+    jmp .term
+.done:
+    mov rax, [rsp]
+    mov rdx, [rsp+8]
+    PLEAVE
+
+section .rodata
+align 16
+; the values tried for each unknown, as 128-bit numbers (low, high)
+ex_tries:
+    dq 0, 0
+    dq 1, 0
+    dq -1, -1
+    dq 2, 0
+    dq 3, 0
+    dq -2, -1
+    dq 10, 0
+    dq 100, 0
+    dq 255, 0
+    dq 256, 0
+    dq 65535, 0
+    dq 65536, 0
+    dq 0x7FFFFFFF, 0                  ; INT32_MAX
+    dq 0x80000000, 0                  ; INT32_MAX + 1
+    dq -0x80000000, -1                ; INT32_MIN
+    dq 0xFFFFFFFF, 0                  ; UINT32_MAX
+    dq 0x7FFFFFFFFFFFFFFF, 0          ; INT64_MAX
+    dq 0x8000000000000000, -1         ; INT64_MIN
+    dq 0xFFFFFFFFFFFFFFFF, 0          ; UINT64_MAX
+section .text
+
+; bool find_example(State *st, const Lin *goal, bool ne, int *syms, __int128 *vals, int *count)
+;   Looks for values that fit every fact known about them and still break the
+;   goal (goal < 0, or with ne goal == 0). Only tried when few values are
+;   involved; false when none is found. On success syms[0..*count) are the
+;   values' symbols and vals[] what each one is.
+;   rdi = st, rsi = goal, edx = ne, rcx = syms, r8 = vals, r9 = count
+;   rbx = syms, r12 = goal, r13d = n, r14 = f (a fact), later q, r15d = nrows
+FE_ROWS   equ 0             ; FactNode *rows[64]
+FE_AT     equ 512           ; int at[EX_SYMS]
+FE_ST     equ 536
+FE_VALS   equ 544
+FE_COUNT  equ 552
+FE_NE     equ 560
+FE_NDIS   equ 564           ; rows before this are facts, rows after it are "not equal" facts
+FE_NTRIES equ 568
+FE_PASS   equ 572
+FE_GREW   equ 576
+FE_K      equ 580
+FE_SIZE   equ 584
+find_example:
+    PENTER FE_SIZE
+    mov [rsp+FE_ST], rdi
+    mov r12, rsi
+    movzx edx, dl
+    mov [rsp+FE_NE], edx
+    mov rbx, rcx
+    mov [rsp+FE_VALS], r8
+    mov [rsp+FE_COUNT], r9
+    mov dword [rsp+FE_NTRIES], EX_NTRIES
+    xor r13d, r13d
+    xor ecx, ecx                      ; i
+.goal_syms:
+    cmp ecx, [r12+Lin.n]
+    jge .rows
+    cmp r13d, EX_SYMS
+    je .no
+    mov rax, [r12+Lin.coef+rcx*8]
+    cmp rax, EX_COEF
+    jg .no
+    cmp rax, -EX_COEF
+    jl .no
+    mov eax, [r12+Lin.sym+rcx*4]
+    mov [rbx+r13*4], eax
+    inc r13d
+    inc ecx
+    jmp .goal_syms
+.rows:
+    ; every fact that shares a value with the goal, directly or through another
+    ; fact, must hold too
+    xor r15d, r15d
+    mov dword [rsp+FE_NDIS], 0
+    mov dword [rsp+FE_PASS], 0
+.sweep:                               ; again for as long as a row was added
+    mov dword [rsp+FE_GREW], 0
+    mov rax, [rsp+FE_ST]
+    mov r14, [rax+St.facts]
+    cmp dword [rsp+FE_PASS], 0
+    je .fact
+    mov r14, [rax+St.diseq]
+.fact:
+    test r14, r14
+    je .swept
+    mov rdi, r14                      ; hit: it mentions one of the values
+    mov rsi, rbx
+    mov edx, r13d
+    call lin_hits
+    test al, al
+    je .fact_next
+    xor ecx, ecx                      ; have: it is a row already
+.have:
+    cmp ecx, r15d
+    jge .new_row
+    cmp [rsp+FE_ROWS+rcx*8], r14
+    je .fact_next
+    inc ecx
+    jmp .have
+.new_row:
+    cmp r15d, 64
+    je .no
+    mov dword [rsp+FE_K], 0
+.row_syms:                            ; the other values it mentions join in
+    mov ecx, [rsp+FE_K]
+    cmp ecx, [r14+FN.l+Lin.n]
+    jge .row_done
+    mov rdi, rbx
+    mov esi, r13d
+    mov edx, [r14+FN.l+Lin.sym+rcx*4]
+    call int_in
+    test al, al
+    jne .row_sym_next
+    cmp r13d, EX_SYMS
+    je .no
+    mov ecx, [rsp+FE_K]
+    mov rax, [r14+FN.l+Lin.coef+rcx*8]
+    cmp rax, EX_COEF
+    jg .no
+    cmp rax, -EX_COEF
+    jl .no
+    mov eax, [r14+FN.l+Lin.sym+rcx*4]
+    mov [rbx+r13*4], eax
+    inc r13d
+.row_sym_next:
+    inc dword [rsp+FE_K]
+    jmp .row_syms
+.row_done:
+    mov [rsp+FE_ROWS+r15*8], r14
+    inc r15d
+    mov dword [rsp+FE_GREW], 1
+.fact_next:
+    mov r14, [r14+FN.next]
+    jmp .fact
+.swept:
+    cmp dword [rsp+FE_GREW], 0
+    jne .sweep
+    cmp dword [rsp+FE_PASS], 0
+    jne .rows_done
+    mov [rsp+FE_NDIS], r15d
+    mov dword [rsp+FE_PASS], 1
+    jmp .sweep
+.rows_done:
+    cmp r13d, 3
+    jle .search
+    mov dword [rsp+FE_NTRIES], 8
+.search:
+    pxor xmm0, xmm0                   ; at[] = {0}
+    movdqu [rsp+FE_AT], xmm0
+    mov dword [rsp+FE_AT+16], 0
+.try:
+    xor ecx, ecx                      ; vals[i] = tries[at[i]]
+    mov rdx, [rsp+FE_VALS]
+    lea rsi, [ex_tries]
+.fill:
+    cmp ecx, r13d
+    jge .filled
+    movsxd rax, dword [rsp+FE_AT+rcx*4]
+    shl rax, 4
+    movdqu xmm0, [rsi+rax]
+    mov rax, rcx
+    shl rax, 4
+    movdqu [rdx+rax], xmm0
+    inc ecx
+    jmp .fill
+.filled:
+    mov rdi, r12
+    call .value                       ; g
+    cmp dword [rsp+FE_NE], 0          ; fits = ne ? g == 0 : g < 0
+    je .want_below
+    or rax, rdx
+    jne .advance
+    jmp .check_rows
+.want_below:
+    test rdx, rdx
+    jns .advance
+.check_rows:
+    xor r14d, r14d                    ; q
+.row:
+    cmp r14d, r15d
+    jge .found
+    mov rdi, [rsp+FE_ROWS+r14*8]
+    call .value                       ; v
+    cmp r14d, [rsp+FE_NDIS]
+    jge .row_ne
+    test rdx, rdx                     ; a fact: v >= 0
+    js .advance
+    jmp .row_next
+.row_ne:
+    or rax, rdx                       ; a "not equal" fact: v != 0
+    je .advance
+.row_next:
+    inc r14d
+    jmp .row
+.found:
+    mov rax, [rsp+FE_COUNT]
+    mov [rax], r13d
+    mov eax, 1
+    PLEAVE
+.advance:                             ; the next combination, counting in at[]
+    xor ecx, ecx
+.carry:
+    cmp ecx, r13d
+    jge .no                           ; every combination was tried
+    mov eax, [rsp+FE_AT+rcx*4]
+    inc eax
+    mov [rsp+FE_AT+rcx*4], eax
+    cmp eax, [rsp+FE_NTRIES]
+    jne .try
+    mov dword [rsp+FE_AT+rcx*4], 0
+    inc ecx
+    jmp .carry
+.no:
+    xor eax, eax
+    PLEAVE
+
+; find_example's helper (rsp = find_example's rsp - 8):
+; rax:rdx = lin_value(rdi, syms, vals, n)
+.value:
+    sub rsp, 8
+    mov rsi, rbx
+    mov rdx, [rsp+16+FE_VALS]
+    mov ecx, r13d
+    call lin_value
+    add rsp, 8
+    ret
+
+; void explain_missing(SB *m, bool say_need, const char *otherwise)
+;   Adds to a message what the compiler was missing: the fact itself, written as
+;   source (when say_need), an example of values it cannot rule out, and what to
+;   do about it. Forgets the question.   rdi = m, esi = say_need, rdx = otherwise
+;   rbx = m, r12 = st, r13 = need, r14d = say_need, then i, r15d = said
+XM_VALS   equ 0             ; __int128 vals[EX_SYMS]
+XM_SYMS   equ 80            ; int syms[EX_SYMS]
+XM_COUNT  equ 104
+XM_OTHER  equ 112           ; otherwise
+XM_NAME   equ 120           ; a value's text
+XM_SIZE   equ 128
+explain_missing:
+    PENTER XM_SIZE
+    mov rbx, rdi
+    movzx r14d, sil
+    mov [rsp+XM_OTHER], rdx
+    xor r13d, r13d                    ; need = NULL
+    cmp byte [missing+Missing.set], 0
+    je .otherwise
+    cmp dword [missing+Missing.goal+Lin.n], 0
+    jne .asked
+    mov rdi, rbx
+    lea rsi, [msg_certainly_false]
+    call sb_puts
+    jmp .otherwise
+.asked:
+    mov r12, [missing+Missing.st]
+    test r14d, r14d
+    je .example
+    mov rdi, r12
+    lea rsi, [missing+Missing.goal]
+    movzx edx, byte [missing+Missing.ne]
+    call goal_text
+    mov r13, rax
+    test r13, r13
+    je .example
+    mov rdi, rbx
+    lea rsi, [fmt_not_shown]
+    mov rdx, r13
+    xor eax, eax
+    call sb_printf
+.example:
+    mov dword [rsp+XM_COUNT], 0
+    xor r15d, r15d
+    mov rdi, r12
+    lea rsi, [missing+Missing.goal]
+    movzx edx, byte [missing+Missing.ne]
+    lea rcx, [rsp+XM_SYMS]
+    lea r8, [rsp+XM_VALS]
+    lea r9, [rsp+XM_COUNT]
+    call find_example
+    test al, al
+    je .help
+    xor r14d, r14d
+.value:
+    cmp r14d, [rsp+XM_COUNT]
+    jge .help
+    mov rdi, r12
+    mov esi, [rsp+XM_SYMS+r14*4]
+    call sym_text
+    test rax, rax
+    je .value_next
+    mov [rsp+XM_NAME], rax
+    lea rdi, [missing+Missing.goal]   ; only the values the goal itself talks about
+    mov esi, [rsp+XM_SYMS+r14*4]
+    call lin_has_sym
+    test al, al
+    je .value_next
+    lea rdx, [str_for_example]
+    test r15d, r15d
+    je .intro
+    lea rdx, [str_and]
+.intro:
+    mov rdi, rbx
+    lea rsi, [fmt_value_is]
+    mov rcx, [rsp+XM_NAME]
+    xor eax, eax
+    call sb_printf
+    mov rax, r14
+    shl rax, 4
+    mov rdx, [rsp+XM_VALS+rax]
+    mov rcx, [rsp+XM_VALS+rax+8]
+    lea rsi, [fmt_lld]
+    test rcx, rcx                     ; vals[i] > INT64_MAX: printed as unsigned
+    js .print
+    jne .unsigned
+    test rdx, rdx
+    jns .print
+.unsigned:
+    lea rsi, [fmt_llu]
+.print:
+    mov rdi, rbx
+    xor eax, eax
+    call sb_printf
+    inc r15d
+.value_next:
+    inc r14d
+    jmp .value
+.help:
+    test r13, r13
+    je .otherwise
+    ; a fact about parameters alone (or the fields of a struct parameter) can be
+    ; asked of the callers
+    mov rax, [cur_fn]
+    cmp byte [rax+Func.is_lambda], 0
+    jne .elsewhere
+    cmp byte [rax+Func.is_task], 0
+    jne .elsewhere
+    xor r14d, r14d
+.param:
+    cmp r14d, [missing+Missing.goal+Lin.n]
+    jge .callers
+    mov rdi, r12
+    lea rax, [missing+Missing.goal+Lin.sym]
+    mov esi, [rax+r14*4]
+    call sym_bind
+    test rax, rax
+    je .elsewhere
+    mov rcx, [rax+Bind.key+Key.root]
+    cmp dword [rax+Bind.key+Key.nf], 0
+    je .root
+    mov rdx, [rcx+CVar.type]
+    cmp dword [rdx+Type.kind], TY_STRUCT
+    jne .elsewhere
+.root:
+    cmp byte [rcx+CVar.is_param], 0
+    je .elsewhere
+    cmp byte [rcx+CVar.is_ref], 0
+    jne .elsewhere
+    mov rdx, [cur_fn]
+    cmp [rcx+CVar.fn], rdx
+    jne .elsewhere
+    inc r14d
+    jmp .param
+.callers:
+    mov rdi, rbx
+    lea rsi, [fmt_help_requires]
+    mov rdx, r13
+    mov rax, [cur_fn]
+    mov rcx, [rax+Func.name]
+    mov r8, r13
+    xor eax, eax
+    call sb_printf
+    jmp .otherwise
+.elsewhere:
+    mov rdi, rbx
+    lea rsi, [fmt_help_state]
+    mov rdx, r13
+    xor eax, eax
+    call sb_printf
+.otherwise:
+    test r13, r13
+    jne .done
+    mov rdi, rbx
+    lea rsi, [fmt_help]
+    mov rdx, [rsp+XM_OTHER]
+    xor eax, eax
+    call sb_printf
+.done:
+    mov byte [missing+Missing.set], 0
+    PLEAVE
+
+; bool plain_cond(CExpr *c)
+;   A condition made only of comparisons joined by `&&`: when it cannot be
+;   proved, the question that failed last is the part that is missing.
+;   rdi = c;  rbx = c
+plain_cond:
+    test rdi, rdi
+    je .no
+    mov eax, [rdi+CExpr.kind]
+    cmp eax, CE_CMP
+    je .yes
+    cmp eax, CE_AND
+    jne .no
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx+CExpr.a]
+    call plain_cond
+    test al, al
+    je .both
+    mov rdi, [rbx+CExpr.b]
+    call plain_cond
+.both:
+    pop rbx
+    ret
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; void strict_error(Loc loc, const char *what, const char *detail)
+;   The message for an obligation that had to be proved and was not.
+;   rdi:esi = loc, rdx = what, rcx = detail
+;   rbx = loc (first 8 bytes), r12d = loc.col, r13 = what, r14 = detail, r15d = own
+;   frame: [rsp] SB m
+strict_error:
+    PENTER SB_size
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13, rdx
+    mov r14, rcx
+    pxor xmm0, xmm0                   ; m = {0}
+    movdqu [rsp], xmm0
+    mov qword [rsp+16], 0
+    ; own: the function, or one it was written in, is strict itself
+    xor r15d, r15d
+    mov rax, [cur_fn]
+.owner:
+    test rax, rax
+    je .owner_known
+    cmp byte [rax+Func.is_strict], 0
+    je .outer
+    mov r15d, 1
+.outer:
+    cmp byte [rax+Func.is_lambda], 0
+    je .owner_known
+    mov rax, [rax+Func.outer]
+    jmp .owner
+.owner_known:
+    test r15d, r15d
+    je .by_option
+    mov rdi, [cur_fn]
+    call owner_name
+    mov rcx, rax
+    lea rdi, [rsp]
+    lea rsi, [fmt_strict_fn]
+    mov rdx, r14
+    xor eax, eax
+    call sb_printf
+    jmp .explain
+.by_option:
+    lea rdi, [rsp]
+    lea rsi, [fmt_strict_option]
+    mov rdx, r14
+    xor eax, eax
+    call sb_printf
+.explain:
+    ; for an overflow the limit itself is not worth showing: the choices are
+    mov rdi, r13
+    lea rsi, [str_overflow]
+    call strcmp
+    test eax, eax
+    jne .settle
+    lea rdi, [rsp]
+    xor esi, esi
+    lea rdx, [str_help_wrap]
+    call explain_missing
+    jmp .report
+.settle:
+    lea rdi, [rsp]
+    mov esi, 1
+    lea rdx, [str_help_settle]
+    call explain_missing
+.report:
+    lea rdi, [rsp]
+    call sb_str
+    mov rcx, rax
+    mov rdi, rbx
+    mov esi, r12d
+    lea rdx, [fmt_s]
+    xor eax, eax
+    call error_at
+    mov rdi, [rsp+SB.data]
+    call free
+    PLEAVE
+
+section .rodata
+str_this:            db "this", 0
+fmt_tuple_part:      db "%s.%d", 0
+fmt_field:           db "%s.%s", 0
+fmt_len:             db "len(%s)", 0
+fmt_times:           db "%lld * %s", 0
+fmt_plus:            db "%s + %s", 0
+fmt_plus_c:          db "%s + %lld", 0
+fmt_lld:             db "%lld", 0
+fmt_llu:             db "%llu", 0
+fmt_s:               db "%s", 0
+fmt_goal_ne:         db "%s != %s", 0
+fmt_goal_gt0:        db "%s > 0", 0
+fmt_goal_lt:         db "%s < %s", 0
+fmt_goal_ge:         db "%s >= %s", 0
+fmt_goal_le:         db "%s <= %s", 0
+msg_certainly_false: db 10, "note: with the values known at this point, it is certainly false", 0
+fmt_not_shown:       db 10, "note: what could not be shown: `%s`", 0
+str_for_example:     db 10, "note: for example, nothing here rules out ", 0
+str_and:             db " and ", 0
+fmt_value_is:        db "%s`%s` = ", 0
+fmt_help_requires:   db 10, "help: add `requires %s` to `%s`, or test it first with `if (%s)`", 0
+fmt_help_state:      db 10, "help: test it first with `if (%s)`, or state it where it becomes true: a loop's `invariant`, or the `ensures` of the function that makes the value", 0
+fmt_help:            db 10, "help: %s", 0
+fmt_strict_fn:       db "%s", 10, "note: `%s` is strict, so this must be proved when compiling", 0
+fmt_strict_option:   db "%s", 10, "note: the program is built with `--strict`, so this must be proved when compiling", 0
+str_help_wrap:       db "if wrapping around is what is meant, use `+%`, `-%` or `*%`; if not, bound the values with a test or a `requires`", 0
+str_help_settle:     db "add a test, a `requires`, or an `invariant` that settles it", 0
+section .text
+
+; ======================================================================== counting obligations
+
 ; void oblige_at(Loc loc, bool proved, const char *what, const char *detail)
 ;   Counts one obligation of the current function; one not proved is listed in
-;   the report, and in strict code it is an error.
+;   the report, and in strict code it is an error. Either way the question that
+;   was left open is forgotten.
 ;   rdi:esi = loc, edx = proved, rcx = what, r8 = detail
 ;   rbx = loc (first 8 bytes), r12d = loc.col, r13 = detail, r14 = what
 oblige_at:
@@ -2500,6 +3487,7 @@ oblige_at:
     test dl, dl
     je .left
     inc dword [cur_proved]
+    mov byte [missing+Missing.set], 0
 .ret:
     ret
 .left:
@@ -2520,26 +3508,19 @@ oblige_at:
     mov [rax+Left.what], r14
     cmp byte [cur_strict], 0
     je .done
-    mov rdi, [cur_fn]
-    call owner_name
-    mov r8, rax
     mov rdi, rbx
     mov esi, r12d
-    lea rdx, [msg_strict]
+    mov rdx, r14
     mov rcx, r13
-    xor eax, eax
-    call error_at
+    call strict_error
 .done:
+    mov byte [missing+Missing.set], 0
     add rsp, 8
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
-
-section .rodata
-msg_strict: db "%s; `%s` is strict, so this must be proved. Add a test, a `requires`, or an `invariant` that settles it", 0
-section .text
 
 ; void oblige(CExpr *e, bool proved, const char *what, const char *detail)
 ;   An obligation carried by an expression: also marks the node.
@@ -3081,7 +4062,9 @@ EC_JUNK   equ 400           ; Val (an ignored result)
 EC_TMP    equ 544           ; FactNode *tmp[96]
 EC_NT     equ 1312
 EC_WHAT   equ 1320
-EC_SIZE   equ 1328
+EC_WHY    equ 1328          ; Missing why: the question the first failing `requires` left open
+EC_BAD    equ 1488          ; which `requires` failed first, or -1
+EC_SIZE   equ 1496
 ev_call:
     PENTER EC_SIZE
     mov [rsp+EC_OUT], rdi
@@ -3319,6 +4302,9 @@ ev_call:
     je .requires_done
     inc dword [recording_off]
     mov dword [rsp+EC_ALL], 1
+    mov dword [rsp+EC_BAD], -1
+    lea rdi, [rsp+EC_WHY]
+    ZEROB rdi, Missing_size
     mov dword [rsp+EC_T], 0
 .req_loop:
     mov ecx, [rsp+EC_T]
@@ -3337,6 +4323,17 @@ ev_call:
     test al, al
     jne .req_shown
     mov dword [rsp+EC_ALL], 0
+    cmp dword [rsp+EC_BAD], 0
+    jge .req_shown
+    mov eax, [rsp+EC_T]               ; the first one that fails is the one reported
+    mov [rsp+EC_BAD], eax
+    call .req_cond
+    mov rdi, rax
+    call plain_cond
+    test al, al
+    je .req_shown
+    lea rdi, [rsp+EC_WHY]
+    COPYB rdi, missing, Missing_size
 .req_shown:
     call .req_cond                    ; it holds once the call has returned
     lea rdi, [rsp+EC_SC]
@@ -3352,6 +4349,8 @@ ev_call:
     jne .req_all
     mov byte [r13+Func.caller_unproved], 1
 .req_all:
+    lea rsi, [rsp+EC_WHY]
+    COPYB missing, rsi, Missing_size
     lea rdi, [fmt_req_detail]
     mov rsi, [r13+Func.name]
     xor eax, eax
@@ -3367,6 +4366,19 @@ ev_call:
     mov rdi, [r12+CExpr.loc]
     mov esi, [r12+CExpr.loc+8]
     call oblige_at
+    cmp dword [rsp+EC_ALL], 0
+    jne .requires_done
+    cmp byte [cur_strict], 0
+    je .requires_done
+    movsxd rcx, dword [rsp+EC_BAD]    ; point at the clause that was not shown
+    mov rax, [r13+Func.req]
+    mov rax, [rax+rcx*8]
+    mov rdi, [rax+CStmt.loc]
+    mov esi, [rax+CStmt.loc+8]
+    lea rdx, [fmt_req_this]
+    mov rcx, [r13+Func.name]
+    xor eax, eax
+    call note_at
 .requires_done:
     mov rdi, [rsp+EC_OUT]
     lea rsi, [rsp+EC_SC]
@@ -3677,9 +4689,10 @@ ev_call:
 section .rodata
 fmt_req_what:   db "requires of %s", 0
 fmt_req_detail: db "cannot show that the `requires` of `%s` holds here", 0
+fmt_req_this:   db "`%s` requires this", 0
 str_min:        db "min", 0
 str_max:        db "max", 0
-msg_par:        db "cannot show that each pass of the parallel loop stays in its own part of the list: this index must be at least `%s` times the stripe's width, and less than one width more", 0
+msg_par:        db "cannot show that each pass of the parallel loop stays in its own part of the list", 10, "note: this index must be at least `%s` times the stripe's width, and less than one width more", 0
 align 16
 novalue:        times Val_size db 0     ; NOVAL: no value known
 section .text
@@ -3770,7 +4783,7 @@ par_oblige:
     test r14d, r14d
     je .fail
     inc dword [cur_proved]
-    PLEAVE
+    jmp .forget
 .fail:
     mov rdi, [r12+CExpr.loc]
     mov esi, [r12+CExpr.loc+8]
@@ -3779,6 +4792,8 @@ par_oblige:
     mov rcx, [rax+CVar.name]
     xor eax, eax
     call error_at
+.forget:
+    mov byte [missing+Missing.set], 0
     PLEAVE
 .ret:
     ret
@@ -4800,6 +5815,17 @@ ev_args:
     PLEAVE
 
 ; Val ev(State *st, CExpr *e, bool run)
+;   The value of an expression (ev_node does the work). Finishing any expression
+;   forgets the question the facts could not answer.
+;   rdi = out, rsi = st, rdx = e, ecx = run
+ev:
+    sub rsp, 8
+    call ev_node
+    mov byte [missing+Missing.set], 0
+    add rsp, 8
+    ret
+
+; Val ev_node(State *st, CExpr *e, bool run)
 ;   The value of an expression, as a linear form, when it is a whole number or a
 ;   length. With run, the expression is worked out for real: its obligations are
 ;   counted and what it changes is recorded. Without, it is only named (for
@@ -4821,7 +5847,7 @@ EV_ND     equ 720           ; Need
 EV_LZ     equ 1056          ; Lin
 EV_LOHI   equ 1184          ; __int128 lo, hi
 EV_SIZE   equ 1216
-ev:
+ev_node:
     PENTER EV_SIZE
     mov rbx, rdi
     mov r12, rsi
@@ -5553,7 +6579,7 @@ ev:
     mov rax, rbx
     PLEAVE
 
-; ev's helpers, run in its frame (rsp = ev's rsp - 8): work out e->a, e->b or the
+; ev_node's helpers, run in its frame (rsp = ev_node's rsp - 8): work out e->a, e->b or the
 ; expression in rdx for real, ignoring the value.
 .eval_a:
     mov rdx, [r13+CExpr.a]
@@ -7285,7 +8311,9 @@ XS_SB     equ 480           ; State b
 XS_KEY    equ 528           ; Key
 XS_FLAG   equ 552           ; bool (through)
 XS_WHAT   equ 560
-XS_SIZE   equ 576
+XS_WHY    equ 576           ; Missing why: the question a plain condition left open
+XS_M      equ 736           ; SB m: the message about an `assert`
+XS_SIZE   equ 760
 ex_stmt:
     PENTER XS_SIZE
     mov rbx, rdi
@@ -7537,6 +8565,17 @@ ex_stmt:
     mov rsi, [r12+CStmt.e]
     call prove
     movzx r15d, al                    ; ok
+    lea rdi, [rsp+XS_WHY]             ; why = {0}, or the question that failed last
+    ZEROB rdi, Missing_size
+    test r15d, r15d
+    jne .check_effects
+    mov rdi, [r12+CStmt.e]
+    call plain_cond
+    test al, al
+    je .check_effects
+    lea rdi, [rsp+XS_WHY]
+    COPYB rdi, missing, Missing_size
+.check_effects:
     ; a test whose condition does something (prints, changes a variable) still has
     ; to run, proved or not
     test r15d, r15d
@@ -7574,11 +8613,31 @@ ex_stmt:
     inc dword [cur_proved]
     jmp .assume_it
 .assert_failed:
+    pxor xmm0, xmm0                   ; m = {0}
+    movdqu [rsp+XS_M], xmm0
+    mov qword [rsp+XS_M+16], 0
+    lea rdi, [rsp+XS_M]
+    lea rsi, [msg_assert]
+    call sb_puts
+    lea rsi, [rsp+XS_WHY]
+    COPYB missing, rsi, Missing_size
+    lea rdi, [rsp+XS_M]
+    mov esi, 1
+    lea rdx, [str_assert_settle]
+    call explain_missing
+    lea rdi, [rsp+XS_M]
+    lea rsi, [msg_assert_check]
+    call sb_puts
+    lea rdi, [rsp+XS_M]
+    call sb_str
+    mov rcx, rax
     mov rdi, [r12+CStmt.loc]
     mov esi, [r12+CStmt.loc+8]
-    STRLIT rdx, "cannot prove this `assert`. An `assert` must be shown true when compiling; use `check` to test it while running instead"
+    lea rdx, [fmt_s]
     xor eax, eax
     call error_at
+    mov rdi, [rsp+XS_M+SB.data]
+    call free
     jmp .assume_it
 .not_assert:
     lea rcx, [str_check]
@@ -7625,6 +8684,8 @@ ex_stmt:
     inc dword [cur_proved]
     jmp .assume_it
 .oblige_check:
+    lea rsi, [rsp+XS_WHY]
+    COPYB missing, rsi, Missing_size
     lea rdi, [fmt_holds]
     mov rsi, [rsp+XS_WHAT]
     xor eax, eax
@@ -7662,6 +8723,10 @@ str_decreases:  db "decreases", 0
 str_forall:     db "forall", 0
 str_exists:     db "exists", 0
 fmt_holds:      db "cannot show that this `%s` holds", 0
+msg_assert:     db "cannot prove this `assert`", 10, "note: an `assert` must be shown true when compiling", 0
+str_assert_settle: db "add a test, a `requires` or an `invariant` that settles it", 0
+msg_assert_check: db 10, "help: or use `check` instead, which tests it while the program runs", 0
+msg_need_strict: db "%s", 10, "note: `%s` is strict, so this must be proved when compiling", 10, "help: add a test, a `requires`, or an `invariant` that settles it", 0
 section .text
 
 ; void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc)
@@ -8146,7 +9211,7 @@ prove_program:
     je .need_next
     mov rdi, [r15+Need.loc]
     mov esi, [r15+Need.loc+8]
-    lea rdx, [msg_strict]
+    lea rdx, [msg_need_strict]
     mov rcx, [r15+Need.detail]
     mov rax, [rbx+FR.fn]
     mov r8, [rax+Func.name]
