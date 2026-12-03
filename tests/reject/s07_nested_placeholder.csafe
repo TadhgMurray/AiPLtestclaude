@@ -1,0 +1,6 @@
+// Breaks 7.9: a function declared in a block has no type placeholders of its own.
+int main() {
+    T first(T[] xs) requires len(xs) > 0 { return xs[0]; } // ERROR
+    print(first([1, 2]));
+    return 0;
+}

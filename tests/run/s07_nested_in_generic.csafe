@@ -1,0 +1,14 @@
+// 7.9: a function declared in a block of a generic function uses that function's placeholders.
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
+    T bigger(T a, T b) { return a < b ? b : a; }
+    T best = xs[0];
+    for x in xs { best = bigger(best, x); }
+    return best;
+}
+
+int main() {
+    print(largest([3, 9, 2]));
+    print(largest(["b", "a"]));
+    print(largest([1.5, -2.0]));
+    return 0;
+}

@@ -1,0 +1,7 @@
+s07_nested_placeholder.csafe:3:5: error: there is no type named `T`, and a function declared in a block cannot have type placeholders
+  |
+3 |     T first(T[] xs) requires len(xs) > 0 { return xs[0]; } // ERROR
+  |     ^
+  = help: declare `first` outside the function, where `T` is a placeholder
+
+csafe: 1 error

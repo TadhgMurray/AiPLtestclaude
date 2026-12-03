@@ -2012,7 +2012,7 @@ static bool misplaced_decl(Parser *p) {
         longjmp(*p->top_rec, 2);
     }
     if (cur(p)->loc.col > p->toks[p->item_start].loc.col) {
-        if (generic) perr(p, name->loc, "a function declared in a block cannot have type parameters\nhelp: declare `%s` outside %s", name->text, fname);
+        if (generic) perr(p, name->loc, "a function declared in a block cannot have type placeholders\nhelp: declare `%s` outside %s", name->text, fname);
         if (!is_type) return true;
         perr(p, name->loc, "the type `%s` is declared inside the %s %s\nhelp: declare it outside %s: a function cannot hold a type",
              name->text, in, fname, fname);

@@ -1,0 +1,7 @@
+s07_nested_placeholder_list.csafe:3:11: error: a function declared in a block cannot have type placeholders
+  |
+3 |     Value pick[Key, Value](map[Key, Value] m, Key k) requires k in m { return m[k]; } // ERROR
+  |           ^^^^
+  = help: declare `pick` outside `main`
+
+csafe: 1 error

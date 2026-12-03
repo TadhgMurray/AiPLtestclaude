@@ -1,6 +1,7 @@
-s03_where_reserved.csafe:3:9: error: expected a name for the variable, but found `where`, which is a reserved word
+s03_where_reserved.csafe:3:9: error: `where` is a reserved word, so it cannot be the name of a variable
   |
 3 |     int where = 3; // ERROR
   |         ^^^^^
+  = help: choose another name
 
 csafe: 1 error

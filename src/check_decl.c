@@ -989,6 +989,26 @@ static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
     if (t->kind == TE_FUNC) implied_placeholders(f, t->ret, out);
 }
 
+// A function declared in a block has no placeholders of its own. The first type of its
+// signature that would be one in a function of the file: a type named by one capital letter
+// that is neither a type in scope nor a placeholder of the functions around it. False when
+// there is none.
+bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc) {
+    TParamVec v = {0};
+    implied_placeholders(d, d->ret, &v);
+    for (int i = 0; i < d->nparams; i++) implied_placeholders(d, d->params[i].type, &v);
+    for (int k = 0; k < v.len; k++) {
+        bool known = false;
+        for (Func *o = ctx->fn; o && !known; o = o->outer) {
+            FuncDecl *od = o->decl;
+            for (int i = 0; od && i < od->ntparams; i++) if (od->tparams[i].name == v.data[k].name) known = true;
+            for (int i = 0; od && od->owner && i < od->owner->ntparams; i++) if (od->owner->tparams[i].name == v.data[k].name) known = true;
+        }
+        if (!known) { *name = v.data[k].name; *loc = v.data[k].loc; return true; }
+    }
+    return false;
+}
+
 // What a placeholder must provide is an interface, or one of the four built-in ones.
 static void check_bound(Module *m, TParam *tp) {
     const char *c = tp->constraint;

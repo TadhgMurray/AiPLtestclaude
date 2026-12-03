@@ -86,6 +86,7 @@ Func *func_instance(FuncDecl *d, Type **targs, int n);
 Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n);
 Func *new_lambda_func(FnCtx *ctx, Expr *lam);
 Func *new_nested_func(FnCtx *ctx, FuncDecl *d);
+bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc);
 void check_nested_func(FnCtx *ctx, Stmt *s);
 void note_nested_elsewhere(FnCtx *ctx, const char *name);
 void ensure_checked(Func *f);

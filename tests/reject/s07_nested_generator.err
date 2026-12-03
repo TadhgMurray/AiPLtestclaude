@@ -1,6 +1,6 @@
 s07_nested_generator.csafe:3:17: error: a function declared in a block cannot be a generator
   |
-3 |     stream<int> upto(int n) { // ERROR
+3 |     stream[int] upto(int n) { // ERROR
   |                 ^^^^
   = help: declare `upto` outside the function
 

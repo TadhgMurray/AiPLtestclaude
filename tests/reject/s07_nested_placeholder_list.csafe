@@ -1,0 +1,5 @@
+// Breaks 7.9: a function declared in a block cannot list type placeholders.
+int main() {
+    Value pick[Key, Value](map[Key, Value] m, Key k) requires k in m { return m[k]; } // ERROR
+    return 0;
+}

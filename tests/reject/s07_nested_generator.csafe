@@ -1,6 +1,6 @@
 // Breaks 7.9: a function declared in a block cannot be a generator.
 int main() {
-    stream<int> upto(int n) { // ERROR
+    stream[int] upto(int n) { // ERROR
         for i in 0..n { yield i; }
     }
     for x in upto(3) { print(x); }

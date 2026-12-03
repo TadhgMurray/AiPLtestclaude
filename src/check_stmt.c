@@ -1438,6 +1438,11 @@ void check_nested_func(FnCtx *ctx, Stmt *s) {
             bad = true;
         }
     }
+    const char *ph; Loc ph_loc;
+    if (!bad && nested_placeholder(ctx, d, &ph, &ph_loc)) {
+        error_at(ph_loc, "there is no type named `%s`, and a function declared in a block cannot have type placeholders\nhelp: declare `%s` outside the function, where `%s` is a placeholder", ph, d->name, ph);
+        bad = true;
+    }
     Func *f = bad ? NULL : new_nested_func(ctx, d);
     if (f && f->ret->kind == TY_STREAM) {
         error_at(d->loc, "a function declared in a block cannot be a generator\nhelp: declare `%s` outside the function", d->name);

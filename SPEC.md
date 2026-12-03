@@ -924,7 +924,7 @@ int main() {
 - Its name is a fixed local holding the function as a value. It is visible from the declaration to the end of the block ([6.4](#64-scope)), and it cannot reuse a visible name ([6.5](#65-no-reuse-of-names)).
 - It can call itself. A call of itself in tail position starts it again, as at the top level ([7.3](#73-returning)). With `decreases`, each call of itself is tested.
 - It is a lambda with a name, and the rules for lambdas ([7.5](#75-lambdas-and-closures)) are the same: it gets its own copy of each variable it uses from around it, taken at the declaration, and cannot assign to them. Class instances are shared as always. Above, changing `base` after the declaration does not change what `add_base` adds.
-- Since it is called through its value, it cannot have type parameters, `ref` parameters or default values, and it cannot be a generator. Its `requires` are tested each time it starts ([11.3](#113-contracts)).
+- Since it is called through its value, it cannot have type placeholders of its own (it can use those of the function it is in), `ref` parameters or default values, and it cannot be a generator. Its `requires` are tested each time it starts ([11.3](#113-contracts)).
 - A type cannot be declared in a block.
 
 ---
