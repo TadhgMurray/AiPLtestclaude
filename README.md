@@ -93,7 +93,7 @@ The specification describes eight build stages. This table says where the implem
 shop.csafe:14:14: error: cannot show that the index is inside the list
    |
 14 |     return xs[len(xs) - 1];
-   |              ^
+   |            ~~^~~~~~~~~~~~~
    = note: `last` is strict, so this must be proved when compiling
    = note: what could not be shown: `len(xs) > 0`
    = note: for example, nothing here rules out `len(xs)` = 0
@@ -105,10 +105,12 @@ A message says what is wrong and where, what the compiler knows about it, and wh
 - A name that is not found gets the nearest one that would have been accepted (``did you mean `count`?``), and a name from another language gets its name here (`` `println` is called `print` in CSafe ``).
 - The parser knows the habits of other languages (`=` in a condition, `and`, `elif`, `new`, `let`, `const`, `def`, `switch`, `for (x in xs)`) and offers the reserved word that was meant for `retunr` or `strcut`.
 - A proof that fails says what could not be shown, in the words of the program, with values that nothing rules out, and where a `requires`, a test or an `invariant` would settle it.
+- The marker runs under the whole expression a message is about: `^` under the word at the place, `~` under the rest.
+- A syntax error does not end the run: the parser goes on with the next statement or declaration and reports every one it can tell apart. A missing `}` is reported once, where a function starts inside another, and the rest of the file is read as what it is.
 - One mistake gives one message, and warnings are held back until there are no errors.
 - `--messages json` prints the same messages as one JSON object per line.
 
-Both compilers print them identically. Every program in `tests/reject` and 33 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+Both compilers print them identically. Every program in `tests/reject` and 45 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 

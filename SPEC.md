@@ -1217,7 +1217,7 @@ A failed proof that is an error says three things, in the words of the program: 
 shop.csafe:14:14: error: cannot show that the index is inside the list
    |
 14 |     return xs[len(xs) - 1];
-   |              ^
+   |            ~~^~~~~~~~~~~~~
    = note: `last` is strict, so this must be proved when compiling
    = note: what could not be shown: `len(xs) > 0`
    = note: for example, nothing here rules out `len(xs)` = 0
@@ -1576,7 +1576,7 @@ shop.csafe:4:28: note: the parameter `label` is declared here
 ```
 
 1. **The headline**, on one line: `file:line:column: kind: text`. The kind is `error` or `warning`. Lines and columns start at 1, and columns count characters, not bytes. A tool that reads compiler output needs only this line.
-2. **The source line**, with a marker under the whole word, number, text or operator at that place.
+2. **The source line**, with a marker under it: `^` under the whole word, number, text or operator at that place and, when the message is about an expression, `~` under the rest of that expression, as in `~~~~~~^~~` under `maybe + 1`. Only the part of the expression on that line is marked.
 3. **`note:` lines**, which give what the compiler knows that explains the message, and **`help:` lines**, which say what to write instead. A message that can name a fix has a help line.
 4. **A second place**, when the mistake lies between two: the other declaration, the parameter, the `requires` that was not met. It has a headline of kind `note` and a source line of its own.
 
@@ -1588,20 +1588,29 @@ What a message must do:
 - **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
 - **Explain a failed proof** as described in [11.9](#119-the-proof-report).
 
-A syntax error ends the run, since what follows it cannot be read reliably. Other errors are collected, up to 20, and the run ends with their number (`csafe: 3 errors`). Warnings are printed only when there are no errors, so that a program with errors shows only what must be fixed first; `--quiet` hides them altogether.
+The compiler does not stop at the first syntax error. It reports the error, moves on to where the next statement, arm of a `case`, member of a type or declaration of the file starts, and goes on from there, so that one run reports every syntax error it can tell apart:
+
+- A `;` that is missing where the next line starts something new is reported and read past.
+- A function or a type that starts where a statement should be means a `}` is missing above it. This is said once, with the function that is still open, and the rest of the file is read as what it is.
+- Statements where a declaration should be mean the function before them has one `}` too many. This is said once, and they are read up to the `}` that was meant to end it.
+- An error that follows from one already reported is left out: a second one on the same line, a second one at the end of the file, and one in the declaration after a declaration that could not be read.
+- A mistake in the characters themselves (text or a comment that is not closed, a character that is not part of the language, a malformed number) is reported wherever it occurs in the file, and that file is not parsed in that run.
+
+A program with a syntax error is not checked further: its types and proofs are those of a program that could not be read whole. Errors are collected, up to 20, and the run ends with their number (`csafe: 3 errors`). Warnings are printed only when there are no errors, so that a program with errors shows only what must be fixed first; `--quiet` hides them altogether.
 
 With `--messages json` each message is one line holding a JSON object, for editors and other tools:
 
 ```
-{"kind":"error","file":"shop.csafe","line":10,"column":25,"width":1,
+{"kind":"error","file":"shop.csafe","line":10,"column":25,"width":1,"start":25,"end":25,
  "message":"the argument for `label` needs `string`, but this is `int`",
  "lines":["help: convert it with `string(...)`, or put it in text, as in `\"{value}\"`"],
- "notes":[{"file":"shop.csafe","line":4,"column":28,"width":5,"message":"the parameter `label` is declared here"}]}
+ "notes":[{"file":"shop.csafe","line":4,"column":28,"width":5,"start":28,"end":32,
+           "message":"the parameter `label` is declared here"}]}
 ```
 
-(shown here on four lines; the compiler writes it on one)
+(shown here on five lines; the compiler writes it on one)
 
-`width` is the length of the marker in characters, `lines` holds the note and help lines in order, and `notes` holds the second places. A message about the program as a whole has an empty `file` and line 0.
+`width` is the length of the `^` marker in characters; `start` and `end` are the first and last column, on that line, of the whole expression the message is about, and equal the marker's own columns when it is about one word. `lines` holds the note and help lines in order, and `notes` holds the second places. A message about the program as a whole has an empty `file` and line 0.
 
 [docs/ERRORS.md](docs/ERRORS.md) describes how the messages are written and tested.
 

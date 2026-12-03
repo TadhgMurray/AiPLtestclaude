@@ -23,7 +23,7 @@ In the order I would do them:
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decide before 1.0 |
 | C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
 | N1 | Types with a range or a condition | Shorter contracts | Large | Design first |
-| E1 | Recovery after a syntax error; longer explanations | Row 7 (errors) | Medium | Later |
+| E1 | Longer explanations per kind of mistake; fixes an editor can apply | Row 7 (errors) | Medium | Later |
 | K1 | A stop inside an isolated task becomes an error value | Long-running programs | Large | Idea only |
 
 A proposal marked "negative" removes more than it adds.
@@ -328,10 +328,13 @@ it is the one proposal here that makes the language larger in a way users must l
 
 ### E1. Messages: the next steps
 
-From [ERRORS.md §11](ERRORS.md#11-what-is-still-missing): recovery after a syntax
-error at the next statement, so that one run reports more than one; markers that
-cover a whole expression; a longer explanation per kind of mistake (`csafe explain`);
-and fixes that an editor can apply.
+Done since these notes were first written: the parser goes on after a syntax error,
+so one run reports more than one, and a marker covers the whole expression
+([ERRORS.md §7](ERRORS.md#7-after-a-syntax-error)).
+
+Still open, from [ERRORS.md §12](ERRORS.md#12-what-is-still-missing): recovery inside
+a statement (an error in the head of an `if` or a loop skips its body); a longer
+explanation per kind of mistake (`csafe explain`); and fixes that an editor can apply.
 
 ### K1. A stop inside an isolated task
 

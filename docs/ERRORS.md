@@ -22,7 +22,7 @@ shop.csafe:4:28: note: the parameter `label` is declared here
 | Part | What it is for |
 |---|---|
 | Headline: `file:line:column: kind: text` | What is wrong, at one place. One line, in the form editors and build tools already read. |
-| Source line and marker | Where. The marker covers the whole word, number, text or operator. Columns count characters, so the marker stays in place after `é` and after tabs. |
+| Source line and marker | Where. `^` covers the whole word, number, text or operator at the place. When the message is about an expression, `~` covers the rest of it, as in `~~~~~~^~~` under `maybe + 1`. Columns count characters, so the marker stays in place after `é` and after tabs. |
 | `= note:` | Something the compiler knows that explains the headline. |
 | `= help:` | What to write instead. |
 | A second place, kind `note` | The other end of the mistake: the first declaration, the parameter, the `requires`. |
@@ -72,7 +72,7 @@ before  strict.csafe:20:14: error: cannot show that the index is inside the list
 after   strict.csafe:20:14: error: cannot show that the index is inside the list
            |
         20 |     return xs[len(xs) - 1];
-           |              ^
+           |            ~~^~~~~~~~~~~~~
            = note: `last` is strict, so this must be proved when compiling
            = note: what could not be shown: `len(xs) > 0`
            = note: for example, nothing here rules out `len(xs)` = 0
@@ -184,7 +184,76 @@ known at this point, it is certainly false" instead of an example. For a calcula
 that may overflow, the example gives operands that overflow and the help names the
 wrapping operators `+%`, `-%`, `*%`.
 
-## 7. Warnings
+## 7. After a syntax error
+
+The parser does not stop at the first syntax error. It reports it, moves on to where
+the next statement, arm of a `case`, member of a type or declaration of the file
+starts, and goes on from there. One run of `tests/messages/syntax_several.csafe`
+reports fifteen, among them:
+
+```
+syntax_several.csafe:13:17: error: expected an expression, but found `;`
+   |
+13 |     int y = x * ;
+   |                 ^
+
+syntax_several.csafe:14:19: error: expected `)` to close the parenthesis, but found `;`
+   |
+14 |     int z = (x + 1;
+   |                   ^
+
+syntax_several.csafe:18:5: error: `retunr` is not a type
+   |
+18 |     retunr y;
+   |     ^^^^^^
+   = help: did you mean `return`?
+```
+
+Going on is only worth it if what is reported afterwards is true. A parser that has
+lost its place reports mistakes that are not there, and one of those costs the reader
+more than a second run would have. So the rule from §3 holds here too: one mistake,
+one message.
+
+| What the parser finds | What it does |
+|---|---|
+| A `;` is missing, and what follows starts on a new line (or is a `}` that ends its line) | Reports it and reads on as if the `;` were there. Nothing is skipped. |
+| Any other error in a statement, an arm, a member or a declaration | Skips to where the next one starts: after the `;` that ends it or the `}` that closes what it opened, before the `}` of the block it is in. A `{ ... }` after the error is stepped over whole. |
+| A function or a type starts where a statement should be | A `}` is missing above. Says so once, shows the function that is still open, and reads the rest as members of the type or declarations of the file. |
+| The same, but indented further than the function it is in | It was meant to be there. Says that a function cannot hold one, skips it, and reads on in the function. |
+| Statements where a declaration or a member should be | The function before them has one `}` too many. Says so once, reads them as statements, and goes on after the `}` that was meant to end the function. |
+| A `}` or `{` in the middle of a line that fits nothing | A slip in that line: stepped over with the rest of the statement. |
+| A second error on the same line; a second error at the end of the file; an error in the declaration after one that could not be read | Not reported: it follows from the one before. |
+| A mistake in the characters (text or a comment that is not closed, a character that is not part of the language, a malformed number) | The lexer reports every one in the file. That file is not parsed in this run, because its words cannot be trusted. |
+
+The two brace cases matter most, because a missing or extra `}` is what used to bury a
+program under errors:
+
+```
+syntax_missing_brace.csafe:10:5: error: the function `thrice` starts inside the function `twice`
+   |
+10 | int thrice(int x) {
+   |     ^^^^^^
+   = help: a `}` is missing above this line: `twice` is not closed yet
+syntax_missing_brace.csafe:3:5: note: `twice` starts here
+  |
+3 | int twice(int x) {
+  |     ^^^^^
+```
+
+After this message `thrice` and everything below it are read as usual, and a mistake
+further down is still found in the same run.
+
+After a syntax error nothing is checked. Types and proofs are checked on a program that
+could be read whole; on one that could not, they would report the holes the parser
+left. So a run shows either the syntax errors of a program or its other errors.
+
+How well this holds was measured by breaking valid test programs in one place (a
+token dropped, doubled, or replaced by a bracket, a `;`, a `=`, a `,` or a `.`). Of
+1,444 such programs, 1,411 (97.7%) get exactly one message. The others get two or
+three; in nearly all of them the slip took away a brace, which leaves two things to
+say: the token that does not fit, and the block that is now not closed.
+
+## 8. Warnings
 
 Warnings are for code that is accepted but could be better. There are two: a variable
 that never changes and is not declared `fixed`, and a `forall` or `exists` that could
@@ -192,7 +261,7 @@ not be proved and is therefore tested with a loop each time the program gets the
 They are printed only when there are no errors: a program with errors shows only what
 has to be fixed first. `--quiet` hides them.
 
-## 8. Colour and JSON
+## 9. Colour and JSON
 
 `--color auto|always|never`. With `auto`, the default, colour is used only when the
 messages go to a terminal, `NO_COLOR` is not set and `TERM` is not `dumb`. Colour marks
@@ -204,12 +273,13 @@ the kind and the marker; nothing is said by colour alone.
 |---|---|
 | `kind` | `"error"` or `"warning"`; `"stopped"` for the line that says the limit of 20 errors was reached |
 | `file`, `line`, `column` | The place. Line and column start at 1 and count characters. `""` and 0 for a message about the whole program. |
-| `width` | The length of the marker, in characters |
+| `width` | The length of the `^` marker, in characters |
+| `start`, `end` | The first and last column, on that line, of the whole expression the message is about (the `~` and `^` together). The marker's own columns when it is about one word. |
 | `message` | The headline text |
 | `lines` | The note and help lines, in order, each starting `note: ` or `help: ` |
-| `notes` | The second places: objects with `file`, `line`, `column`, `width`, `message` |
+| `notes` | The second places: objects with `file`, `line`, `column`, `width`, `start`, `end`, `message` |
 
-## 9. In the compilers
+## 10. In the compilers
 
 Both compilers print through the same four functions (`src/util.c`, `asm/util.asm`):
 
@@ -241,7 +311,23 @@ The prover keeps a record of the last question its facts could not answer. When 
 that must succeed fails, the record is turned into the three lines of §6
 (`explain_missing` in `src/prove.c`).
 
-## 10. Tests
+**The extent of an expression.** A place in the syntax tree is one position: for
+`a + b` it is the `+`. Instead of widening every place, the parser tells the printer,
+for each expression of more than one token, its first and last token
+(`span_note(place, first, last)`, called from `spanned` in `src/parser.c`). When a
+message is printed for a place, the printer looks the place up and draws `~` from the
+first token to the last, as far as they are on that line. The checker and the prover
+know nothing of this: every message they already gave got the wider marker.
+
+**Going on after a syntax error.** Each loop of the parser that reads a list of things
+(the statements of a block, the arms of a `case`, the members of a type, the
+declarations of a file) reads each one through `guarded`. A syntax error jumps back to
+the innermost `guarded`, which calls `skip_item` to find where the next one starts
+(the rules of §7) and lets the loop go on. `perr` reports and jumps; `psoft` reports
+an error the parser can read past; both go through `vsay`, which is where an error
+that follows from an earlier one is dropped.
+
+## 11. Tests
 
 Messages are part of what the two compilers must agree on, byte for byte, and they are
 tested on their own:
@@ -249,25 +335,36 @@ tested on their own:
 - Every program in `tests/reject` has a `NAME.err` holding everything the compiler
   prints for it. The test passes when the expected error is given **and** the whole
   output is exactly that file.
-- `tests/messages` holds 33 programs written to make mistakes on purpose, by kind
+- `tests/messages` holds 45 programs written to make mistakes on purpose, by kind
   (`names`, `types`, `declarations`, `cases`, `classes`, `strict`, `parallel`,
-  `warnings`, `marker`, 20 `syntax_*` and others), each with the expected output as
-  text, and three also as JSON.
+  `warnings`, `marker`, `extent`, 31 `syntax_*` and others), each with the expected
+  output as text, and five also as JSON. Eleven of the `syntax_*` programs are about
+  going on after an error: several errors in one file, a missing and an extra `}` in
+  a function, a method and a type, a function inside a function, statements outside
+  any function, mistakes in the characters.
+- Recovery is also tested by breaking programs at random and counting the messages
+  (§7), and by comparing the two compilers on the broken programs.
 - After changing a message: `tests/update_messages.sh` rewrites the expected files
   from the C compiler, and the change is then read in `git diff` like any other. A
   wording that reads badly in the diff reads badly in the terminal.
 
-## 11. What is still missing
+## 12. What is still missing
 
-- **One syntax error per run.** The parser does not recover, so the second missing
-  bracket is found only after the first is fixed. Recovery at statement boundaries
-  would be the next step; it must not produce follow-on errors, which is why it was
-  not done hastily.
+- **Recovery is by statement, not inside one.** An error in the head of an `if`, a
+  loop or a `case` skips its body, so a mistake in that body is found in the next run.
+  An error in the head of a function skips the function.
+- **A file with a mistake in its characters is not parsed**, so its syntax errors wait
+  for the next run. Text that is not closed takes the rest of its line with it, and
+  the brackets on that line with it; parsing on would report those.
+- **After a syntax error nothing is checked** (§7). A run shows syntax errors or the
+  other errors, not both.
+- **A marker stays on one line.** An expression that runs over several lines is marked
+  on the line of the place the message is at, not on the others.
+- **A call is placed at its name**, so a message about the name (`there is no function
+  named ...`) and a message about the call (`takes 1 argument, but 2 were given`) mark
+  the same extent: `^` under the name, `~` under the arguments.
 - **No error numbers.** There is no `csafe explain E0123` with a longer text per kind
   of mistake. The help lines carry what such a text would say first.
-- **Markers cover one word.** A whole expression (`a + b * c`) is marked at its
-  operator, not underlined from end to end; the syntax tree keeps only where each node
-  starts.
 - **No machine-applicable fixes.** The JSON form says what to write in words; it does
   not give an edit an editor could apply.
 - **Examples for failed proofs** cover goals that are comparisons between sums of
