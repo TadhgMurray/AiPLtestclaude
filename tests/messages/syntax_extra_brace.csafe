@@ -1,0 +1,15 @@
+// One `}` too many ends `main` early. The statements after it are reported once and read
+// up to the `}` that was meant to end it; the mistake in `later` is still found.
+void main() {
+    int x = 5;
+    if (x > 3) {
+        print("big");
+    }
+    }
+    x = 3;
+    print(x);
+}
+
+int later() {
+    return 1 +;
+}

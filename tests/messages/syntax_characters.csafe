@@ -1,0 +1,12 @@
+// Mistakes in the characters themselves are all reported in one run. A file that has
+// one is not parsed, so the missing `;` on the last line waits for the next run.
+int main() {
+    string a = "not closed;
+    int b = 12abc;
+    int c = 0x;
+    char d = 'too long';
+    int e = 3 # 4;
+    int f = 3 @@ 4 € 5;
+    string g = "closed";
+    return 0
+}

@@ -1,7 +1,7 @@
 strict.csafe:4:14: error: cannot show that the index is inside the list
   |
 4 |     return xs[i];
-  |              ^
+  |            ~~^~~
   = note: `pick` is strict, so this must be proved when compiling
   = note: what could not be shown: `i >= 0`
   = note: for example, nothing here rules out `i` = -1
@@ -10,7 +10,7 @@ strict.csafe:4:14: error: cannot show that the index is inside the list
 strict.csafe:16:19: error: cannot show that the index is inside the list
    |
 16 |     return b.items[b.at];
-   |                   ^
+   |            ~~~~~~~^~~~~~
    = note: `current` is strict, so this must be proved when compiling
    = note: what could not be shown: `b.at >= 0`
    = note: for example, nothing here rules out `b.at` = -1
@@ -19,7 +19,7 @@ strict.csafe:16:19: error: cannot show that the index is inside the list
 strict.csafe:20:14: error: cannot show that the index is inside the list
    |
 20 |     return xs[len(xs) - 1];
-   |              ^
+   |            ~~^~~~~~~~~~~~~
    = note: `last` is strict, so this must be proved when compiling
    = note: what could not be shown: `len(xs) > 0`
    = note: for example, nothing here rules out `len(xs)` = 0
@@ -28,7 +28,7 @@ strict.csafe:20:14: error: cannot show that the index is inside the list
 strict.csafe:24:15: error: cannot show that this calculation does not overflow
    |
 24 |     assert (a + b >= 1);
-   |               ^
+   |             ~~^~~
    = note: `half` is strict, so this must be proved when compiling
    = note: for example, nothing here rules out `a` = 9223372036854775807 and `b` = 1
    = help: if wrapping around is what is meant, use `+%`, `-%` or `*%`; if not, bound the values with a test or a `requires`
@@ -46,7 +46,7 @@ strict.csafe:24:5: error: cannot prove this `assert`
 strict.csafe:28:40: error: cannot show that this `ensures` holds
    |
 28 | strict int twice(i32 a) ensures result > a {
-   |                                        ^
+   |                                 ~~~~~~~^~~
    = note: `twice` is strict, so this must be proved when compiling
    = note: what could not be shown: `a > 0`
    = note: for example, nothing here rules out `a` = 0
@@ -55,7 +55,7 @@ strict.csafe:28:40: error: cannot show that this `ensures` holds
 strict.csafe:33:18: error: cannot show that the divisor is not zero
    |
 33 |     return total / people;
-   |                  ^
+   |            ~~~~~~^~~~~~~~
    = note: `share` is strict, so this must be proved when compiling
    = note: what could not be shown: `people != 0`
    = note: for example, nothing here rules out `people` = 0
@@ -72,13 +72,13 @@ strict.csafe:38:25: error: cannot show that this calculation does not overflow
 strict.csafe:44:11: error: cannot show that the `requires` of `average` holds here
    |
 44 |     print(average(empty));
-   |           ^^^^^^^
+   |           ^^^^^^^~~~~~~~
    = note: `main` is strict, so this must be proved when compiling
    = note: with the values known at this point, it is certainly false
    = help: add a test, a `requires`, or an `invariant` that settles it
 strict.csafe:7:40: note: `average` requires this
   |
 7 | int average(int[] xs) requires len(xs) > 0 {
-  |                                        ^
+  |                                ~~~~~~~~^~~
 
 csafe: 9 errors

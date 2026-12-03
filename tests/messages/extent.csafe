@@ -1,0 +1,28 @@
+// The marker runs under the whole expression a message is about: `^` under the word the
+// message is at, `~` under the rest. Only the part on that line is marked.
+struct Point { int x; int y; }
+
+int twice(int n) { return n * 2; }
+
+int main() {
+    int? maybe = none;
+    int[] xs = [1, 2, 3];
+    Point p = Point{x: 1, y: 2};
+    string name = "é";
+    int a = maybe + 1;
+    int b = twice(1, 2);
+    int c = xs.frist();
+    int d = p.z + 1;
+    int e = -name;
+    bool f = !xs[0];
+    int g = xs[0] > 1 ? "big" : 2;
+	int h = twice("after a tab");
+    string s = "é" + twice(1);
+    int i = (maybe + 1) * 2;
+    string t = "in text {maybe + 1}";
+    int j = twice(1) +
+            "second line";
+    int k = 1 + 2 + 3   // a comment is not part of it
+          - "x";
+    return twice(xs);
+}

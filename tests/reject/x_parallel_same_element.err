@@ -1,7 +1,7 @@
 x_parallel_same_element.csafe:5:12: error: two passes of this parallel loop could change the same part of `out`
   |
 5 |         out[0] = i; // ERROR
-  |            ^
+  |         ~~~^~~
   = note: a pass may change only the element at its own position, as in `out[i]` with `for i, x in ...`
 
 csafe: 1 error

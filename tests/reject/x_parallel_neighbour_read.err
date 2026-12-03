@@ -1,11 +1,11 @@
 x_parallel_neighbour_read.csafe:5:21: error: this uses `out` while other passes of the parallel loop are changing it
   |
 5 |         out[i] = out[i - 1] + 1; // ERROR
-  |                     ^
+  |                  ~~~^~~~~~~
   = note: a pass may only use the element at its own position
 x_parallel_neighbour_read.csafe:5:12: note: `out` is changed here
   |
 5 |         out[i] = out[i - 1] + 1; // ERROR
-  |            ^
+  |         ~~~^~~
 
 csafe: 1 error

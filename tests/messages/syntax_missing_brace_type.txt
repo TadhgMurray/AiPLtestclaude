@@ -1,0 +1,11 @@
+syntax_missing_brace_type.csafe:6:8: error: the type `Size` starts inside the type `Point`
+  |
+6 | struct Size {
+  |        ^^^^
+  = help: a `}` is missing above this line: `Point` is not closed yet
+syntax_missing_brace_type.csafe:2:8: note: `Point` starts here
+  |
+2 | struct Point {
+  |        ^^^^^
+
+csafe: 1 error

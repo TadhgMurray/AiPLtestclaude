@@ -13,13 +13,13 @@ names.csafe:14:11: error: there is no variable or function named `totl` here
 names.csafe:15:11: error: there is no function named `lenght`
    |
 15 |     print(lenght("abc"));
-   |           ^^^^^^
+   |           ^^^^^^~~~~~~~
    = help: did you mean `len`?
 
 names.csafe:16:5: error: there is no function named `println`
    |
 16 |     println("done");
-   |     ^^^^^^^
+   |     ^^^^^^^~~~~~~~~
    = help: `println` is called `print` in CSafe
 
 names.csafe:17:20: error: there is no variable or function named `null` here
@@ -58,7 +58,7 @@ names.csafe:4:8: note: `Point` is declared here
 names.csafe:24:21: error: the enum `Color` has no case `Gren`
    |
 24 |     Color c = Color.Gren;
-   |                     ^^^^
+   |               ~~~~~~^^^^
    = help: did you mean `Green`?
 names.csafe:5:6: note: `Color` is declared here
   |
@@ -74,31 +74,31 @@ names.csafe:25:15: error: there is no enum case or type named `Blu`
 names.csafe:27:14: error: `int[]` has no method named `length`
    |
 27 |     print(xs.length());
-   |              ^^^^^^
+   |           ~~~^^^^^^~~
    = help: the number of elements is `len(...)`, as in `len(xs)`
 
 names.csafe:28:14: error: a `int[]` has no field named `size`
    |
 28 |     print(xs.size);
-   |              ^^^^
+   |           ~~~^^^^
    = help: the number of elements is `len(...)`, as in `len(xs)`
 
 names.csafe:29:8: error: `int[]` has no method named `append`
    |
 29 |     xs.append(3);
-   |        ^^^^^^
+   |     ~~~^^^^^^~~~
    = help: `append` is called `push` in CSafe
 
 names.csafe:30:8: error: `int[]` has no method named `psuh`
    |
 30 |     xs.psuh(4);
-   |        ^^^^
+   |     ~~~^^^^~~~
    = help: did you mean `push`?
 
 names.csafe:31:16: error: the module `math` has no function named `sqroot`
    |
 31 |     print(math.sqroot(2.0));
-   |                ^^^^^^
+   |           ~~~~~^^^^^^~~~~~
    = help: did you mean `sqrt`?
 
 names.csafe:32:11: error: there is no variable or function named `maths` here

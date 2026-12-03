@@ -1,0 +1,18 @@
+syntax_nested_function.csafe:4:9: error: the function `helper` is declared inside the function `main`
+  |
+4 |     int helper(int x) {
+  |         ^^^^^^
+  = help: declare it outside `main`: a function cannot hold a type or another function
+
+syntax_nested_function.csafe:7:12: error: the type `Pair` is declared inside the function `main`
+  |
+7 |     struct Pair { int a; int b; }
+  |            ^^^^
+  = help: declare it outside `main`: a function cannot hold a type or another function
+
+syntax_nested_function.csafe:8:21: error: expected `)` to close the argument list, but found `a whole number`
+  |
+8 |     print(helper(2) 3);
+  |                     ^
+
+csafe: 3 errors

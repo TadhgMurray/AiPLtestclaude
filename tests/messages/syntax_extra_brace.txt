@@ -1,0 +1,12 @@
+syntax_extra_brace.csafe:9:5: error: a statement must be inside a function
+  |
+9 |     x = 3;
+  |     ^
+  = help: if this belongs to the function above it, that function has one `}` too many
+
+syntax_extra_brace.csafe:14:15: error: expected an expression, but found `;`
+   |
+14 |     return 1 +;
+   |               ^
+
+csafe: 2 errors

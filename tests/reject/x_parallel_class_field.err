@@ -1,7 +1,7 @@
 x_parallel_class_field.csafe:11:11: error: in parallel code, this calls `add`, which changes the field `balance` of a `Account`, which other code may share
    |
 11 |         a.add(i); // ERROR
-   |           ^^^
+   |         ~~^^^~~~
    = note: two tasks could do that at the same moment
 
 csafe: 1 error

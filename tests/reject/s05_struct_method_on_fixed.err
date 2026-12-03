@@ -1,7 +1,7 @@
 s05_struct_method_on_fixed.csafe:12:7: error: cannot call `bump`, which changes it, on `c`: it is fixed
    |
 12 |     c.bump(); // ERROR
-   |       ^^^^
+   |     ~~^^^^~~
 s05_struct_method_on_fixed.csafe:11:19: note: `c` is declared here, and keeps the first value it is given
    |
 11 |     fixed Counter c = Counter{n: 0};

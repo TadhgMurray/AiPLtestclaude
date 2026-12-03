@@ -24,7 +24,7 @@ cases.csafe:2:6: note: `Shape` is declared here
 cases.csafe:25:13: error: a `Shape` has no field named `r`
    |
 25 |     print(s.r);
-   |             ^
+   |           ~~^
    = help: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`
 
 csafe: 4 errors

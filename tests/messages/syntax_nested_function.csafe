@@ -1,0 +1,9 @@
+// A function or a type written inside a function on purpose: it is indented further than
+// the function it is in. The rest of `main` is read as usual.
+void main() {
+    int helper(int x) {
+        return x * 2;
+    }
+    struct Pair { int a; int b; }
+    print(helper(2) 3);
+}

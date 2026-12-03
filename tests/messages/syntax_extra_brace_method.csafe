@@ -1,0 +1,12 @@
+// The same inside a class: the rest of the class is read as usual.
+class Counter {
+    int count = 0;
+    void bump() {
+        this.count += 1;
+        }
+        print(this.count);
+    }
+    int get() { return this.count }
+}
+
+void main() { }

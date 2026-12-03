@@ -1,0 +1,15 @@
+{"kind":"error","file":"syntax_several.csafe","line":4,"column":10,"width":1,"start":10,"end":10,"message":"expected `;` after the field","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":8,"column":1,"width":4,"start":1,"end":4,"message":"expected a type, but found `main`","lines":["help: a function starts with the type it returns, as in `void main() { ... }`"],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":13,"column":17,"width":1,"start":17,"end":17,"message":"expected an expression, but found `;`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":14,"column":19,"width":1,"start":19,"end":19,"message":"expected `)` to close the parenthesis, but found `;`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":15,"column":8,"width":1,"start":8,"end":8,"message":"expected `(` after `if`, but found `x`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":18,"column":5,"width":6,"start":5,"end":10,"message":"`retunr` is not a type","lines":["help: did you mean `return`?"],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":19,"column":32,"width":1,"start":32,"end":32,"message":"expected `)` to close `for (...)`, but found `{`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":22,"column":19,"width":1,"start":19,"end":19,"message":"the body of `while` must be in `{ }`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":24,"column":22,"width":1,"start":22,"end":22,"message":"expected an expression, but found `;`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":27,"column":31,"width":1,"start":31,"end":31,"message":"expected `}` to close the fields, but found `;`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":28,"column":14,"width":1,"start":14,"end":14,"message":"expected `;` after the declaration","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":29,"column":13,"width":1,"start":13,"end":13,"message":"expected `;` after `return`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":33,"column":17,"width":1,"start":17,"end":17,"message":"expected an expression, but found `;`","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":34,"column":34,"width":1,"start":34,"end":34,"message":"expected `;` at the end of the statement","lines":[],"notes":[]}
+{"kind":"error","file":"syntax_several.csafe","line":39,"column":15,"width":1,"start":15,"end":15,"message":"expected an expression, but found `;`","lines":[],"notes":[]}

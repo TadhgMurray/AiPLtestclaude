@@ -1,6 +1,6 @@
 s05_class_private_access.csafe:8:13: error: the field `secret` is private to `Vault`
   |
 8 |     print(v.secret); // ERROR
-  |             ^^^^^^
+  |           ~~^^^^^^
 
 csafe: 1 error

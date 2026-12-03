@@ -1,6 +1,6 @@
 s05_class_downcast_assign.csafe:11:23: error: `s` needs `Savings`, but this is `Account`
    |
 11 |     fixed Savings s = Account{owner: "ada"}; // ERROR
-   |                       ^^^^^^^
+   |                       ^^^^^^^~~~~~~~~~~~~~~
 
 csafe: 1 error

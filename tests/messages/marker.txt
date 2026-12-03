@@ -17,13 +17,13 @@ marker.csafe:6:15: error: `big` needs `int`, but this is `float`
 marker.csafe:7:19: error: cannot compare `int` with `string`
   |
 7 |     bool both = 1 <= "x";
-  |                   ^^
+  |                 ~~^^~~~~
   = note: only two values of the same type can be compared
 
 marker.csafe:8:21: error: `<<` works on whole numbers, not `int` and `string`
   |
 8 |     int shifted = 1 << "x";
-  |                     ^^
+  |                   ~~^^~~~~
 
 marker.csafe:9:15: error: `esc` needs `int`, but this is `string`
   |
@@ -33,7 +33,7 @@ marker.csafe:9:15: error: `esc` needs `int`, but this is `string`
 marker.csafe:10:17: error: `+%` cannot be used on `int` and `string`
    |
 10 |     int far = 1 +% "x";
-   |                 ^^
+   |               ~~^^~~~~
    = note: it works on two numbers of the same kind
 
 csafe: 7 errors

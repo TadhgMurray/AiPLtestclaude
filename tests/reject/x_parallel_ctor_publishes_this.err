@@ -1,7 +1,7 @@
 x_parallel_ctor_publishes_this.csafe:13:15: error: in parallel code, this calls `C`, which changes the field `n` of a `C`, which other code may share
    |
 13 |         C c = C(m, i); // ERROR
-   |               ^
+   |               ^~~~~~~
    = note: two tasks could do that at the same moment
 
 csafe: 1 error

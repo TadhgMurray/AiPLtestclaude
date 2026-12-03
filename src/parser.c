@@ -11,7 +11,19 @@ typedef struct {
     VEC(int) splits;          // positions where ">>" was split into two ">"
     bool no_struct_lit;       // inside `requires x {` and similar, `Name {` is not a literal
     Module *mod;
+    // Going on after a syntax error (see `guarded`).
+    jmp_buf *rec;             // the statement, arm, member or declaration being read: where an error goes on from
+    jmp_buf *member_rec;      // the member of a type being read, if any
+    jmp_buf *top_rec;         // the declaration of the file being read
+    int quiet;                // 1 or 2: a member or a declaration could not be read, so an error in the
+                              // ones after it is not reported, until a function or a type is read whole
+    int resume;               // for a jump that says where to go on: the token
+    int item_start;           // the first token of the member or declaration being read
+    bool eof_err;             // an error at the end of the file was reported already
+    FuncDecl *cur_fn;         // the function whose body is being read
 } Parser;
+
+typedef void ItemFn(Parser *p, void *arg);
 
 static Expr *parse_expr(Parser *p);
 static Stmt *parse_stmt(Parser *p);
@@ -108,16 +120,47 @@ static const char *habit_help(Parser *p, bool lost) {
     return "";
 }
 
-static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
-    if (p->spec > 0) longjmp(*p->spec_jmp, 1);
+static Loc said = { -1, 0, 0 };       // the last syntax error that was reported
+
+// Reports a syntax error, unless it follows from one that was reported already: a second
+// error on the same line or at the end of the file, or an error in the member or
+// declaration after one that could not be read.
+static void vsay(Parser *p, Loc loc, const char *fmt, va_list ap) {
+    bool at_end = cur(p)->kind == T_EOF;
+    bool follows = (at_end && p->eof_err) || (loc.file == said.file && loc.line == said.line) ||
+                   (p->quiet == 2 && p->rec == p->top_rec) || (p->quiet == 1 && p->rec == p->member_rec);
+    if (at_end) p->eof_err = true;
+    if (follows) return;
+    said = loc;
     char buf[512];
-    va_list ap;
-    va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
     bool lost = strncmp(buf, "expected ", 9) == 0 || strstr(buf, " is not a type") != NULL;
     error_at(loc, "%s%s", buf, strchr(buf, '\n') ? "" : habit_help(p, lost));
+}
+
+// Gives up on what is being read. While trying something out, that is all; otherwise the
+// parser goes on with the next statement, member or declaration (see `guarded`).
+static _Noreturn void pfail(Parser *p) {
+    if (p->spec > 0) longjmp(*p->spec_jmp, 1);
+    if (p->rec) longjmp(*p->rec, 1);
     exit(1);
+}
+
+static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
+    if (p->spec > 0) longjmp(*p->spec_jmp, 1);
+    va_list ap;
+    va_start(ap, fmt);
+    vsay(p, loc, fmt, ap);
+    va_end(ap);
+    pfail(p);
+}
+
+// A syntax error the parser can read past as if it were not there.
+static void psoft(Parser *p, Loc loc, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsay(p, loc, fmt, ap);
+    va_end(ap);
 }
 
 static bool accept(Parser *p, Tok k) {
@@ -134,6 +177,12 @@ static Token *expect(Parser *p, Tok k, const char *where) {
             Loc l = prev->loc;
             l.col += prev->len > 0 ? prev->len : 1;
             if (prev->kind == T_STRING) l.col += 2;
+            if (p->spec == 0 && p->rec && (t->kind == T_EOF || t->loc.line > prev->loc.line ||
+                                           (t->kind == T_RBRACE && (t[1].kind == T_EOF || t[1].loc.line > t->loc.line)))) {
+                // what comes next starts on a new line, or is a `}` that ends its line: read on as if the `;` were there
+                psoft(p, l, "expected `;` %s", where);
+                return prev;
+            }
             perr(p, l, "expected `;` %s", where);
         }
         const char *found = t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind);
@@ -150,6 +199,105 @@ static void rewind_to(Parser *p, int pos, int nsplits) {
     while (p->splits.len > nsplits) p->toks[p->splits.data[--p->splits.len]].kind = T_SHR;
     p->pos = pos;
 }
+
+// Whether a `{` after this token holds a value (`Point{x: 1}`, `{"a": 1}`), not statements or arms.
+static bool before_value_brace(Tok k) {
+    return k == T_TYPENAME || k == T_GT || k == T_ASSIGN || k == T_LPAREN || k == T_COMMA || k == T_LBRACKET || k == T_COLON || k == K_RETURN;
+}
+
+// After a syntax error in the statement, arm, member or declaration that starts at token
+// `start`: moves on to where the next one starts. The error was noticed at `p->pos`.
+//   - after a `;` outside every bracket the item opened, or one that ends its line. Inside a
+//     `{` the item opened before the error, only a `;` that ends its line counts, and only
+//     if that `{` holds a value: then its `}` is what is missing;
+//   - after the `}` that closes the last `{` the item opened, if that ends its line and no
+//     `else` follows; a `{ ... }` that starts after the error is stepped over whole. A `{`
+//     in the middle of a line that ends with `;` and does not close it is taken for a slip;
+//   - before a `}` that closes what the item is in (at `level` 2 nothing is around it: after).
+//     Such a `}` starts or ends its line, or is on the line of its `{`; any other is taken
+//     for a slip in the item and stepped over;
+//   - at the end of the file.
+static void skip_item(Parser *p, int start, int level) {
+    int open = 0;        // `{` of the item before the error that are not closed yet
+    int inner = 0;       // `{` after the error that are not closed yet
+    int parens = 0;      // `(` and `[` that are not closed yet
+    int i = start;
+    int around = 0;      // the line of the `{` the item is in
+    for (int j = start - 1, depth = 0; j >= 0; j--) {
+        if (p->toks[j].kind == T_RBRACE) depth++;
+        else if (p->toks[j].kind == T_LBRACE && depth-- == 0) { around = p->toks[j].loc.line; break; }
+    }
+    bool value = false;  // the last `{` the item opened before the error holds a value
+    for (int j = p->pos - 1, depth = 0; j > start && j < p->ntoks; j--) {
+        if (p->toks[j].kind == T_RBRACE) depth++;
+        else if (p->toks[j].kind == T_LBRACE && depth-- == 0) { value = before_value_brace(p->toks[j - 1].kind); break; }
+    }
+    for (;; i++) {
+        Token *t = &p->toks[i];
+        if (t->kind == T_EOF) break;
+        Token *next = t + 1;
+        bool past = i >= p->pos;                 // at the error or after it
+        bool done = i + 1 >= p->pos;             // the next item cannot start before the error
+        bool line_end = next->kind == T_EOF || next->kind == T_RBRACE || next->loc.line > t->loc.line;
+        if (t->kind == T_LPAREN || t->kind == T_LBRACKET) parens++;
+        else if (t->kind == T_RPAREN || t->kind == T_RBRACKET) parens--;
+        else if (t->kind == T_LBRACE) {
+            if (!past) open++;
+            else {
+                int j = i, net = 0;
+                for (; p->toks[j].kind != T_EOF && p->toks[j].loc.line == t->loc.line; j++)
+                    net += p->toks[j].kind == T_LBRACE ? 1 : p->toks[j].kind == T_RBRACE ? -1 : 0;
+                if (net <= 0 || p->toks[j - 1].kind != T_SEMI) inner++;
+            }
+        }
+        else if (t->kind == T_RBRACE) {
+            if (inner > 0) inner--;
+            else if (open > 0) open--;
+            else if (!past) continue;
+            else if (level == 2) { i++; break; }
+            else if (t->loc.line == around || i == 0 || t[-1].loc.line < t->loc.line || next->kind == T_EOF || next->loc.line > t->loc.line) break;
+            else continue;
+            if (inner == 0 && open == 0 && done && line_end && next->kind != K_ELSE) { i++; break; }
+        } else if (t->kind == T_SEMI && inner == 0 && done && (open == 0 ? line_end || parens <= 0 : value && line_end)) { i++; break; }
+    }
+    p->pos = i;
+}
+
+// Reads one statement, arm, member or declaration with `item`. After a syntax error in it
+// the parser goes on with the next one, so that one run reports more than one mistake.
+// level: 0 a statement or an arm, 1 a member of a type, 2 a declaration of the file.
+static void guarded(Parser *p, int level, ItemFn *item, void *arg) {
+    if (p->spec > 0) { item(p, arg); return; }     // while trying something out, an error ends the try
+    jmp_buf jb;
+    jmp_buf *rec = p->rec, *member_rec = p->member_rec, *top_rec = p->top_rec;
+    int start = p->pos, item_start = p->item_start;
+    bool nsl = p->no_struct_lit;
+    p->rec = &jb;
+    if (level == 1) p->member_rec = &jb;
+    if (level == 2) p->top_rec = &jb;
+    if (level) p->item_start = start;
+    switch (setjmp(jb)) {
+    case 0:
+        item(p, arg);
+        break;
+    case 2:                  // a declaration was found where it cannot be: go on from it
+        p->no_struct_lit = nsl;
+        p->cur_fn = NULL;
+        p->pos = p->resume;
+        break;
+    default:
+        p->no_struct_lit = nsl;
+        if (level) { p->cur_fn = NULL; p->quiet = level; }
+        skip_item(p, start, level);
+        break;
+    }
+    p->rec = rec;
+    p->member_rec = member_rec;
+    p->top_rec = top_rec;
+    p->item_start = item_start;
+}
+
+static bool is_type_keyword(Tok k) { return k == K_STRUCT || k == K_CLASS || k == K_ENUM || k == K_INTERFACE; }
 
 static bool is_ident(Parser *p, const char *word) {
     return at(p, T_IDENT) && strcmp(cur(p)->text, word) == 0;
@@ -593,6 +741,15 @@ static Expr *mk_expr(EKind k, Loc loc) {
     return e;
 }
 
+// Tells the message printer how far the expression `e` reaches: from the token `first` to
+// the last one read. A message about `e` then marks all of it, not only the word at `e->loc`.
+// Not for a lambda: its place is its first parameter, which gets messages of its own.
+static Expr *spanned(Parser *p, Expr *e, int first) {
+    if (p->spec == 0 && p->pos - first > 1 && e->kind != E_LAMBDA)
+        span_note(e->loc, p->toks[first].loc, p->toks[p->pos - 1].loc);
+    return e;
+}
+
 static Expr *mk_binary(int op, Expr *a, Expr *b, Loc loc) {
     Expr *e = mk_expr(E_BINARY, loc);
     e->op = op;
@@ -644,8 +801,10 @@ static Expr *parse_string(Parser *p, Token *t) {
                 vec_push(parts, sp);
                 lit.len = 0;
             }
+            int lex_before = lex_errors;
             TokenList sub = lex(t->loc.file, s + 1, (size_t)(close - s - 1), t->loc.line, col + 1);
-            Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, {0}, false, p->mod };
+            if (lex_errors != lex_before) pfail(p);          // reported by the lexer
+            Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, {0}, false, p->mod, p->rec, p->member_rec, p->top_rec, p->quiet };
             if (sub.len <= 1) perr(p, t->loc, "`{}` in text is empty; write `\\{` for a brace");
             StrPart part = { true, NULL, 0, NULL, NULL };
             part.e = parse_expr(&sp_);
@@ -971,8 +1130,9 @@ static Expr *parse_primary(Parser *p) {
 }
 
 static Expr *parse_postfix(Parser *p) {
-    Expr *e = parse_primary(p);
-    for (;;) {
+    int first = p->pos;
+    Expr *e = spanned(p, parse_primary(p), first);
+    for (;; spanned(p, e, first)) {
         Loc loc = loc_here(p);
         if (at(p, T_LPAREN)) {
             p->pos++;
@@ -1055,18 +1215,19 @@ static Expr *parse_postfix(Parser *p) {
 
 static Expr *parse_unary(Parser *p) {
     Token *t = cur(p);
+    int first = p->pos;
     if (t->kind == T_MINUS || t->kind == T_BANG || t->kind == T_TILDE) {
         p->pos++;
         Expr *e = mk_expr(E_UNARY, t->loc);
         e->op = t->kind;
         e->a = parse_unary(p);
-        return e;
+        return spanned(p, e, first);
     }
     if (t->kind == K_TRY) {
         p->pos++;
         Expr *e = mk_expr(E_TRY, t->loc);
         e->a = parse_unary(p);
-        return e;
+        return spanned(p, e, first);
     }
     return parse_postfix(p);
 }
@@ -1083,6 +1244,7 @@ static const Tok bin_levels[6][5] = {
 
 static Expr *parse_bin(Parser *p, int level) {
     if (level == 6) return parse_unary(p);
+    int first = p->pos;
     Expr *l = parse_bin(p, level + 1);
     for (;;) {
         Tok k = cur(p)->kind;
@@ -1092,12 +1254,13 @@ static Expr *parse_bin(Parser *p, int level) {
         Loc loc = loc_here(p);
         p->pos++;
         Expr *r = parse_bin(p, level + 1);
-        l = mk_binary(k, l, r, loc);
+        l = spanned(p, mk_binary(k, l, r, loc), first);
     }
     return l;
 }
 
 static Expr *parse_range(Parser *p) {
+    int first = p->pos;
     Expr *l = parse_bin(p, 0);
     if (at(p, T_DOTDOT)) {
         Loc loc = loc_here(p);
@@ -1105,7 +1268,7 @@ static Expr *parse_range(Parser *p) {
         Expr *e = mk_expr(E_RANGE, loc);
         e->a = l;
         if (!at(p, T_RBRACKET)) e->b = parse_bin(p, 0);
-        return e;
+        return spanned(p, e, first);
     }
     return l;
 }
@@ -1115,6 +1278,7 @@ static bool is_cmp_tok(Tok k) {
 }
 
 static Expr *parse_compare(Parser *p) {
+    int start = p->pos;
     Expr *first = parse_range(p);
     if (!is_cmp_tok(cur(p)->kind)) return first;
     VEC(Expr *) operands = {0};
@@ -1126,34 +1290,38 @@ static Expr *parse_compare(Parser *p) {
         p->pos++;
         vec_push(operands, parse_range(p));
     }
-    if (ops.len == 1) return mk_binary(ops.data[0], operands.data[0], operands.data[1], loc);
+    if (ops.len == 1) return spanned(p, mk_binary(ops.data[0], operands.data[0], operands.data[1], loc), start);
     Expr *e = mk_expr(E_CMPCHAIN, loc);
     e->items = operands.data;
     e->nitems = operands.len;
     e->ops = ops.data;
-    return e;
+    return spanned(p, e, start);
 }
 
 static Expr *parse_and(Parser *p) {
+    int first = p->pos;
     Expr *l = parse_compare(p);
-    while (at(p, T_ANDAND)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_ANDAND, l, parse_compare(p), loc); }
+    while (at(p, T_ANDAND)) { Loc loc = loc_here(p); p->pos++; l = spanned(p, mk_binary(T_ANDAND, l, parse_compare(p), loc), first); }
     return l;
 }
 
 static Expr *parse_or(Parser *p) {
+    int first = p->pos;
     Expr *l = parse_and(p);
-    while (at(p, T_OROR)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_OROR, l, parse_and(p), loc); }
+    while (at(p, T_OROR)) { Loc loc = loc_here(p); p->pos++; l = spanned(p, mk_binary(T_OROR, l, parse_and(p), loc), first); }
     return l;
 }
 
 static Expr *parse_fallback(Parser *p) {
+    int first = p->pos;
     Expr *l = parse_or(p);
-    while (at(p, T_QQ)) { Loc loc = loc_here(p); p->pos++; l = mk_binary(T_QQ, l, parse_or(p), loc); }
+    while (at(p, T_QQ)) { Loc loc = loc_here(p); p->pos++; l = spanned(p, mk_binary(T_QQ, l, parse_or(p), loc), first); }
     return l;
 }
 
 static Expr *parse_expr(Parser *p) {
     if (lambda_ahead(p)) return parse_lambda(p);
+    int first = p->pos;
     Expr *c = parse_fallback(p);
     if (at(p, T_QUESTION)) {
         Loc loc = loc_here(p);
@@ -1163,7 +1331,7 @@ static Expr *parse_expr(Parser *p) {
         e->b = parse_expr(p);
         expect(p, T_COLON, "in the `? :` expression");
         e->c = parse_expr(p);
-        return e;
+        return spanned(p, e, first);
     }
     return c;
 }
@@ -1302,37 +1470,130 @@ static void parse_loop_clauses(Parser *p, Stmt *s) {
     s->ninvariants = inv.len;
 }
 
-static Arm *parse_arms(Parser *p, int *n) {
-    VEC(Arm) arms = {0};
-    while (at(p, T_PIPE)) {
-        Arm a = {0};
-        a.loc = loc_here(p);
-        VEC(Pat *) pats = {0};
-        while (accept(p, T_PIPE)) vec_push(pats, parse_pattern(p));
-        a.pats = pats.data;
-        a.npats = pats.len;
-        if (accept(p, K_IF)) {
-            expect(p, T_LPAREN, "after `if` in the arm");
-            a.guard = parse_expr(p);
-            expect(p, T_RPAREN, "to close the arm's condition");
-        }
-        expect(p, T_ARROW, "after the pattern");
-        a.body = parse_stmt(p);
-        if (a.body->kind == S_VARDECL) perr(p, a.body->loc, "a declaration cannot be the whole arm; put it in `{ }`");
-        vec_push(arms, a);
+typedef VEC(Arm) ArmVec;
+
+static void arm_item(Parser *p, void *arg) {
+    ArmVec *arms = arg;
+    Arm a = {0};
+    a.loc = loc_here(p);
+    VEC(Pat *) pats = {0};
+    while (accept(p, T_PIPE)) vec_push(pats, parse_pattern(p));
+    a.pats = pats.data;
+    a.npats = pats.len;
+    if (accept(p, K_IF)) {
+        expect(p, T_LPAREN, "after `if` in the arm");
+        a.guard = parse_expr(p);
+        expect(p, T_RPAREN, "to close the arm's condition");
     }
+    expect(p, T_ARROW, "after the pattern");
+    a.body = parse_stmt(p);
+    if (a.body->kind == S_VARDECL) perr(p, a.body->loc, "a declaration cannot be the whole arm; put it in `{ }`");
+    vec_push(*arms, a);
+}
+
+static Arm *parse_arms(Parser *p, int *n) {
+    ArmVec arms = {0};
+    while (at(p, T_PIPE)) guarded(p, 0, arm_item, &arms);
     *n = arms.len;
     return arms.data;
+}
+
+// A function or a type where a statement should be. If it is indented further than the
+// function it is in, it was meant to be there, which cannot be. Otherwise the `}` of what is
+// before it is missing: the parser says so and goes on from here with the members of the
+// type or the declarations of the file, so that the rest is read as what it is.
+static void misplaced_decl(Parser *p) {
+    FuncDecl *f = p->cur_fn;
+    if (p->spec > 0 || !f || !p->top_rec) return;
+    int save = p->pos, slog = p->splits.len;
+    Token *name = NULL;
+    bool is_type = false;
+    while (at(p, K_PRIVATE) || at(p, K_STRICT) || at(p, K_OVERRIDE)) p->pos++;
+    if (is_type_keyword(cur(p)->kind) && peekn(p, 1)->kind == T_TYPENAME) {
+        is_type = true;
+        name = peekn(p, 1);
+    } else if ((at(p, T_TYPENAME) || is_basic_type_tok(cur(p)->kind)) && try_type(p) && at(p, T_IDENT) && peekn(p, 1)->kind == T_LPAREN) {
+        // `type name (...)` and then a body or a contract: a function
+        int depth = 0, i = p->pos + 1;
+        for (; i < p->ntoks; i++) {
+            Tok k = p->toks[i].kind;
+            if (k == T_LPAREN) depth++;
+            else if (k == T_RPAREN) { if (--depth == 0) break; }
+            else if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_EOF) break;
+        }
+        Tok after = i + 1 < p->ntoks && p->toks[i].kind == T_RPAREN ? p->toks[i + 1].kind : T_EOF;
+        if (after == T_LBRACE || after == K_REQUIRES || after == K_ENSURES || after == K_DECREASES) name = cur(p);
+    }
+    rewind_to(p, save, slog);
+    if (!name) return;
+    const char *what = is_type ? "type" : f->owner ? "method" : "function";
+    const char *in = f->is_ctor ? "constructor of" : f->owner ? "method" : "function";
+    if (cur(p)->loc.col > p->toks[p->item_start].loc.col)
+        perr(p, name->loc, "the %s `%s` is declared inside the %s `%s`\nhelp: declare it outside `%s`: a function cannot hold a type or another function",
+             what, name->text, in, f->name, f->name);
+    psoft(p, name->loc, "the %s `%s` starts inside the %s `%s`\nhelp: a `}` is missing above this line: `%s` is not closed yet",
+          what, name->text, in, f->name, f->name);
+    note_at(f->loc, "`%s` starts here", f->name);
+    p->resume = save;
+    longjmp(*(!is_type && p->member_rec ? p->member_rec : p->top_rec), 2);
+}
+
+typedef VEC(Stmt *) StmtVec;
+
+static void block_item(Parser *p, void *arg) {
+    StmtVec *v = arg;
+    misplaced_decl(p);
+    Stmt *s = parse_stmt(p);
+    vec_push(*v, s);
+}
+
+// Whether a statement starts here that cannot be a declaration of the file or a member of a type.
+static bool at_stmt(Parser *p) {
+    Tok k = cur(p)->kind, n = peekn(p, 1)->kind;
+    if (k == K_IF || k == K_ELSE || k == K_WHILE || k == K_FOR || k == K_RETURN || k == K_CASE || k == K_BREAK || k == K_CONTINUE ||
+        k == K_PARALLEL || k == K_ASSERT || k == K_CHECK || k == K_YIELD || k == K_LOCK || k == K_TAIL) return true;
+    if (k == K_THIS && n == T_DOT) return true;
+    if (k != T_IDENT) return false;
+    if (n == T_DOT) return peekn(p, 2)->kind != T_TYPENAME;        // `module.Type name` starts a declaration
+    if (is_assign_op(n) || n == T_LBRACKET || n == T_INC || n == T_DEC) return true;
+    if (n != T_LPAREN) return false;
+    // `name(...)` is a call, unless a body follows: then it is a function without its type
+    int depth = 0, i = p->pos + 1;
+    for (; i < p->ntoks - 1; i++) {
+        if (p->toks[i].kind == T_LPAREN) depth++;
+        else if (p->toks[i].kind == T_RPAREN && --depth == 0) break;
+    }
+    return i >= p->ntoks - 1 || p->toks[i + 1].kind != T_LBRACE;
+}
+
+// Statements where a declaration or a member should be. Says so once and reads them as
+// statements. With a function before them (`after`), that function has one `}` too many, so
+// the `}` they end at is the one that was meant to close it: reading goes on after it.
+static void stray_stmts(Parser *p, bool after) {
+    psoft(p, loc_here(p), after ? "a statement must be inside a function\nhelp: if this belongs to the function above it, that function has one `}` too many"
+                                : "a statement must be inside a function\nhelp: a program starts in `main`: write `void main() { ... }` and put the statements in it");
+    StmtVec v = {0};
+    for (;;) {
+        bool local = at_stmt(p) || at(p, K_VAR) || at(p, K_FIXED) || at(p, T_LBRACE);
+        if (!local) {
+            int save = p->pos, slog = p->splits.len;
+            local = try_decl_start(p) != NULL;
+            rewind_to(p, save, slog);
+        }
+        if (!local) break;
+        guarded(p, 0, block_item, &v);
+    }
+    if (after) accept(p, T_RBRACE);
 }
 
 static Stmt *parse_block(Parser *p) {
     Loc loc = loc_here(p);
     expect(p, T_LBRACE, "to start the block");
     Stmt *b = mk_stmt(S_BLOCK, loc);
-    VEC(Stmt *) v = {0};
+    StmtVec v = {0};
     while (!at(p, T_RBRACE)) {
         if (at(p, T_EOF)) perr(p, loc, "this `{` is never closed");
-        vec_push(v, parse_stmt(p));
+        guarded(p, 0, block_item, &v);
     }
     b->end_loc = loc_here(p);
     p->pos++;
@@ -1579,6 +1840,7 @@ static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
         return;
     }
     if (!at(p, T_LBRACE)) perr(p, loc_here(p), "expected `{` to start the body of `%s`", f->name);
+    p->cur_fn = f;
     if (peekn(p, 1)->kind == T_PIPE) {
         p->pos++;
         f->arms = parse_arms(p, &f->narms);
@@ -1588,6 +1850,8 @@ static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
         f->body = parse_block(p);
         f->end_loc = f->body->end_loc;
     }
+    p->cur_fn = NULL;
+    p->quiet = 0;
 }
 
 static FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner) {
@@ -1601,72 +1865,95 @@ static FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, T
     return f;
 }
 
+// The members of a type as they are read.
+typedef struct {
+    TypeDecl *d;
+    VEC(FieldDecl) fields;
+    VEC(FuncDecl *) methods, ctors;
+    VEC(Expr *) invs;
+} Members;
+
+// One member of a type: a field, a method, a constructor or an invariant.
+static void member_item(Parser *p, void *arg) {
+    Members *ms = arg;
+    TypeDecl *d = ms->d;
+    Loc loc = loc_here(p);
+    Token *tk = peekn(p, at(p, K_PRIVATE) ? 1 : 0);
+    if (is_type_keyword(tk->kind) && tk[1].kind == T_TYPENAME && p->top_rec && p->spec == 0) {
+        // a type where a member should be: the `}` of this one is missing
+        psoft(p, tk[1].loc, "the type `%s` starts inside the type `%s`\nhelp: a `}` is missing above this line: `%s` is not closed yet",
+              tk[1].text, d->name, d->name);
+        note_at(d->loc, "`%s` starts here", d->name);
+        p->resume = p->pos;
+        longjmp(*p->top_rec, 2);
+    }
+    if (at_stmt(p)) { stray_stmts(p, ms->methods.len + ms->ctors.len > 0); return; }
+    if (at(p, K_INVARIANT)) {
+        if (d->kind != D_CLASS) perr(p, loc, "only a class can have an `invariant`");
+        p->pos++;
+        vec_push(ms->invs, parse_expr(p));
+        expect(p, T_SEMI, "after the invariant");
+        return;
+    }
+    bool is_private = false, is_fixed = false, is_weak = false, is_override = false, is_strict = false;
+    for (;;) {
+        if (accept(p, K_PRIVATE)) is_private = true;
+        else if (accept(p, K_FIXED)) is_fixed = true;
+        else if (accept(p, K_WEAK)) is_weak = true;
+        else if (accept(p, K_OVERRIDE)) is_override = true;
+        else if (accept(p, K_STRICT)) is_strict = true;
+        else break;
+    }
+    if (d->kind == D_CLASS && at(p, T_TYPENAME) && cur(p)->text == d->name && peekn(p, 1)->kind == T_LPAREN) {
+        FuncDecl *f = new_func(p, d->name, loc, NULL, d);
+        p->pos++;
+        f->is_ctor = true;
+        f->is_private = is_private;
+        parse_func_tail(p, f, false);
+        if (f->arms) perr(p, f->loc, "a constructor cannot be written by cases");
+        vec_push(ms->ctors, f);
+        return;
+    }
+    TypeExpr *t = parse_type(p);
+    Token *name = cur(p);
+    if (name->kind == T_TYPENAME) perr(p, name->loc, "the name `%s` must start with a lowercase letter", name->text);
+    expect(p, T_IDENT, "as the member's name");
+    if (at(p, T_LPAREN) || at(p, T_LT)) {
+        FuncDecl *f = new_func(p, name->text, name->loc, t, d);
+        f->is_private = is_private;
+        f->is_override = is_override;
+        f->is_strict = is_strict;
+        if (is_fixed || is_weak) perr(p, loc, "a method cannot be `%s`", is_fixed ? "fixed" : "weak");
+        if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
+        parse_func_tail(p, f, d->kind == D_INTERFACE);
+        vec_push(ms->methods, f);
+    } else {
+        if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
+        if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
+        FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak };
+        if (accept(p, T_ASSIGN)) fd.def = parse_expr(p);
+        expect(p, T_SEMI, "after the field");
+        vec_push(ms->fields, fd);
+    }
+}
+
 static void parse_members(Parser *p, TypeDecl *d) {
-    VEC(FieldDecl) fields = {0};
-    VEC(FuncDecl *) methods = {0}, ctors = {0};
-    VEC(Expr *) invs = {0};
+    Members ms = { d, {0}, {0}, {0}, {0} };
     expect(p, T_LBRACE, "to start the body");
     while (!at(p, T_RBRACE)) {
         if (at(p, T_EOF)) perr(p, d->loc, "`%s` is never closed with `}`", d->name);
-        Loc loc = loc_here(p);
-        if (at(p, K_INVARIANT)) {
-            if (d->kind != D_CLASS) perr(p, loc, "only a class can have an `invariant`");
-            p->pos++;
-            vec_push(invs, parse_expr(p));
-            expect(p, T_SEMI, "after the invariant");
-            continue;
-        }
-        bool is_private = false, is_fixed = false, is_weak = false, is_override = false, is_strict = false;
-        for (;;) {
-            if (accept(p, K_PRIVATE)) is_private = true;
-            else if (accept(p, K_FIXED)) is_fixed = true;
-            else if (accept(p, K_WEAK)) is_weak = true;
-            else if (accept(p, K_OVERRIDE)) is_override = true;
-            else if (accept(p, K_STRICT)) is_strict = true;
-            else break;
-        }
-        if (d->kind == D_CLASS && at(p, T_TYPENAME) && cur(p)->text == d->name && peekn(p, 1)->kind == T_LPAREN) {
-            FuncDecl *f = new_func(p, d->name, loc, NULL, d);
-            p->pos++;
-            f->is_ctor = true;
-            f->is_private = is_private;
-            parse_func_tail(p, f, false);
-            if (f->arms) perr(p, f->loc, "a constructor cannot be written by cases");
-            vec_push(ctors, f);
-            continue;
-        }
-        TypeExpr *t = parse_type(p);
-        Token *name = cur(p);
-        if (name->kind == T_TYPENAME) perr(p, name->loc, "the name `%s` must start with a lowercase letter", name->text);
-        expect(p, T_IDENT, "as the member's name");
-        if (at(p, T_LPAREN) || at(p, T_LT)) {
-            FuncDecl *f = new_func(p, name->text, name->loc, t, d);
-            f->is_private = is_private;
-            f->is_override = is_override;
-            f->is_strict = is_strict;
-            if (is_fixed || is_weak) perr(p, loc, "a method cannot be `%s`", is_fixed ? "fixed" : "weak");
-            if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
-            parse_func_tail(p, f, d->kind == D_INTERFACE);
-            vec_push(methods, f);
-        } else {
-            if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
-            if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
-            FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak };
-            if (accept(p, T_ASSIGN)) fd.def = parse_expr(p);
-            expect(p, T_SEMI, "after the field");
-            vec_push(fields, fd);
-        }
+        guarded(p, 1, member_item, &ms);
     }
     p->pos++;
     accept(p, T_SEMI);
-    d->fields = fields.data;
-    d->nfields = fields.len;
-    d->methods = methods.data;
-    d->nmethods = methods.len;
-    d->ctors = ctors.data;
-    d->nctors = ctors.len;
-    d->invariants = invs.data;
-    d->ninvariants = invs.len;
+    d->fields = ms.fields.data;
+    d->nfields = ms.fields.len;
+    d->methods = ms.methods.data;
+    d->nmethods = ms.methods.len;
+    d->ctors = ms.ctors.data;
+    d->nctors = ms.ctors.len;
+    d->invariants = ms.invs.data;
+    d->ninvariants = ms.invs.len;
 }
 
 static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
@@ -1724,6 +2011,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     } else {
         parse_members(p, d);
     }
+    p->quiet = 0;
     return d;
 }
 
@@ -1881,8 +2169,77 @@ static void parse_import(Parser *p, Module *m, ImportVec *out) {
     vec_push(*out, im);
 }
 
+// The declarations of a file as they are read.
+typedef struct {
+    Module *m;
+    ImportVec imports;
+    VEC(FuncDecl *) funcs;
+    VEC(TypeDecl *) types;
+    VEC(GlobalDecl *) globals;
+} Tops;
+
+// One declaration of the file: an import, a type, a function or a global variable.
+static void top_item(Parser *p, void *arg) {
+    Tops *tops = arg;
+    Module *m = tops->m;
+    Loc loc = loc_here(p);
+    Tok k = cur(p)->kind;
+    if (k == T_RBRACE) perr(p, loc, "this `}` closes nothing: every `{` above it is closed already");
+    if (at_stmt(p)) { stray_stmts(p, tops->funcs.len + tops->types.len > 0); return; }
+    if (k == T_IDENT && peekn(p, 1)->kind == T_LPAREN)
+        perr(p, loc, "expected a type, but found `%s`\nhelp: a function starts with the type it returns, as in `void %s() { ... }`", cur(p)->text, cur(p)->text);
+    if (at(p, K_IMPORT)) {
+        if (tops->funcs.len || tops->types.len || tops->globals.len) perr(p, loc, "imports go at the top of the file, before any declaration");
+        parse_import(p, m, &tops->imports);
+        return;
+    }
+    bool is_private = false, is_strict = false, is_fixed = false;
+    for (;;) {
+        if (accept(p, K_PRIVATE)) is_private = true;
+        else if (accept(p, K_STRICT)) is_strict = true;
+        else if (accept(p, K_FIXED)) is_fixed = true;
+        else break;
+    }
+    if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_ENUM) || at(p, K_INTERFACE)) {
+        if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
+        TypeDecl *d = parse_typedecl(p, is_private);
+        vec_push(tops->types, d);
+        return;
+    }
+    if (at(p, K_VAR)) perr(p, loc, "`var` is only for local variables; a global needs its type written out");
+    TypeExpr *t = parse_type(p);
+    Token *name_t = cur(p);
+    if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", name_t->text);
+    expect(p, T_IDENT, "as the name being declared");
+    if (at(p, T_LPAREN) || at(p, T_LT)) {
+        FuncDecl *f = new_func(p, name_t->text, name_t->loc, t, NULL);
+        f->is_private = is_private;
+        f->is_strict = is_strict;
+        if (is_fixed) perr(p, loc, "a function cannot be `fixed`");
+        if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
+        parse_func_tail(p, f, false);
+        vec_push(tops->funcs, f);
+    } else {
+        GlobalDecl *g = xalloc(sizeof *g);
+        g->name = name_t->text;
+        g->loc = name_t->loc;
+        g->type = t;
+        g->is_fixed = is_fixed;
+        g->is_private = is_private;
+        g->module = m;
+        if (is_strict) perr(p, loc, "a variable cannot be `strict`");
+        if (!accept(p, T_ASSIGN)) perr(p, loc_here(p), "a global variable needs a starting value: `%s = ...;`", g->name);
+        g->init = parse_expr(p);
+        expect(p, T_SEMI, "after the global variable");
+        vec_push(tops->globals, g);
+    }
+}
+
+// Reads a file. Syntax errors are reported, as many as can be told apart, and what could be
+// read is returned; the caller must not go on to check a program in which there were any.
 Module *parse_file(int file, const char *name, bool is_lib) {
     const char *text = src_text(file);
+    int lex_before = lex_errors;
     TokenList tl = lex(file, text, strlen(text), 1, 1);
     Module *m = xalloc(sizeof *m);
     m->name = intern(name);
@@ -1891,64 +2248,17 @@ Module *parse_file(int file, const char *name, bool is_lib) {
     m->is_lib = is_lib;
     Parser P = { tl.data, tl.len, 0, 0, NULL, {0}, false, m };
     Parser *p = &P;
-    ImportVec imports = {0};
-    VEC(FuncDecl *) funcs = {0};
-    VEC(TypeDecl *) types = {0};
-    VEC(GlobalDecl *) globals = {0};
-    while (!at(p, T_EOF)) {
-        Loc loc = loc_here(p);
-        if (at(p, K_IMPORT)) {
-            if (funcs.len || types.len || globals.len) perr(p, loc, "imports go at the top of the file, before any declaration");
-            parse_import(p, m, &imports);
-            continue;
-        }
-        bool is_private = false, is_strict = false, is_fixed = false;
-        for (;;) {
-            if (accept(p, K_PRIVATE)) is_private = true;
-            else if (accept(p, K_STRICT)) is_strict = true;
-            else if (accept(p, K_FIXED)) is_fixed = true;
-            else break;
-        }
-        if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_ENUM) || at(p, K_INTERFACE)) {
-            if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
-            vec_push(types, parse_typedecl(p, is_private));
-            continue;
-        }
-        if (at(p, K_VAR)) perr(p, loc, "`var` is only for local variables; a global needs its type written out");
-        TypeExpr *t = parse_type(p);
-        Token *name_t = cur(p);
-        if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", name_t->text);
-        expect(p, T_IDENT, "as the name being declared");
-        if (at(p, T_LPAREN) || at(p, T_LT)) {
-            FuncDecl *f = new_func(p, name_t->text, name_t->loc, t, NULL);
-            f->is_private = is_private;
-            f->is_strict = is_strict;
-            if (is_fixed) perr(p, loc, "a function cannot be `fixed`");
-            if (at(p, T_LT)) f->tparams = parse_tparams(p, &f->ntparams);
-            parse_func_tail(p, f, false);
-            vec_push(funcs, f);
-        } else {
-            GlobalDecl *g = xalloc(sizeof *g);
-            g->name = name_t->text;
-            g->loc = name_t->loc;
-            g->type = t;
-            g->is_fixed = is_fixed;
-            g->is_private = is_private;
-            g->module = m;
-            if (is_strict) perr(p, loc, "a variable cannot be `strict`");
-            if (!accept(p, T_ASSIGN)) perr(p, loc_here(p), "a global variable needs a starting value: `%s = ...;`", g->name);
-            g->init = parse_expr(p);
-            expect(p, T_SEMI, "after the global variable");
-            vec_push(globals, g);
-        }
-    }
-    m->imports = imports.data;
-    m->nimports = imports.len;
-    m->funcs = funcs.data;
-    m->nfuncs = funcs.len;
-    m->types = types.data;
-    m->ntypes = types.len;
-    m->globals = globals.data;
-    m->nglobals = globals.len;
+    Tops tops = { m, {0}, {0}, {0}, {0} };
+    // a file with a mistake in its characters is not parsed: its tokens cannot be trusted
+    if (lex_errors == lex_before)
+        while (!at(p, T_EOF)) guarded(p, 2, top_item, &tops);
+    m->imports = tops.imports.data;
+    m->nimports = tops.imports.len;
+    m->funcs = tops.funcs.data;
+    m->nfuncs = tops.funcs.len;
+    m->types = tops.types.data;
+    m->ntypes = tops.types.len;
+    m->globals = tops.globals.data;
+    m->nglobals = tops.globals.len;
     return m;
 }

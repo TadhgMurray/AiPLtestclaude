@@ -1,0 +1,6 @@
+// A second error on the same line follows from the first and is not reported.
+int main() {
+    int x = ) + ] 3 (;
+    int y = 5
+    return x
+}

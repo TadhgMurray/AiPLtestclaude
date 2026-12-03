@@ -41,7 +41,7 @@ types.csafe:29:17: error: `plain` needs `int`, but this is `none`
 types.csafe:30:19: error: `nothing` needs `int`, but this is `void`
    |
 30 |     int nothing = hello();
-   |                   ^^^^^
+   |                   ^^^^^~~
    = note: this gives no value
 
 types.csafe:31:17: error: `later` needs `int`, but this is `() => int`
@@ -65,7 +65,7 @@ types.csafe:33:19: error: `text` needs `string`, but this is `int`
 types.csafe:34:11: error: `add` takes 2 arguments, but 1 was given
    |
 34 |     print(add(1));
-   |           ^^^
+   |           ^^^~~~
 types.csafe:4:5: note: `add` is declared here
   |
 4 | int add(int a, int b) {
@@ -93,14 +93,14 @@ types.csafe:17:28: note: the parameter `label` is declared here
 types.csafe:37:17: error: `+` cannot be used on a value that may be `none`
    |
 37 |     print(maybe + 1);
-   |                 ^
+   |           ~~~~~~^~~
    = note: the left side is `int?`: a number, or `none`
    = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
 
 types.csafe:38:19: error: `+` joins two strings, but the other side is `int`
    |
 38 |     print("n is " + count);
-   |                   ^
+   |           ~~~~~~~~^~~~~~~
    = help: put the value in the text, as in `"total: {value}"`, or convert it with `string(value)`
 
 types.csafe:39:9: error: the condition of `if` must be a `bool`, but this is `int`
@@ -118,7 +118,7 @@ types.csafe:40:9: error: the condition of `if` must be a `bool`, but this is `in
 types.csafe:41:17: error: cannot compare `int` with `string`
    |
 41 |     print(count == "three");
-   |                 ^^
+   |           ~~~~~~^^~~~~~~~~
    = note: only two values of the same type can be compared
 
 csafe: 18 errors

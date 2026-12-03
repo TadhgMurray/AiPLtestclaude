@@ -1,0 +1,5 @@
+main() {
+    print("hi");
+}
+
+int twice(int n) { return n * ; }

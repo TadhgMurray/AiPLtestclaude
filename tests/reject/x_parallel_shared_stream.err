@@ -1,7 +1,7 @@
 x_parallel_shared_stream.csafe:10:17: error: in parallel code, this takes a value from a stream that other code may share
    |
 10 |         print(s.next()); // ERROR
-   |                 ^^^^
+   |               ~~^^^^~~
    = note: two tasks could do that at the same moment
 
 csafe: 1 error

@@ -1,0 +1,16 @@
+syntax_missing_brace_method.csafe:11:10: error: the method `bump` starts inside the method `get`
+   |
+11 |     void bump() { this.count += 1; }
+   |          ^^^^
+   = help: a `}` is missing above this line: `get` is not closed yet
+syntax_missing_brace_method.csafe:5:9: note: `get` starts here
+  |
+5 |     int get() {
+  |         ^^^
+
+syntax_missing_brace_method.csafe:14:27: error: expected `;` after the field
+   |
+14 | struct Pair { int a; int b }
+   |                           ^
+
+csafe: 2 errors

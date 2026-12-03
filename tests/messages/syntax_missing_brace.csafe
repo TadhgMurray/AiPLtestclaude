@@ -1,0 +1,16 @@
+// A `}` is missing in `twice`. The parser sees a function start inside it, says so once,
+// and reads the rest of the file as what it is: the second mistake is still found.
+int twice(int x) {
+    if (x > 3) {
+        print("big");
+
+    return x * 2;
+}
+
+int thrice(int x) {
+    return x * 3;
+}
+
+void main() {
+    print(twice(4) thrice(4));
+}

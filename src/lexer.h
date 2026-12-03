@@ -37,7 +37,10 @@ typedef struct {
 typedef struct { Token *data; int len; } TokenList;
 
 // Lex `len` bytes of `text`. Locations start at (line, col) in `file`.
+// A mistake in the characters is reported and the lexer goes on after it, so that one run
+// reports them all; `lex_errors` counts them. Text with such a mistake is not parsed.
 TokenList lex(int file, const char *text, size_t len, int line, int col);
+extern int lex_errors;
 const char *tok_name(Tok t);
 
 // Decode one escape sequence or UTF-8 character at s (s < end). Returns the

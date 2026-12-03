@@ -1,7 +1,7 @@
 x_strict_unproved.csafe:3:14: error: cannot show that the index is inside the list
   |
 3 |     return xs[len(xs) - 1]; // ERROR
-  |              ^
+  |            ~~^~~~~~~~~~~~~
   = note: `last` is strict, so this must be proved when compiling
   = note: what could not be shown: `len(xs) > 0`
   = note: for example, nothing here rules out `len(xs)` = 0

@@ -53,9 +53,11 @@ static void adv(Lexer *lx, int n) {
     }
 }
 
-static _Noreturn void lex_error(Loc loc, const char *msg) {
+int lex_errors = 0;
+
+static void lex_error(Loc loc, const char *msg) {
     error_at(loc, "%s", msg);
-    exit(1);
+    lex_errors++;
 }
 
 static bool is_ident_start(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
@@ -127,6 +129,7 @@ int64_t decode_char(const char *s, const char *end, int *advance, bool *is_byte)
 
 // Skip over a text literal starting at the opening quote; returns pointer just
 // past the closing quote. Handles {expressions} that themselves contain text.
+// NULL if the text is not closed: that has been reported then.
 static const char *skip_string(Lexer *lx, const char *s, Loc start);
 
 static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
@@ -134,8 +137,8 @@ static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
     int depth = 1;
     while (s < lx->end) {
         char c = *s;
-        if (c == '\n') lex_error(start, "this text is not closed before the end of the line");
-        if (c == '"') { s = skip_string(lx, s, start); continue; }
+        if (c == '\n') { lex_error(start, "this text is not closed before the end of the line"); return NULL; }
+        if (c == '"') { s = skip_string(lx, s, start); if (!s) return NULL; continue; }
         if (c == '\'') {
             s++;
             while (s < lx->end && *s != '\'' && *s != '\n') { if (*s == '\\') s++; s++; }
@@ -147,6 +150,7 @@ static const char *skip_interp(Lexer *lx, const char *s, Loc start) {
         s++;
     }
     lex_error(start, "this text is not closed");
+    return NULL;
 }
 
 static const char *skip_string(Lexer *lx, const char *s, Loc start) {
@@ -155,16 +159,23 @@ static const char *skip_string(Lexer *lx, const char *s, Loc start) {
         char c = *s;
         if (c == '\n') break;
         if (c == '\\') { s += 2; continue; }
-        if (c == '{') { s = skip_interp(lx, s + 1, start); continue; }
+        if (c == '{') { s = skip_interp(lx, s + 1, start); if (!s) return NULL; continue; }
         if (c == '"') return s + 1;
         s++;
     }
     lex_error(start, "this text is not closed before the end of the line");
+    return NULL;
 }
 
 static void push(Lexer *lx, Tok kind, Loc loc, const char *text, int len) {
     Token t = { kind, loc, text, len, 0, 0 };
     vec_push(lx->toks, t);
+}
+
+// After a mistake in a number, the rest of the word goes with it.
+static void skip_word(Lexer *lx, const char *s, const char *q) {
+    while (q < lx->end && is_ident_char(*q)) q++;
+    adv(lx, (int)(q - s));
 }
 
 static void lex_number(Lexer *lx) {
@@ -183,12 +194,15 @@ static void lex_number(Lexer *lx) {
             else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
             else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
             else break;
-            if (d >= base) { if (is_ident_char(c)) lex_error(loc, "this digit does not belong in the number"); break; }
+            if (d >= base) {
+                if (is_ident_char(c)) { lex_error(loc, "this digit does not belong in the number"); skip_word(lx, s, q); return; }
+                break;
+            }
             if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) overflow = true;
             v = v * (uint64_t)base + (uint64_t)d;
             nd++;
         }
-        if (nd == 0) lex_error(loc, "a number needs digits after its prefix");
+        if (nd == 0) { lex_error(loc, "a number needs digits after its prefix"); skip_word(lx, s, q); return; }
         if (overflow) lex_error(loc, "this number is too large");
         push(lx, T_INT, loc, s, (int)(q - s));
         lx->toks.data[lx->toks.len - 1].ival = v;
@@ -212,7 +226,7 @@ static void lex_number(Lexer *lx) {
             q = r;
         }
     }
-    if (q < lx->end && is_ident_start(*q)) lex_error(loc, "a name cannot start with a digit");
+    if (q < lx->end && is_ident_start(*q)) { lex_error(loc, "a name cannot start with a digit"); skip_word(lx, s, q); return; }
     char buf[512];
     int n = 0;
     for (const char *r = s; r < q && n < 510; r++) if (*r != '_') buf[n++] = *r;
@@ -251,7 +265,7 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
                 int depth = 1;
                 adv(lx, 2);
                 while (depth > 0) {
-                    if (lx->p + 1 >= lx->end) lex_error(start, "this comment is never closed");
+                    if (lx->p + 1 >= lx->end) { lex_error(start, "this comment is never closed"); lx->p = lx->end; break; }
                     if (lx->p[0] == '/' && lx->p[1] == '*') { depth++; adv(lx, 2); }
                     else if (lx->p[0] == '*' && lx->p[1] == '/') { depth--; adv(lx, 2); }
                     else adv(lx, 1);
@@ -281,17 +295,27 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
         if (is_digit(c)) { lex_number(lx); continue; }
         if (c == '"') {
             const char *e = skip_string(lx, s, loc);
+            if (!e) {                // not closed: the rest of the line goes with it
+                while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
+                continue;
+            }
             push(lx, T_STRING, loc, s + 1, (int)(e - s - 2));
             adv(lx, (int)(e - s));
             continue;
         }
         if (c == '\'') {
             int a = 0;
-            if (s + 1 >= lx->end || s[1] == '\'' || s[1] == '\n') lex_error(loc, "an empty character");
             bool is_byte = false;
-            int64_t v = decode_char(s + 1, lx->end, &a, &is_byte);
-            if (v < 0) lex_error(loc, "this character or escape is not valid");
-            if (s + 1 + a >= lx->end || s[1 + a] != '\'') lex_error(loc, "a character holds exactly one character, between single quotes");
+            int64_t v = 0;
+            const char *bad = NULL;
+            if (s + 1 >= lx->end || s[1] == '\'' || s[1] == '\n') bad = "an empty character";
+            else if ((v = decode_char(s + 1, lx->end, &a, &is_byte)) < 0) bad = "this character or escape is not valid";
+            else if (s + 1 + a >= lx->end || s[1 + a] != '\'') bad = "a character holds exactly one character, between single quotes";
+            if (bad) {               // the quotes after it on this line cannot be paired: the rest of the line goes with it
+                lex_error(loc, bad);
+                while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
+                continue;
+            }
             push(lx, T_CHAR, loc, s, a + 2);
             lx->toks.data[lx->toks.len - 1].ival = (uint64_t)v;
             adv(lx, a + 2);
@@ -310,6 +334,12 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
             if (c >= 32 && c < 127) snprintf(msg, sizeof msg, "the character '%c' is not part of the language", c);
             else snprintf(msg, sizeof msg, "this character is not part of the language outside text and comments");
             lex_error(loc, msg);
+            // one message for a run of the same character, or of characters outside ASCII
+            int n = 1;
+            if (c >= 0x80) while (s + n < lx->end && (unsigned char)s[n] >= 0x80) n++;
+            else while (s + n < lx->end && s[n] == (char)c) n++;
+            adv(lx, n);
+            continue;
         }
         push(lx, best, loc, s, bestlen);
         adv(lx, bestlen);

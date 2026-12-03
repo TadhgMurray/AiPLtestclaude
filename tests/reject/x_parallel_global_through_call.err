@@ -1,7 +1,7 @@
 x_parallel_global_through_call.csafe:13:9: error: in parallel code, this calls `twice`, which calls `bump`, which changes the global variable `counter`
    |
 13 |         twice(); // ERROR
-   |         ^^^^^
+   |         ^^^^^~~
    = note: two tasks could do that at the same moment
 
 csafe: 1 error

@@ -1,6 +1,6 @@
 s09_conditional_branch_types.csafe:3:24: error: the two results of `? :` must have the same type, but they are `int` and `string`
   |
 3 |     fixed int v = true ? 1 : "a"; // ERROR
-  |                        ^
+  |                   ~~~~~^~~~~~~~~
 
 csafe: 1 error

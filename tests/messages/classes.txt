@@ -45,7 +45,7 @@ classes.csafe:21:9: note: the method it overrides is declared here
 classes.csafe:33:13: error: `Dog` has no method named `bark`
    |
 33 |     print(d.bark());
-   |             ^^^^
+   |           ~~^^^^~~
 classes.csafe:24:7: note: `Dog` is declared here
    |
 24 | class Dog : Animal {
@@ -54,7 +54,7 @@ classes.csafe:24:7: note: `Dog` is declared here
 classes.csafe:34:7: error: `Dog` has no field named `nmae`
    |
 34 |     d.nmae = "max";
-   |       ^^^^
+   |     ~~^^^^
    = help: did you mean `name`?
 classes.csafe:24:7: note: `Dog` is declared here
    |

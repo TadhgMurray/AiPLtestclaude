@@ -1,0 +1,36 @@
+syntax_characters.csafe:4:16: error: this text is not closed before the end of the line
+  |
+4 |     string a = "not closed;
+  |                ^^^^^^^^^^^^
+
+syntax_characters.csafe:5:13: error: a name cannot start with a digit
+  |
+5 |     int b = 12abc;
+  |             ^^^^^
+
+syntax_characters.csafe:6:13: error: a number needs digits after its prefix
+  |
+6 |     int c = 0x;
+  |             ^^
+
+syntax_characters.csafe:7:14: error: a character holds exactly one character, between single quotes
+  |
+7 |     char d = 'too long';
+  |              ^^^^^^^^^^
+
+syntax_characters.csafe:8:15: error: the character '#' is not part of the language
+  |
+8 |     int e = 3 # 4;
+  |               ^
+
+syntax_characters.csafe:9:15: error: the character '@' is not part of the language
+  |
+9 |     int f = 3 @@ 4 € 5;
+  |               ^
+
+syntax_characters.csafe:9:20: error: this character is not part of the language outside text and comments
+  |
+9 |     int f = 3 @@ 4 € 5;
+  |                    ^
+
+csafe: 7 errors

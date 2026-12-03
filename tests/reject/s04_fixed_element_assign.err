@@ -1,7 +1,7 @@
 s04_fixed_element_assign.csafe:4:7: error: cannot assign to `xs`: it is fixed
   |
 4 |     xs[0] = 5; // ERROR
-  |       ^
+  |     ~~^~~
 s04_fixed_element_assign.csafe:3:17: note: `xs` is declared here, and keeps the first value it is given
   |
 3 |     fixed int[] xs = [1, 2];

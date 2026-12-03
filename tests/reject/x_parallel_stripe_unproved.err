@@ -1,7 +1,7 @@
 x_parallel_stripe_unproved.csafe:7:14: error: cannot show that each pass of the parallel loop stays in its own part of the list
   |
 7 |             m[i * n + j] = 1; // ERROR
-  |              ^
+  |             ~^~~~~~~~~~~
   = note: this index must be at least `i` times the stripe's width, and less than one width more
 
 csafe: 1 error

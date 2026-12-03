@@ -1,13 +1,13 @@
 x_parallel_stripe_changed.csafe:16:29: error: cannot show that each pass of the parallel loop stays in its own part of the list
    |
 16 |             m[i * 4 + j] = m[i * 4 + j] + i; // ERROR
-   |                             ^
+   |                            ~^~~~~~~~~~~
    = note: this index must be at least `i` times the stripe's width, and less than one width more
 
 x_parallel_stripe_changed.csafe:16:14: error: cannot show that each pass of the parallel loop stays in its own part of the list
    |
 16 |             m[i * 4 + j] = m[i * 4 + j] + i; // ERROR
-   |              ^
+   |             ~^~~~~~~~~~~
    = note: this index must be at least `i` times the stripe's width, and less than one width more
 
 csafe: 2 errors

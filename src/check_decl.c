@@ -933,6 +933,7 @@ void check_program(const char *main_path) {
     for (char *c = mname; *c; c++)
         if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_')) *c = '_';
     Module *mainm = load_module(main_path, mname, false);
+    if (error_count) exit(1);       // syntax errors: what was read is not complete, so nothing is checked
 
     for (int i = 0; i < modules.len; i++) build_scope(modules.data[i]);
     for (int i = 0; i < modules.len; i++) resolve_imports(modules.data[i]);

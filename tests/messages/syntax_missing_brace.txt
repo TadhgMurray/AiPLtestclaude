@@ -1,0 +1,16 @@
+syntax_missing_brace.csafe:10:5: error: the function `thrice` starts inside the function `twice`
+   |
+10 | int thrice(int x) {
+   |     ^^^^^^
+   = help: a `}` is missing above this line: `twice` is not closed yet
+syntax_missing_brace.csafe:3:5: note: `twice` starts here
+  |
+3 | int twice(int x) {
+  |     ^^^^^
+
+syntax_missing_brace.csafe:15:20: error: expected `)` to close the argument list, but found `thrice`
+   |
+15 |     print(twice(4) thrice(4));
+   |                    ^^^^^^
+
+csafe: 2 errors

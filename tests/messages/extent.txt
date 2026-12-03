@@ -1,0 +1,98 @@
+extent.csafe:12:19: error: `+` cannot be used on a value that may be `none`
+   |
+12 |     int a = maybe + 1;
+   |             ~~~~~~^~~
+   = note: the left side is `int?`: a number, or `none`
+   = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
+
+extent.csafe:13:13: error: `twice` takes 1 argument, but 2 were given
+   |
+13 |     int b = twice(1, 2);
+   |             ^^^^^~~~~~~
+extent.csafe:5:5: note: `twice` is declared here
+  |
+5 | int twice(int n) { return n * 2; }
+  |     ^^^^^
+
+extent.csafe:14:16: error: `int[]` has no method named `frist`
+   |
+14 |     int c = xs.frist();
+   |             ~~~^^^^^~~
+   = help: did you mean `first`?
+
+extent.csafe:15:15: error: `Point` has no field named `z`
+   |
+15 |     int d = p.z + 1;
+   |             ~~^
+extent.csafe:3:8: note: `Point` is declared here
+  |
+3 | struct Point { int x; int y; }
+  |        ^^^^^
+
+extent.csafe:16:13: error: `-` needs a number, but this is `string`
+   |
+16 |     int e = -name;
+   |             ^~~~~
+
+extent.csafe:17:17: error: the operand of `!` must be a `bool`, but this is `int`
+   |
+17 |     bool f = !xs[0];
+   |               ~~^~~
+   = help: a number is not a truth value, so compare it, as in `x != 0`
+
+extent.csafe:18:23: error: the two results of `? :` must have the same type, but they are `string` and `int`
+   |
+18 |     int g = xs[0] > 1 ? "big" : 2;
+   |             ~~~~~~~~~~^~~~~~~~~~~
+
+extent.csafe:19:16: error: the argument for `n` needs `int`, but this is `string`
+   |
+19 | 	int h = twice("after a tab");
+   | 	              ^^^^^^^^^^^^^
+extent.csafe:5:15: note: the parameter `n` is declared here
+  |
+5 | int twice(int n) { return n * 2; }
+  |               ^
+
+extent.csafe:20:20: error: `+` joins two strings, but the other side is `int`
+   |
+20 |     string s = "é" + twice(1);
+   |                ~~~~^~~~~~~~~~
+   = help: put the value in the text, as in `"total: {value}"`, or convert it with `string(value)`
+
+extent.csafe:21:20: error: `+` cannot be used on a value that may be `none`
+   |
+21 |     int i = (maybe + 1) * 2;
+   |             ~~~~~~~^~~~
+   = note: the left side is `int?`: a number, or `none`
+   = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
+
+extent.csafe:22:32: error: `+` cannot be used on a value that may be `none`
+   |
+22 |     string t = "in text {maybe + 1}";
+   |                          ~~~~~~^~~
+   = note: the left side is `int?`: a number, or `none`
+   = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
+
+extent.csafe:23:22: error: `+` joins two strings, but the other side is `int`
+   |
+23 |     int j = twice(1) +
+   |             ~~~~~~~~~^
+   = help: put the value in the text, as in `"total: {value}"`, or convert it with `string(value)`
+
+extent.csafe:26:11: error: `-` cannot be used on `int` and `string`
+   |
+26 |           - "x";
+   |           ^~~~~
+   = note: it works on two numbers of the same kind
+
+extent.csafe:27:18: error: the argument for `n` needs `int`, but this is `int[]`
+   |
+27 |     return twice(xs);
+   |                  ^^
+extent.csafe:5:15: note: the parameter `n` is declared here
+  |
+5 | int twice(int n) { return n * 2; }
+  |               ^
+
+csafe: 14 errors

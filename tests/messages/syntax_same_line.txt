@@ -1,0 +1,16 @@
+syntax_same_line.csafe:3:13: error: expected an expression, but found `)`
+  |
+3 |     int x = ) + ] 3 (;
+  |             ^
+
+syntax_same_line.csafe:4:14: error: expected `;` after the declaration
+  |
+4 |     int y = 5
+  |              ^
+
+syntax_same_line.csafe:5:13: error: expected `;` after `return`
+  |
+5 |     return x
+  |             ^
+
+csafe: 3 errors

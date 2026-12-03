@@ -1,0 +1,12 @@
+syntax_statement_at_top.csafe:2:1: error: a statement must be inside a function
+  |
+2 | print("hello");
+  | ^^^^^
+  = help: a program starts in `main`: write `void main() { ... }` and put the statements in it
+
+syntax_statement_at_top.csafe:6:32: error: expected `;` after `return`
+  |
+6 | int twice(int n) { return n * 2 }
+  |                                ^
+
+csafe: 2 errors

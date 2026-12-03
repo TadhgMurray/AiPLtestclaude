@@ -1,0 +1,12 @@
+syntax_no_return_type.csafe:1:1: error: expected a type, but found `main`
+  |
+1 | main() {
+  | ^^^^
+  = help: a function starts with the type it returns, as in `void main() { ... }`
+
+syntax_no_return_type.csafe:5:31: error: expected an expression, but found `;`
+  |
+5 | int twice(int n) { return n * ; }
+  |                               ^
+
+csafe: 2 errors

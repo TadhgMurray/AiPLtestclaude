@@ -1,12 +1,12 @@
 lambda_after_refused_call.csafe:5:15: error: there is no function named `cbmpose`
   |
 5 |     fixed f = cbmpose(m => m * 2, m => m + 1);
-  |               ^^^^^^^
+  |               ^^^^^^^~~~~~~~~~~~~~~~~~~~~~~~~
 
 lambda_after_refused_call.csafe:7:19: error: `int[]` has no method named `mapp`
   |
 7 |     fixed ys = xs.mapp(v => v + 1);
-  |                   ^^^^
+  |                ~~~^^^^~~~~~~~~~~~~
   = help: did you mean `map`?
 
 lambda_after_refused_call.csafe:8:15: error: cannot work out the type of the parameter `n`
@@ -18,7 +18,7 @@ lambda_after_refused_call.csafe:8:15: error: cannot work out the type of the par
 lambda_after_refused_call.csafe:9:11: error: `twice` takes 1 argument, but 2 were given
   |
 9 |     print(twice(1, k => k));
-  |           ^^^^^
+  |           ^^^^^~~~~~~~~~~~
 lambda_after_refused_call.csafe:2:5: note: `twice` is declared here
   |
 2 | int twice(int x) { return x * 2; }

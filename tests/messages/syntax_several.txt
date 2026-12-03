@@ -1,0 +1,78 @@
+syntax_several.csafe:4:10: error: expected `;` after the field
+  |
+4 |     int x
+  |          ^
+
+syntax_several.csafe:8:1: error: expected a type, but found `main`
+  |
+8 | main() {
+  | ^^^^
+  = help: a function starts with the type it returns, as in `void main() { ... }`
+
+syntax_several.csafe:13:17: error: expected an expression, but found `;`
+   |
+13 |     int y = x * ;
+   |                 ^
+
+syntax_several.csafe:14:19: error: expected `)` to close the parenthesis, but found `;`
+   |
+14 |     int z = (x + 1;
+   |                   ^
+
+syntax_several.csafe:15:8: error: expected `(` after `if`, but found `x`
+   |
+15 |     if x > 3 {
+   |        ^
+
+syntax_several.csafe:18:5: error: `retunr` is not a type
+   |
+18 |     retunr y;
+   |     ^^^^^^
+   = help: did you mean `return`?
+
+syntax_several.csafe:19:32: error: expected `)` to close `for (...)`, but found `{`
+   |
+19 |     for (int i = 0; i < 3; i++ {
+   |                                ^
+
+syntax_several.csafe:22:19: error: the body of `while` must be in `{ }`
+   |
+22 |     while (x > 0) x--;
+   |                   ^
+
+syntax_several.csafe:24:22: error: expected an expression, but found `;`
+   |
+24 |         | 1 => print(;
+   |                      ^
+
+syntax_several.csafe:27:31: error: expected `}` to close the fields, but found `;`
+   |
+27 |     Point p = Point{x: 1, y: 2;
+   |                               ^
+
+syntax_several.csafe:28:14: error: expected `;` after the declaration
+   |
+28 |     int q = 5
+   |              ^
+
+syntax_several.csafe:29:13: error: expected `;` after `return`
+   |
+29 |     return y
+   |             ^
+
+syntax_several.csafe:33:17: error: expected an expression, but found `;`
+   |
+33 |     int count = ;
+   |                 ^
+
+syntax_several.csafe:34:34: error: expected `;` at the end of the statement
+   |
+34 |     void bump() { this.count += 1 }
+   |                                  ^
+
+syntax_several.csafe:39:15: error: expected an expression, but found `;`
+   |
+39 |     return 1 +;
+   |               ^
+
+csafe: 15 errors

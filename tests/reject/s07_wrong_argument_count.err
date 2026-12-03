@@ -1,7 +1,7 @@
 s07_wrong_argument_count.csafe:7:11: error: `add` takes 2 arguments, but 1 was given
   |
 7 |     print(add(1)); // ERROR
-  |           ^^^
+  |           ^^^~~~
 s07_wrong_argument_count.csafe:2:5: note: `add` is declared here
   |
 2 | int add(int a, int b) {

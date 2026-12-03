@@ -1,7 +1,7 @@
 s04_string_index_assign.csafe:4:6: error: text cannot be changed in place
   |
 4 |     s[0] = 65; // ERROR
-  |      ^
+  |     ~^~~
   = help: build a new string instead
 
 csafe: 1 error

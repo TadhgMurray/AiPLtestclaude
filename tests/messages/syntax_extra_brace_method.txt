@@ -1,0 +1,12 @@
+syntax_extra_brace_method.csafe:7:9: error: a statement must be inside a function
+  |
+7 |         print(this.count);
+  |         ^^^^^
+  = help: if this belongs to the function above it, that function has one `}` too many
+
+syntax_extra_brace_method.csafe:9:34: error: expected `;` after `return`
+  |
+9 |     int get() { return this.count }
+  |                                  ^
+
+csafe: 2 errors

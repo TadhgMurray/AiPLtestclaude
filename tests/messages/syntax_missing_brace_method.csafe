@@ -1,0 +1,16 @@
+// A `}` is missing in a method: the next method starts inside it. The rest of the class,
+// and the type after it, are read as usual.
+class Counter {
+    int count = 0;
+    int get() {
+        if (this.count > 0) {
+            return this.count;
+
+        return 0;
+    }
+    void bump() { this.count += 1; }
+}
+
+struct Pair { int a; int b }
+
+void main() { }

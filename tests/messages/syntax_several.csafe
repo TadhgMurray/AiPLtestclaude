@@ -1,0 +1,40 @@
+// One run reports every syntax error it can tell apart: after each one the parser goes
+// on with the next statement, member or declaration.
+struct Point {
+    int x
+    int y;
+}
+
+main() {
+    print("hi");
+}
+
+int twice(int x) {
+    int y = x * ;
+    int z = (x + 1;
+    if x > 3 {
+        return 5;
+    }
+    retunr y;
+    for (int i = 0; i < 3; i++ {
+        print(i);
+    }
+    while (x > 0) x--;
+    case (x) {
+        | 1 => print(;
+        | _ => print("many");
+    }
+    Point p = Point{x: 1, y: 2;
+    int q = 5
+    return y
+}
+
+class Counter {
+    int count = ;
+    void bump() { this.count += 1 }
+    int get() { return this.count; }
+}
+
+int last() {
+    return 1 +;
+}

@@ -220,7 +220,65 @@ static const char *mark_start(Loc loc, const char *t, const char *e) {
     return t;
 }
 
-// The source line with its number, and the marker under it. Returns the width of the left edge.
+// How far each expression reaches, as the parser noted it. A later note for the same place
+// replaces an earlier one.
+typedef struct { Loc at, first, last; } Span;
+static VEC(Span) spans;
+
+void span_note(Loc at, Loc first, Loc last) {
+    Span s = { at, first, last };
+    vec_push(spans, s);
+}
+
+// Where the code on a line ends: before a `//` comment and before the blanks at the end.
+static const char *code_end(const char *t, const char *e) {
+    const char *q = t;
+    char in = 0;
+    for (; q < e; q++) {
+        if (in) { if (*q == '\\' && q + 1 < e) q++; else if (*q == in) in = 0; }
+        else if (*q == '"' || *q == '\'') in = *q;
+        else if (*q == '/' && q + 1 < e && q[1] == '/') break;
+    }
+    while (q > t && (q[-1] == ' ' || q[-1] == '\t' || q[-1] == '\r')) q--;
+    return q;
+}
+
+// The column of a byte of the line that starts at `t`. Columns count characters.
+static int column_of(const char *t, const char *p) {
+    int n = 1;
+    for (; t < p; t++) if (((unsigned char)*t & 0xC0) != 0x80) n++;
+    return n;
+}
+
+// The columns a marker covers on the line `t`..`e`. The word at the place itself is `*width`
+// columns from `*col`. The whole expression there, if the parser noted one, is `*from`..`*to`:
+// as much of it as is on this line.
+static void mark_columns(Loc loc, const char *t, const char *e, int *col, int *width, int *from, int *to) {
+    const char *m = mark_start(loc, t, e);
+    *col = column_of(t, m);
+    *width = mark_width(m, e);
+    *from = *col;
+    *to = *col + *width - 1;
+    for (int i = spans.len - 1; i >= 0; i--) {
+        Span *s = &spans.data[i];
+        if (s->at.file != loc.file || s->at.line != loc.line || s->at.col != loc.col) continue;
+        int a = *from, b = *to;
+        if (s->first.line == loc.line) a = s->first.col;
+        else if (s->first.line < loc.line) {           // it starts on a line above: from the first character of this one
+            const char *q = t;
+            while (q < e && (*q == ' ' || *q == '\t')) q++;
+            a = column_of(t, q);
+        }
+        if (s->last.line == loc.line) b = s->last.col + mark_width(mark_start(s->last, t, e), e) - 1;
+        else if (s->last.line > loc.line) b = column_of(t, code_end(t, e)) - 1;   // it ends on a line below
+        if (a < *from) *from = a;
+        if (b > *to) *to = b;
+        break;
+    }
+}
+
+// The source line with its number, and the marker under it: `^` under the word at the place,
+// `~` under the rest of the expression it belongs to. Returns the width of the left edge.
 static int show_source(SB *o, Loc loc, const char *kind) {
     const char *t, *e;
     if (!source_line(loc, &t, &e)) return 1;
@@ -229,13 +287,15 @@ static int show_source(SB *o, Loc loc, const char *kind) {
     sb_printf(o, "%s%*s |%s\n", C_EDGE, w, "", C_RESET);
     sb_printf(o, "%s%*d |%s %.*s\n", C_EDGE, w, loc.line, C_RESET, (int)(e - t), t);
     sb_printf(o, "%s%*s |%s ", C_EDGE, w, "", C_RESET);
-    const char *m = mark_start(loc, t, e);
-    for (const char *p = t; p < m; p++) {
-        if (*p == '\t') sb_putc(o, '\t');
-        else if (((unsigned char)*p & 0xC0) != 0x80) sb_putc(o, ' ');
+    int col, width, from, to;
+    mark_columns(loc, t, e, &col, &width, &from, &to);
+    const char *p = t;
+    for (int c = 1; c <= to; c++) {
+        if (c == from) sb_puts(o, kind_color(kind));
+        if (p < e && *p == '\t') sb_putc(o, '\t');
+        else sb_putc(o, c < from ? ' ' : c >= col && c < col + width ? '^' : '~');
+        if (p < e) { p++; while (p < e && ((unsigned char)*p & 0xC0) == 0x80) p++; }
     }
-    sb_puts(o, kind_color(kind));
-    for (int k = mark_width(m, e); k > 0; k--) sb_putc(o, '^');
     sb_printf(o, "%s\n", C_RESET);
     return w;
 }
@@ -263,12 +323,13 @@ static void json_text(const char *s, size_t n) {
 
 static void json_place(Loc loc) {
     const char *t, *e;
-    int width = 0;
-    if (source_line(loc, &t, &e)) width = mark_width(mark_start(loc, t, e), e);
+    int col = 0, width = 0, from = 0, to = 0;
+    if (source_line(loc, &t, &e)) mark_columns(loc, t, e, &col, &width, &from, &to);
     const char *path = loc.line > 0 ? src_path(loc.file) : "";
     sb_puts(&json, "\"file\":");
     json_text(path, strlen(path));
-    sb_printf(&json, ",\"line\":%d,\"column\":%d,\"width\":%d,\"message\":", loc.line > 0 ? loc.line : 0, loc.line > 0 ? loc.col : 0, width);
+    sb_printf(&json, ",\"line\":%d,\"column\":%d,\"width\":%d,\"start\":%d,\"end\":%d,\"message\":",
+              loc.line > 0 ? loc.line : 0, loc.line > 0 ? loc.col : 0, width, from, to);
 }
 
 // Closes the JSON message being put together and prints it, or holds it if it is a warning.

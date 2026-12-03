@@ -1,0 +1,11 @@
+// The `}` of a type is missing: the next type starts inside it.
+struct Point {
+    int x;
+    int y;
+
+struct Size {
+    int w;
+    int h;
+}
+
+void main() { }
