@@ -123,25 +123,51 @@ static int locid(Loc l) {
 
 // ---------------------------------------------------------------- stops: cold code at the end of each function
 
-enum { ST_OVERFLOW, ST_DIV, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT };
-typedef struct { int label, kind, loc, a; int64_t b; } Stub;
+enum { ST_ARITH, ST_MULU, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT };
+typedef struct { int label, kind, loc, a; int64_t b; int areg; VL bv; Type *bt; } Stub;
 static VEC(Stub) stubs;
 
 static int stub(int kind, int loc, int a, int64_t b) {
-    if (kind == ST_OVERFLOW || kind == ST_DIV)
-        for (int i = 0; i < stubs.len; i++) if (stubs.data[i].kind == kind && stubs.data[i].loc == loc) return stubs.data[i].label;
-    Stub s = { new_label(), kind, loc, a, b };
+    Stub s = { new_label(), kind, loc, a, b, -1, { 0 }, NULL };
     vec_push(stubs, s);
     return s.label;
 }
+
+// Arithmetic that does not fit, or divides by zero. `code` is for cs_stop_arith (core.h); the
+// left operand, or with AR_RESULT the result the machine worked out, is in register `areg`
+// (-1: none), and the right operand at `bv`, of type `bt` (NULL: none). The stub reads them
+// where they are when the jump to it is made, so the code that passes keeps nothing extra.
+static int arith_stub(int loc, int code, int areg, VL bv, Type *bt) {
+    Stub s = { new_label(), ST_ARITH, loc, code, 0, areg, bv, bt };
+    vec_push(stubs, s);
+    return s.label;
+}
+
+// The same when the left operand is a number written in the source.
+static int arith_stub_lit(int loc, int code, int64_t a, VL bv, Type *bt) {
+    Stub s = { new_label(), ST_ARITH, loc, code, a, -2, bv, bt };
+    vec_push(stubs, s);
+    return s.label;
+}
+
+static void load_int(int r, VL l, Type *t);
 
 static void emit_stubs(void) {
     for (int i = 0; i < stubs.len; i++) {
         Stub *s = &stubs.data[i];
         bind_label(s->label);
         switch (s->kind) {
-        case ST_OVERFLOW: x_mov_ri(RDI, s->loc); x_call(rt("csn_stop_overflow")); break;
-        case ST_DIV: x_mov_ri(RDI, s->loc); x_call(rt("csn_stop_div")); break;
+        case ST_ARITH:       // (r10 is free here: the right operand is never in it)
+            if (s->areg >= 0 && s->areg != R10) x_mov_rr(R10, s->areg);
+            if (s->bt) load_int(RSI, s->bv, s->bt); else x_mov_ri(RSI, 0);
+            if (s->areg >= 0) x_mov_rr(RDI, R10); else x_mov_ri(RDI, s->areg == -2 ? s->b : 0);
+            x_mov_ri(RDX, s->loc); x_mov_ri(RCX, s->a);
+            x_call(rt("csn_stop_arith"));
+            break;
+        case ST_MULU:        // rdx:rax the whole product, rcx the right operand
+            x_mov_rr(RDI, RAX); x_mov_rr(RSI, RDX); x_mov_rr(RDX, RCX); x_mov_ri(RCX, s->loc); x_mov_ri(R8, s->a);
+            x_call(rt("csn_stop_mulu"));
+            break;
         case ST_SHIFT: x_mov_rr(RDI, RCX); x_mov_ri(RSI, s->loc); x_call(rt("csn_stop_shift")); break;
         case ST_INDEX:       // index in rcx, the list or string in rax
             x_mov_rr(RDI, RCX); x_load(RSI, mb(RAX, 8), 8, false); x_mov_ri(RDX, s->loc); x_mov_ri(RCX, s->a);
@@ -1532,10 +1558,10 @@ static void intr_x(CExpr *e, VL *dst) {
                 int done = new_label();
                 x_test_rr(RAX, RAX);
                 x_jcc(CC_NS, done);
-                if (L(t)->size == 8) { x_unary(3, RAX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); }
+                if (L(t)->size == 8) { x_unary(3, RAX); x_jcc(CC_O, arith_stub(loc, arith_code(t, AR_ABS), -1, limm(0), NULL)); }
                 else {
                     x_alu_ri(ALU_CMP, RAX, -(1LL << (L(t)->size * 8 - 1)));
-                    x_jcc(CC_E, stub(ST_OVERFLOW, loc, 0, 0));
+                    x_jcc(CC_E, arith_stub(loc, arith_code(t, AR_ABS), -1, limm(0), NULL));
                     x_unary(3, RAX);
                 }
                 bind_label(done);
@@ -1905,12 +1931,15 @@ static bool no_calls(CExpr *e) {
 static const int int_scratch[4] = { RSI, RDI, R8, R9 };
 static int int_depth, flt_depth;
 
+static bool operands_swapped;      // the last two_operands_c put the second operand in rax and described the first
 static void two_operands_c(CExpr *ea, CExpr *eb, VL *b, bool commutes) {
     VL a;
     bool fl = type_is_float(ea->type);
+    operands_swapped = false;
     if (commutes && !has_effects(eb) && !simple_loc(eb, b) && simple_loc(ea, &a) && (!fl || a.k != L_IMM)) {
         ev(eb);
         *b = a;
+        operands_swapped = true;
         return;
     }
     if (simple_loc(eb, b)) {
@@ -2164,9 +2193,16 @@ static void binop_x(CExpr *e) {
     bool cb = b.k == L_IMM;
     switch (e->op) {
     case OP_ADD: case OP_SUB: case OP_MUL: {
-        bool c_ = chk(e) && !e->wrapping;
+        bool c_ = chk(e) && !e->wrapping, a_lit = false, keep_a = false;
+        int swap = operands_swapped ? AR_SWAP : 0;
         if (e->op == OP_MUL) {
-            if (c_ && wide && !sg) { load_int(RCX, b, bt); x_unary(4, RCX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); break; }
+            if (c_ && wide && !sg) { load_int(RCX, b, bt); x_unary(4, RCX); x_jcc(CC_O, stub(ST_MULU, loc, swap, 0)); break; }
+            // a 64-bit product that does not fit gives back its left operand only when the right one is odd
+            // (cs_stop_arith undoes it), and a left operand written as a number is known: otherwise r10
+            // keeps the left operand for the stop
+            a_lit = !operands_swapped && e->a->kind == CE_INT;
+            keep_a = c_ && wide && !a_lit && !(cb && (b.imm & 1));
+            if (keep_a) x_mov_rr(R10, RAX);
             int k2 = cb ? log2_exact(b.imm) : -1;
             if (!c_ && k2 > 0) x_shift_ri(4, RAX, k2);
             else if (!c_ && cb && (b.imm == 3 || b.imm == 5 || b.imm == 9)) x_lea(RAX, mbi(RAX, RAX, (int)b.imm - 1, 0));
@@ -2175,12 +2211,16 @@ static void binop_x(CExpr *e) {
             else { load_int(RCX, b, bt); x_imul_rr(RAX, RCX); }
         } else alu_with(e->op == OP_ADD ? ALU_ADD : ALU_SUB, b, bt);
         if (c_) {
-            if (wide) x_jcc(sg ? CC_O : CC_B, stub(ST_OVERFLOW, loc, 0, 0));
+            int op = e->op == OP_ADD ? AR_ADD : e->op == OP_SUB ? AR_SUB : AR_MUL;
+            if (wide && op == AR_MUL && a_lit) x_jcc(CC_O, arith_stub_lit(loc, arith_code(t, op), e->a->ival, b, bt));
+            else if (keep_a) x_jcc(CC_O, arith_stub(loc, arith_code(t, op) | swap, R10, b, bt));
+            else if (wide) x_jcc(sg ? CC_O : CC_B, arith_stub(loc, arith_code(t, op) | AR_RESULT | swap, RAX, b, bt));
             else {
+                // rax holds the whole result: the operands were widened to 64 bits
                 x_mov_rr(RDX, RAX);
                 x_ext(RDX, tt->size, sg);
                 x_alu_rr(ALU_CMP, RDX, RAX);
-                x_jcc(CC_NE, stub(ST_OVERFLOW, loc, 0, 0));
+                x_jcc(CC_NE, arith_stub(loc, arith_code(t, op) | AR_RESULT | swap, RAX, b, bt));
             }
         } else norm(RAX, t);
         break;
@@ -2236,7 +2276,7 @@ static void binop_x(CExpr *e) {
         load_int(RCX, b, bt);
         if (c_ && !(cb && b.imm != 0)) {
             x_test_rr(RCX, RCX);
-            x_jcc(CC_E, stub(ST_DIV, loc, 0, 0));
+            x_jcc(CC_E, arith_stub(loc, arith_code(t, e->op == OP_DIV ? AR_DIV0 : AR_MOD0), RAX, limm(0), NULL));
         }
         if (c_ && sg && !(cb && b.imm != -1)) {
             int ok = new_label();
@@ -2247,7 +2287,7 @@ static void binop_x(CExpr *e) {
                 int64_t mn = wide ? INT64_MIN : -(1LL << (tt->size * 8 - 1));
                 x_mov_ri(RDX, mn);
                 x_alu_rr(ALU_CMP, RAX, RDX);
-                x_jcc(CC_E, stub(ST_OVERFLOW, loc, 0, 0));
+                x_jcc(CC_E, arith_stub(loc, arith_code(t, AR_DIV), RAX, limm(-1), t));
             }
             bind_label(ok);
         }
@@ -2289,9 +2329,9 @@ static void unop_x(CExpr *e) {
     if (e->op == OP_BITNOT) { x_unary(2, RAX); norm(RAX, t); return; }
     if (chk(e) && type_is_int(t)) {
         int loc = locid(e->loc);
-        if (L(t)->size == 8) { x_unary(3, RAX); x_jcc(CC_O, stub(ST_OVERFLOW, loc, 0, 0)); return; }
+        if (L(t)->size == 8) { x_unary(3, RAX); x_jcc(CC_O, arith_stub(loc, arith_code(t, AR_NEG), -1, limm(0), NULL)); return; }
         x_alu_ri(ALU_CMP, RAX, -(1LL << (L(t)->size * 8 - 1)));
-        x_jcc(CC_E, stub(ST_OVERFLOW, loc, 0, 0));
+        x_jcc(CC_E, arith_stub(loc, arith_code(t, AR_NEG), -1, limm(0), NULL));
     }
     x_unary(3, RAX);
     norm(RAX, t);
@@ -2930,7 +2970,7 @@ static bool assign_in_place(CVar *var, VL v, CExpr *e) {
     else if (b.k == L_REG) x_alu_rr(op, v.reg, b.reg);
     else { load_int(RCX, b, e->b->type); x_alu_rr(op, v.reg, RCX); }
     if ((e->op == OP_ADD || e->op == OP_SUB) && chk(e) && !e->wrapping)
-        x_jcc(type_is_signed(t) ? CC_O : CC_B, stub(ST_OVERFLOW, locid(e->loc), 0, 0));
+        x_jcc(type_is_signed(t) ? CC_O : CC_B, arith_stub(locid(e->loc), arith_code(t, e->op == OP_ADD ? AR_ADD : AR_SUB) | AR_RESULT, v.reg, b, e->b->type));
     return true;
 }
 
@@ -3309,6 +3349,18 @@ static void st(CStmt *s) {
         int loc = locid(s->loc);
         int ok = new_label();
         cond_jump(s->e, true, ok);
+        // the values in the condition, for the note of the stop: read only once it has failed
+        StopValue vals[STOP_VALUES_MAX];
+        int nv = stop_values(s->e, vals);
+        for (int i = 0; i < nv; i++) {
+            Post q = { 0 };
+            VL v = addr_of(vals[i].e, &q);
+            Args a = { 0 };
+            arg_lab(&a, cstr_label(vals[i].label, (int)strlen(vals[i].label)));
+            arg_lab(&a, td_label(vals[i].e->type));
+            arg_ptr(&a, v);
+            call_rt("csn_note_val", &a, NULL);
+        }
         if (s->msg) {
             ev(s->msg);
             x_mov_rr(RSI, RAX);

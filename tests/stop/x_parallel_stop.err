@@ -1,4 +1,4 @@
-x_parallel_stop.csafe:7:22: stop: division by zero
+x_parallel_stop.csafe:7:22: stop: division of 100 by zero
   |
 7 |         out[i] = 100 / (x - 5); // STOP
   |                  ~~~~^~~~~~~~~

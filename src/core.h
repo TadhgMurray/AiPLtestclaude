@@ -104,6 +104,8 @@ struct CVar {
     GlobalDecl *gdecl;
     CExpr *ginit;
     Module *module;
+    const char *stop_name;    // a temporary a stop may show: how its note names it (`result`, `old(n)`)
+    bool is_measure;          // the `decreases` measure as it was before: a stop's note says "the measure was ..."
 };
 
 typedef enum {
@@ -334,6 +336,20 @@ extern bool opt_strict, opt_checked, opt_no_prove;
 // ---- tools.c
 int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`
 int print_doc(const char *path);
+
+// ---- stop_values.c: what a stop says about the values that made it fail
+// The plain reads in a failed condition that its note shows ("`lo` is 9, `hi` is 4"): variables,
+// fields, `len` of those, `result` and `old(e)`, of a type with a short text form. In order of
+// appearance, without repeats, at most STOP_VALUES_MAX. Each gives its label: the note's text before the value.
+enum { STOP_VALUES_MAX = 4 };
+typedef struct { CExpr *e; const char *label; } StopValue;
+int stop_values(CExpr *cond, StopValue *out);
+// Arithmetic that stops passes these to cs_stop_arith (runtime/csafe_rt.h has the same numbers):
+// the type in the low three bits, the operation shifted by three, and two flags.
+enum { AR_K_INT, AR_K_I32, AR_K_I16, AR_K_I8, AR_K_U64, AR_K_U32, AR_K_U16, AR_K_BYTE };
+enum { AR_ADD, AR_SUB, AR_MUL, AR_DIV, AR_NEG, AR_ABS, AR_DIV0, AR_MOD0 };
+enum { AR_RESULT = 128, AR_SWAP = 256 };
+int arith_code(Type *t, int op);      // the code for operation `op` (AR_*) on whole numbers of type t
 
 // ---- emit_c.c
 char *emit_c_program(void);

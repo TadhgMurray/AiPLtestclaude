@@ -1575,7 +1575,7 @@ static char *intr_x(CExpr *e) {
         if (!type_is_signed(t)) return wrap(t, &q, c[0]);
         char *v = tmpn();
         sb_printf(&q.pre, "%s %s = %s; ", ctype(t), v, c[0]);
-        return wrap(t, &q, xfmt("(%s < 0 ? CS_NEG(%s, %s, %s, %d) : %s)", v, ctype(t), int_min(t), v, loc, v));
+        return wrap(t, &q, xfmt("(%s < 0 ? CS_NEG(%s, %d, %s, %s, %d) : %s)", v, ctype(t), arith_code(t, AR_ABS), int_min(t), v, loc, v));
     }
     case I_CMATH:
         borrow_all(a, e->nargs, c, &q);
@@ -1903,7 +1903,7 @@ static char *ex(CExpr *e) {
     case CE_UNOP: {
         char *x = ex(e->a);
         if (e->op == OP_BITNOT) return xfmt("((%s)~(%s))", ctype(t), x);
-        if (chk(e) && type_is_int(t)) return xfmt("CS_NEG(%s, %s, %s, %d)", ctype(t), int_min(t), x, loc);
+        if (chk(e) && type_is_int(t)) return xfmt("CS_NEG(%s, %d, %s, %s, %d)", ctype(t), arith_code(t, AR_NEG), int_min(t), x, loc);
         return xfmt("(-(%s))", x);
     }
     case CE_BINOP: {
@@ -1923,15 +1923,21 @@ static char *ex(CExpr *e) {
             const char *nm = e->op == OP_ADD ? "ADD" : e->op == OP_SUB ? "SUB" : "MUL";
             const char *op = e->op == OP_ADD ? "+" : e->op == OP_SUB ? "-" : "*";
             if (e->wrapping) r = xfmt("CS_WRAP(%s, %s, %s, %s, %s)", CT, uint_of(t), c[0], op, c[1]);
-            else if (chk(e)) r = xfmt("CS_%s(%s, %s, %s, %d)", nm, CT, c[0], c[1], loc);
+            else if (chk(e)) {
+                // A sum that does not fit gives the stop one operand, from which it works out the other.
+                // Which one is kept costs nothing: a number, or a variable that lives on anyway; and of
+                // two worked-out values the left one, as the right one is where the sum goes.
+                bool keep_left = e->op == OP_ADD && (e->a->kind == CE_INT || (e->b->kind != CE_INT && e->b->kind != CE_VAR && e->a->kind != CE_VAR));
+                r = xfmt("CS_%s%s(%s, %d, %s, %s, %d)", nm, keep_left ? "L" : "", CT, arith_code(t, 0), c[0], c[1], loc);
+            }
             else r = xfmt("(%s %s %s)", c[0], op, c[1]);
             break;
         }
         case OP_DIV: case OP_MOD: {
             const char *nm = e->op == OP_DIV ? "DIV" : "MOD";
             if (!chk(e)) r = xfmt("((%s)(%s %s %s))", CT, c[0], e->op == OP_DIV ? "/" : "%", c[1]);
-            else if (sg) r = xfmt("CS_%sS(%s, %s, %s, %s, %d)", nm, CT, int_min(t), c[0], c[1], loc);
-            else r = xfmt("CS_%sU(%s, %s, %s, %d)", nm, CT, c[0], c[1], loc);
+            else if (sg) r = xfmt("CS_%sS(%s, %d, %s, %s, %s, %d)", nm, CT, arith_code(t, 0), int_min(t), c[0], c[1], loc);
+            else r = xfmt("CS_%sU(%s, %d, %s, %s, %d)", nm, CT, arith_code(t, 0), c[0], c[1], loc);
             break;
         }
         case OP_SHL:
@@ -2465,7 +2471,24 @@ static void st(CStmt *s) {
         if (s->proved && !opt_checked) return;
         int loc = locid(s->loc);
         char *c = ex(s->e);
-        if (s->msg) {
+        StopValue vals[STOP_VALUES_MAX];
+        int nv = stop_values(s->e, vals);
+        if (nv) {
+            // the values in the condition, for the note of the stop: read only once it has failed
+            line("if (__builtin_expect(!%s, 0)) {", c);
+            for (int i = 0; i < nv; i++) {
+                Type *vt = vals[i].e->type;
+                char *x = ex(vals[i].e);
+                char *n = tmpn();
+                line("%s %s = %s; cs_note_val(\"%s\", %s, &%s);", ctype(vt), n, x, c_escape(vals[i].label, (int)strlen(vals[i].label)), td(vt), n);
+            }
+            if (s->msg) {
+                char *m = tmpn();
+                char *mx = ex(s->msg);
+                line("cs_str *%s = %s; cs_stopf(%d, \"%%.*s\", (int)%s->len, (const char *)%s->d);", m, mx, loc, m, m);
+            } else line("cs_stop_check(%d, %d);", loc, s->stop);
+            line("}");
+        } else if (s->msg) {
             char *m = tmpn();
             line("if (__builtin_expect(!%s, 0)) { cs_str *%s = %s; cs_stopf(%d, \"%%.*s\", (int)%s->len, (const char *)%s->d); }", c, m, ex(s->msg), loc, m, m);
         } else line("if (__builtin_expect(!%s, 0)) cs_stop_check(%d, %d);", c, loc, s->stop);

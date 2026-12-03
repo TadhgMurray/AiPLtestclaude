@@ -672,6 +672,7 @@ static LoopDec loop_dec_begin(FnCtx *ctx, Stmt *s) {
     LoopDec ld = { NULL, s->decreases };
     if (!s->decreases) return ld;
     ld.d0 = new_tmp(ctx, t_int);
+    ld.d0->is_measure = true;
     emit(ctx, cs_let(ld.d0, ce_int(0, t_int, s->loc), s->loc));
     return ld;
 }
@@ -801,6 +802,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     if (error_count != nerr && f->decl && f->decl->ret) note_at(f->decl->ret->loc, "`%s` is declared to return `%s`", f->name, type_str(ctx->ret_type));
     if (nens) {
         CVar *r = new_tmp(ctx, ctx->ret_type);
+        r->stop_name = "result";
         emit(ctx, cs_let(r, e, loc));
         CVar *save = ctx->result_var;
         ctx->result_var = r;
@@ -1209,6 +1211,7 @@ void check_func(Func *f) {
         CExpr *m = check_expr_to(&ctx, d->decreases, t_int, "the `decreases` measure");
         ctx.in_contract = false;
         CVar *d0 = new_tmp(&ctx, t_int);
+        d0->is_measure = true;
         emit(&ctx, cs_let(d0, m, d->decreases->loc));
         ctx.dec0 = d0;
     }
@@ -1229,6 +1232,7 @@ void check_func(Func *f) {
                 v = ce_int(0, t_int, call->loc);
             }
             ctx.old_vars[i] = new_tmp(&ctx, v->type);
+            ctx.old_vars[i]->stop_name = source_call_text(call->loc);
             emit(&ctx, cs_let(ctx.old_vars[i], v, call->loc));
         }
         ctx.in_contract = false;

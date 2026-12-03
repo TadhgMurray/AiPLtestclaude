@@ -1,1 +1,1 @@
-whole-number overflow
+whole-number overflow: 9223372036854775807 + 1 does not fit in int

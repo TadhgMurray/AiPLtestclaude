@@ -1,1 +1,1 @@
-whole-number overflow
+whole-number overflow: 2147483647 + 1 does not fit in i32

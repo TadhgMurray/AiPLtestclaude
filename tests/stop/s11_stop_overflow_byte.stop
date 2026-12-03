@@ -1,1 +1,1 @@
-whole-number overflow
+whole-number overflow: 250 + 10 does not fit in byte

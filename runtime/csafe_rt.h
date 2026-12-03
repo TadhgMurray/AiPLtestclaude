@@ -143,11 +143,25 @@ static int cs_show_source(const cs_loc *l, const char *color) {
     return w;
 }
 
-// What follows the first line of a stop: the line of source, then the calls that led there,
-// the newest first. The first call is shown with its line of source, the next ones take a
-// line each, and a call made many times over (a function that calls itself) is shown once.
+// The values a failed condition was made of, said in a note under its line of source:
+// "`lo` is 9, `hi` is 4". The program writes them down only once the condition has failed,
+// just before it stops (cs_note_val, further down), so a test that passes costs nothing more.
+#ifdef CS_PARALLEL
+static __thread struct { int n, len; char text[640]; } cs_note;
+#else
+static struct { int n, len; char text[640]; } cs_note;
+#endif
+
+// What follows the first line of a stop: the line of source, the values in the note, then the
+// calls that led there, the newest first. The first call is shown with its line of source, the
+// next ones take a line each, and a call made many times over (a function that calls itself) is shown once.
 static void cs_stop_rest(const cs_loc *l) {
     int w = cs_show_source(l, CS_C_STOP);
+    if (cs_note.n) {
+        cs_errf("%s%*s =%s %snote%s: ", CS_C_EDGE, w, "", CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+        cs_err(cs_note.text, (size_t)cs_note.len);
+        cs_errs("\n");
+    }
     if (!cs_trace_on) {
         cs_errf("%s%*s =%s %shelp%s: build with `--trace` to see the calls that led here\n", CS_C_EDGE, w, "", CS_C_RESET, CS_C_HELP, CS_C_RESET);
         return;
@@ -188,8 +202,66 @@ static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int l
     _exit(70);
 }
 
-static __attribute__((noreturn, cold)) void cs_stop_overflow(int loc) { cs_stopf(loc, "whole-number overflow"); }
-static __attribute__((noreturn, cold)) void cs_stop_div(int loc) { cs_stopf(loc, "division by zero"); }
+// Arithmetic that stops says its operands. `code` is the whole-number type (CS_K_*, the low
+// three bits), the operation (CS_OP_*, shifted by 3), CS_AR_RESULT when `a` is the result the
+// machine worked out and `b` one operand (the other is worked back from the two: the code
+// that passes does not have to keep it), and CS_AR_SWAP when the two operands came in the
+// other order. Both code generators call this; src/core.h has the same numbers.
+enum { CS_K_INT, CS_K_I32, CS_K_I16, CS_K_I8, CS_K_U64, CS_K_U32, CS_K_U16, CS_K_BYTE };
+enum { CS_OP_ADD, CS_OP_SUB, CS_OP_MUL, CS_OP_DIV, CS_OP_NEG, CS_OP_ABS, CS_OP_DIV0, CS_OP_MOD0 };
+#define CS_AR_RESULT 128
+#define CS_AR_SWAP 256
+static const char *const cs_k_names[8] = { "int", "i32", "i16", "i8", "u64", "u32", "u16", "byte" };
+static int64_t cs_k_fit(uint64_t v, int k) {         // v cut to the type's bits, as that type holds it
+    switch (k) {
+    case CS_K_I32: return (int32_t)v;
+    case CS_K_I16: return (int16_t)v;
+    case CS_K_I8: return (int8_t)v;
+    case CS_K_U32: return (uint32_t)v;
+    case CS_K_U16: return (uint16_t)v;
+    case CS_K_BYTE: return (uint8_t)v;
+    default: return (int64_t)v;
+    }
+}
+static void cs_k_text(char *buf, size_t n, int64_t v, int k, bool paren) {
+    if (k >= CS_K_U64) snprintf(buf, n, "%" PRIu64, (uint64_t)v);
+    else if (paren && v < 0) snprintf(buf, n, "(%" PRId64 ")", v);
+    else snprintf(buf, n, "%" PRId64, v);
+}
+static __attribute__((noreturn, cold)) void cs_stop_arith(int loc, int code, int64_t a, int64_t b) {
+    int k = code & 7, op = (code >> 3) & 15;
+    if (code & CS_AR_RESULT) {
+        uint64_t r = (uint64_t)a;
+        if (op == CS_OP_ADD) a = cs_k_fit(r - (uint64_t)b, k);
+        else if (op == CS_OP_SUB) a = cs_k_fit(r + (uint64_t)b, k);
+        else if (b & 1) {
+            // a product cut to the type's bits: an odd factor has an inverse modulo 2^64, which undoes it
+            uint64_t inv = (uint64_t)b;
+            for (int i = 0; i < 5; i++) inv *= 2 - (uint64_t)b * inv;
+            a = cs_k_fit(r * inv, k);
+        } else if (b) a = k >= CS_K_U64 ? (int64_t)(r / (uint64_t)b) : (int64_t)r / b;     // a product that is whole in 64 bits
+    }
+    if (code & CS_AR_SWAP) { int64_t t = a; a = b; b = t; }
+    a = cs_k_fit((uint64_t)a, k);
+    b = cs_k_fit((uint64_t)b, k);
+    char x[32], y[32];
+    const char *ty = cs_k_names[k];
+    static const char sym[] = "+-*/";
+    switch (op) {
+    case CS_OP_NEG: case CS_OP_ABS: {
+        int bits = k == CS_K_INT ? 64 : k == CS_K_I32 ? 32 : k == CS_K_I16 ? 16 : 8;
+        cs_k_text(x, sizeof x, bits == 64 ? INT64_MIN : -((int64_t)1 << (bits - 1)), k, false);
+        cs_stopf(loc, "whole-number overflow: %s(%s) does not fit in %s", op == CS_OP_NEG ? "-" : "abs", x, ty);
+    }
+    case CS_OP_DIV0: case CS_OP_MOD0:
+        cs_k_text(x, sizeof x, a, k, false);
+        cs_stopf(loc, "%s of %s by zero", op == CS_OP_DIV0 ? "division" : "remainder", x);
+    default:
+        cs_k_text(x, sizeof x, a, k, false);
+        cs_k_text(y, sizeof y, b, k, true);
+        cs_stopf(loc, "whole-number overflow: %s %c %s does not fit in %s", x, sym[op & 3], y, ty);
+    }
+}
 static __attribute__((noreturn, cold)) void cs_stop_shift(int64_t n, int loc) { cs_stopf(loc, "shift by %" PRId64 " is out of range", n); }
 static __attribute__((noreturn, cold)) void cs_stop_index(int64_t i, int64_t n, int loc, bool is_str) {
     cs_stopf(loc, "index %" PRId64 " is out of range for a %s of length %" PRId64, i, is_str ? "string" : "list", n);
@@ -262,16 +334,30 @@ static inline __attribute__((malloc)) void *cs_small_alloc0(size_t n) { void *p 
 
 // ---------------------------------------------------------------- checked arithmetic
 
-#define CS_ADD(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_add_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
-#define CS_SUB(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_sub_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
-#define CS_MUL(T, a, b, loc) ({ T r_; if (__builtin_expect(__builtin_mul_overflow((T)(a), (T)(b), &r_), 0)) cs_stop_overflow(loc); r_; })
-#define CS_DIVS(T, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); \
-    if (__builtin_expect(b_ == -1 && a_ == (MIN), 0)) cs_stop_overflow(loc); (T)(a_ / b_); })
-#define CS_MODS(T, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); \
+// K is the CS_K_* of the type (for CS_NEG, with CS_OP_NEG or CS_OP_ABS in it). A sum or a
+// difference that does not fit passes its result, from which cs_stop_arith works the left
+// operand back, so the way that passes keeps nothing alive that it did not keep before.
+#define CS_ADD(T, K, a, b, loc) ({ T a_ = (a), b_ = (b), r_; if (__builtin_expect(__builtin_add_overflow(a_, b_, &r_), 0)) \
+    cs_stop_arith(loc, (K) | CS_OP_ADD << 3 | CS_AR_RESULT, (int64_t)r_, (int64_t)b_); r_; })
+// the same, giving the left operand to the stop: for a sum whose right side is worked out last
+#define CS_ADDL(T, K, a, b, loc) ({ T a_ = (a), b_ = (b), r_; if (__builtin_expect(__builtin_add_overflow(a_, b_, &r_), 0)) \
+    cs_stop_arith(loc, (K) | CS_OP_ADD << 3 | CS_AR_RESULT | CS_AR_SWAP, (int64_t)r_, (int64_t)a_); r_; })
+#define CS_SUB(T, K, a, b, loc) ({ T a_ = (a), b_ = (b), r_; if (__builtin_expect(__builtin_sub_overflow(a_, b_, &r_), 0)) \
+    cs_stop_arith(loc, (K) | CS_OP_SUB << 3 | CS_AR_RESULT, (int64_t)r_, (int64_t)b_); r_; })
+// A product by an odd factor can be undone too. When the left factor is an odd number written
+// in the program (`3 * n`), nothing but the result is needed; by an odd constant on the right
+// the test of `b_ & 1` goes away when the program is compiled, and with it the need to keep a_.
+#define CS_MUL(T, K, a, b, loc) ({ T a_ = (a), b_ = (b), r_; if (__builtin_expect(__builtin_mul_overflow(a_, b_, &r_), 0)) { \
+    if (__builtin_constant_p(a) && (a_ & 1)) cs_stop_arith(loc, (K) | CS_OP_MUL << 3 | CS_AR_RESULT | CS_AR_SWAP, (int64_t)r_, (int64_t)a_); \
+    if (b_ & 1) cs_stop_arith(loc, (K) | CS_OP_MUL << 3 | CS_AR_RESULT, (int64_t)r_, (int64_t)b_); \
+    cs_stop_arith(loc, (K) | CS_OP_MUL << 3, (int64_t)a_, (int64_t)b_); } r_; })
+#define CS_DIVS(T, K, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_arith(loc, (K) | CS_OP_DIV0 << 3, (int64_t)a_, 0); \
+    if (__builtin_expect(b_ == -1 && a_ == (MIN), 0)) cs_stop_arith(loc, (K) | CS_OP_DIV << 3, (int64_t)a_, -1); (T)(a_ / b_); })
+#define CS_MODS(T, K, MIN, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_arith(loc, (K) | CS_OP_MOD0 << 3, (int64_t)a_, 0); \
     (T)(b_ == -1 ? 0 : a_ % b_); })
-#define CS_DIVU(T, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); (T)(a_ / b_); })
-#define CS_MODU(T, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_div(loc); (T)(a_ % b_); })
-#define CS_NEG(T, MIN, a, loc) ({ T a_ = (a); if (__builtin_expect(a_ == (MIN), 0)) cs_stop_overflow(loc); (T)(-a_); })
+#define CS_DIVU(T, K, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_arith(loc, (K) | CS_OP_DIV0 << 3, (int64_t)a_, 0); (T)(a_ / b_); })
+#define CS_MODU(T, K, a, b, loc) ({ T a_ = (a), b_ = (b); if (__builtin_expect(b_ == 0, 0)) cs_stop_arith(loc, (K) | CS_OP_MOD0 << 3, (int64_t)a_, 0); (T)(a_ % b_); })
+#define CS_NEG(T, K, MIN, a, loc) ({ T a_ = (a); if (__builtin_expect(a_ == (MIN), 0)) cs_stop_arith(loc, (K), 0, 0); (T)(-a_); })
 #define CS_SHL(T, UT, BITS, a, n, loc) ({ int64_t n_ = (n); if (__builtin_expect((uint64_t)n_ >= (BITS), 0)) cs_stop_shift(n_, loc); (T)((UT)(a) << n_); })
 #define CS_SHR(T, BITS, a, n, loc) ({ int64_t n_ = (n); if (__builtin_expect((uint64_t)n_ >= (BITS), 0)) cs_stop_shift(n_, loc); (T)((a) >> n_); })
 #define CS_WRAP(T, UT, a, op, b) ((T)((UT)(a) op (UT)(b)))
@@ -550,6 +636,36 @@ typedef struct cs_tdesc {
     void (*show)(cs_buf *b, const void *a, bool quoted);
     int (*cmp)(const void *a, const void *b);
 } cs_tdesc;
+
+// ---------------------------------------------------------------- the values in a stop's note
+
+// Adds one value to the note a stop prints: the label ("`lo` is ") and the value's text form.
+// Text longer than about 40 bytes is cut where a character and an escape are whole, and `...`
+// after the closing quote says so. Four values at most; the place stops right after.
+static void cs_note_put(const char *s, int64_t n) {
+    int64_t room = (int64_t)sizeof cs_note.text - cs_note.len;
+    if (n > room) n = room;
+    if (n > 0) { memcpy(cs_note.text + cs_note.len, s, (size_t)n); cs_note.len += (int)n; }
+}
+static void cs_note_add(const char *label, const char *v, int64_t n) {
+    if (cs_note.n == 4) return;
+    if (cs_note.n++) cs_note_put(", ", 2);
+    cs_note_put(label, (int64_t)strlen(label));
+    if (n <= 48) { cs_note_put(v, n); return; }
+    int64_t cut = 40;
+    while (cut > 1 && ((uint8_t)v[cut] & 0xC0) == 0x80) cut--;
+    int64_t slashes = 0;
+    while (cut - 1 - slashes > 0 && v[cut - 1 - slashes] == '\\') slashes++;
+    if (slashes & 1) cut--;
+    cs_note_put(v, cut);
+    cs_note_put(v[0] == '"' ? "\"..." : "...", v[0] == '"' ? 4 : 3);
+}
+static __attribute__((cold, noinline)) void cs_note_val(const char *label, const cs_tdesc *td, const void *p) {
+    cs_buf b = {0};
+    td->show(&b, p, true);
+    cs_note_add(label, b.p ? b.p : "", b.len);
+    cs_buf_free(&b);
+}
 
 // ---------------------------------------------------------------- lists
 

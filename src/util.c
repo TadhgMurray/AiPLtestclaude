@@ -307,6 +307,23 @@ static int show_source(SB *o, Loc loc, const char *kind) {
     return w;
 }
 
+// The source text of a call from its name to its closing bracket, `old(xs[0])`, when it is all
+// on one line; NULL otherwise.
+char *source_call_text(Loc loc) {
+    const char *t, *e;
+    if (!source_line(loc, &t, &e)) return NULL;
+    const char *p = mark_start(loc, t, e), *q = p;
+    int depth = 0;
+    char quote = 0;
+    for (; q < e; q++) {
+        if (quote) { if (*q == '\\') q++; else if (*q == quote) quote = 0; continue; }
+        if (*q == '"' || *q == '\'') quote = *q;
+        else if (*q == '(' || *q == '[' || *q == '{') depth++;
+        else if (*q == ')' || *q == ']' || *q == '}') { if (--depth == 0) return xstrndup(p, (size_t)(q + 1 - p)); }
+    }
+    return NULL;
+}
+
 // For a stop at run time, which the program reports itself: the line of source a place is on,
 // and the marker line that goes under it. False if the place has no line.
 bool source_excerpt(Loc loc, const char **text, const char **mark) {

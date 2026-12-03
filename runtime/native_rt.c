@@ -116,8 +116,11 @@ int main(int argc, char **argv) {
 
 // ---------------------------------------------------------------- stops
 
-CSN void csn_stop_overflow(int loc) { cs_stop_overflow(loc); }
-CSN void csn_stop_div(int loc) { cs_stop_div(loc); }
+CSN void csn_stop_arith(int64_t a, int64_t b, int loc, int code) { cs_stop_arith(loc, code, a, b); }
+// a u64 product that does not fit: rdx:rax held all of it, rcx the right operand
+CSN void csn_stop_mulu(uint64_t lo, uint64_t hi, uint64_t b, int loc, int swap) {
+    cs_stop_arith(loc, CS_K_U64 | CS_OP_MUL << 3 | swap, (int64_t)(uint64_t)((((unsigned __int128)hi << 64) | lo) / b), (int64_t)b);
+}
 CSN void csn_stop_shift(int64_t n, int loc) { cs_stop_shift(n, loc); }
 CSN void csn_stop_index(int64_t i, int64_t n, int loc, int is_str) { cs_stop_index(i, n, loc, is_str != 0); }
 CSN void csn_stop_index_end(int64_t k, int64_t n, int loc) { cs_stop_index(-k, n, loc, false); }
@@ -400,6 +403,13 @@ CSN void csn_g_release(const csn_type *t, void *p) { g_release(t, p); }
 CSN bool csn_g_eq(const csn_type *t, const void *a, const void *b) { return g_eq(t, a, b); }
 CSN uint64_t csn_g_hash(const csn_type *t, const void *a) { return g_hash(t, a); }
 CSN void csn_g_show(const csn_type *t, cs_buf *b, const void *a, bool q) { g_show(t, b, a, q); }
+// one value of a failed condition, for the note of the stop that follows (cs_note_val)
+CSN void csn_note_val(const char *label, const csn_type *t, const void *a) {
+    cs_buf b = {0};
+    g_show(t, &b, a, true);
+    cs_note_add(label, b.p ? b.p : "", b.len);
+    cs_buf_free(&b);
+}
 CSN int csn_g_cmp(const csn_type *t, const void *a, const void *b) { return g_cmp(t, a, b); }
 // a record's fields, at their offsets from `p` (class objects, closures, boxes)
 CSN void csn_rec_drop(const csn_type *t, void *p) { fields_release(t->fields, t->nfields, p); }

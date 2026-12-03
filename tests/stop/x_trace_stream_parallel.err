@@ -1,4 +1,4 @@
-x_trace_stream_parallel.csafe:5:16: stop: division by zero
+x_trace_stream_parallel.csafe:5:16: stop: division of 100 by zero
   |
 5 |     return 100 / (x - 5); // STOP
   |            ~~~~^~~~~~~~~

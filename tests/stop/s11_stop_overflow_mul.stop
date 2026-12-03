@@ -1,1 +1,1 @@
-whole-number overflow
+whole-number overflow: 4611686018427387904 * 2 does not fit in int

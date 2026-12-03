@@ -49,6 +49,7 @@ void note_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3))
 // `first` and `last` are its first and last token.
 void span_note(Loc at, Loc first, Loc last);
 bool source_excerpt(Loc loc, const char **text, const char **mark);   // the source line of a place and the marker under it
+char *source_call_text(Loc loc);              // `name(...)` as written at loc, when it is on one line; else NULL
 _Noreturn void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void show_warnings(void);                     // warnings are held back until this is called, and dropped if there was an error
 extern int error_count, warning_count;
