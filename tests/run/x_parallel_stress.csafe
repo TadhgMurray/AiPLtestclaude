@@ -1,0 +1,160 @@
+// 13.5: many tasks hold the same strings, lists, maps, objects, function values and enum values
+// at once, and give them all back. Every count of users must come out right: a lost count shows as
+// a wrong answer, a stop, or (under `make leaks`) a block that is still alive at the end.
+enum Tree {
+    Leaf(string label),
+    Fork(Tree left, Tree right)
+}
+
+interface Shape {
+    int sides();
+}
+
+class Poly : Shape {
+    int n;
+    string name;
+
+    int sides() { return n + len(name); }
+}
+
+struct Dot : Shape {
+    string name;
+
+    int sides() { return len(name); }
+}
+
+class Node {
+    string name;
+    weak Node? parent;
+
+    Node(string n) {
+        name = n;
+        parent = none;
+    }
+
+    string full() {
+        fixed p = parent;
+        if (p != none) { return p.name + "/" + name; }
+        return name;
+    }
+}
+
+int weigh(Tree t) {
+    | Leaf(label) => return len(label);
+    | Fork(l, r)  => return weigh(l) + weigh(r) + 1;
+}
+
+stream<string> joined(string[] ws) {
+    for i, w in ws {
+        yield w + ws[(i + 1) % len(ws)];
+    }
+}
+
+// every argument is one more user of a value that all the tasks share
+int use(string s, string[] ws, map<string, int> sizes, (string => int) f, Tree t, Shape[] shapes, Node leaf, string? maybe, (string, string[]) both) {
+    int r = len(s) + len(ws) + f(s) + weigh(t) + len(leaf.full());
+    for w in ws { r += sizes[w]; }
+    for sh in shapes { r += sh.sides(); }
+    if (maybe != none) { r += len(maybe); }
+    r += len(both.0) + len(both.1);
+    for p in joined(ws) { r += len(p); }
+    fixed again = [w for w in ws if len(w) > 0];
+    return r + len(again);
+}
+
+void main() {
+    fixed n = 6000;
+    string stem = "ab";
+    for i in 0..3 { stem = stem + "cd"; }           // made while the program runs: it has a count
+    fixed words = [stem + string(i) for i in 0..8];
+    map<string, int> sizes = {};
+    for w in words { sizes[w] = len(w); }
+    fixed (string => int) scale = s => len(s) + len(words) + len(stem);
+    Tree tree = Leaf(stem);
+    for w in words { tree = Fork(tree, Leaf(w)); }
+    fixed Shape[] shapes = [Poly{n: 3, name: stem}, Dot{name: stem}, Poly{n: 5, name: words[0]}];
+    fixed root = Node(stem);
+    fixed leaf = Node("leaf");
+    leaf.parent = root;
+    string? maybe = stem;
+    fixed both = (stem, words);
+
+    // each pass writes its own element
+    int[] out = [0] * n;
+    parallel for i in 0..n {
+        fixed s = stem;
+        fixed ws = words;
+        fixed t = tree;
+        fixed k = shapes;
+        out[i] = use(s, ws, sizes, scale, t, k, leaf, maybe, both) + i % 7 + len(k) + weigh(t) - weigh(tree);
+    }
+    int sum = 0;
+    for v in out { sum = (sum + v) % 1000003; }
+    print(sum);
+    print(out[0] == use(stem, words, sizes, scale, tree, shapes, leaf, maybe, both) + len(shapes));
+
+    // lists of shared strings, put together in the order of the loop
+    string[] picked = [];
+    int total = 0;
+    parallel for i in 0..n reduce (picked: +, total: +) {
+        fixed w = words[i % len(words)];
+        if (i % 1000 == 0) { picked.push(w + stem); }
+        total += len(w) + scale(w);
+    }
+    print(len(picked));
+    print(picked[5]);
+    print(total);
+
+    // a comprehension whose values share their parts
+    fixed made = parallel [(words[i % 8], [stem, words[(i + 1) % 8]]) for i in 0..n if i % 3 == 0];
+    print(len(made));
+    print(made[100]);
+
+    // Mutex and Atomic, with the values inside them shared too
+    fixed Mutex<map<string, int>> seen = Mutex({});
+    fixed Mutex<string[]> longest = Mutex([]);
+    fixed hits = Atomic(0);
+    parallel for i in 0..n {
+        fixed w = words[i % len(words)];
+        lock (seen) as m {
+            m[w] = (m.get(w) ?? 0) + 1;
+        }
+        if (i % 500 == 0) {
+            lock (longest) as l { l.push(w + "!"); }
+        }
+        hits.add(len(w) - len(stem));
+    }
+    lock (seen) as m {
+        int all = 0;
+        for w in words { all += m[w]; }
+        print(all);
+        print(m[words[3]]);
+    }
+    lock (longest) as l {
+        l.sort();
+        print(len(l));
+        print(l[0]);
+    }
+    print(hits.get());
+
+    // tasks of a block, each with the shared values
+    int a = 0;
+    int b = 0;
+    string c = "";
+    parallel {
+        a = use(stem, words, sizes, scale, tree, shapes, leaf, maybe, both);
+        b = [weigh(tree) + len(w) for w in words].sum();
+        c = [p for p in joined(words)].join("/");
+    }
+    print(a);
+    print(b);
+    print(len(c));
+
+    // everything is still whole
+    print(stem);
+    print(words[7]);
+    print(leaf.full());
+    print(weigh(tree));
+    print(maybe);
+    print(both.1 == words);
+}
