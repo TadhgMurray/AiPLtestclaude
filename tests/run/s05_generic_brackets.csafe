@@ -52,12 +52,12 @@ map[Color, (int => int)] rules = {Red: twice, Green: next};
 
 int main() {
     // lists of generic values, and generic values of lists
-    Tree[int][] trees = [Leaf, Node(Leaf, 1, Leaf)];
-    Tree[int[]] tree_of_lists = Node(Leaf, [1, 2], Leaf);
-    map[string, Tree[int][]] forests = {"small": trees, "none": []};
-    set[(int, string)] pairs = {(1, "a")};
-    map[string, map[string, int[]]] deep = {"a": {"b": [1, 2, 3]}};
-    Tree[Pair[int, string]]? maybe = none;
+    fixed Tree[int][] trees = [Leaf, Node(Leaf, 1, Leaf)];
+    fixed Tree[int[]] tree_of_lists = Node(Leaf, [1, 2], Leaf);
+    fixed map[string, Tree[int][]] forests = {"small": trees, "none": []};
+    fixed set[(int, string)] pairs = {(1, "a")};
+    fixed map[string, map[string, int[]]] deep = {"a": {"b": [1, 2, 3]}};
+    fixed Tree[Pair[int, string]]? maybe = none;
     print(len(trees) + size(tree_of_lists));
     print(len(forests["small"]));
     print((1, "a") in pairs);
@@ -73,6 +73,12 @@ int main() {
     print(pr.second);
     print(size(one));
     print(c.seen);
+
+    // a case named on its own takes the arguments of its enum
+    fixed empty = Leaf[int];
+    fixed two = Node[float](Leaf, 2.5, Leaf);
+    print(size(Node(empty, 3, empty)));
+    print(two == Tree[float].Leaf);
 
     // a call with its type written out, next to indexing
     fixed xs = [[7, 8], [9]];

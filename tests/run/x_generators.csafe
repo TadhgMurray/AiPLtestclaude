@@ -1,4 +1,4 @@
-// 7.6: generators. Functions that return stream<T> hand back values one at a time.
+// 7.6: generators. Functions that return stream[T] hand back values one at a time.
 stream[int] countdown(int from) {
     int n = from;
     while (n > 0) {

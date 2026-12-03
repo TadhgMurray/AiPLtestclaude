@@ -1,0 +1,17 @@
+// 5.5: type arguments written on a case are those of its enum, and its values must fit them.
+enum Tree[T] {
+    Leaf,
+    Node(Tree[T] left, T value, Tree[T] right)
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+int main() {
+    fixed one = Node[string](Leaf, 1, Leaf); // ERROR
+    fixed two = Leaf[int, int];
+    fixed three = Red[int];
+    return 0;
+}

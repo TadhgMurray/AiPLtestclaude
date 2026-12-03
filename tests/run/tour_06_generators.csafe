@@ -1,5 +1,5 @@
 //# Generators
-//| A function that returns `stream<T>` hands back values one at a time with `yield`. Its
+//| A function that returns `stream[T]` hands back values one at a time with `yield`. Its
 //| body runs only as far as each value is asked for, so a stream can be endless.
 stream[int] naturals() {
     int n = 0;

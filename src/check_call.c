@@ -52,6 +52,9 @@ static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n) {
 }
 
 // items[i] is the argument for parameter i (NULL when absent); pre[i] may already hold a checked argument.
+// Set while the case of an enum is named without `(...)`, so that the help shows that form.
+static bool infer_bare_case;
+
 static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Module *dmod,
                           Type **ptypes, bool *prefs, Expr **items, CExpr **pre, int nparams,
                           TypeExpr **explicit_targs, int nexplicit,
@@ -109,7 +112,7 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
     }
     for (int i = 0; i < ntps; i++) {
         if (!bound[i]) {
-            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...](...)`", tdecls[i].name, name, name);
+            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...]%s`", tdecls[i].name, name, name, infer_bare_case ? "" : "(...)");
             return false;
         }
         if (!check_constraint(bound[i], tdecls[i].constraint, dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
@@ -650,12 +653,22 @@ static CExpr *construct_case(FnCtx *ctx, const char *name, const char *qual, Typ
     }
     CExpr **pre = xalloc(sizeof(CExpr *) * (size_t)(nargs + 1));
     Type *T;
-    if (ed->ntparams == 0) T = type_nominal(ed, NULL, 0);
-    else {
+    if (ed->ntparams == 0) {
+        if (nqtargs) {
+            error_at(loc, "`%s` does not take type arguments", ed->name);
+            for (int i = 0; i < nargs; i++) check_expr(ctx, args[i], NULL);
+            return ce_error(loc);
+        }
+        T = type_nominal(ed, NULL, 0);
+    } else {
         Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
         if (nqtargs) {
             Type *b[32];
-            if (nqtargs != ed->ntparams) { error_at(loc, "`%s` takes %d type argument%s", ed->name, ed->ntparams, ed->ntparams == 1 ? "" : "s"); return ce_error(loc); }
+            if (nqtargs != ed->ntparams) {
+                error_at(loc, "`%s` takes %d type argument%s, but %d %s given", ed->name, ed->ntparams, ed->ntparams == 1 ? "" : "s", nqtargs, nqtargs == 1 ? "was" : "were");
+                for (int i = 0; i < nargs; i++) check_expr(ctx, args[i], NULL);
+                return ce_error(loc);
+            }
             for (int i = 0; i < nqtargs && i < 32; i++) { b[i] = resolve_type(ctx->mod, ctx->tbinds, qtargs[i]); if (b[i]->kind == TY_ERROR) return ce_error(loc); }
             T = type_nominal(ed, b, nqtargs);
         } else if (exp && exp->kind == TY_ENUM && exp->decl == ed && !type_has_param(exp)) T = exp;
@@ -666,7 +679,10 @@ static CExpr *construct_case(FnCtx *ctx, const char *name, const char *qual, Typ
             Type **ptypes = xalloc(sizeof(Type *) * (size_t)(nargs + 1));
             for (int i = 0; i < nargs; i++) ptypes[i] = ti->cases[idx].fields[i].type;
             Type *bound[32];
-            if (!infer_generic(ctx, tps, ed->tparams, ed->ntparams, ed->module, ptypes, NULL, args, pre, nargs, NULL, 0, templ, exp, bound, loc, name)) {
+            infer_bare_case = !has_parens;
+            bool inferred = infer_generic(ctx, tps, ed->tparams, ed->ntparams, ed->module, ptypes, NULL, args, pre, nargs, NULL, 0, templ, exp, bound, loc, name);
+            infer_bare_case = false;
+            if (!inferred) {
                 for (int i = 0; i < nargs; i++) if (!pre[i]) check_expr(ctx, args[i], NULL);
                 return ce_error(loc);
             }
@@ -697,7 +713,8 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
         else if (e->a->kind == E_IDENT) qual = e->a->name;
         else { error_at(loc, "`%s` is not something that can follow `.` here", name); return ce_error(loc); }
     } else {
-        qt = NULL;
+        qt = e->targs;
+        nqt = e->ntargs;
         Sym *s = mod_lookup(ctx->mod, name);
         if (s && s->kind == SYM_TYPE && s->type->kind != D_ENUM) {
             TypeDecl *ed;
@@ -1101,7 +1118,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         }
         for (int i = 0; i < e->nitems; i++)
             if (e->refs && e->refs[i]) error_at(e->items[i]->loc, "`ref` cannot be used when creating a value");
-        return construct_case(ctx, callee->name, NULL, NULL, 0, e->items, e->nitems, true, expected, loc);
+        return construct_case(ctx, callee->name, NULL, callee->targs, callee->ntargs, e->items, e->nitems, true, expected, loc);
     }
     case E_SUPER: {
         Func *f = ctx->fn;
