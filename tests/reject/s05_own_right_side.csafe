@@ -1,0 +1,15 @@
+// Breaks 5.7: the right operand has the type the method takes. This `mul` takes a `float`, not a `Vec2`.
+struct Vec2 : Mul {
+    float x;
+    float y;
+    Vec2 mul(float k) {
+        return Vec2{x: x * k, y: y * k};
+    }
+}
+
+int main() {
+    Vec2 v = Vec2{x: 1.0, y: 2.0};
+    Vec2 w = v * v; // ERROR
+    print(w.x);
+    return 0;
+}

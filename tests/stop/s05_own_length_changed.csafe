@@ -1,0 +1,25 @@
+// 5.7 and 11.6: after a method that may change the length of the list, `m[k]` is not proved from what
+// was known before it. (`set` stores into an element and leaves the length alone; `drop_last` does not.)
+struct Row : Indexed {
+    int[] cells;
+
+    int get(int i) requires 0 <= i && i < len(cells) { // STOP
+        return cells[i];
+    }
+    void set(int i, int value) requires 0 <= i && i < len(cells) {
+        cells[i] = value;
+    }
+    void drop_last() requires len(cells) > 0 {
+        cells.pop();
+    }
+}
+
+int main() {
+    Row row = Row{cells: [1, 2, 3]};
+    row[2] = 7;
+    print(row[2]);          // proved: the list has three values, and `set` keeps it so
+    row.drop_last();
+    print(row[1]);          // tested, and it holds
+    print(row[2]);          // tested, and it fails
+    return 0;
+}

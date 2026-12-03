@@ -1,0 +1,13 @@
+s05_own_requires_strict.csafe:10:15: error: cannot show that the `requires` of `get` holds here
+   |
+10 |     return row[i]; // ERROR
+   |            ~~~^~~
+   = note: `pick` is strict, so this must be proved when compiling
+   = note: what could not be shown: `i >= 0`
+   = help: add `requires i >= 0` to `pick`, or test it first with `if (i >= 0)`
+s05_own_requires_strict.csafe:4:31: note: `get` requires this
+  |
+4 |     int get(int i) requires 0 <= i < len(cells) {
+  |                             ~~^^~~~~~~~~~~~~~~~
+
+csafe: 1 error

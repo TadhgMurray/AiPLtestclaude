@@ -1,0 +1,12 @@
+// Breaks 5.7: the method behind an operator is called from outside the type, so it cannot be `private`.
+struct Money : Printable {
+    int cents;
+    private string to_text() { // ERROR
+        return "{cents}c";
+    }
+}
+
+int main() {
+    print(Money{cents: 1});
+    return 0;
+}

@@ -1,0 +1,11 @@
+own_types.csafe
+  Row.get                    1 obligation    1 proved
+  Row.set                    1 obligation    1 proved
+  Ratio.div                  1 obligation    0 proved    1 checked  line 22: division
+  fill                       6 obligations   4 proved    2 checked  line 32: overflow, line 33: overflow
+  peek                       1 obligation    0 proved    1 checked  line 40: requires of get
+  peek_inside                1 obligation    1 proved
+  first_or                   1 obligation    1 proved
+  main                       7 obligations   6 proved    1 checked  line 67: requires of div
+foreign code: none
+total: 19 obligations, 14 proved, 5 checked at run time

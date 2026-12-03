@@ -1,0 +1,83 @@
+// 5.7: a class that lists `Printable` or `Ordered` passes it on to the classes that extend it.
+// The method is an ordinary method: a class further down can override it.
+interface HasArea {
+    float area();
+}
+
+class Shape : HasArea, Printable, Ordered {
+    string name;
+
+    Shape(string name0) {
+        name = name0;
+    }
+    float area() {
+        return 0.0;
+    }
+    string to_text() {
+        return "{name} of area {area()}";
+    }
+    // shapes are ordered by area, whatever class they are
+    bool less(Shape other) {
+        return area() < other.area();
+    }
+}
+
+class Circle : Shape {
+    float r;
+
+    Circle(float r0) {
+        super("circle");
+        r = r0;
+    }
+    override float area() {
+        return 3.0 * r * r;
+    }
+}
+
+class Square : Shape {
+    float side;
+
+    Square(float side0) {
+        super("square");
+        side = side0;
+    }
+    override float area() {
+        return side * side;
+    }
+    override string to_text() {
+        return "a square with side {side}";
+    }
+}
+
+struct Drawing {
+    string title;
+    Shape[] shapes;
+}
+
+int main() {
+    Circle c = Circle(1.0);
+    Square s = Square(2.0);
+    Shape blob = Shape("blob");
+
+    print(c);
+    print(s);
+    print("{blob}, then {s}");
+
+    // held as the parent class or as an interface, the object still prints as what it is
+    Shape[] shapes = [c, s, blob];
+    print(shapes);
+    HasArea h = s;
+    print(h);
+    Shape? maybe = s;
+    print(maybe);
+    print(Drawing{title: "three", shapes: shapes});
+
+    print(c < s);
+    print(s <= blob);
+    print(Circle(2.0) > Circle(1.0));
+    print(sorted(shapes));
+    print(max(shapes[0], shapes[2]));
+    shapes.sort();
+    print(shapes[0]);
+    return 0;
+}

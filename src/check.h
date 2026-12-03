@@ -108,6 +108,7 @@ const char *bi_method(int bi);                       // `less`, `add`, ..., `get
 const char *bi_form(Type *t, int bi);                // how the method is written, as in `bool less(Money other)`
 bool type_is_user(Type *t);                          // a struct, class or enum of the program
 bool type_provides(Type *t, int bi);
+bool bi_broken(Type *t, int bi);
 Func *bi_func(Type *t, int bi, bool setter);         // the method behind the interface (`set` of Indexed with setter), or NULL
 const char *bi_hint(Type *t, int bi, const char *gives);   // a help line for a use the type does not provide, or ""
 int bi_of_operator(int tok);                         // BI_ADD for `+`, ..., or -1

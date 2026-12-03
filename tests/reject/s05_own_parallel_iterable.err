@@ -1,0 +1,8 @@
+s05_own_parallel_iterable.csafe:12:26: error: a parallel loop goes through a list or a range, but this is `Bag`
+   |
+12 |     parallel for i, x in bag { // ERROR
+   |                          ^^^
+   = note: the values of a `Bag` come one after the other from `items()`, so they cannot be shared out among the processors
+   = help: collect them first, as in `parallel for x in [y for y in ...]`
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+s05_own_not_iterable.csafe:8:14: error: cannot loop over a `Bag`
+  |
+8 |     for x in bag { // ERROR
+  |              ^^^
+  = help: a type gives `for ... in` by listing `Iterable` and having the method `stream[T] items()`
+
+csafe: 1 error

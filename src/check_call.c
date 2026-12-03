@@ -419,7 +419,8 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         if (t->kind == TY_PY) return ce_intr(I_PY_LEN, t_int, loc, 1, a);
         if (type_provides(t, BI_SIZED)) return call_method_values(ctx, a, "len", NULL, 0, loc);
         if (type_is_user(t)) {
-            error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
+            if (!bi_broken(t, BI_SIZED))
+                error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
             return ce_error(loc);
         }
         if (t->kind != TY_LIST && t->kind != TY_STRING && t->kind != TY_MAP && t->kind != TY_SET && t->kind != TY_RANGE) {

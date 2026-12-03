@@ -1,0 +1,15 @@
+// Breaks 5.7: a built-in interface is listed once.
+struct Money : Add, Ordered, Add { // ERROR
+    int cents;
+    Money add(Money other) {
+        return Money{cents: cents + other.cents};
+    }
+    bool less(Money other) {
+        return cents < other.cents;
+    }
+}
+
+int main() {
+    print((Money{cents: 1} + Money{cents: 2}).cents);
+    return 0;
+}

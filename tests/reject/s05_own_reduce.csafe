@@ -1,0 +1,17 @@
+// Breaks 13.3: `reduce` combines numbers, lists and `bool` values only, not a type with its own `add`.
+struct Vec2 : Add {
+    float x;
+    float y;
+    Vec2 add(Vec2 other) {
+        return Vec2{x: x + other.x, y: y + other.y};
+    }
+}
+
+int main() {
+    Vec2 sum = Vec2{x: 0.0, y: 0.0};
+    parallel for i in 0..100 reduce (sum: +) { // ERROR
+        sum += Vec2{x: 1.0, y: float(i)};
+    }
+    print(sum.x);
+    return 0;
+}

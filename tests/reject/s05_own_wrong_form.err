@@ -1,0 +1,7 @@
+s05_own_wrong_form.csafe:4:9: error: the method `less` of `Money` does not have the form that `Ordered` needs
+  |
+4 |     int less(Money other) { // ERROR
+  |         ^^^^
+  = help: write it as `bool less(Money other)`
+
+csafe: 1 error

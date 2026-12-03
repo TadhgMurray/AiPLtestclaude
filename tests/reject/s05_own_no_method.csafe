@@ -1,0 +1,9 @@
+// Breaks 5.7: a type that lists `Ordered` must have the method `less`.
+struct Money : Ordered { // ERROR
+    int cents;
+}
+
+int main() {
+    print(Money{cents: 1} < Money{cents: 2});
+    return 0;
+}

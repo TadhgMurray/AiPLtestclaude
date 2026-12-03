@@ -1,0 +1,96 @@
+// 5.7: an enum that lists `Iterable`, `Sized`, `Container` and `Printable`: `for x in t`, comprehensions, `len(t)`, `x in t`.
+enum Tree : Iterable, Sized, Container, Printable {
+    Leaf,
+    Node(Tree left, string word, Tree right)
+
+    // the words in order: `for x in tree` takes them from this stream one at a time
+    stream[string] items() {
+        case (this) {
+            | Leaf => {}
+            | Node(l, w, r) => {
+                for x in l { yield x; }
+                yield w;
+                for x in r { yield x; }
+            }
+        }
+    }
+    int len() {
+        return case (this) {
+            | Leaf => 0;
+            | Node(l, _, r) => len(l) + 1 + len(r);
+        };
+    }
+    // a search down one branch, not a walk through `items()`
+    bool contains(string w) {
+        case (this) {
+            | Leaf => return false;
+            | Node(l, x, r) => {
+                if (w == x) { return true; }
+                return w < x ? w in l : w in r;
+            }
+        }
+    }
+    string to_text() {
+        return "<" + [w for w in this].join(" ") + ">";
+    }
+}
+
+Tree insert(Tree t, string w) {
+    case (t) {
+        | Leaf => return Node(Leaf, w, Leaf);
+        | Node(l, x, r) => {
+            if (w < x) { return Node(insert(l, w), x, r); }
+            if (x < w) { return Node(l, x, insert(r, w)); }
+            return t;
+        }
+    }
+}
+
+Tree tree_of(string[] words) {
+    Tree t = Leaf;
+    for w in words {
+        t = insert(t, w);
+    }
+    return t;
+}
+
+int main() {
+    Tree t = tree_of(["pear", "apple", "fig", "plum", "apple", "cherry"]);
+
+    for w in t {
+        print(w);
+    }
+    for i, w in t {
+        print("{i}: {w}");
+    }
+    // leaving the loop early drops the rest of the stream
+    for w in t {
+        if (w > "d") {
+            print("first after d: {w}");
+            break;
+        }
+    }
+
+    print(len(t));
+    print("fig" in t);
+    print("kiwi" in t);
+    print(t);
+    print("the tree is {t}");
+
+    int[] lengths = [len(w) for w in t];
+    print(lengths);
+    string[] long_ones = [w.upper() for w in t if (len(w) > 4)];
+    print(long_ones);
+    set[string] initials = {w[0..1] for w in t};
+    print(len(initials));
+
+    // a tree held in a list and in a struct prints with its own text too
+    Tree[] trees = [t, Leaf, tree_of(["b", "a"])];
+    print(trees);
+    print([len(x) for x in trees]);
+
+    // the method can still be called by its name
+    stream[string] words = t.items();
+    print(words.next());
+    return 0;
+}

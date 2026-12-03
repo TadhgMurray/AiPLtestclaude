@@ -1,0 +1,7 @@
+s05_own_not_sized.csafe:12:15: error: `len` needs a list, string, map, set or range, but this is `Bag`
+   |
+12 |     print(len(bag)); // ERROR
+   |               ^^^
+   = help: `Bag` has a method `len`, but does not list `Sized`: write `struct Bag : Sized` and it gives `len(...)`
+
+csafe: 1 error

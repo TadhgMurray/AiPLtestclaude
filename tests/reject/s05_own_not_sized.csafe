@@ -1,0 +1,14 @@
+// Breaks 5.7: a method named `len` does not give `len(value)` by itself; the type must list `Sized`.
+struct Bag {
+    int[] cells;
+    int len() {
+        return len(cells);
+    }
+}
+
+int main() {
+    Bag bag = Bag{cells: [1, 2, 3]};
+    print(bag.len());
+    print(len(bag)); // ERROR
+    return 0;
+}

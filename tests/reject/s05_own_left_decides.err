@@ -1,0 +1,8 @@
+s05_own_left_decides.csafe:12:18: error: `*` cannot be used on `float` and `Vec2`
+   |
+12 |     Vec2 w = 2.0 * v; // ERROR
+   |              ~~~~^~~
+   = note: the left side decides what `*` does, and a `float` has no `*` for a `Vec2`
+   = help: put the `Vec2` first
+
+csafe: 1 error

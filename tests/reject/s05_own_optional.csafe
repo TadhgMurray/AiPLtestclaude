@@ -1,0 +1,19 @@
+// Breaks 5.7: an operator of a type is not an operator of its maybe-nothing type.
+struct Money : Add {
+    int cents;
+    Money add(Money other) {
+        return Money{cents: cents + other.cents};
+    }
+}
+
+Money? find(int n) {
+    if (n > 0) { return Money{cents: n}; }
+    return none;
+}
+
+int main() {
+    Money? tip = find(5);
+    Money total = tip + Money{cents: 100}; // ERROR
+    print(total.cents);
+    return 0;
+}

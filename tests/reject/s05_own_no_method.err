@@ -1,0 +1,7 @@
+s05_own_no_method.csafe:2:16: error: `Money` lists `Ordered` but has no method `less`
+  |
+2 | struct Money : Ordered { // ERROR
+  |                ^^^^^^^
+  = help: add `bool less(Money other)`
+
+csafe: 1 error

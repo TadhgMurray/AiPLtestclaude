@@ -1,0 +1,6 @@
+s05_own_listed_twice.csafe:2:30: error: `Add` is listed twice
+  |
+2 | struct Money : Add, Ordered, Add { // ERROR
+  |                              ^^^
+
+csafe: 1 error

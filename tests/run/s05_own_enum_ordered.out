@@ -1,0 +1,15 @@
+true
+false
+mid
+[low, low, mid, high]
+high
+false
+false
+Task{title: "sweep", level: low}
+{"fire": high}
+none
+levels: [high, low, mid, low]
+[v0.9, v1.2, v1.10, build 'beta', build 'nightly']
+build 'nightly'
+true
+v7.7

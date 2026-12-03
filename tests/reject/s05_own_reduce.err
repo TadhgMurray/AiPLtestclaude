@@ -1,0 +1,8 @@
+s05_own_reduce.csafe:12:38: error: `reduce (sum: +)` does not work on `Vec2`: `+` combines numbers or lists
+   |
+12 |     parallel for i in 0..100 reduce (sum: +) { // ERROR
+   |                                      ^^^
+   = note: each processor starts from the value that changes nothing under `+`, and the parts are joined in any grouping; for the `add` of a `Vec2` neither is known
+   = help: let each pass store its value in a list at its own position, and combine them after the loop
+
+csafe: 1 error

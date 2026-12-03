@@ -1,0 +1,51 @@
+a + b
+  left
+  right
+  add(1, 2)
+#3
+a < b is a.less(b)
+  left
+  right
+  less(1, 2)
+true
+a > b is b.less(a)
+  left
+  right
+  less(2, 1)
+false
+a <= b is !b.less(a)
+  left
+  right
+  less(2, 1)
+true
+a >= b is !a.less(b)
+  left
+  right
+  less(1, 2)
+false
+a < b < c works out b once, and c only if a < b
+  a
+  b
+  less(3, 2)
+false
+  a
+  b
+  less(1, 2)
+  c
+  less(2, 3)
+true
+-a + b, a[i]
+  left
+  right
+  add(-1, 2)
+#1
+  object
+  index
+15
+row[i] = v: the right side first, as in every assignment
+  value
+  index
+row[i] += v: the index, then the right side
+  index
+  value
+[7, 7, 3]

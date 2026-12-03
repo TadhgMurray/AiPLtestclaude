@@ -1,0 +1,26 @@
+// 5.7 and 11.8: the `requires` of `get` is the obligation of `m[k]`. Where it cannot be proved it is tested,
+// and the report of the stop shows the values and the `m[k]` it was reached from, also without `--trace`.
+struct Shelf : Indexed {
+    string[] titles;
+    int first;                  // the number of the first place on the shelf
+
+    string get(int place) requires first <= place && place < first + len(titles) { // STOP
+        return titles[place - first];
+    }
+    void set(int place, string title) requires first <= place && place < first + len(titles) {
+        titles[place - first] = title;
+    }
+}
+
+string pick(Shelf shelf, int place) {
+    return shelf[place];
+}
+
+int main(string[] args) {
+    Shelf shelf = Shelf{titles: ["Emma", "Ulysses", "Dune"], first: 10};
+    shelf[11] = "Middlemarch";
+    print(shelf[11]);
+    print(pick(shelf, 12));
+    print(pick(shelf, 13 + len(args)));
+    return 0;
+}

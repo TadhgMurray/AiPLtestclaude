@@ -1,0 +1,16 @@
+// Breaks 11.4 and 5.7: in a `strict` function the `requires` of `get` must be proved at each `m[k]`.
+struct Row : Indexed {
+    int[] cells;
+    int get(int i) requires 0 <= i < len(cells) {
+        return cells[i];
+    }
+}
+
+strict int pick(Row row, int i) {
+    return row[i]; // ERROR
+}
+
+int main(string[] args) {
+    print(pick(Row{cells: [1, 2, 3]}, len(args)));
+    return 0;
+}

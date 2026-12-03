@@ -1,0 +1,16 @@
+// Breaks 5.7: `set` takes the key that `get` takes and the value that `get` gives.
+struct Row : Indexed {
+    int[] cells;
+    int get(int i) requires 0 <= i < len(cells) {
+        return cells[i];
+    }
+    void set(int i, string v) { // ERROR
+        cells[i] = len(v);
+    }
+}
+
+int main() {
+    Row row = Row{cells: [1, 2, 3]};
+    print(row[0]);
+    return 0;
+}

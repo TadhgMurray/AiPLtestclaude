@@ -1,0 +1,17 @@
+// Breaks 13.1: a parallel loop goes through a list or a range, not through the stream of an `Iterable` type.
+struct Bag : Iterable {
+    int[] cells;
+    stream[int] items() {
+        for c in cells { yield c; }
+    }
+}
+
+int main() {
+    Bag bag = Bag{cells: [1, 2, 3]};
+    int[] out = [0] * 3;
+    parallel for i, x in bag { // ERROR
+        out[i] = x * x;
+    }
+    print(out);
+    return 0;
+}

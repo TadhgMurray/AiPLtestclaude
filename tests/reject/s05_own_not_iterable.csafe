@@ -1,0 +1,12 @@
+// Breaks 5.7 and 8.4: `for x in value` needs a type that lists `Iterable`.
+struct Bag {
+    int[] cells;
+}
+
+int main() {
+    Bag bag = Bag{cells: [1, 2, 3]};
+    for x in bag { // ERROR
+        print(x);
+    }
+    return 0;
+}

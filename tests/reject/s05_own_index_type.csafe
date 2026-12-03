@@ -1,0 +1,13 @@
+// Breaks 5.7: the index of `m[k]` has the type that `get` takes.
+struct Row : Indexed {
+    int[] cells;
+    int get(int i) requires 0 <= i < len(cells) {
+        return cells[i];
+    }
+}
+
+int main() {
+    Row row = Row{cells: [1, 2, 3]};
+    print(row["first"]); // ERROR
+    return 0;
+}

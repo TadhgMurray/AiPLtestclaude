@@ -465,7 +465,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         }
         if (it->kind != TY_LIST && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
-            error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
+            if (!bi_broken(it, BI_ITERABLE)) error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
             pop_scope(ctx);
             return;
         }

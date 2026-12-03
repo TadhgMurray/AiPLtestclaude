@@ -1,0 +1,7 @@
+s05_own_no_neg.csafe:12:14: error: `-` needs a number, but this is `Vec2`
+   |
+12 |     Vec2 w = -v; // ERROR
+   |              ^~
+   = help: a type gives `-` in front of a value by listing `Neg` and having the method `Vec2 neg()`
+
+csafe: 1 error

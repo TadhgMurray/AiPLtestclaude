@@ -1,0 +1,13 @@
+// Breaks 5.7: `x in value` needs a type that lists `Container`.
+struct Bag : Sized {
+    int[] cells;
+    int len() {
+        return len(cells);
+    }
+}
+
+int main() {
+    Bag bag = Bag{cells: [1, 2, 3]};
+    print(2 in bag); // ERROR
+    return 0;
+}

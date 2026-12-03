@@ -1,0 +1,8 @@
+s05_own_no_set.csafe:11:8: error: cannot assign into a `Row`: it has `get` but no `set`
+   |
+11 |     row[0] = 7; // ERROR
+   |     ~~~^~~
+   = note: `x[key] = value` is `x.set(key, value)`
+   = help: add `void set(int key, int value)` to `Row`
+
+csafe: 1 error

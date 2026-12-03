@@ -1,0 +1,22 @@
+apple
+cherry
+fig
+pear
+plum
+0: apple
+1: cherry
+2: fig
+3: pear
+4: plum
+first after d: fig
+5
+true
+false
+<apple cherry fig pear plum>
+the tree is <apple cherry fig pear plum>
+[5, 6, 3, 4, 4]
+["APPLE", "CHERRY"]
+4
+[<apple cherry fig pear plum>, <>, <a b>]
+[5, 0, 2]
+apple

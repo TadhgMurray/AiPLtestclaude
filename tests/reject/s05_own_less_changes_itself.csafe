@@ -1,0 +1,15 @@
+// Breaks 5.7: `less` must not change the value it is called on.
+struct Money : Ordered {
+    int cents;
+    int asked;
+    bool less(Money other) { // ERROR
+        asked += 1;
+        return cents < other.cents;
+    }
+}
+
+int main() {
+    Money a = Money{cents: 2, asked: 0};
+    print(a < a);
+    return 0;
+}

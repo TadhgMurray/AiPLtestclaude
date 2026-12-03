@@ -1,0 +1,16 @@
+// Breaks 5.7 and 9.4: `value[key]` needs a type that lists `Indexed`.
+class Bag {
+    int[] cells;
+    Bag() {
+        cells = [1, 2, 3];
+    }
+    int get(int i) requires 0 <= i < len(cells) {
+        return cells[i];
+    }
+}
+
+int main() {
+    Bag bag = Bag();
+    print(bag[0]); // ERROR
+    return 0;
+}

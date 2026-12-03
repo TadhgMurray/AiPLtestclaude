@@ -1,0 +1,62 @@
+// 5.7: a struct that lists `Add`, `Sub`, `Mul`, `Neg` and `Printable` gets `+`, `-`, `*`, unary `-` and its own text.
+struct Vec2 : Add, Sub, Mul, Neg, Printable {
+    float x;
+    float y;
+
+    Vec2 add(Vec2 other) {
+        return Vec2{x: x + other.x, y: y + other.y};
+    }
+    Vec2 sub(Vec2 other) {
+        return Vec2{x: x - other.x, y: y - other.y};
+    }
+    // the right side of `*` is what `mul` takes: a number here, not another Vec2
+    Vec2 mul(float k) {
+        return Vec2{x: x * k, y: y * k};
+    }
+    Vec2 neg() {
+        return Vec2{x: -x, y: -y};
+    }
+    string to_text() {
+        return "({x}, {y})";
+    }
+    float dot(Vec2 other) {
+        return x * other.x + y * other.y;
+    }
+}
+
+Vec2 centre(Vec2[] points) requires len(points) > 0 {
+    Vec2 sum = Vec2{x: 0.0, y: 0.0};
+    for p in points {
+        sum += p;
+    }
+    return sum * (1.0 / float(len(points)));
+}
+
+int main() {
+    Vec2 a = Vec2{x: 1.0, y: 2.0};
+    Vec2 b = Vec2{x: 0.5, y: -1.5};
+
+    print(a + b);
+    print(a - b);
+    print(a * 2.0);
+    print(a * 2);                 // a whole-number literal becomes the float that `mul` takes
+    print(-a);
+    print(a + b * 2.0 - a);       // the usual precedence: `*` before `+` and `-`
+    print(-(a + b));
+    print((a - b).dot(a + b));
+
+    // the compound forms are the same calls
+    Vec2 c = a;
+    c += b;
+    c -= Vec2{x: 0.5, y: 0.5};
+    c *= 4.0;
+    print("c is {c}, a is still {a}");
+
+    // the operator is the method: these two are the same
+    print(a.add(b) == a + b);
+
+    print(centre([a, b, c]));
+    print([a, b]);
+    print((a, "and", b));
+    return 0;
+}

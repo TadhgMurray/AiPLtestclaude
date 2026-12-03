@@ -1,0 +1,103 @@
+// 5.7: `m[k] += v` through `Indexed` is `m.set(k, m.get(k) + v)`: the object and the key are worked out once.
+// The values here are strings and lists, which have to be released at the right moments (`make leaks`).
+struct Tally : Indexed, Sized, Container, Printable {
+    map[string, int] counts;
+
+    // a word never seen counts as 0, so `tally[w] += 1` needs no test first
+    int get(string word) {
+        return counts.get(word) ?? 0;
+    }
+    void set(string word, int n) {
+        counts[word] = n;
+    }
+    int len() {
+        return len(counts);
+    }
+    bool contains(string word) {
+        return word in counts;
+    }
+    string to_text() {
+        return "tally {counts}";
+    }
+}
+
+// a class is shared: writing through `[ ]` is seen by everyone who holds the object
+class Notes : Indexed {
+    map[string, string[]] lines;
+
+    Notes() {
+        lines = {};
+    }
+    string[] get(string who) {
+        return lines.get(who) ?? [];
+    }
+    void set(string who, string[] what) {
+        lines[who] = what;
+    }
+}
+
+struct Word : Add {
+    string text;
+
+    Word add(string more) {
+        return Word{text: text + more};
+    }
+}
+
+struct Shelf : Indexed {
+    Word[] words;
+
+    Word get(int i) requires 0 <= i < len(words) {
+        return words[i];
+    }
+    void set(int i, Word w) requires 0 <= i < len(words) {
+        words[i] = w;
+    }
+}
+
+string key(string s) {
+    print("key {s}");
+    return s;
+}
+
+Notes pick(Notes n) {
+    print("pick");
+    return n;
+}
+
+int main() {
+    Tally tally = Tally{counts: {}};
+    for w in "the cat and the hat and the bat".split(" ") {
+        tally[w] += 1;
+    }
+    tally["cat"]++;
+    tally["hat"] -= 1;
+    tally["the"] *= 10;
+    print(tally);
+    print(len(tally));
+    print("bat" in tally);
+    print("dog" in tally);
+    print(tally["dog"]);
+
+    Notes notes = Notes();
+    Notes same = notes;
+    notes["ada"] += ["first"];
+    same["ada"] += ["second", "third"];
+    notes["bo"] = ["only"];
+    print(notes["ada"]);
+    print(len(same["bo"]));
+
+    // the object and the key are worked out once, the object first
+    pick(notes)[key("cy")] += ["x"];
+    print(notes["cy"]);
+
+    // `+=` uses the `add` of what `get` gives: here a Word, with a string on its right
+    Shelf shelf = Shelf{words: [Word{text: "a"}, Word{text: "b"}]};
+    shelf[0] += "bc";
+    shelf[1] = shelf[0] + "!";
+    print(shelf[0].text);
+    print(shelf[1].text);
+    shelf[0], shelf[1] = shelf[1], shelf[0];
+    print([w.text for w in shelf.words]);
+    return 0;
+}

@@ -1,0 +1,12 @@
+// Breaks 5.7: `less` gives a `bool`; the three-way `int` of other languages is not its form.
+struct Money : Ordered {
+    int cents;
+    int less(Money other) { // ERROR
+        return cents - other.cents;
+    }
+}
+
+int main() {
+    print(Money{cents: 1} < Money{cents: 2});
+    return 0;
+}

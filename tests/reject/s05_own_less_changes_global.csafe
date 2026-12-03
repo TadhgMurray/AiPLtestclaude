@@ -1,0 +1,16 @@
+// Breaks 5.7: `less` is called from inside sorting and comparing, so it must not change anything.
+int comparisons = 0;
+
+struct Money : Ordered {
+    int cents;
+    bool less(Money other) {
+        comparisons += 1; // ERROR
+        return cents < other.cents;
+    }
+}
+
+int main() {
+    print(sorted([Money{cents: 2}, Money{cents: 1}])[0].cents);
+    print(comparisons);
+    return 0;
+}

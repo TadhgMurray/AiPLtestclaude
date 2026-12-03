@@ -1,0 +1,18 @@
+// Breaks 5.5 and 5.7: asked of a placeholder, `Mul` means `T mul(T other)`. A `mul` that takes a `float` does not fit.
+struct Vec2 : Mul {
+    float x;
+    float y;
+    Vec2 mul(float k) {
+        return Vec2{x: x * k, y: y * k};
+    }
+}
+
+T squared(T x) where T: Mul {
+    return x * x;
+}
+
+int main() {
+    print(squared(3));
+    print(squared(Vec2{x: 1.0, y: 2.0}).x); // ERROR
+    return 0;
+}

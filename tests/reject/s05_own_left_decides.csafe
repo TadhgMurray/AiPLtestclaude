@@ -1,0 +1,15 @@
+// Breaks 5.7: the left operand decides what an operator does. `Vec2 * float` is given, `float * Vec2` is not.
+struct Vec2 : Mul {
+    float x;
+    float y;
+    Vec2 mul(float k) {
+        return Vec2{x: x * k, y: y * k};
+    }
+}
+
+int main() {
+    Vec2 v = Vec2{x: 1.0, y: 2.0};
+    Vec2 w = 2.0 * v; // ERROR
+    print(w.x);
+    return 0;
+}

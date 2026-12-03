@@ -1,0 +1,12 @@
+// Breaks 5.7: a struct has no order until it lists `Ordered`.
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    Point a = Point{x: 1, y: 2};
+    Point b = Point{x: 2, y: 1};
+    print(a < b); // ERROR
+    return 0;
+}

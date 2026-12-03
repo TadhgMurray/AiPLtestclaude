@@ -284,8 +284,10 @@ static void list_builtins(TypeDecl *d, TypeInfo *ti) {
         int bi = builtin_super(d, te);
         if (bi < 0) continue;
         if (bi == BI_COUNT) error_at(te->loc, "`%s` is not listed: every type that can provide it does so by itself", te->name);
-        else if (te->nargs) error_at(te->loc, "`%s` does not take type arguments\nnote: the types are those of the method `%s`", te->name, bi_tab[bi].method);
-        else if (ti->own_builtins & 1u << bi) error_at(te->loc, "`%s` is listed twice", te->name);
+        else if (te->nargs) {
+            error_at(te->loc, "`%s` does not take type arguments\nnote: the types are those of the method `%s`", te->name, bi_tab[bi].method);
+            ti->own_builtins |= 1u << bi;
+        } else if (ti->own_builtins & 1u << bi) error_at(te->loc, "`%s` is listed twice", te->name);
         else ti->own_builtins |= 1u << bi;
     }
     ti->builtins = ti->own_builtins;
@@ -294,6 +296,13 @@ static void list_builtins(TypeDecl *d, TypeInfo *ti) {
 static void drop_builtin(TypeInfo *ti, int bi) {
     ti->builtins &= ~(1u << bi);
     ti->own_builtins &= ~(1u << bi);
+    ti->bad_builtins |= 1u << bi;
+}
+
+// The type lists the interface, but with a mistake that was reported where the type is declared.
+// A use of the operator then has nothing to add.
+bool bi_broken(Type *t, int bi) {
+    return type_is_user(t) && (type_info(t)->bad_builtins & 1u << bi) != 0;
 }
 
 // A type that lists a built-in interface has the method it stands for, in the form it needs.
@@ -359,6 +368,7 @@ static void check_builtin_conformance(Type *t, TypeInfo *ti) {
 static bool bound_holds(Type *arg, int bi, const char **why) {
     *why = "";
     if (type_is_user(arg)) {
+        if (bi_broken(arg, bi)) return true;
         if (!type_provides(arg, bi)) {
             const char *kind = arg->kind == TY_STRUCT ? "struct" : arg->kind == TY_CLASS ? "class" : "enum";
             if (find_method(arg, intern(bi_tab[bi].method)))

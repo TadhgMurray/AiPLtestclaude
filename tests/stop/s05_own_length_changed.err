@@ -1,0 +1,10 @@
+s05_own_length_changed.csafe:6:36: stop: requires failed
+  |
+6 |     int get(int i) requires 0 <= i && i < len(cells) { // STOP
+  |                             ~~~~~~~^^~~~~~~~~~~~~~~~
+  = note: `i` is 2, `len(cells)` is 2
+s05_own_length_changed.csafe:23:14: note: reached from this use, in `main`
+   |
+23 |     print(row[2]);          // tested, and it fails
+   |           ~~~^~~
+   = help: build with `--trace` to see the calls that led here

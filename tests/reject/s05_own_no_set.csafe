@@ -1,0 +1,14 @@
+// Breaks 5.7: `m[k] = v` needs the method `set`; `get` alone gives reading only.
+struct Row : Indexed {
+    int[] cells;
+    int get(int i) requires 0 <= i < len(cells) {
+        return cells[i];
+    }
+}
+
+int main() {
+    Row row = Row{cells: [1, 2, 3]};
+    row[0] = 7; // ERROR
+    print(row[0]);
+    return 0;
+}

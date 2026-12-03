@@ -1,0 +1,70 @@
+// 5.7: a struct that lists `Ordered` gets `<`, `>`, `<=`, `>=`, and with them `min`, `max`, `sort` and `sorted`.
+struct Money : Ordered, Add, Printable {
+    string currency;
+    int cents;
+
+    // one method gives all four comparisons
+    bool less(Money other) requires currency == other.currency {
+        return cents < other.cents;
+    }
+    Money add(Money other) requires currency == other.currency {
+        return Money{currency: currency, cents: cents + other.cents};
+    }
+    string to_text() {
+        string part = cents % 100 < 10 ? "0{cents % 100}" : "{cents % 100}";
+        return "{cents / 100}.{part} {currency}";
+    }
+}
+
+Money eur(int cents) {
+    return Money{currency: "EUR", cents: cents};
+}
+
+struct Bill {
+    string what;
+    Money price;
+}
+
+int main() {
+    Money tea = eur(250);
+    Money cake = eur(399);
+    Money bread = eur(180);
+
+    print(tea < cake);
+    print(tea > cake);
+    print(tea <= eur(250));
+    print(tea >= cake);
+    print(bread < tea < cake);          // a chain works as for numbers
+    print(bread < cake < tea);
+
+    print(min(tea, cake));
+    print(max(tea, max(cake, bread)));
+
+    Money[] prices = [tea, cake, bread, eur(5)];
+    print(sorted(prices));
+    print(prices);
+    prices.sort();
+    print(prices);
+
+    // a list or a tuple of them is ordered part by part, by `less`
+    print([tea, cake] < [tea, bread]);
+    print((tea, 1) < (tea, 2));
+    (Money, string)[] pairs = [(cake, "cake"), (bread, "bread"), (tea, "tea")];
+    pairs.sort();
+    print(pairs);
+
+    // `==` and hashing stay automatic
+    print(tea == eur(250));
+    map[Money, string] names = {tea: "tea", cake: "cake"};
+    print(names[eur(399)]);
+
+    // its own text is used wherever a value is printed, also inside other values
+    Bill bill = Bill{what: "tea", price: tea + cake};
+    print(bill);
+    Money? tip = none;
+    print(tip);
+    tip = eur(50);
+    print(tip);
+    print({"tea": tea});
+    return 0;
+}

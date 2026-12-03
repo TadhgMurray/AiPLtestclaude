@@ -1,0 +1,13 @@
+circle of area 3.0
+a square with side 2.0
+blob of area 0.0, then a square with side 2.0
+[circle of area 3.0, a square with side 2.0, blob of area 0.0]
+a square with side 2.0
+a square with side 2.0
+Drawing{title: "three", shapes: [circle of area 3.0, a square with side 2.0, blob of area 0.0]}
+true
+false
+true
+[blob of area 0.0, circle of area 3.0, a square with side 2.0]
+circle of area 3.0
+blob of area 0.0

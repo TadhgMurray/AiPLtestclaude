@@ -1,0 +1,17 @@
+// Breaks 5.7: `to_text` is called from inside printing, so it must not change an object.
+class Counter : Printable {
+    int shown;
+    Counter() {
+        shown = 0;
+    }
+    string to_text() {
+        shown += 1; // ERROR
+        return "shown {shown} times";
+    }
+}
+
+int main() {
+    Counter c = Counter();
+    print([c, c]);
+    return 0;
+}

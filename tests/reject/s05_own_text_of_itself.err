@@ -1,0 +1,7 @@
+s05_own_text_of_itself.csafe:5:25: error: `to_text` cannot turn its own value into text: that would call `to_text` again, without end
+  |
+5 |         return "money: {this}"; // ERROR
+  |                         ^^^^
+  = help: build the text from the parts of the value
+
+csafe: 1 error

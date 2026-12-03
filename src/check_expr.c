@@ -873,7 +873,10 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             return call_method_values(ctx, base, "get", &k, 1, loc);
         }
         check_expr(ctx, e->b, NULL);
-        if (type_is_user(bt)) { error_at(loc, "a `%s` cannot be indexed%s", type_str(bt), bi_hint(bt, BI_INDEXED, "`[ ]`")); return ce_error(loc); }
+        if (type_is_user(bt)) {
+            if (!bi_broken(bt, BI_INDEXED)) error_at(loc, "a `%s` cannot be indexed%s", type_str(bt), bi_hint(bt, BI_INDEXED, "`[ ]`"));
+            return ce_error(loc);
+        }
         if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`, so it cannot be indexed yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt));
         else if (bt->kind == TY_SET) error_at(loc, "a set has no positions, so it cannot be indexed\nhelp: use `x in s` to test whether a value is in it");
         else if (bt->kind == TY_TUPLE) error_at(loc, "a tuple is not indexed with `[...]`\nhelp: use `.0`, `.1`, ... to pick a part of a tuple");
@@ -1026,7 +1029,8 @@ static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     }
     if (!u || !type_is_ordered(u) || u->kind == TY_PARAM) {
         if (l->type->kind != TY_ERROR && r->type->kind != TY_ERROR) {
-            if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order%s", op_text(tok), type_str(u), bi_hint(u, BI_ORDERED, "`<`, `>`, `<=` and `>=`"));
+            if (u && bi_broken(u, BI_ORDERED)) {}
+            else if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order%s", op_text(tok), type_str(u), bi_hint(u, BI_ORDERED, "`<`, `>`, `<=` and `>=`"));
             else error_at(loc, "cannot compare `%s` with `%s`\nnote: only two values of the same type can be compared", type_str(l->type), type_str(r->type));
         }
         return ce_bool(false, loc);
@@ -1061,7 +1065,8 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
             if (c->type->kind == TY_ERROR) return ce_bool(false, loc);
             return sv.len ? ce_block(sv, c, t_bool, loc) : c;
         }
-        error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`%s", type_str(rt), bi_hint(rt, BI_CONTAINER, "`in`"));
+        if (!bi_broken(rt, BI_CONTAINER))
+            error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`%s", type_str(rt), bi_hint(rt, BI_CONTAINER, "`in`"));
         return ce_bool(false, loc);
     }
 }
@@ -1090,7 +1095,13 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
         }
         return call_method_values(ctx, l, bi_method(bi), &arg, 1, loc);
     }
+    if (bi >= 0 && lt->kind == TY_OPT && type_provides(lt->elem, bi)) {
+        error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the left side is `%s`: a `%s`, or `none`\nhelp: test it against `none` first, as in `if (x != none) { ... }`",
+                 op_text(tok), type_str(lt), type_str(lt->elem));
+        return ce_error(loc);
+    }
     if (bi >= 0 && (type_is_user(lt) || type_is_user(rt)) && !(tok == T_PLUS && (lt == t_string || rt == t_string))) {
+        if (bi_broken(lt, bi)) return ce_error(loc);
         Func *rf = bi_func(rt, bi, false);
         const char *more = bi_hint(lt, bi, xfmt("`%s`", op_text(tok)));
         if (rf && !type_is_user(lt))
@@ -1136,11 +1147,7 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     bool bitop = tok == T_AMP || tok == T_PIPE || tok == T_CARET;
     if (!type_is_number(lt) || !type_is_number(rt)) {
         Type *opt = lt->kind == TY_OPT && type_is_number(lt->elem) ? lt : rt->kind == TY_OPT && type_is_number(rt->elem) ? rt : NULL;
-        Type *uopt = lt->kind == TY_OPT && bi >= 0 && type_provides(lt->elem, bi) ? lt : NULL;
-        if (uopt)
-            error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the left side is `%s`: a `%s`, or `none`\nhelp: test it against `none` first, as in `if (x != none) { ... }`",
-                     op_text(tok), type_str(uopt), type_str(uopt->elem));
-        else if (opt)
+        if (opt)
             error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the %s side is `%s`: a number, or `none`\nhelp: test it against `none` first, or give a fallback, as in `(x ?? 0)`",
                      op_text(tok), opt == lt ? "left" : "right", type_str(opt));
         else error_at(loc, "`%s` cannot be used on `%s` and `%s`\nnote: it works on two numbers of the same kind", op_text(tok), type_str(lt), type_str(rt));
@@ -1272,7 +1279,10 @@ static CExpr *check_unary(FnCtx *ctx, Expr *e, Type *expected) {
     if (a->type->kind == TY_ERROR) return a;
     if (e->op == T_MINUS) {
         if (type_provides(a->type, BI_NEG)) return call_method_values(ctx, a, "neg", NULL, 0, loc);     // `-a` is `a.neg()`
-        if (!type_is_number(a->type)) { error_at(loc, "`-` needs a number, but this is `%s`%s", type_str(a->type), bi_hint(a->type, BI_NEG, "`-` in front of a value")); return ce_error(loc); }
+        if (!type_is_number(a->type)) {
+            if (!bi_broken(a->type, BI_NEG)) error_at(loc, "`-` needs a number, but this is `%s`%s", type_str(a->type), bi_hint(a->type, BI_NEG, "`-` in front of a value"));
+            return ce_error(loc);
+        }
         if (a->kind == CE_FLOAT) { CExpr *f = ce_new(CE_FLOAT, a->type, loc); f->fval = -a->fval; return f; }
         if (type_is_int(a->type) && !type_is_signed(a->type)) { error_at(loc, "`-` cannot be used on `%s`, which has no negative values", type_str(a->type)); return ce_error(loc); }
         CExpr *u = ce_new(CE_UNOP, a->type, loc);

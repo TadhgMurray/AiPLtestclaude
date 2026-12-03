@@ -1,0 +1,7 @@
+s05_own_bound_form.csafe:16:11: error: the type used for `T` must provide `Mul`, but `Vec2` does not
+   |
+16 |     print(squared(Vec2{x: 1.0, y: 2.0}).x); // ERROR
+   |           ^^^^^^^~~~~~~~~~~~~~~~~~~~~~~
+   = note: asked of a placeholder, `Mul` means `Vec2 mul(Vec2 other)`
+
+csafe: 1 error

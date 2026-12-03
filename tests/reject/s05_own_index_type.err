@@ -1,0 +1,6 @@
+s05_own_index_type.csafe:11:15: error: the index of a `Row` needs `int`, but this is `string`
+   |
+11 |     print(row["first"]); // ERROR
+   |               ^^^^^^^
+
+csafe: 1 error

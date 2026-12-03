@@ -1,0 +1,10 @@
+s05_own_index_requires.csafe:7:51: stop: requires failed
+  |
+7 |     string get(int place) requires first <= place && place < first + len(titles) { // STOP
+  |                                    ~~~~~~~~~~~~~~~^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `first` is 10, `place` is 13, `len(titles)` is 3
+s05_own_index_requires.csafe:16:17: note: reached from this use, in `pick`
+   |
+16 |     return shelf[place];
+   |            ~~~~~^~~~~~~
+   = help: build with `--trace` to see the calls that led here

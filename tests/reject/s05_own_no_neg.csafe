@@ -1,0 +1,15 @@
+// Breaks 5.7: unary `-` needs a type that lists `Neg`; `Sub` gives only the `-` between two values.
+struct Vec2 : Sub {
+    float x;
+    float y;
+    Vec2 sub(Vec2 other) {
+        return Vec2{x: x - other.x, y: y - other.y};
+    }
+}
+
+int main() {
+    Vec2 v = Vec2{x: 1.0, y: 2.0};
+    Vec2 w = -v; // ERROR
+    print(w.x);
+    return 0;
+}

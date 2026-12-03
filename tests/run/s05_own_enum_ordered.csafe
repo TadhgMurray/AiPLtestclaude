@@ -1,0 +1,76 @@
+// 5.7: an enum can list `Ordered` and `Printable` like a struct: with data in its cases or without.
+enum Level : Ordered, Printable {
+    Low, Mid, High
+
+    int rank() {
+        return case (this) { | Low => 0; | Mid => 1; | High => 2; };
+    }
+    bool less(Level other) {
+        return rank() < other.rank();
+    }
+    string to_text() {
+        return case (this) { | Low => "low"; | Mid => "mid"; | High => "high"; };
+    }
+}
+
+// cases with data: a version number, or a named build that comes after every number
+enum Version : Ordered, Printable {
+    Numbered(int major, int minor),
+    Named(string name)
+
+    bool less(Version other) {
+        case ((this, other)) {
+            | (Numbered(a, b), Numbered(c, d)) => return a < c || (a == c && b < d);
+            | (Numbered(_, _), Named(_)) => return true;
+            | (Named(_), Numbered(_, _)) => return false;
+            | (Named(x), Named(y)) => return x < y;
+        }
+    }
+    string to_text() {
+        return case (this) {
+            | Numbered(a, b) => "v{a}.{b}";
+            | Named(n) => "build '{n}'";
+        };
+    }
+}
+
+struct Task {
+    string title;
+    Level level;
+}
+
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs {
+        if (x > best) { best = x; }
+    }
+    return best;
+}
+
+int main() {
+    print(Low < High);
+    print(High <= Mid);
+    print(max(Low, Mid));
+
+    Level[] levels = [High, Low, Mid, Low];
+    print(sorted(levels));
+    print(largest(levels));
+    print([Mid, High] < [Mid, Low]);
+    print((Low, "b") < (Low, "a"));
+
+    // inside other values the enum prints with `to_text`, not with the name of its case
+    print(Task{title: "sweep", level: Low});
+    map[string, Level] by_name = {"fire": High};
+    print(by_name);
+    Level? unknown = none;
+    print(unknown);
+    print("levels: {levels}");
+
+    Version[] versions = [Named("nightly"), Numbered(1, 10), Numbered(1, 2), Named("beta"), Numbered(0, 9)];
+    versions.sort();
+    print(versions);
+    print(largest(versions));
+    print(Numbered(2, 0) >= Numbered(1, 99));
+    print(min(Named("a"), Numbered(7, 7)));
+    return 0;
+}

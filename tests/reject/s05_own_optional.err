@@ -1,0 +1,8 @@
+s05_own_optional.csafe:16:23: error: `+` cannot be used on a value that may be `none`
+   |
+16 |     Money total = tip + Money{cents: 100}; // ERROR
+   |                   ~~~~^~~~~~~~~~~~~~~~~~~
+   = note: the left side is `Money?`: a `Money`, or `none`
+   = help: test it against `none` first, as in `if (x != none) { ... }`
+
+csafe: 1 error
