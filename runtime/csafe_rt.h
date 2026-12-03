@@ -11,9 +11,12 @@
 #endif
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +25,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef CS_PARALLEL
@@ -1390,6 +1395,212 @@ static cs_list *cs_list_dir(cs_str *path, const cs_tdesc *td) {
     }
     closedir(d);
     if (l->len > 1) qsort(l->data, (size_t)l->len, sizeof(cs_str *), cs_name_cmp);
+    return l;
+}
+// ---------------------------------------------------------------- files and programs, by descriptor
+
+// The library's File and Process (lib/fs.csafe, lib/process.csafe) hold the system's number
+// for what they have open, and come here for each use. A failure gives -1, false or NULL,
+// and cs_os_error() then says why, in the system's words.
+static __thread int cs_last_errno;
+static int64_t cs_fail(void) { cs_last_errno = errno ? errno : EIO; return -1; }
+static cs_str *cs_os_error(void) {
+    const char *m = strerror(cs_last_errno ? cs_last_errno : EIO);
+    return cs_str_new(m, (int64_t)strlen(m));
+}
+static bool cs_has_nul(cs_str *s) { return strlen((const char *)s->d) != (size_t)s->len; }
+// mode is one of r, w, a, r+, w+, a+ (the library has checked it)
+static int64_t cs_fd_open(cs_str *path, cs_str *mode) {
+    const char *m = (const char *)mode->d;
+    int fl = m[0] == 'r' ? O_RDONLY : m[0] == 'w' ? (O_WRONLY | O_CREAT | O_TRUNC) : (O_WRONLY | O_CREAT | O_APPEND);
+    if (m[0] && m[1] == '+') fl = (fl & ~(O_RDONLY | O_WRONLY)) | O_RDWR;
+    if (cs_has_nul(path)) { cs_last_errno = EINVAL; return -1; }
+    int fd;
+    do fd = open((const char *)path->d, fl | O_CLOEXEC, 0666); while (fd < 0 && errno == EINTR);
+    if (fd < 0) return cs_fail();
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { close(fd); cs_last_errno = EISDIR; return -1; }
+    return fd;
+}
+// Up to n bytes: an empty list at the end, NULL on a failure.
+static cs_list *cs_fd_read(int64_t fd, int64_t n, const cs_tdesc *td) {
+    if (n < 0) n = 0;
+    if (n > (1 << 30)) n = 1 << 30;
+    cs_list *l = cs_list_new(td, n ? n : 1);
+    ssize_t got = 0;
+    if (n) { do got = read((int)fd, l->data, (size_t)n); while (got < 0 && errno == EINTR); }
+    if (got < 0) { cs_fail(); cs_list_release(l, td); return NULL; }
+    l->len = got;
+    return l;
+}
+// Writing to a pipe whose reader has gone is a failure (EPIPE), not the end of the program:
+// SIGPIPE is held back while writing, and one that this caused is taken away again.
+typedef struct { sigset_t sig, old; bool was_pending; } cs_nopipe;
+static void cs_nopipe_begin(cs_nopipe *np) {
+    sigset_t pending;
+    sigemptyset(&np->sig);
+    sigaddset(&np->sig, SIGPIPE);
+    sigpending(&pending);
+    np->was_pending = sigismember(&pending, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &np->sig, &np->old);
+}
+static void cs_nopipe_end(cs_nopipe *np) {
+    sigset_t pending;
+    sigpending(&pending);
+    if (!np->was_pending && sigismember(&pending, SIGPIPE)) { struct timespec zero = { 0, 0 }; sigtimedwait(&np->sig, NULL, &zero); }
+    pthread_sigmask(SIG_SETMASK, &np->old, NULL);
+}
+static bool cs_write_all(int64_t fd, const uint8_t *p, int64_t n) {
+    cs_nopipe np;
+    cs_nopipe_begin(&np);
+    bool ok = true;
+    while (n > 0) {
+        ssize_t w = write((int)fd, p, (size_t)n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { cs_fail(); ok = false; break; }
+        p += w;
+        n -= w;
+    }
+    cs_nopipe_end(&np);
+    return ok;
+}
+static bool cs_fd_write(int64_t fd, cs_list *data) { return cs_write_all(fd, (const uint8_t *)data->data, data->len); }
+static bool cs_fd_write_text(int64_t fd, cs_str *text) { return cs_write_all(fd, text->d, text->len); }
+static int64_t cs_fd_seek(int64_t fd, int64_t pos) {
+    if (pos < 0) { cs_last_errno = EINVAL; return -1; }
+    off_t r = lseek((int)fd, (off_t)pos, SEEK_SET);
+    return r < 0 ? cs_fail() : (int64_t)r;
+}
+static int64_t cs_fd_tell(int64_t fd) {
+    off_t r = lseek((int)fd, 0, SEEK_CUR);
+    return r < 0 ? cs_fail() : (int64_t)r;
+}
+// Asks the system to put what was written on the disk. A pipe or a terminal has no disk: that is not a failure.
+static bool cs_fd_sync(int64_t fd) {
+    if (fsync((int)fd) == 0 || errno == EINVAL || errno == EROFS) return true;
+    cs_fail();
+    return false;
+}
+static bool cs_fd_close(int64_t fd) {
+    if (close((int)fd) == 0 || errno == EINTR) return true;
+    cs_fail();
+    return false;
+}
+static bool cs_make_dir(cs_str *path) {
+    if (cs_has_nul(path)) { cs_last_errno = EINVAL; return false; }
+    if (mkdir((const char *)path->d, 0777) == 0) return true;
+    cs_fail();
+    return false;
+}
+
+// Starts `prog` with `args`, with no shell in between. Its standard input and output are pipes
+// whose other ends go to *in and *out; its error output too, to *err, unless err is NULL, when
+// it shares the program's own. The process number, or -1.
+static int64_t cs_spawn(cs_str *prog, cs_list *args, int *in, int *out, int *err) {
+    int pi[2], po[2], pe[2] = { -1, -1 };
+    if (cs_has_nul(prog)) { cs_last_errno = EINVAL; return -1; }
+    for (int64_t i = 0; i < args->len; i++) if (cs_has_nul(((cs_str **)args->data)[i])) { cs_last_errno = EINVAL; return -1; }
+    if (pipe2(pi, O_CLOEXEC) != 0) return cs_fail();
+    if (pipe2(po, O_CLOEXEC) != 0) { cs_fail(); close(pi[0]); close(pi[1]); return -1; }
+    if (err && pipe2(pe, O_CLOEXEC) != 0) { cs_fail(); close(pi[0]); close(pi[1]); close(po[0]); close(po[1]); return -1; }
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, pi[0], 0);
+    posix_spawn_file_actions_adddup2(&fa, po[1], 1);
+    if (err) posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
+    char **argv = cs_alloc(sizeof(char *) * (size_t)(args->len + 2));
+    argv[0] = (char *)prog->d;
+    for (int64_t i = 0; i < args->len; i++) argv[i + 1] = (char *)((cs_str **)args->data)[i]->d;
+    argv[args->len + 1] = NULL;
+    extern char **environ;
+    fflush(stdout);
+    pid_t pid;
+    int rc = posix_spawnp(&pid, (const char *)prog->d, &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    free(argv);
+    close(pi[0]);
+    close(po[1]);
+    if (err) close(pe[1]);
+    if (rc != 0) {
+        cs_last_errno = rc;
+        close(pi[1]);
+        close(po[0]);
+        if (err) close(pe[0]);
+        return -1;
+    }
+    *in = pi[1];
+    *out = po[0];
+    if (err) *err = pe[0];
+    return pid;
+}
+// The exit status of a process once it has ended; 128 + the signal's number if a signal ended it.
+static int64_t cs_proc_wait(int64_t pid) {
+    int st;
+    pid_t r;
+    do r = waitpid((pid_t)pid, &st, 0); while (r < 0 && errno == EINTR);
+    if (r < 0) return cs_fail();
+    if (WIFEXITED(st)) return WEXITSTATUS(st);
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return -1;
+}
+// Runs a program to its end: gives it its input, and collects its output and error output at
+// the same time, so that no pipe can fill up and hold it. [status, output, error output], or NULL.
+static cs_list *cs_proc_run(cs_str *prog, cs_list *args, cs_str *input, const cs_tdesc *td) {
+    int in, out, err;
+    int64_t pid = cs_spawn(prog, args, &in, &out, &err);
+    if (pid < 0) return NULL;
+    cs_buf bo, be;
+    bo.p = be.p = NULL;
+    bo.len = bo.cap = be.len = be.cap = 0;
+    int64_t off = 0;
+    if (input->len == 0) { close(in); in = -1; }
+    else fcntl(in, F_SETFL, fcntl(in, F_GETFL) | O_NONBLOCK);
+    cs_nopipe np;
+    cs_nopipe_begin(&np);
+    char tmp[65536];
+    while (in >= 0 || out >= 0 || err >= 0) {
+        struct pollfd p[3];
+        int n = 0, wi = -1, wo = -1, we = -1;
+        if (in >= 0) { wi = n; p[n].fd = in; p[n].events = POLLOUT; p[n++].revents = 0; }
+        if (out >= 0) { wo = n; p[n].fd = out; p[n].events = POLLIN; p[n++].revents = 0; }
+        if (err >= 0) { we = n; p[n].fd = err; p[n].events = POLLIN; p[n++].revents = 0; }
+        if (poll(p, (nfds_t)n, -1) < 0) { if (errno == EINTR) continue; break; }
+        if (wi >= 0 && p[wi].revents) {
+            ssize_t w = write(in, input->d + off, (size_t)(input->len - off));
+            if (w > 0) off += w;
+            if (off == input->len || (w < 0 && errno != EAGAIN && errno != EINTR)) { close(in); in = -1; }
+        }
+        for (int k = 0; k < 2; k++) {
+            int at = k ? we : wo;
+            int *fd = k ? &err : &out;
+            if (at < 0 || !p[at].revents) continue;
+            ssize_t r = read(*fd, tmp, sizeof tmp);
+            if (r > 0) cs_buf_put(k ? &be : &bo, tmp, (int64_t)r);
+            else if (r == 0 || (errno != EINTR && errno != EAGAIN)) { close(*fd); *fd = -1; }
+        }
+    }
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    if (err >= 0) close(err);
+    cs_nopipe_end(&np);
+    int64_t status = cs_proc_wait(pid);
+    char num[24];
+    int nl = snprintf(num, sizeof num, "%" PRId64, status);
+    cs_list *l = cs_list_new(td, 3);
+    *(cs_str **)cs_list_push_slot(&l, td) = cs_str_new(num, nl);
+    *(cs_str **)cs_list_push_slot(&l, td) = cs_buf_take(&bo);
+    *(cs_str **)cs_list_push_slot(&l, td) = cs_buf_take(&be);
+    return l;
+}
+// Starts a program that this one talks to: [process, its input, its output], or NULL.
+static cs_list *cs_proc_start(cs_str *prog, cs_list *args, const cs_tdesc *td) {
+    int in, out;
+    int64_t pid = cs_spawn(prog, args, &in, &out, NULL);
+    if (pid < 0) return NULL;
+    cs_list *l = cs_list_new(td, 3);
+    *(int64_t *)cs_list_push_slot(&l, td) = pid;
+    *(int64_t *)cs_list_push_slot(&l, td) = in;
+    *(int64_t *)cs_list_push_slot(&l, td) = out;
     return l;
 }
 static double cs_f2i_check(double d, double lo, double hi, const char *ty, int loc) {

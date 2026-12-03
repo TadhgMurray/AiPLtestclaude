@@ -560,6 +560,19 @@ CSN bool csn_remove_file(cs_str *path) { return cs_remove_file(path); }
 CSN cs_str *csn_env(cs_str *name) { return cs_env(name); }
 CSN cs_str *csn_read_file(cs_str *path) { return cs_read_file(path); }
 CSN bool csn_write_file(cs_str *path, cs_str *text) { return cs_write_file(path, text); }
+CSN int64_t csn_fd_open(cs_str *path, cs_str *mode) { return cs_fd_open(path, mode); }
+CSN cs_list *csn_fd_read(int64_t fd, int64_t n, const cs_tdesc *td) { return cs_fd_read(fd, n, td); }
+CSN bool csn_fd_write(int64_t fd, cs_list *data) { return cs_fd_write(fd, data); }
+CSN bool csn_fd_write_text(int64_t fd, cs_str *text) { return cs_fd_write_text(fd, text); }
+CSN int64_t csn_fd_seek(int64_t fd, int64_t pos) { return cs_fd_seek(fd, pos); }
+CSN int64_t csn_fd_tell(int64_t fd) { return cs_fd_tell(fd); }
+CSN bool csn_fd_sync(int64_t fd) { return cs_fd_sync(fd); }
+CSN bool csn_fd_close(int64_t fd) { return cs_fd_close(fd); }
+CSN cs_str *csn_os_error(void) { return cs_os_error(); }
+CSN bool csn_make_dir(cs_str *path) { return cs_make_dir(path); }
+CSN cs_list *csn_proc_run(cs_str *prog, cs_list *args, cs_str *input, const cs_tdesc *td) { return cs_proc_run(prog, args, input, td); }
+CSN cs_list *csn_proc_start(cs_str *prog, cs_list *args, const cs_tdesc *td) { return cs_proc_start(prog, args, td); }
+CSN int64_t csn_proc_wait(int64_t pid) { return cs_proc_wait(pid); }
 
 // the C math functions the standard library reaches (cmath_tab in check_call.c)
 #define M1(f) CSN double csn_m_##f(double a) { return f(a); }

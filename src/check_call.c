@@ -448,7 +448,9 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     Type *list_string = type_list(t_string);
     Type *opt_string = type_opt(t_string);
     Type *opt_list_string = type_opt(list_string);
-    struct { const char *name; int op; int nargs; Type *a0, *a1, *ret; } tab[] = {
+    Type *opt_list_byte = type_opt(list_byte);
+    Type *opt_list_int = type_opt(type_list(t_int));
+    struct { const char *name; int op; int nargs; Type *a0, *a1, *ret, *a2; } tab[] = {
         { "__str_from_bytes", I_STR_FROM_BYTES, 1, list_byte, NULL, t_string },
         { "__str_bytes", I_STR_BYTES, 1, t_string, NULL, list_byte },
         { "__str_from_char", I_STR_FROM_CHAR, 1, t_char, NULL, t_string },
@@ -467,6 +469,19 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         { "__file_exists", I_FILE_EXISTS, 1, t_string, NULL, t_bool },
         { "__remove_file", I_REMOVE_FILE, 1, t_string, NULL, t_bool },
         { "__write_file", I_WRITE_FILE, 2, t_string, t_string, t_bool },
+        { "__fd_open", I_FD_OPEN, 2, t_string, t_string, t_int },
+        { "__fd_read", I_FD_READ, 2, t_int, t_int, opt_list_byte },
+        { "__fd_write", I_FD_WRITE, 2, t_int, list_byte, t_bool },
+        { "__fd_write_text", I_FD_WRITE_TEXT, 2, t_int, t_string, t_bool },
+        { "__fd_seek", I_FD_SEEK, 2, t_int, t_int, t_int },
+        { "__fd_tell", I_FD_TELL, 1, t_int, NULL, t_int },
+        { "__fd_sync", I_FD_SYNC, 1, t_int, NULL, t_bool },
+        { "__fd_close", I_FD_CLOSE, 1, t_int, NULL, t_bool },
+        { "__os_error", I_OS_ERROR, 0, NULL, NULL, t_string },
+        { "__make_dir", I_MAKE_DIR, 1, t_string, NULL, t_bool },
+        { "__proc_run", I_PROC_RUN, 3, t_string, list_string, opt_list_string, t_string },
+        { "__proc_start", I_PROC_START, 2, t_string, list_string, opt_list_int },
+        { "__proc_wait", I_PROC_WAIT, 1, t_int, NULL, t_int },
     };
     for (size_t i = 0; i < sizeof tab / sizeof tab[0]; i++) {
         if (strcmp(name, tab[i].name) != 0) continue;
@@ -477,6 +492,7 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         e->args = xalloc(sizeof(CExpr *) * (size_t)(call->nitems + 1));
         if (tab[i].nargs > 0) e->args[0] = check_expr_to(ctx, call->items[0], tab[i].a0, "the argument");
         if (tab[i].nargs > 1) e->args[1] = check_expr_to(ctx, call->items[1], tab[i].a1, "the argument");
+        if (tab[i].nargs > 2) e->args[2] = check_expr_to(ctx, call->items[2], tab[i].a2, "the argument");
         return e;
     }
     return NULL;

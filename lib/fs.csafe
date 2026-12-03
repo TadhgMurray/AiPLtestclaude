@@ -37,3 +37,225 @@ Result[bool, string] remove(string path) {
     if (__remove_file(path)) { return Ok(true); }
     return Err("cannot remove `" + path + "`");
 }
+
+// A directory, made new. Its parent must exist.
+Result[bool, string] make_dir(string path) {
+    if (__make_dir(path)) { return Ok(true); }
+    return Err("cannot make the directory `" + path + "`: " + __os_error());
+}
+
+// The whole file as bytes.
+Result[byte[], string] read_bytes(string path) {
+    using (File f = try open(path)) {
+        fixed data = f.read_all_bytes();
+        fixed failed = f.failure();
+        if (failed != none) { return Err("cannot read `" + path + "`: " + failed); }
+        return Ok(data);
+    }
+}
+
+// Makes the file hold exactly these bytes; gives how many were written.
+Result[int, string] write_bytes(string path, byte[] data) {
+    using (File f = try open(path, "w")) {
+        return f.write_bytes(data);
+    }
+}
+
+// Opens a file. The mode is "r" (read; the default), "w" (write, emptied first, made if missing),
+// "a" (write at the end, made if missing), or one of these with "+" to both read and write.
+Result[File, string] open(string path, string mode = "r") {
+    if (mode != "r" && mode != "w" && mode != "a" && mode != "r+" && mode != "w+" && mode != "a+") {
+        return Err("cannot open `" + path + "`: the mode `" + mode + "` is not r, w, a, r+, w+ or a+");
+    }
+    fixed fd = __fd_open(path, mode);
+    if (fd < 0) { return Err("cannot open `" + path + "`: " + __os_error()); }
+    return Ok(File(fd, path));
+}
+
+// An open file. `open` gives one, and `using` closes it:
+//
+//     using (File f = try fs.open("data.txt")) {
+//         for line in f.lines() { ... }
+//     }
+//
+// Every method except `close` requires the file to be open: using it after `close`
+// stops the program, unless the compiler shows that it cannot happen.
+// Reading goes through a buffer of its own; writing goes to the system at once.
+// A failure to read ends the reading as the end of the file does; `failure()` then says why.
+class File : Closable {
+    private int fd;                 // the system's number for the open file, or -1 once it is closed
+    private string name;            // the path it was opened with, for messages
+    private byte[] ahead = [];      // bytes read and not given out yet ...
+    private int at = 0;             // ... starting at this position in `ahead`
+    private string? failed = none;  // why the last read or write failed
+
+    // A File for a number the system has already given out, such as one end of a pipe
+    // (the library's `process` uses it). `fs.open` is the way to open a file.
+    File(int handle, string path) {
+        fd = handle;
+        name = path;
+    }
+
+    // Reads more into `ahead`: false at the end of the file, or on a failure.
+    private bool more() {
+        if (at > 0) {
+            ahead = ahead[at..];
+            at = 0;
+        }
+        fixed got = __fd_read(fd, 65536);
+        if (got == none) {
+            failed = __os_error();
+            return false;
+        }
+        if (len(got) == 0) { return false; }
+        ahead = ahead + got;
+        return true;
+    }
+
+    // Before writing or moving: what was read ahead and not given out is read again later.
+    private bool give_back() {
+        fixed unread = len(ahead) - at;
+        ahead = [];
+        at = 0;
+        if (unread == 0) { return true; }
+        fixed here = __fd_tell(fd);
+        return here >= unread && __fd_seek(fd, here - unread) >= 0;
+    }
+
+    // The next line, without its "\n"; none at the end of the file.
+    string? read_line() requires fd >= 0 {
+        int i = at;
+        while (true) {
+            while (i < len(ahead)) {
+                if (ahead[i] == 10) {
+                    fixed line = __str_from_bytes(ahead[at..i]);
+                    at = i + 1;
+                    return line;
+                }
+                i++;
+            }
+            fixed seen = i - at;
+            if (!more()) {
+                if (at == len(ahead)) { return none; }
+                fixed last = __str_from_bytes(ahead[at..]);
+                at = len(ahead);
+                return last;
+            }
+            i = seen;
+        }
+    }
+
+    // The lines that are left, one at a time.
+    stream[string] lines() requires fd >= 0 {
+        while (true) {
+            fixed line = read_line();
+            if (line == none) { return; }
+            yield line;
+        }
+    }
+
+    // Up to n bytes; fewer only at the end of the file.
+    byte[] read_bytes(int n) requires fd >= 0 {
+        while (len(ahead) - at < n) {
+            if (!more()) { break; }
+        }
+        fixed end = min(at + max(n, 0), len(ahead));
+        fixed part = ahead[at..end];
+        at = end;
+        return part;
+    }
+
+    // Up to n bytes of text, never ending inside a character (unless the file does).
+    string read(int n) requires fd >= 0 {
+        byte[] part = read_bytes(n);
+        // a character cut at the end: give its bytes back, or, if it is all there is, finish it
+        int start = len(part) - 1;
+        while (start > 0 && start > len(part) - 4 && part[start] >= 128 && part[start] < 192) { start--; }
+        if (start >= 0 && part[start] >= 192) {
+            fixed lead = part[start];
+            fixed need = lead >= 240 ? 4 : lead >= 224 ? 3 : 2;
+            fixed have = len(part) - start;
+            if (have < need) {
+                if (start > 0) {
+                    at -= have;
+                    part = part[..start];
+                } else {
+                    part = part + read_bytes(need - have);
+                }
+            }
+        }
+        return __str_from_bytes(part);
+    }
+
+    // Everything that is left, as bytes.
+    byte[] read_all_bytes() requires fd >= 0 {
+        byte[] rest = ahead[at..];
+        ahead = [];
+        at = 0;
+        while (true) {
+            // each read asks for as much as there is already, so the copies add up to twice the file
+            fixed got = __fd_read(fd, max(65536, len(rest)));
+            if (got == none) {
+                failed = __os_error();
+                return rest;
+            }
+            if (len(got) == 0) { return rest; }
+            rest = rest + got;
+        }
+    }
+
+    // Everything that is left, as text.
+    string read_all() requires fd >= 0 {
+        return __str_from_bytes(read_all_bytes());
+    }
+
+    // Writes the text; gives how many bytes were written.
+    Result[int, string] write(string text) requires fd >= 0 {
+        if (!give_back() || !__fd_write_text(fd, text)) { return Err(fail("write")); }
+        return Ok(len(text));
+    }
+
+    // Writes the bytes; gives how many were written.
+    Result[int, string] write_bytes(byte[] data) requires fd >= 0 {
+        if (!give_back() || !__fd_write(fd, data)) { return Err(fail("write")); }
+        return Ok(len(data));
+    }
+
+    // Asks the system to put what was written on the disk.
+    Result[bool, string] flush() requires fd >= 0 {
+        if (!__fd_sync(fd)) { return Err(fail("write")); }
+        return Ok(true);
+    }
+
+    // Moves to this byte position, counted from the start of the file.
+    Result[int, string] seek(int pos) requires fd >= 0 {
+        ahead = [];
+        at = 0;
+        fixed got = __fd_seek(fd, pos);
+        if (got < 0) { return Err(fail("move in")); }
+        return Ok(got);
+    }
+
+    // The byte position the next read or write starts at; -1 where there is none (a pipe).
+    int position() requires fd >= 0 {
+        fixed here = __fd_tell(fd);
+        if (here < 0) { return -1; }
+        return here - (len(ahead) - at);
+    }
+
+    // Why the last read or write failed, or none.
+    string? failure() requires fd >= 0 { return failed; }
+
+    // Closes the file; after that it cannot be used. Closing it again does nothing.
+    void close() ensures fd < 0 {
+        if (fd >= 0) { __fd_close(fd); }
+        fd = -1;
+        ahead = [];
+    }
+
+    private string fail(string what) {
+        fixed why = __os_error();
+        failed = why;
+        return "cannot " + what + " `" + name + "`: " + why;
+    }
+}

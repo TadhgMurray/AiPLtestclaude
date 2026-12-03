@@ -1373,11 +1373,43 @@ static char *foreign_call_x(CExpr *e) {
     return e->fn->decl->foreign == FOREIGN_CPP ? foreign_call_cpp(e) : foreign_call_c(e);
 }
 
+// The intrinsics that are a plain call of the run-time library: every argument is borrowed,
+// then come the type descriptors the flags ask for; the result is owned.
+enum { PF_TD_BYTE = 1, PF_TD_STRING = 2, PF_TD_INT = 4 };
+static const struct { Intr op; const char *fn; int flags; } plain_intrs[] = {
+    { I_FD_OPEN, "cs_fd_open", 0 },
+    { I_FD_READ, "cs_fd_read", PF_TD_BYTE },
+    { I_FD_WRITE, "cs_fd_write", 0 },
+    { I_FD_WRITE_TEXT, "cs_fd_write_text", 0 },
+    { I_FD_SEEK, "cs_fd_seek", 0 },
+    { I_FD_TELL, "cs_fd_tell", 0 },
+    { I_FD_SYNC, "cs_fd_sync", 0 },
+    { I_FD_CLOSE, "cs_fd_close", 0 },
+    { I_OS_ERROR, "cs_os_error", 0 },
+    { I_MAKE_DIR, "cs_make_dir", 0 },
+    { I_PROC_RUN, "cs_proc_run", PF_TD_STRING },
+    { I_PROC_START, "cs_proc_start", PF_TD_INT },
+    { I_PROC_WAIT, "cs_proc_wait", 0 },
+};
+
 static char *intr_x(CExpr *e) {
     Seq q = {0};
     char *c[4] = {0};
     int loc = locid(e->loc);
     CExpr **a = e->args;
+    for (size_t i = 0; i < sizeof plain_intrs / sizeof plain_intrs[0]; i++) {
+        if (plain_intrs[i].op != (Intr)e->op) continue;
+        borrow_all(a, e->nargs, c, &q);
+        SB call = {0};
+        sb_printf(&call, "%s(", plain_intrs[i].fn);
+        for (int k = 0; k < e->nargs; k++) sb_printf(&call, "%s%s", k ? ", " : "", c[k]);
+        int fl = plain_intrs[i].flags;
+        const char *tds[3] = { fl & PF_TD_BYTE ? td(t_byte) : NULL, fl & PF_TD_STRING ? td(t_string) : NULL, fl & PF_TD_INT ? td(t_int) : NULL };
+        bool first = e->nargs == 0;
+        for (int k = 0; k < 3; k++) if (tds[k]) { sb_printf(&call, "%s%s", first ? "" : ", ", tds[k]); first = false; }
+        sb_puts(&call, ")");
+        return wrap(e->type, &q, sb_str(&call));
+    }
     switch ((Intr)e->op) {
     case I_LEN:
         borrow_all(a, 1, c, &q);

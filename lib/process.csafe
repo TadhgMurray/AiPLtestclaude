@@ -1,0 +1,100 @@
+// Running other programs. The program is started directly, with no shell in between, so
+// its arguments reach it exactly as given. A program named without a `/` is looked for
+// in the directories of PATH.
+
+import fs;
+
+// What a program that has ended left behind.
+struct Output {
+    int status;          // its exit status; 128 + the signal's number if a signal ended it
+    string out;          // what it wrote to its standard output
+    string err;          // what it wrote to its error output
+}
+
+// Runs a program to its end, with `input` as its standard input. A program that cannot be
+// started is an `Err`; one that ends with a status other than 0 is still `Ok`.
+Result[Output, string] run(string program, string[] args = [], string input = "") {
+    fixed got = __proc_run(program, args, input);
+    if (got == none || len(got) != 3) { return Err("cannot run `" + program + "`: " + __os_error()); }
+    fixed status = parse_int(got[0]);
+    if (status == none) { return Err("cannot run `" + program + "`"); }
+    return Ok(Output{status: status, out: got[1], err: got[2]});
+}
+
+// Starts a program that this one talks to while it runs: what `write` gives it is its
+// standard input, and what it writes to its standard output is read with `read_line`,
+// `lines` or `read_all`. Its error output is the program's own.
+Result[Process, string] start(string program, string[] args = []) {
+    fixed got = __proc_start(program, args);
+    if (got == none || len(got) != 3) { return Err("cannot run `" + program + "`: " + __os_error()); }
+    return Ok(Process(got[0], fs.File(got[1], program), fs.File(got[2], program)));
+}
+
+// A running program. `start` gives one, and `using` closes it:
+//
+//     using (Process p = try process.start("sort")) {
+//         try p.write("b\na\n");
+//         p.close_input();
+//         for line in p.lines() { print(line); }
+//     }
+//
+// `wait` and `close` both end its input and wait for it to end; output that was not read
+// by then is thrown away, so that a program with more to say cannot hold this one up.
+// Every method except `close` requires that neither has happened yet.
+class Process : Closable {
+    private int pid;                 // the system's number for the process, or 0 once it has been waited for
+    private fs.File input;
+    private fs.File output;
+    private bool input_open = true;
+
+    Process(int number, fs.File to_it, fs.File from_it) {
+        pid = number;
+        input = to_it;
+        output = from_it;
+    }
+
+    // Gives the program this text as input; gives how many bytes were written.
+    Result[int, string] write(string text) requires pid > 0 {
+        if (!input_open) { return Err("the input of this program is already closed"); }
+        return input.write(text);
+    }
+
+    // Ends the program's input, so that it reads the end of its input.
+    void close_input() requires pid > 0 {
+        if (input_open) { input.close(); }
+        input_open = false;
+    }
+
+    // The next line of the program's output, without its "\n"; none once it has ended its output.
+    string? read_line() requires pid > 0 {
+        return output.read_line();
+    }
+
+    // The lines of the program's output that are left, one at a time.
+    stream[string] lines() requires pid > 0 {
+        while (true) {
+            fixed line = output.read_line();
+            if (line == none) { return; }
+            yield line;
+        }
+    }
+
+    // All of the program's output that is left.
+    string read_all() requires pid > 0 {
+        return output.read_all();
+    }
+
+    // Ends the program's input, waits for the program to end and gives its exit status.
+    int wait() requires pid > 0 ensures pid == 0 {
+        close_input();
+        output.close();
+        fixed status = __proc_wait(pid);
+        pid = 0;
+        return status;
+    }
+
+    // Waits for the program as `wait` does, if that has not happened yet.
+    void close() ensures pid == 0 {
+        if (pid > 0) { wait(); }
+    }
+}

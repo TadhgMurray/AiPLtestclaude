@@ -1188,7 +1188,7 @@ static void call_x(CExpr *e, VL *dst) {
 // The intrinsics that are a plain call: every argument is borrowed and passed by
 // value (by pointer when it is bigger than a word), then come the extra arguments
 // the flags ask for; the result is owned. Adding one is a line here.
-enum { XF_LOC = 1, XF_TD_ELEM0 = 2, XF_TD_RET_ELEM = 4, XF_TD_BYTE = 8, XF_TD_STRING = 16, XF_ONE = 32, XF_ZERO = 64, XF_MAP0 = 128 };
+enum { XF_LOC = 1, XF_TD_ELEM0 = 2, XF_TD_RET_ELEM = 4, XF_TD_BYTE = 8, XF_TD_STRING = 16, XF_ONE = 32, XF_ZERO = 64, XF_MAP0 = 128, XF_TD_INT = 256 };
 static const struct { Intr op; const char *fn; int flags; } simple_intrs[] = {
     { I_STR_CONCAT, "csn_str_concat", 0 },
     { I_STR_CONTAINS, "csn_str_contains", 0 },
@@ -1226,6 +1226,19 @@ static const struct { Intr op; const char *fn; int flags; } simple_intrs[] = {
     { I_APPEND_FILE, "csn_append_file", 0 },
     { I_FILE_EXISTS, "csn_file_exists", 0 },
     { I_REMOVE_FILE, "csn_remove_file", 0 },
+    { I_FD_OPEN, "csn_fd_open", 0 },
+    { I_FD_READ, "csn_fd_read", XF_TD_BYTE },
+    { I_FD_WRITE, "csn_fd_write", 0 },
+    { I_FD_WRITE_TEXT, "csn_fd_write_text", 0 },
+    { I_FD_SEEK, "csn_fd_seek", 0 },
+    { I_FD_TELL, "csn_fd_tell", 0 },
+    { I_FD_SYNC, "csn_fd_sync", 0 },
+    { I_FD_CLOSE, "csn_fd_close", 0 },
+    { I_OS_ERROR, "csn_os_error", 0 },
+    { I_MAKE_DIR, "csn_make_dir", 0 },
+    { I_PROC_RUN, "csn_proc_run", XF_TD_STRING },
+    { I_PROC_START, "csn_proc_start", XF_TD_INT },
+    { I_PROC_WAIT, "csn_proc_wait", 0 },
     { I_WEAK_NEW, "csn_weak_of", 0 },
     { I_WEAK_GET, "csn_weak_get", 0 },
 };
@@ -1248,6 +1261,7 @@ static void simple_intr(CExpr *e, const char *name, int flags, VL *dst) {
     if (flags & XF_TD_RET_ELEM) arg_lab(&a, td_label(e->type->elem));
     if (flags & XF_TD_BYTE) arg_lab(&a, td_label(t_byte));
     if (flags & XF_TD_STRING) arg_lab(&a, td_label(t_string));
+    if (flags & XF_TD_INT) arg_lab(&a, td_label(t_int));
     if (flags & XF_LOC) arg_imm(&a, locid(e->loc));
     if (flags & XF_ONE) arg_imm(&a, 1);
     if (flags & XF_ZERO) arg_imm(&a, 0);
