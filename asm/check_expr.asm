@@ -19,7 +19,8 @@
 default rel
 bits 64
 
-extern xalloc, xgrow, xfmt, error_at, intern, strcmp
+extern xalloc, xgrow, xfmt, error_at, note_at, intern, strcmp
+extern near_start, near_help, near_syms, near_members, near_locals, member_help
 extern type_str, type_is_int, type_is_float, type_is_number, type_is_signed, type_bits
 extern type_opt, type_list, type_set, type_map, type_tuple, type_info, class_is_subclass
 extern type_implements, type_is_ordered, type_is_hashable
@@ -640,14 +641,21 @@ expr_mentions:
 section .rodata
 s_empty:        db 0
 s_fmt_nofit:    db "%lld does not fit in `%s`", 0
-s_hint_conv:    db "; convert it with `%s(...)`", 0
-s_hint_opt:     db "; it may be `none`, so test it first or give a fallback with `??`", 0
-s_hint_none:    db "; only a `%s?` can be `none`", 0
-s_hint_string:  db "; convert it with `string(...)`", 0
+s_hint_conv:    db 10, "help: convert it with `%s(...)`", 0
+s_hint_opt:     db 10, "note: it may be `none`", 10, "help: test it against `none` first, or give a fallback with `??`", 0
+s_hint_none:    db 10, "note: only a `%s?` can be `none`", 0
+s_hint_void:    db 10, "note: this gives no value", 0
+s_hint_func:    db 10, "help: this is a function; call it with `()` to get its value", 0
+s_hint_char:    db 10, "help: a character is written between single quotes, as in `'a'`", 0
+s_hint_parse:   db 10, "help: `parse_%s(...)` reads a number from text, and gives `none` when the text is not a number", 0
+s_hint_float:   db "float", 0
+s_hint_int:     db "int", 0
+s_hint_string:  db 10, "help: convert it with `string(...)`, or put it in text, as in `", 34, "{value}", 34, "`", 0
+s_hint_one:     db 10, "help: a list with one element is written `[value]`", 0
 s_fmt_needs:    db "%s needs `%s`, but this is `%s`%s", 0
 s_fmt_expected: db "expected `%s`, but this is `%s`%s", 0
-s_cond_num:     db "%s must be a `bool`, but this is `%s`; a number is not a truth value, so compare it, as in `x != 0`", 0
-s_cond_opt:     db "%s must be a `bool`, but this is `%s`; compare it with `none`", 0
+s_cond_num:     db "%s must be a `bool`, but this is `%s`", 10, "help: a number is not a truth value, so compare it, as in `x != 0`", 0
+s_cond_opt:     db "%s must be a `bool`, but this is `%s`", 10, "help: compare it with `none`, as in `x != none`", 0
 s_cond_plain:   db "%s must be a `bool`, but this is `%s`", 0
 section .text
 
@@ -1340,7 +1348,7 @@ coerce:
     call type_is_number
     test al, al
     jz .opt_hint
-    mov rdi, r12                       ; hint = xfmt("; convert it with `%s(...)`", type_str(to))
+    mov rdi, r12                       ; hint = xfmt("\nhelp: convert it with `%s(...)`", type_str(to))
     call type_str
     lea rdi, [s_hint_conv]
     mov rsi, rax
@@ -1359,8 +1367,8 @@ coerce:
     jmp .report
 .none_hint:
     cmp dword [rax+Type.kind], TY_NONE
-    jne .string_hint
-    mov rdi, r12                       ; hint = xfmt("; only a `%s?` can be `none`", type_str(to))
+    jne .void_hint
+    mov rdi, r12                       ; hint = xfmt("\nnote: only a `%s?` can be `none`", type_str(to))
     call type_str
     lea rdi, [s_hint_none]
     mov rsi, rax
@@ -1368,11 +1376,53 @@ coerce:
     call xfmt
     mov [rsp], rax
     jmp .report
-.string_hint:
-    cmp r12, [t_string]
-    jne .report
-    lea rax, [s_hint_string]
+.void_hint:                            ; rax = from
+    lea rcx, [s_hint_void]
+    cmp rax, [t_void]
+    je .set_hint
+    cmp dword [rax+Type.kind], TY_FUNC ; a function that takes nothing and gives a `to`
+    jne .char_hint
+    cmp dword [rax+Type.nargs], 0
+    jne .char_hint
+    cmp [rax+Type.ret], r12
+    jne .char_hint
+    lea rcx, [s_hint_func]
+    jmp .set_hint
+.char_hint:
+    cmp rax, [t_string]
+    jne .string_hint
+    lea rcx, [s_hint_char]
+    cmp r12, [t_char]
+    je .set_hint
+    mov rdi, r12                       ; text to a number, unless the text is written out
+    call type_is_number
+    test al, al
+    jz .string_hint
+    cmp dword [rbx+CExpr.kind], CE_STR
+    je .string_hint
+    mov rdi, r12
+    call type_is_float
+    lea rsi, [s_hint_float]
+    lea rcx, [s_hint_int]
+    test al, al
+    cmovz rsi, rcx
+    lea rdi, [s_hint_parse]            ; hint = xfmt("\nhelp: `parse_%s(...)` reads ...", "float" or "int")
+    xor eax, eax
+    call xfmt
     mov [rsp], rax
+    jmp .report
+.string_hint:
+    lea rcx, [s_hint_string]
+    cmp r12, [t_string]
+    je .set_hint
+    cmp dword [r12+Type.kind], TY_LIST ; one value where a list of them is wanted
+    jne .report
+    mov rax, [rbx+CExpr.type]
+    cmp [r12+Type.elem], rax
+    jne .report
+    lea rcx, [s_hint_one]
+.set_hint:
+    mov [rsp], rcx
 .report:
     mov rdi, r12                       ; type_str(to), type_str(from) into r12.. kept in rcx/r8/r9
     call type_str
@@ -1479,22 +1529,23 @@ check_cond:
 
 section .rodata
 s_c_name:       db "c_%s_%d", 0
-s_this_early:   db "the object cannot be used here: its field `%s` has no value yet. A constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", 0
+s_this_early:   db "the object cannot be used here: its field `%s` has no value yet", 10, "note: a constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", 0
 s_this:         db "this", 0
 s_result:       db "result", 0
 s_print:        db "print", 0
 s_len:          db "len", 0
 s_write:        db "write", 0
-s_global_early: db "the global `%s` is used here before its own starting value is set; a global's starting value may use only earlier globals", 0
-s_no_value:     db "`%s` may not have a value yet here; it must be assigned on every path before it is used", 0
+s_global_early: db "the global `%s` is used here before its own starting value is set", 10, "note: a global's starting value may use only the globals declared before it", 0
+s_no_value:     db "`%s` may not have a value yet here", 10, "note: a variable must be given a value on every path before it is used", 0
+s_no_value_decl: db "`%s` is declared here without a value", 0
 s_priv_field:   db "the field `%s` is private to `%s`", 0
 s_ctor_field:   db "the field `%s` has no value yet at this point in the constructor", 0
-s_generic_val:  db "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", 0
+s_generic_val:  db "`%s` works for any type, so it cannot be used as a value directly", 10, "help: wrap it in a lambda", 0
 s_ref_val:      db "`%s` has a `ref` parameter and cannot be used as a value", 0
-s_is_module:    db "`%s` is a module; use something from it, as in `%s.name`", 0
-s_is_method:    db "`%s` is a method; call it with `(...)`, or wrap it in a lambda to use it as a value", 0
-s_builtin:      db "`%s` is built in and can only be called; wrap it in a lambda to use it as a value", 0
-s_no_name:      db "there is no variable or function named `%s` here", 0
+s_is_module:    db "`%s` is a module, not a value", 10, "help: use something from it, as in `%s.name`", 0
+s_is_method:    db "`%s` is a method, not a value", 10, "help: call it with `(...)`, or wrap it in a lambda to use it as a value", 0
+s_builtin:      db "`%s` is built in and can only be called", 10, "help: wrap it in a lambda to use it as a value", 0
+s_no_name:      db "there is no variable or function named `%s` here%s", 0
 section .text
 
 ; static void vec_push_ptr(VEC *v, void *x)       rdi = v, rsi = x
@@ -1860,6 +1911,11 @@ read_var:
     mov rcx, [r12+CVar.name]
     xor eax, eax
     call error_at
+    LOC_DI r12+CVar.loc                ; note_at(v->loc, "`%s` is declared here without a value", v->name)
+    lea rdx, [s_no_value_decl]
+    mov rcx, [r12+CVar.name]
+    xor eax, eax
+    call note_at
     mov rdi, rbx
     mov esi, [r12+CVar.da]
     call da_set_assigned
@@ -2263,6 +2319,16 @@ check_ident:
     ccall strcmp
     test eax, eax
     jz .builtin
+    mov rdi, r13                       ; the closest of the names that could stand here
+    call near_start
+    mov rdi, rbx
+    call near_locals
+    mov rdi, [rbx+FnCtx.mod]           ; near_syms(ctx->mod, 13, false): functions, globals, modules
+    mov esi, 13
+    xor edx, edx
+    call near_syms
+    call near_help
+    mov r8, rax
     lea rdx, [s_no_name]
     mov rcx, r13
     jmp .fail
@@ -2293,19 +2359,21 @@ s_lambda_this:  db "a lambda cannot change the struct it was created in; it has 
 s_cant_this_here: db "cannot %s `this` here", 0
 s_from_here:    db "cannot %s `%s` from here", 0
 s_task_cap:     db "cannot %s `%s` in a parallel task: it was narrowed or copied in from outside", 0
-s_lambda_cap:   db "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", 0
+s_lambda_cap:   db "cannot %s `%s` inside a lambda", 10, "note: a lambda gets its own copy of the variables around it and cannot change them", 0
 s_locked:       db "cannot %s `%s` while a `for` loop is going through it", 0
-s_param_fixed:  db "cannot %s `%s`: a parameter is fixed. Copy it into a local variable, or declare it `ref` to change the caller's variable", 0
+s_param_fixed:  db "cannot %s `%s`: a parameter is fixed", 10, "help: copy it into a local variable, or declare the parameter `ref` to change the caller's variable", 0
 s_var_fixed:    db "cannot %s `%s`: it is fixed", 0
+s_var_fixed_decl: db "`%s` is declared here, and keeps the first value it is given", 0
 s_field_fixed:  db "cannot %s the field `%s`: it is fixed", 0
-s_text_fixed:   db "text cannot be changed in place; build a new string instead", 0
+s_text_fixed:   db "text cannot be changed in place", 10, "help: build a new string instead", 0
 s_temporary:    db "cannot %s this: it is a temporary value, not a variable", 0
-s_is_method_of: db "`%s` is a method of `%s`; call it with `(...)`", 0
-s_no_field:     db "`%s` has no field named `%s`", 0
-s_opt_field:    db "this `%s` may be `none`; test it against `none` before using `.%s`", 0
+s_is_method_of: db "`%s` is a method of `%s`, not a field", 10, "help: call it with `(...)`", 0
+s_no_field:     db "`%s` has no field named `%s`%s", 0
+s_declared_here: db "`%s` is declared here", 0
+s_opt_field:    db "this `%s` may be `none`, so `.%s` cannot be used on it yet", 10, "help: test it against `none` first, as in `if (x != none) { ... }`", 0
 s_iface_field:  db "an interface has methods only; `%s` has no field `%s`", 0
-s_other_field:  db "a `%s` has no field named `%s`", 0
-s_mod_nothing:  db "the module `%s` has nothing named `%s`", 0
+s_other_field:  db "a `%s` has no field named `%s`%s", 0
+s_mod_nothing:  db "the module `%s` has nothing named `%s`%s", 0
 s_mod_private:  db "`%s` is private to the module `%s`", 0
 s_is_type:      db "`%s.%s` is a type, not a value", 0
 s_tuple_pick:   db "`.%llu` picks a part of a tuple, but this is `%s`", 0
@@ -2313,9 +2381,9 @@ s_tuple_range:  db "this tuple has %d parts, so there is no `.%llu`", 0
 s_py_key:       db "a `%s` cannot be handed to Python as a key", 0
 s_an_index:     db "an index", 0
 s_the_key:      db "the key", 0
-s_idx_opt:      db "this `%s` may be `none`; test it against `none` before indexing", 0
-s_idx_set:      db "a set has no positions; use `x in s` to test membership", 0
-s_idx_tuple:    db "use `.0`, `.1`, ... to pick a part of a tuple", 0
+s_idx_opt:      db "this `%s` may be `none`, so it cannot be indexed yet", 10, "help: test it against `none` first, as in `if (x != none) { ... }`", 0
+s_idx_set:      db "a set has no positions, so it cannot be indexed", 10, "help: use `x in s` to test whether a value is in it", 0
+s_idx_tuple:    db "a tuple is not indexed with `[...]`", 10, "help: use `.0`, `.1`, ... to pick a part of a tuple", 0
 s_idx_else:     db "a `%s` cannot be indexed", 0
 section .text
 
@@ -2434,10 +2502,19 @@ require_writable:
     cmp dword [r12+CVar.da], 0
     jge .mutated
 .fixed_err:
+    mov rdi, r14
+    mov esi, r15d
     lea rdx, [s_var_fixed]
     mov rcx, r13
     mov r8, [r12+CVar.name]
-    jmp .say
+    xor eax, eax
+    call error_at
+    LOC_DI r12+CVar.loc                ; note_at(v->loc, "`%s` is declared here, and keeps ...", v->name)
+    lea rdx, [s_var_fixed_decl]
+    mov rcx, [r12+CVar.name]
+    xor eax, eax
+    call note_at
+    jmp .false
 .mutated:
     cmp dword [rsp], 0                 ; if (!(direct && v->da >= 0)) v->mutated = true;
     je .set_mutated                    ; else if (v->has_init) v->mutated = true;
@@ -2549,15 +2626,27 @@ field_access:
     mov r8, r13
     jmp .say
 .other:
-    mov rdi, [rsp+8]
+    cmp dword [rax+Type.kind], TY_INTERFACE
+    jne .other_help
+    mov rdi, rax
     call type_str
+    lea rdx, [s_iface_field]
     mov rcx, rax
     mov r8, r13
-    mov rax, [rsp+8]
-    cmp dword [rax+Type.kind], TY_INTERFACE
-    lea rdx, [s_iface_field]
-    je .say
+    jmp .say
+.other_help:                           ; a `%s` has no field named `%s`, and what was meant
+    mov rdi, r13
+    call near_start
+    mov rdi, [rsp+8]                   ; member_help(bt, name), kept in [rsp]
+    mov rsi, r13
+    call member_help
+    mov [rsp], rax
+    mov rdi, [rsp+8]
+    call type_str
     lea rdx, [s_other_field]
+    mov rcx, rax
+    mov r8, r13
+    mov r9, [rsp]
     jmp .say
 .nominal:
     mov rdi, rax                       ; f = find_field(bt, name, &idx)
@@ -2604,11 +2693,33 @@ field_access:
     mov r8, rax
     jmp .say
 .nofield:
+    mov rdi, r13                       ; the closest field or method of bt
+    call near_start
+    mov rdi, [rsp+8]
+    mov esi, 3
+    call near_members
+    call near_help
+    mov [rsp], rax                     ; (idx is not needed any more)
     mov rdi, [rsp+8]
     call type_str
+    mov rdi, r14
+    mov esi, r15d
     lea rdx, [s_no_field]
     mov rcx, rax
     mov r8, r13
+    mov r9, [rsp]
+    xor eax, eax
+    call error_at
+    mov rdi, [rsp+8]                   ; note_at(bt->decl->loc, "`%s` is declared here", type_str(bt))
+    call type_str
+    mov rcx, rax
+    mov rax, [rsp+8]
+    mov rax, [rax+Type.decl]
+    LOC_DI rax+TypeDecl.loc
+    lea rdx, [s_declared_here]
+    xor eax, eax
+    call note_at
+    jmp .error
 .say:
     mov rdi, r14
     mov esi, r15d
@@ -2852,6 +2963,7 @@ place_expr:
     mov rsi, [rax+Expr.name]
     call mod_lookup
     mov rdi, [rax+Sym.module]          ; s = mod_lookup_own(ms->module, e->name)
+    mov [rsp+24], rdi                  ; (ms->module, for .nothing)
     mov rsi, [r12+Expr.name]
     call mod_lookup_own
     mov r14, rax
@@ -2900,6 +3012,14 @@ place_expr:
     mov r8, [r12+Expr.name]
     jmp .say
 .nothing:
+    mov rdi, [r12+Expr.name]           ; the closest of the names the module offers
+    call near_start
+    mov rdi, [rsp+24]                  ; near_syms(ms->module, 15, true)
+    mov esi, 15
+    mov edx, 1
+    call near_syms
+    call near_help
+    mov r9, rax
     lea rdx, [s_mod_nothing]
     mov rax, [r12+Expr.a]
     mov rcx, [rax+Expr.name]
@@ -3233,18 +3353,21 @@ check_place:
 ; ===========================================================================
 
 section .rodata
-s_cmp_with:     db "cannot compare `%s` with `%s`", 0
+s_cmp_with:     db "cannot compare `%s` with `%s`", 10, "note: only two values of the same type can be compared", 0
 s_no_order:     db "`%s` cannot be used on `%s`: it has no order", 0
 s_compare_sig:  db "to compare `%s` values, its `compare` method must be `int compare(%s other)`", 0
 s_compare:      db "compare", 0
 s_before_in:    db "the value before `in`", 0
 s_in_needs:     db "`in` needs a list, set, map, string or range on its right, but this is `%s`", 0
-s_plus_string:  db "`+` joins two strings, but the other side is `%s`; use `", 34, "...{value}...", 34, "` or `string(value)`", 0
+s_plus_string:  db "`+` joins two strings, but the other side is `%s`", 10, "help: put the value in the text, as in `", 34, "total: {value}", 34, "`, or convert it with `string(value)`", 0
 s_cannot_join:  db "cannot join a `%s` and a `%s`", 0
 s_repeat_count: db "the repeat count", 0
 s_shift_whole:  db "`%s` works on whole numbers, not `%s` and `%s`", 0
-s_op_cannot:    db "`%s` cannot be used on `%s` and `%s`", 0
-s_same_kind:    db "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`; convert one, as in `%s(...)`", 0
+s_op_cannot:    db "`%s` cannot be used on `%s` and `%s`", 10, "note: it works on two numbers of the same kind", 0
+s_op_none:      db "`%s` cannot be used on a value that may be `none`", 10, "note: the %s side is `%s`: a number, or `none`", 10, "help: test it against `none` first, or give a fallback, as in `(x ?? 0)`", 0
+s_left:         db "left", 0
+s_right:        db "right", 0
+s_same_kind:    db "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`", 10, "help: convert one, as in `%s(...)`", 0
 s_whole_only:   db "`%s` works on whole numbers only", 0
 s_unexpected_op: db "unexpected operator", 0
 s_int_overflow: db "this calculation overflows `int`", 0
@@ -4014,9 +4137,42 @@ binary_values:
     test al, al
     jnz .numbers
 .not_numbers:
+    mov rax, [rsp+16]                  ; opt = the side that is a number or `none`, the left one first
+    mov [rsp+56], rax
+    cmp dword [rax+Type.kind], TY_OPT
+    jne .opt_right
+    mov rdi, [rax+Type.elem]
+    call type_is_number
+    test al, al
+    jnz .opt_side
+.opt_right:
+    mov rax, [rsp+24]
+    mov [rsp+56], rax
+    cmp dword [rax+Type.kind], TY_OPT
+    jne .no_opt
+    mov rdi, [rax+Type.elem]
+    call type_is_number
+    test al, al
+    jnz .opt_side
+.no_opt:
     lea rax, [s_op_cannot]
     mov [rsp+64], rax
     jmp .three
+.opt_side:                             ; [rsp+56] = opt
+    mov edi, [rsp+8]
+    call op_text
+    mov [rsp+48], rax
+    mov rdi, [rsp+56]
+    call type_str
+    mov r9, rax
+    lea r8, [s_left]                   ; opt == lt ? "left" : "right"
+    lea rax, [s_right]
+    mov rcx, [rsp+56]
+    cmp rcx, [rsp+16]
+    cmovne r8, rax
+    mov rcx, [rsp+48]
+    lea rdx, [s_op_none]
+    jmp .say
 .numbers:
     mov rdi, rbx                       ; l = adapt_literal(l, rt); r = adapt_literal(r, l->type)
     mov rsi, r12
@@ -4267,7 +4423,7 @@ s_left_and:     db "the left side of `&&`", 0
 s_left_or:      db "the left side of `||`", 0
 s_right_and:    db "the right side of `&&`", 0
 s_right_or:     db "the right side of `||`", 0
-s_qq_plain:     db "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`", 0
+s_qq_plain:     db "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`", 10, "help: a plain value is never `none`, so the fallback can be removed", 0
 s_fallback:     db "the fallback after `??`", 0
 s_too_small:    db "this number is too small for `int`", 0
 s_bang_operand: db "the operand of `!`", 0
@@ -4780,17 +4936,17 @@ check_chain:
 
 section .rodata
 s_fmt_digits:   db "the format `%s` needs digits after `.`", 0
-s_fmt_bad:      db "`%s` is not a format; use a width like `8`, decimal places like `.2`, or `x` for hexadecimal", 0
+s_fmt_bad:      db "`%s` is not a format", 10, "help: use a width like `8`, decimal places like `.2`, or `x` for hexadecimal", 0
 s_fmt_prec:     db "the format `%s` sets decimal places, which needs a number, but this is `%s`", 0
 s_fmt_hex:      db "the format `x` needs a whole number, but this is `%s`", 0
 s_text_void:    db "this gives no value, so there is nothing to put in the text", 0
 s_elem_void:    db "this gives no value, so it cannot be a list element", 0
-s_elem_mixed:   db "this element is `%s`, but the ones before it are `%s`; a list holds one type", 0
-s_list_unknown: db "cannot work out what this list holds; write the variable's type", 0
+s_elem_mixed:   db "this element is `%s`, but the ones before it are `%s`", 10, "note: a list holds values of one type", 0
+s_list_unknown: db "cannot work out what this list holds", 10, "help: write the variable's type, as in `int[] xs = [];`", 0
 s_a_list_elem:  db "a list element", 0
 s_item_mixed:   db "this %s is `%s`, but the ones before it are `%s`", 0
 s_value_mixed:  db "this value is `%s`, but the ones before it are `%s`", 0
-s_brace_unknown: db "cannot work out what this %s holds; write the variable's type", 0
+s_brace_unknown: db "cannot work out what this %s holds", 10, "help: write the variable's type", 0
 s_not_hashable: db "`%s` cannot be a %s", 0
 s_word_key:     db "key", 0
 s_word_element: db "element", 0
