@@ -163,6 +163,18 @@ static void psoft(Parser *p, Loc loc, const char *fmt, ...) {
     va_end(ap);
 }
 
+// How a token is named after "but found": a word or a sign as it is written, a number or
+// a character as it is written, and otherwise what it is.
+static const char *found_text(Token *t) {
+    switch (t->kind) {
+    case T_EOF: return "the end of the file";
+    case T_STRING: return "a text";
+    case T_INT: case T_FLOAT: case T_CHAR: return xfmt("`%.*s`", t->len, t->text);
+    case T_IDENT: case T_TYPENAME: return xfmt("`%s`", t->text);
+    default: return xfmt("`%s`", tok_name(t->kind));
+    }
+}
+
 static bool accept(Parser *p, Tok k) {
     if (at(p, k)) { p->pos++; return true; }
     return false;
@@ -185,12 +197,12 @@ static Token *expect(Parser *p, Tok k, const char *where) {
             }
             perr(p, l, "expected `;` %s", where);
         }
-        const char *found = t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind);
+        const char *found = found_text(t);
         bool kw = t->kind >= K_AS && t->kind <= K_F64;
-        if (k < K_AS) perr(p, t->loc, "expected %s %s, but found `%s`%s", tok_name(k), where, found, kw ? ", which is a reserved word" : "");
+        if (k < K_AS) perr(p, t->loc, "expected %s %s, but found %s%s", tok_name(k), where, found, kw ? ", which is a reserved word" : "");
         if (k == T_RPAREN && t->kind == T_ASSIGN)
             perr(p, t->loc, "expected `)` %s, but found `=`\nhelp: `=` gives a variable a value and is a statement of its own; to compare two values, write `==`", where);
-        perr(p, t->loc, "expected `%s` %s, but found `%s`", tok_name(k), where, found);
+        perr(p, t->loc, "expected `%s` %s, but found %s", tok_name(k), where, found);
     }
     return &p->toks[p->pos++];
 }
@@ -410,7 +422,7 @@ static TypeExpr *parse_type_primary(Parser *p) {
         tu->nargs = parts.len;
         return tu;
     }
-    perr(p, loc, "expected a type, but found `%s`", t->kind == T_IDENT ? t->text : tok_name(t->kind));
+    perr(p, loc, "expected a type, but found %s", found_text(t));
 }
 
 static TypeExpr *parse_type(Parser *p) {
@@ -681,7 +693,7 @@ static Pat *parse_pattern_primary(Parser *p) {
         return q;
     }
     default:
-        perr(p, loc, "expected a pattern, but found `%s`", tok_name(t->kind));
+        perr(p, loc, "expected a pattern, but found %s", found_text(t));
     }
 }
 
@@ -815,7 +827,7 @@ static Expr *parse_string(Parser *p, Token *t) {
                 while (fe > f && fe[-1] == ' ') fe--;
                 part.fmt = xstrndup(f, (size_t)(fe - f));
             } else if (sp_.toks[sp_.pos].kind != T_EOF) {
-                perr(p, sp_.toks[sp_.pos].loc, "unexpected `%s` inside `{...}` in text", tok_name(sp_.toks[sp_.pos].kind));
+                perr(p, sp_.toks[sp_.pos].loc, "unexpected %s inside `{...}` in text", found_text(&sp_.toks[sp_.pos]));
             }
             vec_push(parts, part);
             for (const char *q = s; q <= close; q++) if (((unsigned char)*q & 0xC0) != 0x80) col++;
@@ -1125,7 +1137,7 @@ static Expr *parse_primary(Parser *p) {
             e->b = parse_expr(p);
             return e;
         }
-        perr(p, loc, "expected an expression, but found `%s`", tok_name(t->kind));
+        perr(p, loc, "expected an expression, but found %s", found_text(t));
     }
 }
 
@@ -2083,7 +2095,7 @@ static void parse_foreign_block(Parser *p, ImportDecl *im) {
         }
         Token *name = cur(p);
         if (name->kind != T_IDENT && !(recv && name->kind >= K_AS && name->kind <= K_F64))
-            perr(p, name->loc, "expected the name of a foreign function, but found `%s`", tok_name(name->kind));
+            perr(p, name->loc, "expected the name of a foreign function, but found %s", found_text(name));
         p->pos++;
         FuncDecl *f = new_func(p, name->kind == T_IDENT ? name->text : intern(tok_name(name->kind)), name->loc, ret, NULL);
         f->foreign = im->foreign;

@@ -10,7 +10,7 @@ syntax_nested_function.csafe:7:12: error: the type `Pair` is declared inside the
   |            ^^^^
   = help: declare it outside `main`: a function cannot hold a type or another function
 
-syntax_nested_function.csafe:8:21: error: expected `)` to close the argument list, but found `a whole number`
+syntax_nested_function.csafe:8:21: error: expected `)` to close the argument list, but found `3`
   |
 8 |     print(helper(2) 3);
   |                     ^
