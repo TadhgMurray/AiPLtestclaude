@@ -673,18 +673,6 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
     }
 }
 
-// The extra line for a field or method that does not exist: `len(...)` when the name is
-// another language's word for the length of a list, string, map or set, and otherwise the
-// closest of the names offered since near_start.
-const char *member_help(Type *t, const char *name) {
-    const char *near = near_help();
-    if ((t->kind == TY_LIST || t->kind == TY_EMPTY_LIST || t->kind == TY_STRING || t->kind == TY_MAP || t->kind == TY_SET) &&
-        (strcmp(name, "length") == 0 || strcmp(name, "size") == 0 || strcmp(name, "count") == 0 || strcmp(name, "len") == 0))
-        return "\nhelp: the number of elements is `len(...)`, as in `len(xs)`";
-    if (t->kind == TY_ENUM) return "\nhelp: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`";
-    return near;
-}
-
 CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
     Type *bt = base->type;
     if (bt->kind == TY_ERROR) return ce_error(loc);

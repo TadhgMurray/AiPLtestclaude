@@ -46,21 +46,6 @@ CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner) {
     return NULL;
 }
 
-// Every variable visible here, the fields and methods of the type being written, and the
-// values that are reserved words: what a name in an expression could have been.
-void near_locals(FnCtx *ctx) {
-    bool in_type = false;
-    for (FnCtx *c = ctx; c; c = c->outer) {
-        for (Scope *s = c->scope; s; s = s->parent)
-            for (int i = 0; i < s->vars.len; i++) near_try(s->vars.data[i]->name);
-        if (c->this_type) { near_members(c->this_type, 3); in_type = true; }
-    }
-    near_word("none");
-    near_word("true");
-    near_word("false");
-    if (in_type) near_word("this");
-}
-
 void check_name_free(FnCtx *ctx, const char *name, Loc loc) {
     if (strcmp(name, "_") == 0) return;
     CVar *v = lookup_local(ctx, name, NULL);
