@@ -30,18 +30,19 @@ Rules for the assembly sources:
 
 | Part | What it is | Lines of C | Lines of assembly |
 |---|---|---|---|
-| `util` | Messages, memory, text buffers, reading files | 489 | 2,181 |
+| `util` | Messages, memory, text buffers, reading files | 508 | 2,303 |
 | `lexer` | Source text to tokens | 318 | 1,371 |
-| `parser` | Tokens to the syntax tree | 1,862 | 5,486 |
+| `parser` | Tokens to the syntax tree | 1,954 | 5,878 |
 | `types` | The type table | 254 | 1,174 |
-| `check_decl` | Checker: declarations, modules, generics | 953 | 4,268 |
-| `check_stmt` | Checker: statements, narrowing, generators | 1,310 | 5,546 |
-| `check_expr` | Checker: expressions, closures | 1,478 | 6,446 |
-| `check_call` | Checker: calls, built-in functions, literals, comprehensions | 1,349 | 6,726 |
-| `check_pat` | Checker: `case` and patterns | 1,006 | 4,505 |
-| `check_par` | Checker: parallel code, effects, collisions | 1,241 | 4,983 |
+| `check_decl` | Checker: declarations, modules, generics | 990 | 4,441 |
+| `check_stmt` | Checker: statements, narrowing, generators | 1,313 | 5,577 |
+| `check_expr` | Checker: expressions, closures | 1,505 | 6,602 |
+| `check_call` | Checker: calls, built-in functions, literals, comprehensions | 1,399 | 6,908 |
+| `check_pat` | Checker: `case` and patterns | 1,028 | 4,647 |
+| `check_par` | Checker: parallel code, effects, collisions | 1,252 | 5,012 |
 | `check_foreign` | Checker: C, C++ and Python imports | 318 | 1,422 |
-| `prove` | The prover | 1,946 | 8,530 |
+| `check_near` | Checker: the names to offer when one is not found | 100 | 526 |
+| `prove` | The prover | 2,188 | 9,595 |
 | `emit_c` | Code generator: C | 2,876 | 9,197 |
 | `x64_enc` | Native generator: instruction encoding | 226 | 1,536 |
 | `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
@@ -49,7 +50,7 @@ Rules for the assembly sources:
 | `x64_elf` | Native generator: writing the executable | 124 | 513 |
 | `main` | The command line | 267 | 1,106 |
 
-All 20,421 lines of C have a counterpart: 80,394 lines of assembly, plus 3,022 lines of shared
+All 21,024 lines of C have a counterpart: 83,212 lines of assembly, plus 3,022 lines of shared
 definitions and macros. `build/csafe-asm` is linked from the assembly parts and the C library only.
 
 ## Checking
