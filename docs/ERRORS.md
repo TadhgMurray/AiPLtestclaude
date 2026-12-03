@@ -110,8 +110,9 @@ after   cases.csafe:4:7: error: the cases of `area` do not cover every value
 7. **One mistake, one message.** When a mistake makes later code meaningless, the later
    code is still checked for its own mistakes, but with the damage contained: the
    value of a failed expression has an unknown type that fits everything, the names of
-   a refused pattern are still declared, a function with missing cases is not also
-   told that it can end without returning.
+   a refused pattern are still declared, a lambda given to a function that does not
+   exist is not asked for its parameter types, a function with missing cases is not
+   also told that it can end without returning.
 8. **Never guess silently.** A suggestion is offered only when one candidate is clearly
    nearest (§4); the compiler never repairs the program and carries on as if the
    suggestion had been written.
@@ -124,8 +125,9 @@ have been accepted at that place.
 
 - A candidate is offered when it is a few slips away: a letter added, dropped or
   replaced, or two neighbours swapped. At most one slip for every three letters of the
-  longer name, so `cuont` finds `count`, and `a` never finds `s`. A difference only in
-  capital letters always counts as near.
+  longer name, so `cuont` finds `count`, and `a` never finds `s`. More than one slip is
+  believed only when the first letter is right, so `sqroot` finds `sqrt` and `iter` does
+  not find `filter`. A difference only in capital letters always counts as near.
 - A reserved word is never offered because it is close in spelling (`nope` is not
   `none`), only as a translation, below.
 - Names carried over from other languages are answered with their name here, from a
@@ -155,6 +157,7 @@ words around that place for a habit it knows:
 | `int j = i++;` | `++` is a statement of its own and gives no value |
 | `for (x in xs)` | going through a list is written without parentheses |
 | `flaot x = 3.0;` | did you mean `float`? |
+| `retunr 7;`, `strcut P {`, `whlie (x)` | did you mean `return`? (`struct`, `while`): a reserved word with a slip in it, where a statement or declaration starts |
 | `money x = 3;` | if `money` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter |
 | `int Count = 0;` | the name `Count` must start with a lowercase letter; only types and enum cases are capitalized |
 
@@ -246,10 +249,10 @@ tested on their own:
 - Every program in `tests/reject` has a `NAME.err` holding everything the compiler
   prints for it. The test passes when the expected error is given **and** the whole
   output is exactly that file.
-- `tests/messages` holds 30 programs written to make mistakes on purpose, by kind
+- `tests/messages` holds 33 programs written to make mistakes on purpose, by kind
   (`names`, `types`, `declarations`, `cases`, `classes`, `strict`, `parallel`,
-  `warnings`, `marker`, 18 `syntax_*`), each with the expected output as text, and
-  three also as JSON.
+  `warnings`, `marker`, 20 `syntax_*` and others), each with the expected output as
+  text, and three also as JSON.
 - After changing a message: `tests/update_messages.sh` rewrites the expected files
   from the C compiler, and the change is then read in `git diff` like any other. A
   wording that reads badly in the diff reads badly in the terminal.

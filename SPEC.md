@@ -1585,7 +1585,7 @@ What a message must do:
 - **Say it in the words of the program.** Types are written as in the source, names are quoted, and the message is about the program, not about the compiler's workings.
 - **One mistake, one message.** A mistake is not followed by further errors that it caused, and the same message at the same place is given once.
 - **Offer the nearest name.** When a variable, function, type, field, method, enum case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
-- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead.
+- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
 - **Explain a failed proof** as described in [11.9](#119-the-proof-report).
 
 A syntax error ends the run, since what follows it cannot be read reliably. Other errors are collected, up to 20, and the run ends with their number (`csafe: 3 errors`). Warnings are printed only when there are no errors, so that a program with errors shows only what must be fixed first; `--quiet` hides them altogether.

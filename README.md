@@ -103,12 +103,12 @@ shop.csafe:14:14: error: cannot show that the index is inside the list
 A message says what is wrong and where, what the compiler knows about it, and what to write instead; when the mistake lies between two places, it shows both.
 
 - A name that is not found gets the nearest one that would have been accepted (``did you mean `count`?``), and a name from another language gets its name here (`` `println` is called `print` in CSafe ``).
-- The parser knows the habits of other languages: `=` in a condition, `and`, `elif`, `new`, `let`, `const`, `def`, `switch`, `for (x in xs)`.
+- The parser knows the habits of other languages (`=` in a condition, `and`, `elif`, `new`, `let`, `const`, `def`, `switch`, `for (x in xs)`) and offers the reserved word that was meant for `retunr` or `strcut`.
 - A proof that fails says what could not be shown, in the words of the program, with values that nothing rules out, and where a `requires`, a test or an `invariant` would settle it.
 - One mistake gives one message, and warnings are held back until there are no errors.
 - `--messages json` prints the same messages as one JSON object per line.
 
-Both compilers print them identically. Every program in `tests/reject` and 30 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+Both compilers print them identically. Every program in `tests/reject` and 33 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 
