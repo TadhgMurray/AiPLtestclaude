@@ -1,0 +1,7 @@
+s17_test_input_stops.csafe:6:31: error: a test that takes inputs cannot be marked `stops`
+  |
+6 | test "head of anything" stops for (int[] xs) { // ERROR
+  |                               ^^^
+  = help: write `for (...)` straight after the name; each input must pass
+
+csafe: 1 error

@@ -46,7 +46,7 @@ static Module *load_module(const char *path, const char *name, bool is_lib) {
         char *c1 = xfmt("%s/%s", dir, sb_str(&rel));
         char *c2 = xfmt("%s/%s", lib_dir, sb_str(&rel));
         const char *last = im->path[im->npath - 1];
-        if (!is_lib && file_exists(c1)) im->target = load_module(c1, last, false);
+        if (!is_lib && !im->lib_only && file_exists(c1)) im->target = load_module(c1, last, false);
         else if (file_exists(c2)) im->target = load_module(c2, last, true);
         else {
             error_at(im->loc, "cannot find the module `%s` (looked for %s and in the standard library)", last, c1);
@@ -931,8 +931,23 @@ static Expr *mk_expr_at(EKind k, Loc loc) {
     return e;
 }
 
+static Expr *mk_binary_at(int op, Expr *a, Expr *b, Loc loc) {
+    Expr *e = mk_expr_at(E_BINARY, loc);
+    e->op = op;
+    e->a = a;
+    e->b = b;
+    return e;
+}
+
+static Expr *mk_ident_at(const char *name, Loc loc) {
+    Expr *e = mk_expr_at(E_IDENT, loc);
+    e->name = intern(name);
+    return e;
+}
+
 // For `csafe test`: the program's `main` is replaced by one that runs the test its first
-// argument numbers, `void main(string[] args) { if (args == ["0"]) { <test 0> } ... }`.
+// argument numbers, `void main(string[] args) { if (len(args) > 0 && args[0] == "0") { <test 0> } ... }`.
+// (A test that takes inputs reads the other arguments itself.)
 static void make_test_runner(Module *mainm) {
     for (int i = 0; i < modules.len; i++) {
         Module *m = modules.data[i];
@@ -963,16 +978,16 @@ static void make_test_runner(Module *mainm) {
         num->parts = xalloc(sizeof(StrPart));
         const char *txt = xfmt("%d", i);
         num->parts[0] = (StrPart){ false, txt, (int)strlen(txt), NULL, NULL };
-        Expr *list = mk_expr_at(E_LIST, loc);
-        list->nitems = 1;
-        list->items = xalloc(sizeof(Expr *));
-        list->items[0] = num;
-        Expr *arg = mk_expr_at(E_IDENT, loc);
-        arg->name = intern("args");
-        Expr *cond = mk_expr_at(E_BINARY, loc);
-        cond->op = T_EQ;
-        cond->a = arg;
-        cond->b = list;
+        Expr *len = mk_expr_at(E_CALL, loc);
+        len->a = mk_ident_at("len", loc);
+        len->nitems = 1;
+        len->items = xalloc(sizeof(Expr *));
+        len->items[0] = mk_ident_at("args", loc);
+        Expr *zero = mk_expr_at(E_INT, loc);
+        Expr *first = mk_expr_at(E_INDEX, loc);
+        first->a = mk_ident_at("args", loc);
+        first->b = mk_expr_at(E_INT, loc);
+        Expr *cond = mk_binary_at(T_ANDAND, mk_binary_at(T_GT, len, zero, loc), mk_binary_at(T_EQ, first, num, loc), loc);
         CExpr *call = ce_new(CE_CALL, t_void, t->decl->loc);
         call->fn = t;
         call->args = xalloc(sizeof(CExpr *));

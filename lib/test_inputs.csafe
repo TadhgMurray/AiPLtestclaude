@@ -1,0 +1,49 @@
+// Inputs for the tests that take them, `test "..." for (int[] xs, int x) { ... }`.
+// `csafe test` runs such a test once for each input, with three arguments: the number of
+// the test, a size, and a seed. The same size and seed give the same input.
+// A file with such a test imports this module by itself, as `__test`.
+
+// How big the input may be: lists up to this long, whole numbers up to ten times this.
+int size() {
+    fixed a = __args();
+    if (len(a) < 3) { return 1; }
+    fixed n = parse_int(a[1]) ?? 1;
+    if (n < 0 || n > 1000) { return 1; }
+    return n;
+}
+
+// Start the numbers over from the seed: the same input every time for the same seed.
+void start() {
+    fixed a = __args();
+    if (len(a) >= 3) { __seed(parse_int(a[2]) ?? 0); }
+}
+
+// A whole number from lo to hi, both included.
+int pick(int lo, int hi) requires lo <= hi && hi - lo < 1000000 {
+    fixed r = lo + int(__random() * float(hi - lo + 1));
+    if (r > hi) { return hi; }
+    return r;
+}
+
+int length() { return pick(0, size()); }
+
+int whole() {
+    fixed s = size() * 10;
+    return pick(-s, s);
+}
+
+bool truth() { return pick(0, 1) == 1; }
+
+float decimal() { return float(whole()) / 4.0; }
+
+// Letters, a digit, a space, and a character outside ASCII.
+char character() {
+    fixed cs = ['a', 'b', 'c', 'x', 'y', 'z', 'A', '0', ' ', 'é'];
+    return cs[pick(0, len(cs) - 1)];
+}
+
+string text() {
+    string s = "";
+    for _ in 0..length() { s = s + string(character()); }
+    return s;
+}

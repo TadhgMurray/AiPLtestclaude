@@ -1,0 +1,69 @@
+// 17.6: a test with `for (...)` runs on made-up inputs, from small to larger, from a fixed
+// seed. An input that does not meet the `requires` of a function the test calls is not
+// used; a failed one is shown with the report.
+// TEST: --inputs 40
+// EXIT: 1
+
+bool is_sorted(int[] xs) {
+    for i in 1..len(xs) {
+        if (xs[i - 1] > xs[i]) { return false; }
+    }
+    return true;
+}
+
+int[] insert(int[] xs, int x) requires is_sorted(xs) {
+    int[] out = [];
+    bool placed = false;
+    for y in xs {
+        if (!placed && x <= y) {
+            out.push(x);
+            placed = true;
+        }
+        out.push(y);
+    }
+    if (!placed) { out.push(x); }
+    return out;
+}
+
+// forgets x when it is the largest
+int[] careless_insert(int[] xs, int x) requires is_sorted(xs) {
+    int[] out = [];
+    for y in xs {
+        if (x < y) { out.push(x); }
+        out.push(y);
+    }
+    return out;
+}
+
+// a `requires` that is not met deeper down is a failure, not an input left out
+int second(int[] xs) requires len(xs) > 0 {
+    return first_of(xs[1..]);
+}
+
+int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }
+
+string shout(string s) { return s.upper() + "!"; }
+
+void main() { }
+
+test "insert keeps the order" for (int[] xs, int x) {
+    fixed ys = insert(xs, x);
+    check (is_sorted(ys));
+    check (len(ys) == len(xs) + 1);
+}
+
+test "careless insert keeps the length" for (int[] xs, int x) {
+    check (len(careless_insert(xs, x)) == len(xs) + 1);
+}
+
+test "second of a list" for (int[] xs) {
+    check (second(xs) == xs[1]);
+}
+
+test "shouting adds one character" for (string s, bool loud) {
+    if (loud) { check (len(shout(s)) == len(s) + 1); }
+}
+
+test "nothing to sort" for (bool b) {
+    check (insert([], 1) == [1]);
+}

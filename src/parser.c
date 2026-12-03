@@ -2223,7 +2223,72 @@ typedef struct {
     VEC(FuncDecl *) tests;
 } Tops;
 
-// `test "name" [stops ["text"]] { ... }`: a function with no name that `csafe test` runs.
+// How an input of a test is made, as CSafe text, or NULL for a type that cannot be made up.
+static const char *input_maker(TypeExpr *t) {
+    if (t->kind == TE_LIST) {
+        const char *e = input_maker(t->elem);
+        return e ? xfmt("[%s for _ in 0..__test.length()]", e) : NULL;
+    }
+    if (t->kind != TE_NAME) return NULL;
+    switch (t->tok) {
+    case K_INT: return "__test.whole()";
+    case K_BOOL: return "__test.truth()";
+    case K_FLOAT: return "__test.decimal()";
+    case K_CHAR: return "__test.character()";
+    case K_STRING: return "__test.text()";
+    default: return NULL;
+    }
+}
+
+static const char *type_text(TypeExpr *t) {
+    if (t->kind == TE_LIST) return xfmt("%s[]", type_text(t->elem));
+    return tok_name(t->tok);
+}
+
+// The statements that start a test with inputs: each input is made up, then shown, so that a
+// failed run shows the input it failed with. They are read as if written in the test.
+static Stmt *test_inputs(Parser *p, Tops *tops, FuncDecl *f) {
+    SB b = {0};
+    sb_puts(&b, "{ __test.start();\n");
+    for (int i = 0; i < f->ninputs; i++) {
+        Param *pa = &f->inputs[i];
+        if (pa->is_ref) perr(p, pa->loc, "an input of a test cannot be `ref`");
+        if (pa->def) perr(p, pa->loc, "an input of a test cannot have a default value: it is made up for each run");
+        const char *mk = input_maker(pa->type);
+        if (!mk) perr(p, pa->type->loc, "a test cannot make up inputs of this type\nhelp: a test can be given `int`, `bool`, `float`, `char` and `string`, and lists of them");
+        sb_printf(&b, "fixed %s %s = %s;\n", type_text(pa->type), pa->name, mk);
+    }
+    for (int i = 0; i < f->ninputs; i++) {
+        Param *pa = &f->inputs[i];
+        // text and characters are shown in quotes, as they are inside a list
+        const char *q = pa->type->kind != TE_NAME ? "" : pa->type->tok == K_STRING ? "\\\"" : pa->type->tok == K_CHAR ? "'" : "";
+        sb_printf(&b, "print(\"input: %s = %s{%s}%s\");\n", pa->name, q, pa->name, q);
+    }
+    sb_puts(&b, "}");
+    const char *text = sb_str(&b);
+    int file = src_add(xfmt("%s (the inputs of test \"%s\")", src_path(p->mod->file), f->test_name), text);
+    TokenList sub = lex(file, text, strlen(text), 1, 1);
+    Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, {0}, false, p->mod, p->rec, p->member_rec, p->top_rec, p->quiet };
+    sp_.cur_fn = f;
+    Stmt *s = parse_block(&sp_);
+    // the module the inputs come from, once per file
+    bool have = false;
+    for (int i = 0; i < tops->imports.len; i++) if (tops->imports.data[i].lib_only) have = true;
+    if (!have) {
+        ImportDecl im = {0};
+        im.loc = f->loc;
+        im.path = xalloc(sizeof(const char *));
+        im.path[0] = intern("test_inputs");
+        im.npath = 1;
+        im.alias = intern("__test");
+        im.lib_only = true;
+        vec_push(tops->imports, im);
+    }
+    return s;
+}
+
+// `test "name" [stops ["text"]] { ... }`, or `test "name" for (inputs) { ... }`: a function with
+// no name that `csafe test` runs.
 static void parse_test(Parser *p, Tops *tops, Loc loc) {
     p->pos++;
     Token *nt = cur(p);
@@ -2261,12 +2326,21 @@ static void parse_test(Parser *p, Tops *tops, Loc loc) {
             if (sl == 0) perr(p, st->loc, "the text after `stops` is empty: leave it out to accept any stop");
         }
     }
+    Stmt *prologue = NULL;
+    if (at(p, K_FOR)) {
+        if (f->test_stops) perr(p, loc_here(p), "a test that takes inputs cannot be marked `stops`\nhelp: write `for (...)` straight after the name; each input must pass");
+        p->pos++;
+        if (!at(p, T_LPAREN)) perr(p, loc_here(p), "expected `(` and the inputs of the test, as in `test \"%s\" for (int[] xs, int x) { ... }`", name);
+        f->inputs = parse_params(p, &f->ninputs);
+        if (f->ninputs == 0) perr(p, loc_here(p), "a test with `for` needs at least one input");
+        prologue = test_inputs(p, tops, f);
+    }
     f->sig_end = loc_here(p);
     if (!at(p, T_LBRACE)) {
         if (at(p, T_IDENT) && (strcmp(cur(p)->text, "stop") == 0 || strcmp(cur(p)->text, "stopping") == 0 || strcmp(cur(p)->text, "fails") == 0 || strcmp(cur(p)->text, "panics") == 0))
             perr(p, loc_here(p), "expected `{` to start the test\nhelp: a test that must stop is written `test \"%s\" stops { ... }`", name);
-        if (at(p, T_LPAREN) || at(p, K_FOR))
-            perr(p, loc_here(p), "expected `{` to start the test\nhelp: a test takes no parameters: `test \"%s\" { ... }`", name);
+        if (at(p, T_LPAREN))
+            perr(p, loc_here(p), "expected `{` to start the test\nhelp: a test that takes inputs is written `test \"%s\" for (int x) { ... }`", name);
         perr(p, loc_here(p), "expected `{` to start the test \"%s\"", name);
     }
     p->cur_fn = f;
@@ -2274,6 +2348,15 @@ static void parse_test(Parser *p, Tops *tops, Loc loc) {
     f->end_loc = f->body->end_loc;
     p->cur_fn = NULL;
     p->quiet = 0;
+    if (prologue) {
+        // the inputs are made first, then the body runs, in one scope
+        Stmt *b = f->body;
+        Stmt **all = xalloc(sizeof(Stmt *) * (size_t)(prologue->nstmts + b->nstmts + 1));
+        for (int i = 0; i < prologue->nstmts; i++) all[i] = prologue->stmts[i];
+        for (int i = 0; i < b->nstmts; i++) all[prologue->nstmts + i] = b->stmts[i];
+        b->stmts = all;
+        b->nstmts += prologue->nstmts;
+    }
     vec_push(tops->tests, f);
 }
 

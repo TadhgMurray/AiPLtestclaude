@@ -1,0 +1,8 @@
+// Breaks 17.6: a test with inputs must pass with each of them, so it cannot be marked `stops`.
+int head(int[] xs) { return xs[0]; }
+
+void main() { }
+
+test "head of anything" stops for (int[] xs) { // ERROR
+    print(head(xs));
+}

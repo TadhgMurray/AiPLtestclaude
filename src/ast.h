@@ -134,6 +134,7 @@ struct FuncDecl {
     bool is_test, test_stops;
     const char *test_name;      // the name as written, without the quotes
     const char *test_stop_text; // `stops "text"`: the stop's message must contain it, or NULL
+    Param *inputs; int ninputs; // `test "name" for (int[] xs, int x)`: made up for each run, at the start of the body
     // for `csafe doc`
     const char *doc;            // the `///` lines before it, or NULL
     Loc start, sig_end;         // its first token, and the `{` or `;` after its signature
@@ -188,6 +189,7 @@ typedef struct {
     const char **links; int nlinks;
     ForeignType *ftypes; int nftypes;
     FuncDecl **ffuncs; int nffuncs;
+    bool lib_only;                     // looked for only in the standard library (the inputs of tests)
 } ImportDecl;
 
 struct Module {

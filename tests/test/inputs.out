@@ -1,0 +1,24 @@
+ok      insert keeps the order (40 inputs, 79 more did not meet a `requires`)
+FAILED  careless insert keeps the length
+    it failed on its input number 1 (the inputs come from `--seed 1`)
+    input: xs = [-2]
+    input: x = 8
+    inputs.csafe:56:5: stop: check failed
+       |
+    56 |     check (len(careless_insert(xs, x)) == len(xs) + 1);
+       |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+FAILED  second of a list
+    it failed on its input number 1 (the inputs come from `--seed 1`)
+    input: xs = [-2]
+    inputs.csafe:43:41: stop: requires failed
+       |
+    43 | int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }
+       |                                 ~~~~~~~~^~~
+    inputs.csafe:40:12: note: called from `second`
+       |
+    40 |     return first_of(xs[1..]);
+       |            ^^^^^^^^~~~~~~~~~
+    inputs.csafe:60:12: note: called from `test "second of a list"`
+ok      shouting adds one character (40 inputs)
+ok      nothing to sort (40 inputs)
+3 passed, 2 failed

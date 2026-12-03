@@ -29,7 +29,8 @@ static double now_secs(void) {
 }
 
 // Runs `exe K` in a process of its own, with its output caught, for at most `timeout` seconds.
-static TestRun run_one(const char *exe, int k, int timeout) {
+// For a test that takes inputs, `exe K SIZE SEED`.
+static TestRun run_one(const char *exe, int k, int timeout, int size, long long seed) {
     TestRun r = { -1, 0, false, {0}, false, 0 };
     int fds[2];
     if (pipe(fds) < 0) fatal("cannot make a pipe to run a test");
@@ -45,9 +46,12 @@ static TestRun run_one(const char *exe, int k, int timeout) {
         close(fds[1]);
         int null = open("/dev/null", 0);
         if (null >= 0) { dup2(null, 0); close(null); }
-        char num[16];
+        char num[16], sz[16], sd[32];
         snprintf(num, sizeof num, "%d", k);
-        execl(exe, exe, num, (char *)NULL);
+        snprintf(sz, sizeof sz, "%d", size);
+        snprintf(sd, sizeof sd, "%lld", seed);
+        if (size > 0) execl(exe, exe, num, sz, sd, (char *)NULL);
+        else execl(exe, exe, num, (char *)NULL);
         _exit(127);
     }
     setpgid(pid, pid);
@@ -104,15 +108,23 @@ static const char *stop_message(TestRun *r) {
     return found;
 }
 
-int run_tests(const char *exe, const char *filter, int timeout, bool times) {
-    int passed = 0, failed = 0, left_out = 0;
-    fflush(stdout);
-    for (int k = 0; k < test_funcs.len; k++) {
-        FuncDecl *t = test_funcs.data[k]->decl;
-        if (filter && !strstr(t->test_name, filter)) { left_out++; continue; }
-        TestRun r = run_one(exe, k, timeout);
-        const char *why = NULL;
-        if (r.timed_out) why = xfmt("it did not finish within %d second%s (`--timeout N` sets the limit)", timeout, timeout == 1 ? "" : "s");
+// Whether a run of a test with inputs stopped because the input did not meet the `requires` of a
+// function the test calls: then the input is not used. (Such tests are built with `--trace`,
+// so the report says which call it was.)
+static bool input_refused(TestRun *r, FuncDecl *t) {
+    if (r->status != 70) return false;
+    const char *m = stop_message(r);
+    if (!m || strcmp(m, "requires failed") != 0) return false;
+    const char *c = strstr(sb_str(&r->out), "note: called from `");
+    if (!c) return false;
+    const char *want = xfmt("note: called from `test \"%s\"`\n", t->test_name);
+    return strncmp(c, want, strlen(want)) == 0;
+}
+
+// Why a run of a test failed, "" when its report says it, or NULL when it passed.
+static const char *judge(FuncDecl *t, TestRun r, int timeout) {
+    const char *why = NULL;
+    if (r.timed_out) why = xfmt("it did not finish within %d second%s (`--timeout N` sets the limit)", timeout, timeout == 1 ? "" : "s");
         else if (r.signal) why = xfmt("it was ended by signal %d (%s)", r.signal, strsignal(r.signal));
         else if (r.status == 127 && !r.out.len) why = "it could not be started";
         else if (t->test_stops) {
@@ -124,11 +136,49 @@ int run_tests(const char *exe, const char *filter, int timeout, bool times) {
             }
         } else if (r.status == 70) why = "";            // the stop's report says it
         else if (r.status != 0) why = xfmt("it ended with exit status %d", r.status);
+    return why;
+}
+
+int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed) {
+    int passed = 0, failed = 0, left_out = 0;
+    fflush(stdout);
+    for (int k = 0; k < test_funcs.len; k++) {
+        FuncDecl *t = test_funcs.data[k]->decl;
+        if (filter && !strstr(t->test_name, filter)) { left_out++; continue; }
+        TestRun r = { 0 };
+        const char *why = NULL, *more = "";
+        if (!t->ninputs) {
+            r = run_one(exe, k, timeout, 0, 0);
+            why = judge(t, r, timeout);
+        } else {
+            // inputs from small to larger, each from a seed of its own: the same every time
+            int used = 0, refused = 0, tries = 0;
+            double secs = 0;
+            while (used < inputs && tries < inputs * 10) {
+                int size = 1 + (tries % inputs) * 20 / inputs;
+                r = run_one(exe, k, timeout, size, seed * 1000003 + tries);
+                tries++;
+                secs += r.secs;
+                if (input_refused(&r, t)) { refused++; continue; }
+                used++;
+                why = judge(t, r, timeout);
+                if (why) {
+                    const char *w = xfmt("on its input number %d (the inputs come from `--seed %lld`)", used, seed);
+                    why = *why ? xfmt("%s, %s", why, w) : xfmt("it failed %s", w);
+                    break;
+                }
+            }
+            r.secs = secs;
+            if (!why && used == 0) {
+                why = xfmt("none of the %d inputs it was given met the `requires` of what it calls", tries);
+                r.out.len = 0;
+            } else if (!why) more = refused ? xfmt(" (%d inputs, %d more did not meet a `requires`)", used, refused) : xfmt(" (%d inputs)", used);
+        }
         const char *mod = opt_tests == 2 ? xfmt("%s: ", t->module->name) : "";
         const char *took = times ? xfmt("  (%.3f s)", r.secs) : "";
         if (!why) {
             passed++;
-            printf("ok      %s%s%s\n", mod, t->test_name, took);
+            printf("ok      %s%s%s%s\n", mod, t->test_name, more, took);
         } else {
             failed++;
             printf("FAILED  %s%s%s\n", mod, t->test_name, took);

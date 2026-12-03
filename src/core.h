@@ -332,7 +332,7 @@ void prove_report(void);
 extern bool opt_strict, opt_checked, opt_no_prove;
 
 // ---- tools.c
-int run_tests(const char *exe, const char *filter, int timeout, bool times);     // the exit status of `csafe test`
+int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`
 int print_doc(const char *path);
 
 // ---- emit_c.c

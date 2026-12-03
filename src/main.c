@@ -33,7 +33,9 @@ static void usage(void) {
         "options of `test`:\n"
         "  --imports       also run the tests of the modules it imports (not those of the standard library)\n"
         "  --timeout N     a test that runs longer than N seconds fails (default 10)\n"
-        "  --times         show how long each test took\n");
+        "  --times         show how long each test took\n"
+        "  --inputs N      how many inputs a test with `for (...)` is run with (default 100)\n"
+        "  --seed N        where the made-up inputs start from (default 1)\n");
     exit(2);
 }
 
@@ -75,13 +77,19 @@ int main(int argc, char **argv) {
     }
     if (!is_build && !is_run && !is_check && !is_test) usage();
     const char *file = NULL, *out = NULL, *emit_path = NULL, *filter = NULL;
-    int opt = 2, timeout = 10;
+    int opt = 2, timeout = 10, inputs = 100;
+    long long seed = 1;
     bool explain = false, native = false, times = false;
     int rest = argc;
     if (is_test) opt_tests = 1;
     for (int i = 2; i < argc; i++) {
         if (is_test && strcmp(argv[i], "--imports") == 0) opt_tests = 2;
         else if (is_test && strcmp(argv[i], "--times") == 0) times = true;
+        else if (is_test && strcmp(argv[i], "--inputs") == 0 && i + 1 < argc) {
+            inputs = atoi(argv[++i]);
+            if (inputs <= 0 || inputs > 100000) fatal("`--inputs` needs a whole number from 1 to 100000");
+        }
+        else if (is_test && strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = atoll(argv[++i]);
         else if (is_test && strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
             timeout = atoi(argv[++i]);
             if (timeout <= 0) fatal("`--timeout` needs a whole number of seconds above 0");
@@ -137,6 +145,8 @@ int main(int argc, char **argv) {
     if (native && opt_leak_check) fatal("`--leak-check` needs `--backend c`: the native code generator does not count objects");
     check_program(file);
     prove_program();
+    // a test that takes inputs is told apart from an input it cannot take by the calls a stop lists
+    for (int i = 0; i < test_funcs.len; i++) if (test_funcs.data[i]->decl->ninputs) opt_trace = true;
     show_warnings();
     if (explain) { prove_report(); fflush(stdout); }
     if (is_check && !emit_path) return 0;
@@ -162,7 +172,7 @@ int main(int argc, char **argv) {
         }
         x64_build(out);
         if (is_test) {
-            int status = run_tests(out, filter, timeout, times);
+            int status = run_tests(out, filter, timeout, times, inputs, seed);
             unlink(tmp_exe);
             return status;
         }
@@ -285,7 +295,7 @@ int main(int argc, char **argv) {
         fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
     }
     if (is_test) {
-        int status = run_tests(out, filter, timeout, times);
+        int status = run_tests(out, filter, timeout, times, inputs, seed);
         unlink(tmp_exe);
         return status;
     }

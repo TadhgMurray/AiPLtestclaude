@@ -1,0 +1,13 @@
+// Breaks 17.6: a test can make up only inputs of the plain types and lists of them.
+struct Point {
+    int x;
+    int y;
+}
+
+int norm(Point p) { return p.x * p.x + p.y * p.y; }
+
+void main() { }
+
+test "a norm is never below zero" for (Point p) { // ERROR
+    check (norm(p) >= 0);
+}

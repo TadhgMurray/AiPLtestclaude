@@ -1,0 +1,7 @@
+s17_test_input_type.csafe:11:40: error: a test cannot make up inputs of this type
+   |
+11 | test "a norm is never below zero" for (Point p) { // ERROR
+   |                                        ^^^^^
+   = help: a test can be given `int`, `bool`, `float`, `char` and `string`, and lists of them
+
+csafe: 1 error
