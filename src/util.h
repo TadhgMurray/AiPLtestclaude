@@ -40,10 +40,21 @@ const char *src_path(int file);
 const char *src_text(int file);
 char *read_file(const char *path);            // NULL if unreadable
 
+// Messages. The text may hold several lines: the first is the headline, and each later
+// line, written "help: ..." or "note: ...", is printed under the source line.
 void error_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void warn_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void note_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3)));   // a second place, for the message before it
 _Noreturn void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void show_warnings(void);                     // warnings are held back until this is called, and dropped if there was an error
 extern int error_count, warning_count;
 extern bool quiet_warnings;
+extern int message_color;                     // 0: colour when writing to a terminal, 1: always, 2: never
+extern bool message_json;                     // one JSON object per message instead of text
+
+// The closest name. near_start(wrong); near_try(each name allowed there); near_help() gives
+// "" or an extra line for the message that suggests the closest one.
+void near_start(const char *name);
+void near_try(const char *candidate);
+const char *near_help(void);
 #endif

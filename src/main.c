@@ -20,6 +20,8 @@ static void usage(void) {
         "  --emit-c PATH   also keep the generated C at PATH\n"
         "  --opt N         C optimization level 0-3 (default 2)\n"
         "  --quiet         do not print warnings\n"
+        "  --color WHEN    colour in messages: `auto` (the default: only on a terminal), `always`, `never`\n"
+        "  --messages HOW  `text` (the default), or `json`: one JSON object per message, for editors\n"
         "  --explain       print what was proved and what is still checked at run time\n"
         "  --strict        every obligation must be proved\n"
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
@@ -74,6 +76,19 @@ int main(int argc, char **argv) {
         }
         else if (strcmp(argv[i], "--opt") == 0 && i + 1 < argc) opt = atoi(argv[++i]);
         else if (strcmp(argv[i], "--quiet") == 0) quiet_warnings = true;
+        else if (strcmp(argv[i], "--color") == 0 && i + 1 < argc) {
+            i++;
+            if (strcmp(argv[i], "always") == 0) message_color = 1;
+            else if (strcmp(argv[i], "never") == 0) message_color = 2;
+            else if (strcmp(argv[i], "auto") == 0) message_color = 0;
+            else fatal("unknown `--color` setting `%s` (use `auto`, `always` or `never`)", argv[i]);
+        }
+        else if (strcmp(argv[i], "--messages") == 0 && i + 1 < argc) {
+            i++;
+            if (strcmp(argv[i], "json") == 0) message_json = true;
+            else if (strcmp(argv[i], "text") == 0) message_json = false;
+            else fatal("unknown `--messages` setting `%s` (use `text` or `json`)", argv[i]);
+        }
         else if (strcmp(argv[i], "--explain") == 0) explain = true;
         else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
         else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
@@ -100,6 +115,7 @@ int main(int argc, char **argv) {
     if (native && opt_leak_check) fatal("`--leak-check` needs `--backend c`: the native code generator does not count objects");
     check_program(file);
     prove_program();
+    show_warnings();
     if (explain) { prove_report(); fflush(stdout); }
     if (is_check && !emit_path) return 0;
 

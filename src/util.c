@@ -1,4 +1,6 @@
 #include "util.h"
+#include <strings.h>
+#include <unistd.h>
 
 int error_count = 0, warning_count = 0;
 bool quiet_warnings = false;
@@ -122,59 +124,366 @@ char *read_file(const char *path) {
 }
 
 // ---- messages ----
-static void show_source(Loc loc) {
-    if (loc.line <= 0) return;
+// A message is a headline, the line of source it is about with a marker under the
+// problem, and any number of extra lines. The text handed to error_at or warn_at may
+// hold several lines: the first is the headline, and each later one ("help: ..." or
+// "note: ...") is printed under the source line. note_at adds a second place to the
+// message before it. Warnings are held back and printed only if there is no error.
+int message_color = 0;
+bool message_json = false;
+
+static int shown_errors;
+static bool last_hidden;      // the last message was not printed, so its notes are not either
+static bool last_warning;     // the last message was a warning, so its notes wait with it
+static bool at_exit_set;
+static int use_color = -1;
+static SB held;               // the warnings so far
+static SB json;               // the message being put together, when messages are printed as JSON
+typedef struct { Loc loc; const char *text; } Seen;
+static VEC(Seen) seen;
+
+static const char *paint(const char *code) {
+    if (use_color < 0) {
+        const char *term = getenv("TERM");
+        use_color = message_color == 1 ||
+                    (message_color == 0 && !message_json && isatty(2) && !getenv("NO_COLOR") && !(term && strcmp(term, "dumb") == 0));
+    }
+    return use_color ? code : "";
+}
+#define C_RESET paint("\033[0m")
+#define C_BOLD  paint("\033[1m")
+#define C_EDGE  paint("\033[1;34m")
+
+static const char *kind_color(const char *kind) {
+    switch (kind[0]) {
+    case 'e': return paint("\033[1;31m");
+    case 'w': return paint("\033[1;33m");
+    case 'h': return paint("\033[1;32m");
+    default: return paint("\033[1;36m");
+    }
+}
+
+// The line of source a place is on. False if the place has no line.
+static bool source_line(Loc loc, const char **start, const char **end) {
+    if (loc.line <= 0) return false;
     const char *t = src_text(loc.file);
     int line = 1;
     while (*t && line < loc.line) { if (*t == '\n') line++; t++; }
-    if (line != loc.line) return;
+    if (line != loc.line) return false;
     const char *e = t;
     while (*e && *e != '\n') e++;
-    fprintf(stderr, "    %.*s\n    ", (int)(e - t), t);
-    for (int i = 1; i < loc.col && t + i - 1 < e; i++) fputc(t[i - 1] == '\t' ? '\t' : ' ', stderr);
-    fprintf(stderr, "^\n");
+    *start = t;
+    *end = e;
+    return true;
 }
 
-static void vreport(Loc loc, const char *kind, const char *fmt, va_list ap) {
-    if (loc.line > 0) fprintf(stderr, "%s:%d:%d: %s: ", src_path(loc.file), loc.line, loc.col, kind);
-    else fprintf(stderr, "csafe: %s: ", kind);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    show_source(loc);
+static bool word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || ((unsigned char)c & 0x80);
+}
+
+// How many characters the marker under a place covers: the whole word, number, text or
+// operator that starts there.
+static int mark_width(const char *p, const char *e) {
+    static const char *const ops[] = {
+        "<<=", ">>=", "+%=", "-%=", "*%=", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=",
+        "&=", "|=", "^=", "<<", ">>", "+%", "-%", "*%", "++", "--", "=>", "..", "??", NULL };
+    if (p >= e) return 1;
+    const char *q = p;
+    if (*p >= '0' && *p <= '9') {
+        while (q < e && (word_char(*q) || (*q == '.' && q + 1 < e && q[1] >= '0' && q[1] <= '9'))) q++;
+    } else if (word_char(*p)) {
+        while (q < e && word_char(*q)) q++;
+    } else if (*p == '"' || *p == '\'') {
+        q++;
+        while (q < e && *q != *p) { if (*q == '\\' && q + 1 < e) q++; q++; }
+        if (q < e) q++;
+    } else {
+        q++;
+        for (int i = 0; ops[i]; i++) {
+            size_t n = strlen(ops[i]);
+            if ((size_t)(e - p) >= n && memcmp(p, ops[i], n) == 0) { q = p + n; break; }
+        }
+    }
+    int n = 0;
+    for (; p < q; p++) if (((unsigned char)*p & 0xC0) != 0x80) n++;
+    return n > 0 ? n : 1;
+}
+
+// The byte a place's column points at. The column counts characters, not bytes.
+static const char *mark_start(Loc loc, const char *t, const char *e) {
+    for (int i = 1; i < loc.col && t < e; i++) {
+        t++;
+        while (t < e && ((unsigned char)*t & 0xC0) == 0x80) t++;
+    }
+    return t;
+}
+
+// The source line with its number, and the marker under it. Returns the width of the left edge.
+static int show_source(SB *o, Loc loc, const char *kind) {
+    const char *t, *e;
+    if (!source_line(loc, &t, &e)) return 1;
+    int w = 1;
+    for (int n = loc.line; n >= 10; n /= 10) w++;
+    sb_printf(o, "%s%*s |%s\n", C_EDGE, w, "", C_RESET);
+    sb_printf(o, "%s%*d |%s %.*s\n", C_EDGE, w, loc.line, C_RESET, (int)(e - t), t);
+    sb_printf(o, "%s%*s |%s ", C_EDGE, w, "", C_RESET);
+    const char *m = mark_start(loc, t, e);
+    for (const char *p = t; p < m; p++) {
+        if (*p == '\t') sb_putc(o, '\t');
+        else if (((unsigned char)*p & 0xC0) != 0x80) sb_putc(o, ' ');
+    }
+    sb_puts(o, kind_color(kind));
+    for (int k = mark_width(m, e); k > 0; k--) sb_putc(o, '^');
+    sb_printf(o, "%s\n", C_RESET);
+    return w;
+}
+
+// An extra line of a message. The word of a "help: ..." or "note: ..." line is coloured.
+static void show_extra(SB *o, int w, const char *line, size_t n) {
+    const char *kind = n > 6 && memcmp(line, "help: ", 6) == 0 ? "help" : n > 6 && memcmp(line, "note: ", 6) == 0 ? "note" : NULL;
+    sb_printf(o, "%s%*s =%s ", C_EDGE, w, "", C_RESET);
+    if (kind) sb_printf(o, "%s%s%s%.*s\n", kind_color(kind), kind, C_RESET, (int)n - 4, line + 4);
+    else sb_printf(o, "%.*s\n", (int)n, line);
+}
+
+static void json_text(const char *s, size_t n) {
+    sb_putc(&json, '"');
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { sb_putc(&json, '\\'); sb_putc(&json, (char)c); }
+        else if (c == '\n') sb_puts(&json, "\\n");
+        else if (c == '\t') sb_puts(&json, "\\t");
+        else if (c < 0x20) sb_printf(&json, "\\u%04x", c);
+        else sb_putc(&json, (char)c);
+    }
+    sb_putc(&json, '"');
+}
+
+static void json_place(Loc loc) {
+    const char *t, *e;
+    int width = 0;
+    if (source_line(loc, &t, &e)) width = mark_width(mark_start(loc, t, e), e);
+    const char *path = loc.line > 0 ? src_path(loc.file) : "";
+    sb_puts(&json, "\"file\":");
+    json_text(path, strlen(path));
+    sb_printf(&json, ",\"line\":%d,\"column\":%d,\"width\":%d,\"message\":", loc.line > 0 ? loc.line : 0, loc.line > 0 ? loc.col : 0, width);
+}
+
+// Closes the JSON message being put together and prints it, or holds it if it is a warning.
+static void json_end(void) {
+    if (!json.len) return;
+    sb_puts(&json, "]}\n");
+    if (last_warning) sb_puts(&held, sb_str(&json));
+    else fputs(sb_str(&json), stderr);
+    json.len = 0;
+}
+
+// Prints the warnings held back so far, unless an error was printed: then they would only
+// be in the way. Called once the program has been checked, and again when the compiler exits.
+void show_warnings(void) {
+    if (message_json) json_end();
+    if (held.len && !shown_errors) fputs(sb_str(&held), stderr);
+    held.len = 0;
+}
+
+static void messages_end(void) {
+    show_warnings();
+    if (!shown_errors || message_json) return;
+    fprintf(stderr, "\n%scsafe: %d error%s%s\n", C_BOLD, shown_errors, shown_errors == 1 ? "" : "s", C_RESET);
+}
+
+static char *xvfmt(const char *fmt, va_list ap) {
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    char *p = xalloc((size_t)n + 1);
+    vsnprintf(p, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    return p;
+}
+
+// Puts one message together and prints or holds it. False if the same message was
+// already given for the same place.
+static bool vreport(Loc loc, const char *kind, const char *fmt, va_list ap) {
+    char *msg = xvfmt(fmt, ap);
+    bool is_note = kind[0] == 'n';
+    if (!at_exit_set) { at_exit_set = true; atexit(messages_end); }
+    if (!is_note) {
+        const char *key = intern(msg);
+        for (int i = 0; i < seen.len; i++) {
+            Seen *s = &seen.data[i];
+            if (s->text == key && s->loc.file == loc.file && s->loc.line == loc.line && s->loc.col == loc.col) return false;
+        }
+        Seen s = { loc, key };
+        vec_push(seen, s);
+    }
+    size_t head = strcspn(msg, "\n");
+    if (message_json) {
+        if (!is_note) {
+            json_end();
+            last_warning = kind[0] == 'w';
+            sb_printf(&json, "{\"kind\":\"%s\",", kind);
+        } else {
+            if (!json.len) return false;
+            if (json.data[json.len - 1] != '[') sb_putc(&json, ',');
+            sb_putc(&json, '{');
+        }
+        json_place(loc);
+        json_text(msg, head);
+        if (is_note) { sb_putc(&json, '}'); return true; }
+        sb_puts(&json, ",\"help\":[");
+        for (const char *p = msg + head; *p; ) {
+            p++;
+            size_t n = strcspn(p, "\n");
+            if (p != msg + head + 1) sb_putc(&json, ',');
+            json_text(p, n);
+            p += n;
+        }
+        sb_puts(&json, "],\"notes\":[");
+        return true;
+    }
+    if (!is_note) last_warning = kind[0] == 'w';
+    SB o = {0};
+    if (!is_note && (last_warning ? held.len != 0 : shown_errors != 0)) sb_putc(&o, '\n');
+    if (loc.line > 0) sb_printf(&o, "%s%s:%d:%d: %s", C_BOLD, src_path(loc.file), loc.line, loc.col, C_RESET);
+    else sb_printf(&o, "%scsafe: %s", C_BOLD, C_RESET);
+    sb_printf(&o, "%s%s:%s %s%.*s%s\n", kind_color(kind), kind, C_RESET, C_BOLD, (int)head, msg, C_RESET);
+    int w = show_source(&o, loc, kind);
+    for (const char *p = msg + head; *p; ) {
+        p++;
+        size_t n = strcspn(p, "\n");
+        show_extra(&o, w, p, n);
+        p += n;
+    }
+    if (last_warning) sb_puts(&held, sb_str(&o));
+    else fputs(sb_str(&o), stderr);
+    free(o.data);
+    return true;
 }
 
 void error_at(Loc loc, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vreport(loc, "error", fmt, ap);
+    last_hidden = !vreport(loc, "error", fmt, ap);
     va_end(ap);
-    if (++error_count >= 20) { fprintf(stderr, "csafe: too many errors, giving up\n"); exit(1); }
+    if (!last_hidden) shown_errors++;
+    if (++error_count >= 20) {
+        if (message_json) json_end();
+        fprintf(stderr, "%scsafe: too many errors, giving up\n", message_json ? "" : "\n");
+        exit(1);
+    }
 }
 
 void warn_at(Loc loc, const char *fmt, ...) {
     warning_count++;
+    last_hidden = true;
     if (quiet_warnings) return;
     va_list ap;
     va_start(ap, fmt);
-    vreport(loc, "warning", fmt, ap);
+    last_hidden = !vreport(loc, "warning", fmt, ap);
     va_end(ap);
 }
 
-void note(const char *fmt, ...) {
+// A second place that belongs to the message given just before.
+void note_at(Loc loc, const char *fmt, ...) {
+    if (last_hidden || loc.line <= 0) return;
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "  ");
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    vreport(loc, "note", fmt, ap);
     va_end(ap);
 }
 
 void fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "csafe: ");
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    if (message_json) {
+        char *msg = xvfmt(fmt, ap);
+        json_end();
+        last_warning = false;
+        sb_puts(&json, "{\"kind\":\"fatal\",");
+        json_place((Loc){ 0, 0, 0 });
+        json_text(msg, strlen(msg));
+        sb_puts(&json, ",\"help\":[],\"notes\":[");
+        json_end();
+    } else {
+        fprintf(stderr, "csafe: ");
+        vfprintf(stderr, fmt, ap);
+        fputc('\n', stderr);
+    }
     va_end(ap);
     exit(2);
+}
+
+// ---- the closest name ----
+// When a name is not found, the checker offers every name that would have been allowed
+// there, and the closest one is suggested.
+static const char *near_name, *near_best;
+static int near_best_d;
+static bool near_other;       // the best match is another language's name for the same thing
+
+// What people coming from other languages write, and what it is called here.
+static const char *const other_names[][2] = {
+    { "length", "len" }, { "size", "len" }, { "count", "len" }, { "strlen", "len" },
+    { "println", "print" }, { "printf", "print" }, { "puts", "print" }, { "echo", "print" },
+    { "input", "read_line" }, { "readline", "read_line" }, { "getline", "read_line" }, { "gets", "read_line" },
+    { "atoi", "parse_int" }, { "stoi", "parse_int" }, { "parseInt", "parse_int" }, { "to_int", "parse_int" },
+    { "atof", "parse_float" }, { "stof", "parse_float" }, { "parseFloat", "parse_float" }, { "to_float", "parse_float" },
+    { "append", "push" }, { "push_back", "push" }, { "add", "push" }, { "pop_back", "pop" },
+    { "has", "contains" }, { "includes", "contains" }, { "has_key", "contains" },
+    { "erase", "remove" }, { "delete", "remove" }, { "discard", "remove" },
+    { "erase", "remove_at" }, { "delete", "remove_at" }, { "remove", "remove_at" },
+    { "indexOf", "index_of" }, { "index", "index_of" }, { "find", "index_of" }, { "indexOf", "find" }, { "index", "find" },
+    { "front", "first" }, { "head", "first" }, { "back", "last" },
+    { "toUpperCase", "upper" }, { "toupper", "upper" }, { "to_upper", "upper" }, { "uppercase", "upper" },
+    { "toLowerCase", "lower" }, { "tolower", "lower" }, { "to_lower", "lower" }, { "lowercase", "lower" },
+    { "strip", "trim" }, { "startsWith", "starts_with" }, { "startswith", "starts_with" },
+    { "endsWith", "ends_with" }, { "endswith", "ends_with" }, { "fold", "reduce" }, { "forEach", "map" },
+    { "String", "string" }, { "str", "string" }, { "Int", "int" }, { "Integer", "int" }, { "integer", "int" }, { "long", "int" },
+    { "Float", "float" }, { "Double", "float" }, { "double", "float" }, { "Bool", "bool" }, { "Boolean", "bool" }, { "boolean", "bool" },
+    { "Char", "char" }, { "Byte", "byte" }, { "Void", "void" }, { "short", "i16" }, { "unsigned", "u64" }, { "size_t", "int" },
+    { "int8_t", "i8" }, { "int16_t", "i16" }, { "int32_t", "i32" }, { "int64_t", "int" },
+    { "uint8_t", "u8" }, { "uint16_t", "u16" }, { "uint32_t", "u32" }, { "uint64_t", "u64" },
+    { "null", "none" }, { "nil", "none" }, { "None", "none" }, { "Null", "none" }, { "Nil", "none" }, { "nullptr", "none" }, { "NULL", "none" },
+    { "True", "true" }, { "False", "false" }, { "TRUE", "true" }, { "FALSE", "false" }, { "self", "this" },
+};
+
+void near_start(const char *name) { near_name = name; near_best = NULL; near_best_d = 1000; near_other = false; }
+
+void near_try(const char *cand) {
+    if (!near_name || !cand || !cand[0] || cand[0] == '_' || strcmp(cand, near_name) == 0) return;
+    for (size_t i = 0; i < sizeof other_names / sizeof other_names[0]; i++)
+        if (strcmp(other_names[i][0], near_name) == 0 && strcmp(other_names[i][1], cand) == 0) {
+            near_best = cand; near_best_d = -1; near_other = true;
+            return;
+        }
+    int n = (int)strlen(near_name), m = (int)strlen(cand);
+    if (n > 40 || m > 40) return;
+    int d;
+    if (strcasecmp(near_name, cand) == 0) d = 0;
+    else {
+        // edit distance, where swapping two neighbouring letters counts as one change
+        int back[42], prev[42], cur[42];
+        for (int j = 0; j <= m; j++) { prev[j] = j; back[j] = 0; }
+        for (int i = 1; i <= n; i++) {
+            cur[0] = i;
+            for (int j = 1; j <= m; j++) {
+                int v = prev[j - 1] + (near_name[i - 1] != cand[j - 1]);
+                if (prev[j] + 1 < v) v = prev[j] + 1;
+                if (cur[j - 1] + 1 < v) v = cur[j - 1] + 1;
+                if (i > 1 && j > 1 && near_name[i - 1] == cand[j - 2] && near_name[i - 2] == cand[j - 1] && back[j - 2] + 1 < v) v = back[j - 2] + 1;
+                cur[j] = v;
+            }
+            for (int j = 0; j <= m; j++) { back[j] = prev[j]; prev[j] = cur[j]; }
+        }
+        d = prev[m];
+        if (d > (n > m ? n : m) / 3) return;        // too far apart to be a slip of the hand
+    }
+    if (d < near_best_d) { near_best = cand; near_best_d = d; }
+}
+
+// An extra line for the message, or nothing when no name was close.
+const char *near_help(void) {
+    near_name = NULL;
+    if (!near_best) return "";
+    return xfmt(near_other ? "\nhelp: in CSafe this is `%s`" : "\nhelp: did you mean `%s`?", near_best);
 }
