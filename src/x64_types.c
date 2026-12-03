@@ -34,7 +34,7 @@ static PMap layouts;
 
 bool is_agg(Type *t) {
     switch (t->kind) {
-    case TY_RANGE: case TY_TUPLE: case TY_STRUCT: case TY_INTERFACE: return true;
+    case TY_RANGE: case TY_TUPLE: case TY_STRUCT: case TY_INTERFACE: case TY_ARRAY: return true;
     case TY_OPT: return !type_opt_is_pointer(t);
     default: return false;
     }
@@ -115,6 +115,14 @@ TL *tl(Type *t) {
         l->foff = xalloc(sizeof(int) * (size_t)(n + 1));
         lay_fields(ft, n, 0, l->foff, &l->size, &l->align);
         if (l->size == 0) l->size = 1;
+        break;
+    }
+    case TY_ARRAY: {
+        // the elements one after another, nothing else
+        TL *e = tl(t->elem);
+        l->vc = VC_AGG;
+        l->align = e->align;
+        l->size = (int)(t->alen * e->size);
         break;
     }
     case TY_OPT:
@@ -224,7 +232,7 @@ bool has_cmp(Type *t) {
     case TY_TUPLE:
         for (int i = 0; i < t->nargs; i++) if (!has_cmp(t->args[i])) return false;
         return true;
-    case TY_LIST: return has_cmp(t->elem);
+    case TY_LIST: case TY_ARRAY: return has_cmp(t->elem);
     case TY_STRUCT: case TY_CLASS: case TY_ENUM: return order_func(t) != NULL;
     default: return type_is_number(t);
     }
@@ -303,6 +311,7 @@ static int kind_of(Type *t) {
     case TY_WEAK: return CSN_WEAK;
     case TY_RANGE: return CSN_RANGE;
     case TY_TUPLE: return CSN_TUPLE;
+    case TY_ARRAY: return CSN_ARRAY;
     case TY_STRUCT: return CSN_STRUCT;
     case TY_OPT: return type_opt_is_pointer(t) ? CSN_OPTP : CSN_OPTV;
     case TY_CLASS: return CSN_CLASS;
@@ -441,6 +450,7 @@ static void emit_td(Type *t) {
     case TY_LIST: case TY_SET: case TY_STREAM: elem = td_label(t->elem); break;
     case TY_MAP: elem = td_label(t->elem); val = td_label(t->val); break;
     case TY_OPT: elem = td_label(t->elem); break;
+    case TY_ARRAY: elem = td_label(t->elem); nfields = t->alen; break;
     case TY_TUPLE: nfields = t->nargs; fields = fields_table(t->nargs, l->foff, t->args, NULL); break;
     case TY_STRUCT: case TY_CLASS: {
         TypeInfo *ti = type_info(t);

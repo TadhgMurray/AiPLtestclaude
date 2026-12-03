@@ -2172,9 +2172,17 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         return NOVAL;
     case CE_STR: { Val v = { true, lin_const(e->slen) }; return v; }
     case CE_FLOAT: case CE_BOOL: case CE_NONE: return NOVAL;
-    case CE_VAR:
-        if (e->var->is_global) return global_val(e->var);
+    case CE_VAR: {
+        if (e->var->is_global) {
+            Val g = global_val(e->var);
+            // a fixed global whose starting value is a number written in the program is that number
+            // everywhere: globals get their values before any function runs, and this one never changes
+            int64_t k;
+            if (!g.has && e->var->is_fixed && int_like(t) && core_const_int(e, &k)) { Val v = { true, lin_const(k) }; return v; }
+            return g;
+        }
         return ev_loc(st, e, run);
+    }
     case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST: {
         Key k;
         bool heap = false;

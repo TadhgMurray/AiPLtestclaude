@@ -341,7 +341,7 @@ CExpr *list_to_array(FnCtx *ctx, CExpr *l, Type *arr, Loc loc) {
     emit(ctx, cs_let(src, l, loc));
     CExpr *len = ce_intr(I_LEN, t_int, loc, 1, ce_var(src, loc));
     CExpr *msg = ce_new(CE_STRBUILD, t_string, loc);
-    const char *tail = xfmt(" cannot become a `%s`", type_str(arr));
+    const char *tail = xfmt(" cannot be converted to `%s`", type_str(arr));
     msg->nargs = 3;
     msg->args = xalloc(sizeof(CExpr *) * 3);
     msg->fmts = xalloc(sizeof(char *) * 3);
@@ -390,7 +390,7 @@ static bool array_literal_error(FnCtx *ctx, CExpr *e, Type *to, Loc loc) {
     if (e->kind == CE_INTR && e->op == I_LIST_REPEAT && e->nargs == 2 && e->args[0]->kind == CE_LIST) {
         pat = e->args[0];
         if (!core_const_int(e->args[1], &times)) {
-            error_at(e->args[1]->loc, "how many times the list is repeated must be known when compiling to make a `%s`\nhelp: write a whole number, or the name of a `fixed` global", type_str(to));
+            error_at(e->args[1]->loc, "how many times the list is repeated must be known when compiling, to make `%s`\nhelp: write a whole number, or the name of a `fixed` global", type_str(to));
             return true;
         }
         if (times < 0) times = 0;
@@ -638,7 +638,9 @@ own:
     if (v->da >= 0 && v->fn == ctx->fn && !ctx->flow.dead) {
         uint64_t bit = 1ull << (v->da % 64);
         if (!(ctx->flow.assigned[v->da / 64] & bit)) {
-            error_at(loc, "`%s` may not have a value yet here\nnote: a variable must be given a value on every path before it is used", v->name);
+            if (v->type && v->type->kind == TY_ARRAY)
+                error_at(loc, "`%s` may not have a value yet here\nnote: a variable must be given a value on every path before it is used\nhelp: an array gets its first value as a whole, as in `%s = [...];`", v->name, v->name);
+            else error_at(loc, "`%s` may not have a value yet here\nnote: a variable must be given a value on every path before it is used", v->name);
             note_at(v->loc, "`%s` is declared here without a value", v->name);
             ctx->flow.assigned[v->da / 64] |= bit;
         }
@@ -1092,6 +1094,11 @@ static CExpr *adapt_literal(FnCtx *ctx, CExpr *e, Type *other) {
         CExpr *c = try_coerce(ctx, e, other);
         if (c) return c;
     }
+    if (other->kind == TY_ARRAY && e->type->kind == TY_LIST) {
+        // a list written out next to an array is an array of that type, if it has the length
+        CExpr *c = try_coerce(ctx, e, other);
+        if (c) return c;
+    }
     return e;
 }
 
@@ -1425,7 +1432,9 @@ static CExpr *check_binary(FnCtx *ctx, Expr *e, Type *expected) {
         }
         return ce_block(sv, c, c->type, loc);
     }
-    CExpr *l = check_expr(ctx, e->a, NULL);
+    // (in `[...] * n`, the list that is repeated holds what the result is expected to hold)
+    bool repeat = e->op == T_STAR && e->a->kind == E_LIST && expected && (expected->kind == TY_LIST || expected->kind == TY_ARRAY);
+    CExpr *l = check_expr(ctx, e->a, repeat ? expected : NULL);
     Type *want = NULL;
     if (e->op == K_IN) want = NULL;
     else if (l->type->kind == TY_OPT || l->type->kind == TY_LIST || l->type->kind == TY_ENUM || l->type->kind == TY_STRUCT ||

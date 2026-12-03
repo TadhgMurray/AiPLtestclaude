@@ -70,6 +70,7 @@ static void lea_loc(int r, VL l) {
 
 static Func *fn;
 static int fdepth, fmax, out_max;
+static bool frame_overflow;         // the variables of this function would take more than a gigabyte
 static int ret_label, top_label;
 static int sret_slot = 0, self_slot = 0;
 static PMap var_locs;
@@ -77,6 +78,7 @@ static PMap var_locs;
 static int tmp(int size, int align) {
     if (size < 1) size = 1;
     if (align < 1) align = 1;
+    if ((int64_t)fdepth + size + align > (1 << 30)) { frame_overflow = true; return -fdepth; }
     fdepth = al(fdepth + size, align);
     if (fdepth > fmax) fmax = fdepth;
     return -fdepth;
@@ -123,7 +125,7 @@ static int locid(Loc l) {
 
 // ---------------------------------------------------------------- stops: cold code at the end of each function
 
-enum { ST_ARITH, ST_MULU, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT,
+enum { ST_ARITH, ST_MULU, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT, ST_INDEX_ARR,
        ST_RC_INC, ST_RC_DEC };      // not stops: a count changed while tasks run (see retain_rax, release_rax)
 typedef struct { int label, kind, loc, a; int64_t b; int areg; VL bv; Type *bt; } Stub;
 static VEC(Stub) stubs;
@@ -175,6 +177,10 @@ static void emit_stubs(void) {
         case ST_SHIFT: x_mov_rr(RDI, RCX); x_mov_ri(RSI, s->loc); x_call(rt("csn_stop_shift")); break;
         case ST_INDEX:       // index in rcx, the list or string in rax
             x_mov_rr(RDI, RCX); x_load(RSI, mb(RAX, 8), 8, false); x_mov_ri(RDX, s->loc); x_mov_ri(RCX, s->a);
+            x_call(rt("csn_stop_index"));
+            break;
+        case ST_INDEX_ARR:   // index in rcx; b = the array's length
+            x_mov_rr(RDI, RCX); x_mov_ri(RSI, s->b); x_mov_ri(RDX, s->loc); x_mov_ri(RCX, 2);
             x_call(rt("csn_stop_index"));
             break;
         case ST_INDEX_END:
@@ -243,7 +249,28 @@ static void store_flt(VL l, Type *t, int x) {
     x_movf_mr(lmem(l, R10), x, vc(t) == VC_F32);
 }
 
+// More than this many bytes are moved by a loop, not by a row of instructions.
+#define BIG_BYTES 256
+
 static void copy_bytes(VL dst, VL src, int size) {
+    if (size > BIG_BYTES) {
+        // r11 and r10 walk the two blocks eight bytes at a time; what is left over is done after
+        int top = new_label();
+        lea_loc(R11, src);
+        lea_loc(R10, dst);
+        x_mov_ri(RAX, size / 8);
+        bind_label(top);
+        x_movf_rm(0, mb(R11, 0), 0);
+        x_movf_mr(mb(R10, 0), 0, 0);
+        x_alu_ri(ALU_ADD, R11, 8);
+        x_alu_ri(ALU_ADD, R10, 8);
+        x_alu_ri(ALU_SUB, RAX, 1);
+        x_jcc(CC_NE, top);
+        int i = 0, rest = size % 8;
+        for (; i + 4 <= rest; i += 4) { x_load(RAX, mb(R11, i), 4, false); x_store(mb(R10, i), RAX, 4); }
+        for (; i < rest; i++) { x_load(RAX, mb(R11, i), 1, false); x_store(mb(R10, i), RAX, 1); }
+        return;
+    }
     Mem s = lmem(src, R11), d = lmem(dst, R10);
     int i = 0;
     for (; i + 8 <= size; i += 8) { Mem a = s, b = d; a.disp += i; b.disp += i; x_load(RAX, a, 8, false); x_store(b, RAX, 8); }
@@ -251,6 +278,19 @@ static void copy_bytes(VL dst, VL src, int size) {
     for (; i < size; i++) { Mem a = s, b = d; a.disp += i; b.disp += i; x_load(RAX, a, 1, false); x_store(b, RAX, 1); }
 }
 static void zero_bytes(VL dst, int size) {
+    if (size > BIG_BYTES) {
+        int top = new_label();
+        lea_loc(R10, dst);
+        x_mov_ri(R11, size / 8);
+        x_mov_ri(RAX, 0);
+        bind_label(top);
+        x_store(mb(R10, 0), RAX, 8);
+        x_alu_ri(ALU_ADD, R10, 8);
+        x_alu_ri(ALU_SUB, R11, 1);
+        x_jcc(CC_NE, top);
+        for (int i = 0; i < size % 8; i++) x_store(mb(R10, i), RAX, 1);
+        return;
+    }
     Mem d = lmem(dst, R10);
     x_mov_ri(RAX, 0);
     int i = 0;
@@ -354,6 +394,15 @@ static void retain_at(VL l, Type *t) {
     if (!managed(t)) return;
     switch (t->kind) {
     case TY_INTERFACE: load_int(RAX, l, t_int); retain_rax(); return;
+    case TY_ARRAY:
+        if (t->alen <= 4) {
+            for (int i = 0; i < (int)t->alen; i++) retain_at(lplus(l, i * L(t->elem)->size), t->elem);
+            return;
+        }
+        lea_loc(RSI, l);
+        x_lea_label(RDI, td_label(t));
+        xcall(rt("csn_g_retain"));
+        return;
     case TY_TUPLE: case TY_STRUCT: {
         TL *tt = L(t);
         for (int i = 0; i < tt->nf; i++) {
@@ -383,6 +432,15 @@ static void release_at(VL l, Type *t) {
     if (!managed(t)) return;
     switch (t->kind) {
     case TY_INTERFACE: load_int(RAX, l, t_int); release_rax(t); return;
+    case TY_ARRAY:
+        if (t->alen <= 2) {
+            for (int i = 0; i < (int)t->alen; i++) release_at(lplus(l, i * L(t->elem)->size), t->elem);
+            return;
+        }
+        lea_loc(RSI, l);
+        x_lea_label(RDI, td_label(t));
+        xcall(rt("csn_g_release"));
+        return;
     case TY_TUPLE: case TY_STRUCT: {
         TL *tt = L(t);
         int nm = 0;
@@ -576,7 +634,7 @@ static bool is_place(CExpr *p) {
     case CE_FIELD:
         if (p->a->type->kind == TY_CLASS) return true;
         return is_place(p->a);
-    case CE_INDEX: return p->a->type->kind == TY_LIST && is_place(p->a);
+    case CE_INDEX: return (p->a->type->kind == TY_LIST || p->a->type->kind == TY_ARRAY) && is_place(p->a);
     case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: return is_place(p->a);
     default: return false;
     }
@@ -825,6 +883,37 @@ static void index_addr(CExpr *e, Type *elem, bool is_str) {
 }
 
 
+// Element `i` of the array that lies at `l`. An index known when compiling costs nothing:
+// the element is a place the compiler can name. Otherwise the index is tested against the
+// length, which is a number, and the element's address is worked out.
+static VL elem_at(CExpr *e, VL l, VL i, bool stripe_first) {
+    Type *at = e->a->type;
+    int es = L(at->elem)->size;
+    bool pc = par_chk(e);
+    if (i.k == L_IMM && !chk(e) && !pc) return lplus(l, (int)(i.imm * es));
+    if (pc && stripe_first) {
+        if (!is_mem(i)) { VL s = tmp8(); load_int(RAX, i, t_int); x_store(mb(RBP, s.off), RAX, 8); i = s; }
+        stripe_test(e, i);
+    }
+    load_int(RCX, i, t_int);
+    if (chk(e)) {
+        x_alu_ri(ALU_CMP, RCX, at->alen);
+        x_jcc(CC_AE, stub(ST_INDEX_ARR, locid(e->loc), 0, at->alen));
+    }
+    if (pc && !stripe_first) {
+        VL sc = tmp8();
+        x_store(mb(RBP, sc.off), RCX, 8);
+        stripe_test(e, sc);
+        x_load(RCX, mb(RBP, sc.off), 8, false);
+    }
+    lea_loc(RAX, l);
+    if (es == 1 || es == 2 || es == 4 || es == 8) x_lea(RAX, mbi(RAX, RCX, es, 0));
+    else { x_imul_rri(RCX, RCX, es); x_alu_rr(ALU_ADD, RAX, RCX); }
+    VL t = tmp8();
+    x_store(mb(RBP, t.off), RAX, 8);
+    return lind(t.off, 0);
+}
+
 // An element of a list or string, or a field of a struct element, as a memory operand
 // (in rax / rcx). False for other paths; then nothing was emitted.
 static bool path_mem(CExpr *e, Mem *m) {
@@ -867,6 +956,7 @@ static VL peek(CExpr *e) {
     case CE_INDEX: {
         VL l = peek(e->a);
         VL i = peek(e->b);
+        if (e->a->type->kind == TY_ARRAY) return elem_at(e, l, i, false);
         bool is_str = e->a->type == t_string;
         load_int(RCX, i, e->b->type);
         load_int(RAX, l, e->a->type);
@@ -925,6 +1015,49 @@ static VL addr_of(CExpr *e, Post *q) {
     return t;
 }
 
+// A value looked at where it lies, without copying it out: the way to one element of an array
+// that may be big (emit_c's look). Nothing on the way has an effect.
+static VL look(CExpr *e, Post *q) {
+    if (is_path(e) && is_quiet_path(e)) return peek(e);
+    Type *bt = e->a ? e->a->type : NULL;
+    if (e->kind == CE_INDEX && (bt->kind == TY_ARRAY || bt->kind == TY_LIST) && !e->index2) {
+        VL l, i;
+        if (has_effects(e->b)) {
+            // the index might change the array: the array is read first, as a value
+            l = ev_tmp(e->a);
+            post_add(q, l, bt);
+            push_sc(0);
+            sc_add(l, bt);
+            ev(e->b);
+            pop_sc(false);
+            i = tmp8();
+            x_store(mb(RBP, i.off), RAX, 8);
+        } else {
+            l = bt->kind == TY_ARRAY ? look(e->a, q) : borrow1(e->a, q);
+            if (!simple_loc(e->b, &i)) { ev(e->b); i = tmp8(); x_store(mb(RBP, i.off), RAX, 8); }
+        }
+        if (bt->kind == TY_ARRAY) return elem_at(e, l, i, false);
+        load_int(RCX, i, e->b->type);
+        load_int(RAX, l, bt);
+        index_addr(e, e->type, false);
+        VL t = tmp8();
+        x_store(mb(RBP, t.off), RAX, 8);
+        return lind(t.off, 0);
+    }
+    if ((e->kind == CE_FIELD && bt->kind == TY_STRUCT) || (e->kind == CE_TUPLE_GET && bt->kind == TY_TUPLE))
+        return lplus(look(e->a, q), L(bt)->foff[e->index]);
+    if (e->kind == CE_FIELD && bt->kind == TY_CLASS) return deref(borrow1(e->a, q), L(bt)->foff[e->index]);
+    VL t = ev_tmp(e);
+    post_add(q, t, e->type);
+    return t;
+}
+// Is e a part of an array element, to be looked at in place?
+static bool in_array(CExpr *e) {
+    if (e->kind == CE_INDEX) return e->a->type->kind == TY_ARRAY;
+    if ((e->kind == CE_FIELD && e->a->type->kind == TY_STRUCT) || (e->kind == CE_TUPLE_GET && e->a->type->kind == TY_TUPLE)) return in_array(e->a);
+    return false;
+}
+
 static VL lv(CExpr *p, Post *q);
 
 static void list_unique(VL l, Type *lt) {
@@ -955,6 +1088,19 @@ static VL lv(CExpr *p, Post *q) {
     case CE_INDEX: {
         int qm = q->len;
         VL l = lv(p->a, q);
+        if (p->a->type->kind == TY_ARRAY) {
+            // the elements are right there: nothing to make private
+            VL i;
+            if (!simple_loc(p->b, &i)) {
+                push_sc(0);
+                sc_add_post(q, qm);
+                ev(p->b);
+                pop_sc(false);
+                i = tmp8();
+                x_store(mb(RBP, i.off), RAX, 8);
+            }
+            return elem_at(p, l, i, true);
+        }
         bool uniq = (p->a->kind == CE_VAR && p->a->var->unique) || p->no_cow;
         bool pc = par_chk(p);
         VL i;
@@ -1934,6 +2080,14 @@ static bool simple_loc(CExpr *e, VL *out) {
         *out = *p;
         return true;
     }
+    case CE_INDEX: {
+        // an element of an array at a place known when compiling
+        VL b;
+        if (e->a->type->kind != TY_ARRAY || e->b->kind != CE_INT || chk(e) || par_chk(e)) return false;
+        if (!simple_loc(e->a, &b) || !is_mem(b)) return false;
+        *out = lplus(b, (int)(e->b->ival * L(e->type)->size));
+        return true;
+    }
     case CE_FIELD: case CE_TUPLE_GET: {
         if (e->a->type->kind == TY_CLASS) return false;
         VL b;
@@ -2412,6 +2566,69 @@ static void tuple_x(CExpr *e, VL *dst) {
     pop_sc(false);
 }
 
+// An array filled with nothing but zeros.
+static bool all_zero(CExpr *e) {
+    if (e->kind == CE_INT || e->kind == CE_BOOL) return e->ival == 0 && vc(e->type) == VC_INT && !managed(e->type);
+    if (e->kind == CE_FLOAT) return e->fval == 0 && !__builtin_signbit(e->fval);
+    if (e->kind != CE_ARRAY) return false;
+    for (int i = 0; i < e->nargs; i++) if (!all_zero(e->args[i])) return false;
+    return true;
+}
+
+static bool const_array(CExpr *e) {
+    if (e->kind != CE_ARRAY) return false;
+    for (int i = 0; i < e->nargs; i++) {
+        CExpr *a = e->args[i];
+        if (!(a->kind == CE_INT || a->kind == CE_FLOAT || a->kind == CE_BOOL) && !const_array(a)) return false;
+    }
+    return true;
+}
+
+static void array_x(CExpr *e, VL *dst) {
+    Type *t = e->type, *et = t->elem;
+    VL d = *dst;
+    int es = L(et)->size, size = L(t)->size;
+    if (all_zero(e)) { zero_bytes(d, size); return; }
+    if (!e->index) {
+        // every element is written out
+        if (managed(t)) zero_bytes(d, size);
+        push_sc(0);
+        sc_add(d, t);
+        for (int i = 0; i < e->nargs; i++) {
+            int m = fdepth;
+            ev_field(e->args[i], lplus(d, i * es));
+            fdepth = m;
+        }
+        pop_sc(false);
+        return;
+    }
+    // the same few values over and over: they are worked out once, and the part that is filled
+    // is then copied after itself, twice as much each time
+    int k = e->nargs;
+    VL *pv = xalloc(sizeof(VL) * (size_t)(k + 1));
+    if (managed(et)) {
+        push_sc(0);
+        for (int i = 0; i < k; i++) { pv[i] = ev_tmp(e->args[i]); sc_add(pv[i], et); }
+        pop_sc(false);
+        for (int i = 0; i < k; i++) copy_loc(lplus(d, i * es), pv[i], et);
+    } else {
+        for (int i = 0; i < k; i++) {
+            int m = fdepth;
+            ev_field(e->args[i], lplus(d, i * es));
+            fdepth = m;
+        }
+    }
+    for (int have = k * es; have < size; ) {
+        int n = have < size - have ? have : size - have;
+        copy_bytes(lplus(d, have), d, n);
+        have += n;
+    }
+    if (managed(et)) {
+        retain_at(d, t);
+        for (int i = 0; i < k; i++) release_at(pv[i], et);
+    }
+}
+
 static void list_x(CExpr *e) {
     Type *t = e->type, *et = t->elem;
     Args a = { 0 };
@@ -2797,6 +3014,13 @@ static void gen(CExpr *e, VL *dst) {
         break;
     }
     case CE_FIELD: case CE_TUPLE_GET: case CE_ENUM_GET: case CE_INDEX: {
+        if (in_array(e)) {
+            VL p = look(e, &q);
+            if (vc(t) == VC_AGG) { copy_loc(*dst, p, t); retain_at(*dst, t); }
+            else { load_v(p, t); if (managed(t)) retain_rax(); }
+            run_post(&q, t);
+            break;
+        }
         if (e->kind == CE_INDEX && vc(t) != VC_AGG && is_quiet_path(e->a) && !has_effects(e->b)) {
             // as borrow_all does it: the index first, then a look at the list in place
             ev(e->b);
@@ -2884,6 +3108,7 @@ static void gen(CExpr *e, VL *dst) {
     case CE_LIST: list_x(e); break;
     case CE_MAP: case CE_SET: map_x(e); break;
     case CE_TUPLE: case CE_STRUCT: tuple_x(e, dst); break;
+    case CE_ARRAY: array_x(e, dst); break;
     case CE_ENUM: enum_x(e); break;
     case CE_NEW: new_x(e); break;
     case CE_CLOSURE: closure_x(e); break;
@@ -3107,6 +3332,14 @@ static void st_assign(CStmt *s) {
         release_at(lind(slot.off, 0), mt->val);
         bind_label(skip);
         copy_loc(lind(slot.off, 0), v, mt->val);
+        run_post(&q, NULL);
+        return;
+    }
+    if (const_array(s->e)) {
+        // made of numbers written in the program: built right where it goes, however big it is
+        Post q = { 0 };
+        VL l = lv(target, &q);
+        gen(s->e, &l);
         run_post(&q, NULL);
         return;
     }
@@ -3580,12 +3813,32 @@ static void prologue(int label) {
     put32(CODE, 0);
 }
 static void finish_frame(void) {
-    int size = al(fmax + out_max, 16);
-    memcpy(CODE->d + frame_patch, &size, 4);
+    int size = frame_overflow ? 0x7ffffff0 : al(fmax + out_max, 16);
+    if (size <= 4096) { memcpy(CODE->d + frame_patch, &size, 4); return; }
+    // A big frame (it holds an array) is taken a page at a time, and every page is touched,
+    // so that running out of stack is met at the guard page and stops the program the usual
+    // way. The code is here, after the function; the prologue jumps to it and it jumps back.
+    int at = frame_patch - 3, back = new_label(), top = new_label();
+    int32_t rel = (int32_t)(CODE->len - (at + 5));
+    CODE->d[at] = 0xE9;
+    memcpy(CODE->d + at + 1, &rel, 4);
+    CODE->d[at + 5] = 0x90;
+    CODE->d[at + 6] = 0x90;
+    bind_label_at(back, SEG_CODE, at + 7);
+    x_lea(R11, mb(RSP, -size));
+    bind_label(top);
+    x_alu_ri(ALU_SUB, RSP, 4096);
+    x_alu_mi(ALU_OR, mb(RSP, 0), 0);
+    x_alu_rr(ALU_CMP, RSP, R11);
+    x_jcc(CC_A, top);
+    if (frame_overflow) x_ud2();        // (no stack is that big)
+    x_mov_rr(RSP, R11);
+    x_jmp(back);
 }
 static void begin_function(Func *f) {
     fn = f;
     fdepth = fmax = out_max = 0;
+    frame_overflow = false;
     scope = NULL;
     ret_label = new_label();
     top_label = new_label();

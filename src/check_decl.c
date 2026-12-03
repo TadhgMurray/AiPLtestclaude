@@ -498,7 +498,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         }
         Type *a = type_array(e, n);
         if (type_bytes(a) > ((int64_t)1 << 30)) {
-            error_at(te->size_loc, "`%s` is too big for an array: it would take more than a gigabyte\nhelp: hold that many values in a list, `%s[]`", type_str(a), type_str(e));
+            error_at(te->size_loc, "`%s` is too big for an array: it would take more than a gigabyte\nhelp: hold that many values in a list, `%s`", type_str(a), type_str(type_list(e)));
             return t_error;
         }
         return a;
@@ -520,6 +520,10 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
             parts[i] = resolve_type(m, tb, te->args[i]);
             if (parts[i] == t_void) { error_at(te->args[i]->loc, "a tuple cannot hold `void`"); return t_error; }
             if (parts[i]->kind == TY_ERROR) return t_error;
+        }
+        if (type_bytes(type_tuple(parts, n)) > ((int64_t)1 << 30)) {
+            error_at(te->loc, "this tuple is too big: it would take more than a gigabyte");
+            return t_error;
         }
         return type_tuple(parts, n);
     }
@@ -1151,6 +1155,13 @@ TypeInfo *type_info(Type *t) {
     default:
         ti->state = 2;
         break;
+    }
+    if ((t->kind == TY_STRUCT || t->kind == TY_CLASS) && concrete) {
+        // (the code generators count places inside a value in 32 bits)
+        int64_t total = 0;
+        for (int i = 0; i < ti->nfields; i++) if (__builtin_add_overflow(total, type_bytes(ti->fields[i].type), &total)) total = INT64_MAX;
+        if (total > ((int64_t)1 << 30))
+            error_at(d->loc, "`%s` is too big: its fields would take more than a gigabyte\nhelp: hold the big part in a list", type_str(t));
     }
     return ti;
 }

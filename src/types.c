@@ -84,7 +84,16 @@ Type *type_array(Type *elem, int64_t n) {
 }
 
 // About how many bytes a value takes where it is stored: used to refuse arrays too big to lay out.
+static int bytes_depth;      // (a struct that holds itself is reported elsewhere: no endless counting here)
+static int64_t type_bytes_(Type *t);
 int64_t type_bytes(Type *t) {
+    if (bytes_depth > 40) return 8;
+    bytes_depth++;
+    int64_t r = type_bytes_(t);
+    bytes_depth--;
+    return r;
+}
+static int64_t type_bytes_(Type *t) {
     switch (t->kind) {
     case TY_BOOL: case TY_I8: case TY_U8: return 1;
     case TY_I16: case TY_U16: return 2;

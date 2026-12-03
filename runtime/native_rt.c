@@ -213,6 +213,9 @@ static void g_retain(const csn_type *t, void *p) {
     case CSN_IFACE: { cs_obj *o = *(cs_obj **)p; cs_obj_retain(o); return; }
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_retain(t->fields, t->nfields, p); return;
     case CSN_OPTV: if (*(bool *)p && t->elem->td.retain) g_retain(t->elem, (char *)p + t->voff); return;
+    case CSN_ARRAY:
+        if (t->elem->td.retain) for (int64_t i = 0; i < t->nfields; i++) g_retain(t->elem, (char *)p + i * t->elem->td.size);
+        return;
     default: return;
     }
 }
@@ -257,6 +260,9 @@ static void g_release(const csn_type *t, void *p) {
     case CSN_OPTP: if (t->elem->td.release) g_release(t->elem, p); return;
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_release(t->fields, t->nfields, p); return;
     case CSN_OPTV: if (*(bool *)p && t->elem->td.release) g_release(t->elem, (char *)p + t->voff); return;
+    case CSN_ARRAY:
+        if (t->elem->td.release) for (int64_t i = 0; i < t->nfields; i++) g_release(t->elem, (char *)p + i * t->elem->td.size);
+        return;
     default: return;
     }
 }
@@ -290,6 +296,10 @@ static bool g_eq(const csn_type *t, const void *a, const void *b) {
     case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: return *(void **)a == *(void **)b;
     case CSN_RANGE: return ((const int64_t *)a)[0] == ((const int64_t *)b)[0] && ((const int64_t *)a)[1] == ((const int64_t *)b)[1];
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: return fields_eq(t->fields, t->nfields, a, b);
+    case CSN_ARRAY:
+        for (int64_t i = 0; i < t->nfields; i++)
+            if (!g_eq(t->elem, (const char *)a + i * t->elem->td.size, (const char *)b + i * t->elem->td.size)) return false;
+        return true;
     case CSN_OPTP: {
         void *x = *(void **)a, *y = *(void **)b;
         if (!x || !y) return x == y;
@@ -330,6 +340,11 @@ static uint64_t g_hash(const csn_type *t, const void *a) {
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: {
         uint64_t h = 0x9e3779b97f4a7c15ull;
         for (int64_t i = 0; i < t->nfields; i++) h = cs_hash_u64(h ^ g_hash(t->fields[i].t, (const char *)a + t->fields[i].off));
+        return h;
+    }
+    case CSN_ARRAY: {
+        uint64_t h = 0x9e3779b97f4a7c15ull;
+        for (int64_t i = 0; i < t->nfields; i++) h = cs_hash_u64(h ^ g_hash(t->elem, (const char *)a + i * t->elem->td.size));
         return h;
     }
     case CSN_OPTP: return *(void **)a ? g_hash(t->elem, a) : 7;
@@ -392,6 +407,14 @@ static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
     case CSN_RANGE: cs_show_int(b, ((const int64_t *)a)[0]); cs_buf_puts(b, ".."); cs_show_int(b, ((const int64_t *)a)[1]); return;
     case CSN_TUPLE: cs_buf_putc(b, '('); show_fields(b, t->fields, t->nfields, a, false); cs_buf_putc(b, ')'); return;
     case CSN_STRUCT: cs_buf_puts(b, t->name); cs_buf_putc(b, '{'); show_fields(b, t->fields, t->nfields, a, true); cs_buf_putc(b, '}'); return;
+    case CSN_ARRAY:
+        cs_buf_putc(b, '[');
+        for (int64_t i = 0; i < t->nfields; i++) {
+            if (i) cs_buf_puts(b, ", ");
+            g_show(t->elem, b, (const char *)a + i * t->elem->td.size, true);
+        }
+        cs_buf_putc(b, ']');
+        return;
     case CSN_OPTP: if (!*(void **)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, a, q); return;
     case CSN_OPTV: if (!*(const bool *)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, (const char *)a + t->voff, q); return;
     case CSN_CLASS: case CSN_IFACE: { cs_obj *o = *(cs_obj **)a; o->cls->show(b, o); return; }
@@ -417,6 +440,12 @@ static int g_cmp(const csn_type *t, const void *a, const void *b) {
     case CSN_TUPLE:
         for (int64_t i = 0; i < t->nfields; i++) {
             int c = g_cmp(t->fields[i].t, (const char *)a + t->fields[i].off, (const char *)b + t->fields[i].off);
+            if (c) return c;
+        }
+        return 0;
+    case CSN_ARRAY:
+        for (int64_t i = 0; i < t->nfields; i++) {
+            int c = g_cmp(t->elem, (const char *)a + i * t->elem->td.size, (const char *)b + i * t->elem->td.size);
             if (c) return c;
         }
         return 0;

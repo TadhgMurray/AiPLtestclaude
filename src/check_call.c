@@ -32,6 +32,8 @@ static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n) {
     }
     if (!type_has_param(t)) return true;
     if (t->kind == TY_OPT && a->kind != TY_OPT) return unify(t->elem, a, tps, bound, n);
+    // (a list written out where an array is expected becomes one: its elements say what the placeholder is)
+    if (t->kind == TY_ARRAY && (a->kind == TY_ARRAY || a->kind == TY_LIST)) return unify(t->elem, a->elem, tps, bound, n);
     if (t->kind != a->kind) return true;
     switch (t->kind) {
     case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
@@ -751,6 +753,8 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         error_at(loc, "`%s` has no method named `%s`%s", type_str(t), name, member_help(t, name));
     } else if (t->kind == TY_OPT) {
         error_at(loc, "this `%s` may be `none`, so `%s` cannot be called on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(t), name);
+    } else if (t->kind == TY_ARRAY) {
+        error_at(loc, "`%s` has no method named `%s`\nnote: an array has no methods: its length never changes\nhelp: `list(...)` gives a list with the same elements", type_str(t), name);
     } else {
         error_at(loc, "`%s` has no method named `%s`", type_str(t), name);
     }
@@ -1619,7 +1623,7 @@ static CExpr *check_array_comp(FnCtx *ctx, Expr *e, Type *at) {
     Loc loc = e->loc;
     const char *help = xfmt("help: make a list and convert it, as in `%s([...])`, which tests the length", type_str(at));
     if (e->ncomps != 1 || e->comps[0].cond) {
-        error_at(loc, "a comprehension makes a `%s` only with one `for` and no `if`, so that how many values it gives is known\n%s", type_str(at), help);
+        error_at(loc, "a comprehension makes an array only with one `for` and no `if`, so that how many values it gives is known\n%s", help);
         return ce_error(loc);
     }
     CompState st = {0};
@@ -1648,7 +1652,7 @@ static CExpr *check_array_comp(FnCtx *ctx, Expr *e, Type *at) {
     ctx->flow.dead = f0.dead;
     if (st.failed || count == -2) return ce_error(loc);
     if (count == -1) {
-        error_at(e->comps[0].iter->loc, "how many values this gives is not known when compiling, and a `%s` needs exactly %lld\nnote: a range between two known numbers, or an array, gives a known count\n%s", type_str(at), (long long)at->alen, help);
+        error_at(e->comps[0].iter->loc, "how many values this gives is not known when compiling, and `%s` needs exactly %lld\nnote: a range between two known numbers, or an array, gives a known count\n%s", type_str(at), (long long)at->alen, help);
         return ce_error(loc);
     }
     if (count != at->alen) {

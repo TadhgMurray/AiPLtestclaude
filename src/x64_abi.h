@@ -11,6 +11,7 @@ enum {
     CSN_RANGE, CSN_TUPLE, CSN_STRUCT, CSN_OPTP, CSN_OPTV, CSN_CLASS, CSN_IFACE, CSN_ENUM, CSN_BENUM,
     CSN_RECORD,          // a plain list of fields (closure captures, boxes)
     CSN_MUTEX, CSN_ATOMIC, CSN_WEAK,
+    CSN_ARRAY,           // `nfields` values of type `elem`, one after another
 };
 
 // csn_type: a cs_tdesc (7 words) followed by these words

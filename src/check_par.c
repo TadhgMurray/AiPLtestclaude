@@ -821,6 +821,7 @@ static bool is_invariant(CExpr *e) {
     case CE_INT: return true;
     case CE_VAR: {
         CVar *v = e->var;
+        if (v->is_global) return v->is_fixed;       // a fixed global never changes
         Func *t = reg->tasks[cur_task];
         for (int i = 0; i < t->ncaptures; i++) if (t->captures[i] == v) return true;     // checked again once writes are known
         return false;

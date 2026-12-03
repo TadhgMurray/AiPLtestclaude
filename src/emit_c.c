@@ -960,6 +960,27 @@ static bool all_zero(CExpr *e) {
     return true;
 }
 
+// An array made only of numbers written in the program. It reads nothing, so it can be
+// built right in the place it is assigned to, however big it is.
+static bool const_array(CExpr *e) {
+    if (e->kind != CE_ARRAY) return false;
+    for (int i = 0; i < e->nargs; i++) {
+        CExpr *a = e->args[i];
+        if (!(a->kind == CE_INT || a->kind == CE_FLOAT || a->kind == CE_BOOL) && !const_array(a)) return false;
+    }
+    return true;
+}
+static void line(const char *fmt, ...);
+static void fill_into(const char *l, CExpr *e) {
+    if (e->kind != CE_ARRAY) { line("%s = %s;", l, lit_x(e)); return; }
+    if (all_zero(e)) { line("memset(&%s, 0, sizeof %s);", l, l); return; }
+    for (int i = 0; i < e->nargs; i++) fill_into(xfmt("%s.e[%d]", l, i), e->args[i]);
+    if (e->index) {
+        char *k = tmpn();
+        line("for (int64_t %s = %d; %s < %lld; %s++) %s.e[%s] = %s.e[%s - %d];", k, e->nargs, k, (long long)e->type->alen, k, l, k, l, k, e->nargs);
+    }
+}
+
 static bool through_object(CExpr *p) {
     for (;;) {
         switch (p->kind) {
@@ -2452,6 +2473,15 @@ static void st_assign(CStmt *s) {
         line("if (%s) { %s %s } *%s = %s; %s }", ex_, rel_k, rel_v, slot, v, sb_str(&q.post));
         return;
     }
+    if (const_array(s->e)) {
+        Seq q = {0};
+        char *l = lv(target, &q);
+        char *p = tmpn();
+        line("{ %s %s *%s = &%s;", sb_str(&q.pre), ctype(t), p, l);
+        fill_into(xfmt("(*%s)", p), s->e);
+        line("%s }", sb_str(&q.post));
+        return;
+    }
     char *val = ex(s->e);
     if (target->kind == CE_VAR) {
         const char *v = cv(target->var);
@@ -2489,6 +2519,10 @@ static void st(CStmt *s) {
             // a generator's variable lives in its saved state, not on the stack
             if (s->e) line("%s = %s;", v->cname, ex(s->e));
             else line("memset(&%s, 0, sizeof %s);", v->cname, v->cname);
+        }
+        else if (s->e && const_array(s->e) && !all_zero(s->e)) {
+            line("%s %s;", ctype(t), v->cname);
+            fill_into(v->cname, s->e);
         }
         else if (s->e) {
             char *x = ex(s->e);
@@ -2997,7 +3031,9 @@ char *emit_c_program(void) {
 
     // main
     SB mainb = {0};
-    sb_puts(&mainb, "int main(int argc, char **argv) {\n    cs_rt_init(argc, argv);\n    cs_locp = cs_locs_data;\n");
+    // (the program runs in a function of its own, never made part of `main`: a big array among
+    // its variables must be met after the run time is ready to report running out of stack)
+    sb_puts(&mainb, "static __attribute__((noinline)) int cs_run(void) {\n");
     if (program_uses_python) sb_puts(&mainb, "    cs_py_start();\n");
     sb_puts(&mainb, "    cs_init_globals();\n");
     if (main_func) {
@@ -3007,7 +3043,8 @@ char *emit_c_program(void) {
         if (main_func->ret == t_void) sb_printf(&mainb, "    %s(%s);\n    fflush(stdout);\n%s    return 0;\n", main_func->cname, arg, fin);
         else sb_printf(&mainb, "    int64_t r = %s(%s);\n    fflush(stdout);\n%s    return (int)r;\n", main_func->cname, arg, fin);
     }
-    sb_puts(&mainb, "}\n");
+    else sb_puts(&mainb, "    return 0;\n");
+    sb_puts(&mainb, "}\nint main(int argc, char **argv) {\n    cs_rt_init(argc, argv);\n    cs_locp = cs_locs_data;\n    return cs_run();\n}\n");
 
     SB globals = {0};
     for (int i = 0; i < all_globals.len; i++) {

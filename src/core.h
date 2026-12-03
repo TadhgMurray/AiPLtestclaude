@@ -305,6 +305,7 @@ extern Type *t_error, *t_void, *t_bool, *t_int, *t_float, *t_char, *t_string, *t
 void types_init(void);
 Type *type_list(Type *elem);
 Type *type_array(Type *elem, int64_t n);
+bool core_const_int(CExpr *e, int64_t *out);      // (check_expr.c) a whole number known when compiling
 int64_t type_bytes(Type *t);      // about how many bytes a value of the type takes where it is stored
 Type *type_set(Type *elem);
 Type *type_map(Type *key, Type *val);

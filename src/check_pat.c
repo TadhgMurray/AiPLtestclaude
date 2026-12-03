@@ -252,6 +252,19 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         return tu;
     }
     case P_LIST: {
+        if (t->kind == TY_ARRAY) {
+            // an array always has the same shape, as a tuple has: one pattern for each element
+            if (p->rest >= 0) { error_at(loc, "`..` cannot be used in a pattern for an array: `%s` always has %lld elements\nhelp: write `_` for each element that does not matter", type_str(t), (long long)t->alen); return fail_pat(t, loc); }
+            if (p->nsubs != t->alen) { error_at(loc, "this pattern has %d element%s, but `%s` has exactly %lld", p->nsubs, p->nsubs == 1 ? "" : "s", type_str(t), (long long)t->alen); return fail_pat(t, loc); }
+            TPat *a = tp_new(TP_TUPLE, t, loc);
+            a->nsubs = p->nsubs;
+            a->subs = xalloc(sizeof(TPat *) * (size_t)(p->nsubs + 1));
+            for (int i = 0; i < p->nsubs; i++) {
+                a->subs[i] = lower_pat(ctx, p->subs[i], t->elem, false);
+                if (a->subs[i]->failed) a->failed = true;
+            }
+            return a;
+        }
         if (t->kind != TY_LIST) { error_at(loc, "this pattern is a list, but the value being matched is `%s`", type_str(t)); return fail_pat(t, loc); }
         TPat *l = tp_new(TP_LIST, t, loc);
         l->var_len = p->rest >= 0;
@@ -352,7 +365,8 @@ static void gen_pat(TPat *p, CExpr *subj, CExpr **cond, Binds *binds) {
     case TP_TUPLE:
         for (int i = 0; i < p->nsubs; i++) {
             if (p->subs[i]->kind == TP_WILD && !p->subs[i]->nnames) continue;
-            gen_pat(p->subs[i], tuple_part(subj, i, p->type->args[i], loc), cond, binds);
+            if (p->type->kind == TY_ARRAY) gen_pat(p->subs[i], ce_index(ce_copy(subj), ce_int(i, t_int, loc), p->type->elem, false, loc), cond, binds);
+            else gen_pat(p->subs[i], tuple_part(subj, i, p->type->args[i], loc), cond, binds);
         }
         break;
     case TP_CLASS: {
@@ -430,7 +444,7 @@ static Type *ctor_arg_type(Ctor *c, int i) {
     switch (c->kind) {
     case CK_ENUM: return type_info(c->type)->cases[c->tag].fields[i].type;
     case CK_SOME: return c->type->elem;
-    case CK_TUPLE: return c->type->args[i];
+    case CK_TUPLE: return c->type->kind == TY_ARRAY ? c->type->elem : c->type->args[i];
     case CK_STRUCT: return type_info(c->type)->fields[i].type;
     case CK_CLASS: return type_info(c->cls)->fields[i].type;
     case CK_LIST: return c->type->elem;
@@ -542,6 +556,13 @@ static Ctor *column_ctors(Matrix *m, TPat *q0, Type *t, int *n, bool *complete) 
     }
     case TY_TUPLE: { Ctor c = { CK_TUPLE, t, 0, false, 0, 0, NULL, 0, NULL, t->nargs }; vec_push(cs, c); *complete = true; break; }
     case TY_STRUCT: { Ctor c = { CK_STRUCT, t, 0, false, 0, 0, NULL, 0, NULL, type_info(t)->nfields }; vec_push(cs, c); *complete = true; break; }
+    case TY_ARRAY: {
+        // an array is taken apart only where a pattern does so: it may have very many elements
+        bool apart = q0 && q0->kind == TP_TUPLE;
+        for (int i = 0; i < m->nrows; i++) if (m->rows[i][0]->kind == TP_TUPLE) apart = true;
+        if (apart) { Ctor c = { CK_TUPLE, t, 0, false, 0, 0, NULL, 0, NULL, (int)t->alen }; vec_push(cs, c); *complete = true; }
+        break;
+    }
     case TY_LIST: {
         int L = 0;
         for (int i = 0; i < m->nrows; i++) if (m->rows[i][0]->kind == TP_LIST && m->rows[i][0]->nsubs > L) L = m->rows[i][0]->nsubs;
@@ -689,9 +710,9 @@ static char *ctor_text(Ctor *c, char **args) {
         break;
     }
     case CK_TUPLE:
-        sb_putc(&b, '(');
+        sb_putc(&b, c->type->kind == TY_ARRAY ? '[' : '(');
         for (int i = 0; i < c->arity; i++) { if (i) sb_puts(&b, ", "); sb_puts(&b, args[i]); }
-        sb_putc(&b, ')');
+        sb_putc(&b, c->type->kind == TY_ARRAY ? ']' : ')');
         break;
     case CK_STRUCT: case CK_CLASS: {
         Type *st = c->kind == CK_STRUCT ? c->type : c->cls;
