@@ -1,0 +1,7 @@
+s05_struct_with_class.csafe:9:17: error: `with` makes a changed copy of a struct, but `Account` is a class, whose objects are shared, not copied
+  |
+9 |     fixed b = a with { owner = "alan" }; // ERROR
+  |               ~~^^^^~~~~~~~~~~~~~~~~~~~
+  = help: change the fields of the object itself: `a.owner = ...;`
+
+csafe: 1 error

@@ -1,0 +1,50 @@
+// 5.1: `p with { x = 3 }` is a copy of the struct p with some fields changed.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+struct Line {
+    Point from;
+    Point to;
+    string name = "line";
+}
+
+int calls = 0;
+
+int next() {
+    calls += 1;
+    return calls;
+}
+
+Point moved(Point p, int dx) {
+    return p with { x = p.x + dx };
+}
+
+int main() {
+    fixed p = Point{x: 1, y: 2};
+    fixed q = p with { x = 3, y = p.y + 1 };
+    print(p);
+    print(q);
+    print(p with {});
+    print(moved(q, 10));
+    // any struct value: a field, a call, a literal
+    fixed l = Line{from: p, to: q};
+    fixed l2 = l with { to = l.to with { y = 100 }, name = "longer" };
+    print(l2);
+    print(l);
+    print(Point{x: 5} with { y = 6 });
+    print((moved(p, 1) with { y = -1 }).y);
+    // the struct first, then the new values in the order written
+    var r = Point{x: next(), y: next()} with { y = next(), x = next() };
+    print(r);
+    // a copy: changing it does not change what it came from
+    r = r with { x = 0 };
+    var s = r;
+    s.y = 7;
+    print(r);
+    print(s);
+    fixed ps = [p, q];
+    print([pt with { y = 0 } for pt in ps]);
+    return 0;
+}

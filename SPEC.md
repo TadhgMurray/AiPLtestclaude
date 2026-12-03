@@ -170,7 +170,7 @@ void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops` and `by` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by` and `with` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
 
 A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
 
@@ -448,6 +448,19 @@ p.x = 10;
 - A struct can contain functions (methods). Inside them the fields are used by name.
 - A method that changes a field can only be called on a variable that is allowed to change.
 - A struct cannot contain itself directly, since it would have infinite size. Use a list, a `T?` of a class, or an enum.
+
+**Changed copies.** `p with { x = 3, y = p.y + 1 }` is a copy of the struct value `p` with some fields changed. The other fields keep `p`'s values, and `p` itself does not change.
+
+```
+fixed q = p with { x = 3, y = p.y + 1 };
+fixed l2 = l with { to = l.to with { y = 0 } };
+```
+
+- The value before `with` can be any struct value: a variable (`fixed` ones too), a field, a call or a literal.
+- The struct is worked out first, then the new values in the order written.
+- Each name must be a field of the struct, given at most once. `with {}` is a plain copy.
+- Fields are changed with `=`, since nothing is assigned to `p`; a new value names its fields with `:`.
+- `with` is for structs. The objects of a class are shared, so a changed copy of one is not a value; change its fields instead.
 
 ### 5.2 Enums
 
@@ -1020,7 +1033,7 @@ From tightest binding to loosest. Operators on the same row bind equally and gro
 
 | Level | Operators | Meaning |
 |---|---|---|
-| 1 | `f(x)`  `xs[i]`  `xs[a..b]`  `p.x`  `t.0` | Call, index, slice, field |
+| 1 | `f(x)`  `xs[i]`  `xs[a..b]`  `p.x`  `t.0`  `p with {...}` | Call, index, slice, field, changed copy |
 | 2 | `-x`  `!x`  `~x` | Negate, not, flip bits |
 | 3 | `*`  `/`  `%`  `*%` | Multiply, divide, remainder |
 | 4 | `+`  `-`  `+%`  `-%` | Add, subtract |
@@ -2045,7 +2058,8 @@ shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" | "+%" | "-%" ) product } ;
 product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
 unary       = ( "-" | "!" | "~" | "try" ) unary | postfix ;
-postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits } ;
+postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits
+                      | "with" "{" [ name "=" expr { "," name "=" expr } ] "}" } ;
 typeargs    = "[" typelist "]" ;
 args        = arg { "," arg } ;
 arg         = [ "ref" ] expr ;

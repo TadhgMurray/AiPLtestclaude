@@ -1472,6 +1472,30 @@ static Expr *parse_postfix(Parser *p) {
             c->a = e;
             parse_args(p, c);
             e = c;
+        } else if (is_ident(p, "with") && peekn(p, 1)->kind == T_LBRACE) {
+            // `p with { x = 3, y = 4 }`: a copy of the struct with these fields changed
+            p->pos += 2;
+            Expr *u = mk_expr(E_STRUCT_LIT, loc);
+            u->a = e;
+            VEC(Expr *) vals = {0};
+            VEC(const char *) names = {0};
+            bool save = p->no_struct_lit;
+            p->no_struct_lit = false;
+            while (!at(p, T_RBRACE)) {
+                Token *n = expect(p, T_IDENT, "as the name of a field to change");
+                if (at(p, T_COLON))
+                    perr(p, loc_here(p), "a field is changed with `=` after `with`: `%s with { %s = ... }`\nhelp: `name: value` is how a new value names its fields: `Point{x: 1, y: 2}`", e->kind == E_IDENT ? e->name : "p", n->text);
+                expect(p, T_ASSIGN, "after the name of the field");
+                vec_push(names, n->text);
+                vec_push(vals, parse_expr(p));
+                if (!accept(p, T_COMMA)) break;
+            }
+            expect(p, T_RBRACE, "to close the fields to change");
+            p->no_struct_lit = save;
+            u->names = names.data;
+            u->vals = vals.data;
+            u->nitems = vals.len;
+            e = u;
         } else if (at(p, T_LBRACKET)) {
             p->pos++;
             bool save = p->no_struct_lit;

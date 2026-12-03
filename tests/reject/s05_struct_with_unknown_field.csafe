@@ -1,0 +1,12 @@
+// Breaks 5.1: `with` changes fields the struct has; Point has no field z.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+int main() {
+    fixed p = Point{x: 1};
+    fixed q = p with { x = 2, z = 3 }; // ERROR
+    print(q);
+    return 0;
+}

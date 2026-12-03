@@ -743,7 +743,64 @@ static bool class_needs_ctor(Type *t, Type **which) {
     return false;
 }
 
+// `base with { x = 3, y = 4 }`: a copy of the struct `base` with these fields changed. The
+// base is worked out first, then the new values in the order written.
+static CExpr *check_struct_update(FnCtx *ctx, Expr *e, Type *expected) {
+    Loc loc = e->loc;
+    Type *want = expected && expected->kind == TY_OPT ? expected->elem : expected;
+    CExpr *base = check_expr(ctx, e->a, want && want->kind == TY_STRUCT ? want : NULL);
+    Type *T = base->type;
+    if (T->kind == TY_ERROR) { for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->vals[i], NULL); return ce_error(loc); }
+    if (T->kind != TY_STRUCT) {
+        if (T->kind == TY_CLASS)
+            error_at(loc, "`with` makes a changed copy of a struct, but `%s` is a class, whose objects are shared, not copied\nhelp: change the fields of the object itself: `%s.%s = ...;`", type_str(T),
+                     e->a->kind == E_IDENT ? e->a->name : "obj", e->nitems ? e->names[0] : "field");
+        else if (T->kind == TY_OPT && T->elem->kind == TY_STRUCT)
+            error_at(e->a->loc, "`with` needs a `%s`, but this may be `none`\nhelp: test it first: `if (x != none) { ... }`", type_str(T->elem));
+        else error_at(e->a->loc, "`with` makes a changed copy of a struct, but this is `%s`", type_str(T));
+        for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->vals[i], NULL);
+        return ce_error(loc);
+    }
+    TypeInfo *ti = type_info(T);
+    StmtVec sv = {0};
+    CVar *src = new_tmp(ctx, T);
+    vec_push(sv, cs_let(src, base, loc));
+    CExpr **vals = xalloc(sizeof(CExpr *) * (size_t)(ti->nfields + 1));
+    bool bad = false;
+    for (int i = 0; i < e->nitems; i++) {
+        int idx;
+        Field *f = find_field(T, e->names[i], &idx);
+        if (!f) {
+            near_start(e->names[i]);
+            near_members(T, 1);
+            error_at(e->vals[i]->loc, "`%s` has no field named `%s`%s", type_str(T), e->names[i], near_help());
+            note_at(T->decl->loc, "`%s` is declared here", T->decl->name);
+            check_expr(ctx, e->vals[i], NULL);
+            bad = true;
+            continue;
+        }
+        if (vals[idx]) { error_at(e->vals[i]->loc, "the field `%s` is changed twice", f->name); check_expr(ctx, e->vals[i], NULL); bad = true; continue; }
+        if (f->is_private && !inside_type(ctx, f->owner)) { error_at(e->vals[i]->loc, "the field `%s` is private to `%s`", f->name, type_str(f->owner)); bad = true; }
+        CExpr *v = check_expr_to(ctx, e->vals[i], f->type, xfmt("the field `%s`", f->name));
+        if (v->type->kind == TY_ERROR) { bad = true; continue; }
+        if (!is_pure(v)) {
+            CVar *tmp = new_tmp(ctx, v->type);
+            vec_push(sv, cs_let(tmp, v, v->loc));
+            v = ce_var(tmp, v->loc);
+        }
+        vals[idx] = v;
+    }
+    if (bad) return ce_error(loc);
+    CExpr *c = ce_new(CE_STRUCT, T, loc);
+    c->nargs = ti->nfields;
+    c->args = xalloc(sizeof(CExpr *) * (size_t)(ti->nfields + 1));
+    for (int i = 0; i < ti->nfields; i++)
+        c->args[i] = vals[i] ? vals[i] : field_read(ce_var(src, loc), i, ti->fields[i].type, loc);
+    return ce_block(sv, c, T, loc);
+}
+
 CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
+    if (e->a) return check_struct_update(ctx, e, expected);
     Loc loc = e->loc;
     TypeExpr *te = e->texpr;
     Sym *s;

@@ -1,0 +1,12 @@
+Point{x: 1, y: 2}
+Point{x: 3, y: 3}
+Point{x: 1, y: 2}
+Point{x: 13, y: 3}
+Line{from: Point{x: 1, y: 2}, to: Point{x: 3, y: 100}, name: "longer"}
+Line{from: Point{x: 1, y: 2}, to: Point{x: 3, y: 3}, name: "line"}
+Point{x: 5, y: 6}
+-1
+Point{x: 4, y: 3}
+Point{x: 0, y: 3}
+Point{x: 0, y: 7}
+[Point{x: 1, y: 0}, Point{x: 3, y: 0}]

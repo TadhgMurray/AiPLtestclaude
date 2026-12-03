@@ -1,0 +1,6 @@
+s05_struct_with_twice.csafe:9:42: error: the field `x` is changed twice
+  |
+9 |     fixed q = p with { x = 2, y = 3, x = 4 }; // ERROR
+  |                                          ^
+
+csafe: 1 error

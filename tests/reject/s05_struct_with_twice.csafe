@@ -1,0 +1,12 @@
+// Breaks 5.1: `with` changes each field at most once.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+int main() {
+    fixed p = Point{x: 1};
+    fixed q = p with { x = 2, y = 3, x = 4 }; // ERROR
+    print(q);
+    return 0;
+}

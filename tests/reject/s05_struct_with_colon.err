@@ -1,0 +1,7 @@
+s05_struct_with_colon.csafe:9:25: error: a field is changed with `=` after `with`: `p with { y = ... }`
+  |
+9 |     fixed q = p with { y: 5 }; // ERROR
+  |                         ^
+  = help: `name: value` is how a new value names its fields: `Point{x: 1, y: 2}`
+
+csafe: 1 error

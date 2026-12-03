@@ -1,0 +1,12 @@
+// Breaks 5.1: after `with`, a field is changed with `=`, not `:`.
+struct Point {
+    int x;
+    int y = 0;
+}
+
+int main() {
+    fixed p = Point{x: 1};
+    fixed q = p with { y: 5 }; // ERROR
+    print(q);
+    return 0;
+}

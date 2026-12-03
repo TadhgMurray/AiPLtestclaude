@@ -1,0 +1,12 @@
+// Breaks 5.1 and 5.3: `with` copies a struct; the objects of a class are shared, not copied.
+class Account {
+    string owner;
+    int balance = 0;
+}
+
+int main() {
+    fixed a = Account{owner: "ada"};
+    fixed b = a with { owner = "alan" }; // ERROR
+    print(b.owner);
+    return 0;
+}
