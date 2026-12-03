@@ -8,6 +8,9 @@
 ; in layouts.inc):
 ;   Token *toks; int ntoks; int pos; int spec; jmp_buf *spec_jmp;
 ;   VEC(int) splits; bool no_struct_lit; Module *mod;
+; and, for going on after a syntax error (see guarded in parser.asm):
+;   jmp_buf *rec, *member_rec, *top_rec; int quiet, resume, item_start;
+;   bool eof_err; FuncDecl *cur_fn;
 %define P.toks          0
 %define P.ntoks         8
 %define P.pos           12
@@ -16,7 +19,15 @@
 %define P.splits        32          ; a Vec (see below)
 %define P.no_struct_lit 48
 %define P.mod           56
-%define P_size          64
+%define P.rec           64          ; the statement, arm, member or declaration being read
+%define P.member_rec    72          ; the member of a type being read, if any
+%define P.top_rec       80          ; the declaration of the file being read
+%define P.quiet         88          ; 1 or 2: errors in the next members / declarations are not reported
+%define P.resume        92          ; for a jump with the value 2: the token to go on at
+%define P.item_start    96          ; the first token of the member or declaration being read
+%define P.eof_err       100         ; an error at the end of the file was reported already
+%define P.cur_fn        104         ; the function whose body is being read
+%define P_size          112
 
 ; VEC(T) from util.h: { T *data; int len; int cap; }
 %define V.data          0

@@ -21,20 +21,6 @@
 %include "layouts.inc"
 %include "parser_macros.inc"
 
-; struct Parser, the fields for going on after a syntax error (see guarded); they
-; follow the ones parser_macros.inc gives:
-;   jmp_buf *rec, *member_rec, *top_rec; int quiet, resume, item_start;
-;   bool eof_err; FuncDecl *cur_fn;
-%define P.rec           64          ; the statement, arm, member or declaration being read
-%define P.member_rec    72          ; the member of a type being read, if any
-%define P.top_rec       80          ; the declaration of the file being read
-%define P.quiet         88          ; 1 or 2: errors in the next members / declarations are not reported
-%define P.resume        92          ; for a jump with the value 2: the token to go on at
-%define P.item_start    96          ; the first token of the member or declaration being read
-%define P.eof_err       100         ; an error at the end of the file was reported already
-%define P.cur_fn        104         ; the function whose body is being read
-%undef  P_size
-%define P_size          112
 
 ; Members: the members of a type as they are read (member_item, parse_members)
 ;   TypeDecl *d; VEC(FieldDecl) fields; VEC(FuncDecl *) methods, ctors; VEC(Expr *) invs;
