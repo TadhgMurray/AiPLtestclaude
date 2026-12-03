@@ -1,0 +1,93 @@
+// 5.5: type arguments go in `[ ]`; the same brackets after a value are an index.
+enum Tree[T] {
+    Leaf,
+    Node(Tree[T] left, T value, Tree[T] right)
+}
+
+struct Pair[A, B] {
+    A first;
+    B second;
+}
+
+class Counter[T] {
+    T[] seen;
+    Counter(T start) {
+        seen = [start];
+    }
+    void add(T x) {
+        seen.push(x);
+    }
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+struct Rules {
+    map[Color, (int => int)] by_color;
+    (int => int)[] in_turn;
+}
+
+int size(Tree[T] t) {
+    case (t) {
+        | Leaf => return 0;
+        | Node(l, _, r) => return size(l) + 1 + size(r);
+    }
+}
+
+T first(T[] xs) requires len(xs) > 0 {
+    return xs[0];
+}
+
+int twice(int x) {
+    return x * 2;
+}
+
+int next(int x) {
+    return x + 1;
+}
+
+map[Color, (int => int)] rules = {Red: twice, Green: next};
+
+int main() {
+    // lists of generic values, and generic values of lists
+    Tree[int][] trees = [Leaf, Node(Leaf, 1, Leaf)];
+    Tree[int[]] tree_of_lists = Node(Leaf, [1, 2], Leaf);
+    map[string, Tree[int][]] forests = {"small": trees, "none": []};
+    set[(int, string)] pairs = {(1, "a")};
+    map[string, map[string, int[]]] deep = {"a": {"b": [1, 2, 3]}};
+    Tree[Pair[int, string]]? maybe = none;
+    print(len(trees) + size(tree_of_lists));
+    print(len(forests["small"]));
+    print((1, "a") in pairs);
+    print(deep["a"]["b"][2]);
+    print(maybe == none);
+
+    // a struct, an enum case and a class, with their types written out
+    fixed pr = Pair[int, string]{first: 1, second: "one"};
+    fixed nothing = Tree[string].Leaf;
+    fixed one = Tree[string].Node(nothing, "x", nothing);
+    fixed c = Counter[float](1);
+    c.add(1.5);
+    print(pr.second);
+    print(size(one));
+    print(c.seen);
+
+    // a call with its type written out, next to indexing
+    fixed xs = [[7, 8], [9]];
+    print(first[int[]](xs)[1]);
+    print(first(xs[1]));
+    print(xs[0][first[int]([1])]);
+
+    // an element that is called: the name before `[` is a variable, so `[Red]` is an index
+    fixed local = rules;
+    fixed steps = [twice, next];
+    fixed held = Rules{by_color: rules, in_turn: steps};
+    print(local[Red](10));
+    print(rules[Green](10));
+    print(steps[1](10));
+    print(held.by_color[Red](4));
+    print(held.in_turn[0](4));
+    return 0;
+}

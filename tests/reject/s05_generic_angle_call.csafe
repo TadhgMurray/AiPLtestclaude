@@ -1,0 +1,9 @@
+// Breaks 5.5: a call names its type arguments between `[` and `]`.
+T first(T[] xs) requires len(xs) > 0 {
+    return xs[0];
+}
+
+int main() {
+    fixed n = first<int>([1, 2]); // ERROR
+    return n;
+}

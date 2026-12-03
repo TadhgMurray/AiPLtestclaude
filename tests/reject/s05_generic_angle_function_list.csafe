@@ -1,0 +1,9 @@
+// Breaks 5.5: a list of placeholders is written between `[` and `]`.
+Value lookup<Key, Value>(map[Key, Value] m, Key k) requires k in m { // ERROR
+    return m[k];
+}
+
+int main() {
+    print(lookup({"a": 1}, "a"));
+    return 0;
+}

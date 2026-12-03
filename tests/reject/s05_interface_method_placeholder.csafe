@@ -1,0 +1,8 @@
+// Breaks 5.5: a method listed in an interface has no placeholders of its own.
+interface Source {
+    T[] take[T](int n); // ERROR
+}
+
+int main() {
+    return 0;
+}

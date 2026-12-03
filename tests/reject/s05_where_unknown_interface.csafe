@@ -1,0 +1,9 @@
+// Breaks 5.5: what a placeholder must provide is an interface, or one of the built-in four.
+T larger(T a, T b) where T: Orderd { // ERROR
+    return a;
+}
+
+int main() {
+    print(larger(1, 2));
+    return 0;
+}

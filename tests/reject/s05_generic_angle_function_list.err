@@ -1,0 +1,7 @@
+s05_generic_angle_function_list.csafe:2:13: error: the type placeholders of `lookup` are listed between `[` and `]`, not `<` and `>`
+  |
+2 | Value lookup<Key, Value>(map[Key, Value] m, Key k) requires k in m { // ERROR
+  |             ^
+  = help: write `Value lookup[Key, Value](map[Key, Value] m, Key k)`
+
+csafe: 1 error

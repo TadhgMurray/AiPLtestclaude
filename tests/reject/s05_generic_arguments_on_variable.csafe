@@ -1,0 +1,10 @@
+// Breaks 5.5: after the name of a variable, `[...]` is an index, and a type is not a value to index with.
+int twice(int x) {
+    return x * 2;
+}
+
+int main() {
+    fixed steps = [twice];
+    print(steps[int](3)); // ERROR
+    return 0;
+}

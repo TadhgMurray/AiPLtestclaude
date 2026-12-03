@@ -1,0 +1,7 @@
+s05_generic_angle_type_arguments.csafe:3:8: error: type arguments are written between `[` and `]`, not `<` and `>`
+  |
+3 |     map<string, int[]> index = {}; // ERROR
+  |        ^
+  = help: write `map[string, int[]]`
+
+csafe: 1 error

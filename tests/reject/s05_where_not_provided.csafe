@@ -1,0 +1,21 @@
+// Breaks 5.5: each placeholder is used with a type that provides what `where` asks.
+interface Named {
+    string name();
+}
+
+struct City : Named {
+    string title;
+    string name() {
+        return title;
+    }
+}
+
+string first_name(map[K, V] m, K k) where K: Hashable, V: Named requires k in m {
+    return m[k].name();
+}
+
+int main() {
+    print(first_name({"a": City{title: "Lyon"}}, "a"));
+    print(first_name({"a": 5}, "a")); // ERROR
+    return 0;
+}

@@ -1,0 +1,6 @@
+s05_generic_case_as_type_argument.csafe:12:16: error: `Red` is a case of the enum `Color`, not a type
+   |
+12 |     print(same[Red](3)); // ERROR
+   |                ^^^
+
+csafe: 1 error

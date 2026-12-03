@@ -1,0 +1,10 @@
+// Breaks 5.5: the placeholders of a type are listed between `[` and `]`.
+enum Tree<T> { // ERROR
+    Leaf,
+    Node(Tree[T] left, T value, Tree[T] right)
+}
+
+int main() {
+    Tree[int] t = Leaf;
+    return 0;
+}

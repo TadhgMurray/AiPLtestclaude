@@ -1,0 +1,13 @@
+// Breaks 5.5: a declared type is not a placeholder, even with a one-letter name.
+struct P {
+    int x;
+}
+
+int weight(P p) where P: Ordered { // ERROR
+    return p.x;
+}
+
+int main() {
+    print(weight(P{x: 1}));
+    return 0;
+}

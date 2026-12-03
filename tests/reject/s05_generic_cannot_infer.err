@@ -1,0 +1,7 @@
+s05_generic_cannot_infer.csafe:7:16: error: cannot work out the type for `T` in `none_of` from this use
+  |
+7 |     fixed xs = none_of(); // ERROR
+  |                ^^^^^^^~~
+  = help: write it out, as in `none_of[...](...)`
+
+csafe: 1 error

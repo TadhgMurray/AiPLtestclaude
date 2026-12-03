@@ -1,0 +1,9 @@
+// Breaks 5.5: a placeholder that is only in the return type cannot be worked out from the arguments.
+T[] none_of() {
+    return [];
+}
+
+int main() {
+    fixed xs = none_of(); // ERROR
+    return len(xs);
+}

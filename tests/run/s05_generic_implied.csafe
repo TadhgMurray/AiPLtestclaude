@@ -1,0 +1,74 @@
+// 5.5: a type named by one capital letter in a signature is a placeholder of the function.
+
+// Placeholders are counted in the order they are first written: here B, then A.
+B second_of(A a, B b) {
+    return b;
+}
+
+// The same two, the other way round: A, then B.
+A first_of(A a, B b) {
+    return a;
+}
+
+// A placeholder that is only in the return type: the call has to name it.
+T[] none_of() {
+    return [];
+}
+
+T? last_of(T[] xs) {
+    if (len(xs) == 0) {
+        return none;
+    }
+    return xs[len(xs) - 1];
+}
+
+// Inside other types: the order is U (the return type), then T.
+U[] each(T[] xs, (T => U) f) {
+    U[] out = [];
+    for x in xs {
+        out.push(f(x));
+    }
+    return out;
+}
+
+// One letter, but declared: `P` and `Q` are types here, not placeholders.
+struct P {
+    int x;
+}
+
+enum Q {
+    Yes,
+    No
+}
+
+int weigh(P p, Q q) {
+    case (q) {
+        | Yes => return p.x;
+        | No => return 0;
+    }
+}
+
+// `P` stays a type next to a placeholder.
+T pick(P p, T small, T large) {
+    return p.x < 10 ? small : large;
+}
+
+int main() {
+    print(second_of(1, "two"));
+    print(second_of[string, int](1, "two"));
+    print(first_of(1, "two"));
+    print(first_of[int, string](1, "two"));
+    fixed empty = none_of[string]();
+    print(len(empty));
+    fixed float[] no_floats = none_of();
+    print(no_floats);
+    print(last_of([1, 2, 3]) ?? 0);
+    print(last_of[string]([]) ?? "nothing");
+    print(each([1, 2, 3], n => "<{n}>"));
+    print(each[string, int]([1, 2, 3], n => "<{n}>"));
+    print(weigh(P{x: 7}, Yes));
+    print(weigh(P{x: 7}, No));
+    print(pick(P{x: 3}, "small", "large"));
+    print(pick[float](P{x: 30}, 0.5, 2.5));
+    return 0;
+}

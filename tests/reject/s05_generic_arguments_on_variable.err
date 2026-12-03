@@ -1,0 +1,6 @@
+s05_generic_arguments_on_variable.csafe:8:11: error: `steps` is a variable, not a function, so it takes no type arguments
+  |
+8 |     print(steps[int](3)); // ERROR
+  |           ^^^^^~~~~~~~~
+
+csafe: 1 error

@@ -1,0 +1,63 @@
+// Type lists between `<` and `>`, as CSafe had them before and as other languages write
+// them: each place gets a message that shows what to write now.
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T> left, T value, Tree<T> right)
+}
+
+class Sorted<T: Ordered> {
+    T[] items = [];
+    U[] mapped<U>((T => U) f) {
+        return [f(x) for x in items];
+    }
+}
+
+T first<T>(T[] xs) requires len(xs) > 0 {
+    return xs[0];
+}
+
+Tree<T> insert<T: Ordered>(Tree<T> t, T v) {
+    return Node(t, v, Leaf);
+}
+
+V[] values<K: Hashable, V: Ordered>(map<K, V> m) {
+    return [];
+}
+
+U[] each<T, U>(T[] xs, (T => U) f) {
+    return [f(x) for x in xs];
+}
+
+Value lookup<Key, Value>(map<Key, Value> m, Key k) requires k in m {
+    return m[k];
+}
+
+stream<int> count_to(int n) {
+    for i in 0..n {
+        yield i;
+    }
+}
+
+int main() {
+    map<string, set<int>> index = {};
+    Tree<int>[] trees = [];
+    fixed n = first<int>([1, 2]);
+    fixed p = Pair<int, string>{first: 1, second: "one"};
+    fixed leaf = Tree<int>.Leaf;
+    fixed s = Sorted<int>{};
+    fixed names = s.mapped<string>(x => "{x}");
+    Mutex<int[]> results = Mutex([]);
+    // comparisons and shifts are not type lists
+    if (n < 3 && n > 1) {
+        print(1 << 2 >> 1);
+    }
+    if (0 < n > 0) {
+        print(n);
+    }
+    return 0;
+}

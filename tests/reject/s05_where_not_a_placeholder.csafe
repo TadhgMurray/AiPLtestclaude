@@ -1,0 +1,9 @@
+// Breaks 5.5: `where` names a placeholder of the function.
+T larger(T a, T b) where U: Ordered { // ERROR
+    return a;
+}
+
+int main() {
+    print(larger(1, 2));
+    return 0;
+}

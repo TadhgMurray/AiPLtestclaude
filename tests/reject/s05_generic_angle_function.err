@@ -1,0 +1,7 @@
+s05_generic_angle_function.csafe:2:10: error: the type placeholders of a function are not listed between `<` and `>`
+  |
+2 | T largest<T: Ordered>(T[] xs) requires len(xs) > 0 { // ERROR
+  |          ^
+  = help: write `T largest(T[] xs) where T: Ordered`: a type named by one capital letter is a placeholder without being listed
+
+csafe: 1 error

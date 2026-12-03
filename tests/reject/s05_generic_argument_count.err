@@ -1,0 +1,6 @@
+s05_generic_argument_count.csafe:7:11: error: `second_of` takes 2 type arguments, but 1 was given
+  |
+7 |     print(second_of[string](1, "two")); // ERROR
+  |           ^^^^^^^^^~~~~~~~~~~~~~~~~~~
+
+csafe: 1 error

@@ -1,0 +1,115 @@
+syntax_angle_generics.csafe:3:12: error: the type placeholders of `Pair` are listed between `[` and `]`, not `<` and `>`
+  |
+3 | struct Pair<A, B> {
+  |            ^
+  = help: write `Pair[A, B]`
+
+syntax_angle_generics.csafe:8:10: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
+  |
+8 | enum Tree<T> {
+  |          ^
+  = help: write `Tree[T]`
+
+syntax_angle_generics.csafe:10:14: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+10 |     Node(Tree<T> left, T value, Tree<T> right)
+   |              ^
+   = help: write `Tree[T]`
+
+syntax_angle_generics.csafe:13:13: error: the type placeholders of `Sorted` are listed between `[` and `]`, not `<` and `>`
+   |
+13 | class Sorted<T: Ordered> {
+   |             ^
+   = help: write `Sorted[T: Ordered]`
+
+syntax_angle_generics.csafe:15:15: error: the type placeholders of a function are not listed between `<` and `>`
+   |
+15 |     U[] mapped<U>((T => U) f) {
+   |               ^
+   = help: write `U[] mapped((T => U) f)`: a type named by one capital letter is a placeholder without being listed
+
+syntax_angle_generics.csafe:20:8: error: the type placeholders of a function are not listed between `<` and `>`
+   |
+20 | T first<T>(T[] xs) requires len(xs) > 0 {
+   |        ^
+   = help: write `T first(T[] xs)`: a type named by one capital letter is a placeholder without being listed
+
+syntax_angle_generics.csafe:24:15: error: the type placeholders of a function are not listed between `<` and `>`
+   |
+24 | Tree<T> insert<T: Ordered>(Tree<T> t, T v) {
+   |               ^
+   = help: write `Tree[T] insert(Tree[T] t, T v) where T: Ordered`: a type named by one capital letter is a placeholder without being listed
+
+syntax_angle_generics.csafe:28:11: error: the type placeholders of `values` are listed between `[` and `]`, not `<` and `>`
+   |
+28 | V[] values<K: Hashable, V: Ordered>(map<K, V> m) {
+   |           ^
+   = help: write `V[] values[K: Hashable, V: Ordered](map[K, V] m)`
+
+syntax_angle_generics.csafe:32:9: error: the type placeholders of `each` are listed between `[` and `]`, not `<` and `>`
+   |
+32 | U[] each<T, U>(T[] xs, (T => U) f) {
+   |         ^
+   = help: write `U[] each[T, U](T[] xs, (T => U) f)`
+
+syntax_angle_generics.csafe:36:13: error: the type placeholders of `lookup` are listed between `[` and `]`, not `<` and `>`
+   |
+36 | Value lookup<Key, Value>(map<Key, Value> m, Key k) requires k in m {
+   |             ^
+   = help: write `Value lookup[Key, Value](map[Key, Value] m, Key k)`
+
+syntax_angle_generics.csafe:40:7: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+40 | stream<int> count_to(int n) {
+   |       ^
+   = help: write `stream[int]`
+
+syntax_angle_generics.csafe:47:8: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+47 |     map<string, set<int>> index = {};
+   |        ^
+   = help: write `map[string, set[int]]`
+
+syntax_angle_generics.csafe:48:9: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+48 |     Tree<int>[] trees = [];
+   |         ^
+   = help: write `Tree[int]`
+
+syntax_angle_generics.csafe:49:20: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+49 |     fixed n = first<int>([1, 2]);
+   |                    ^
+   = help: write `first[int]`
+
+syntax_angle_generics.csafe:50:19: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+50 |     fixed p = Pair<int, string>{first: 1, second: "one"};
+   |                   ^
+   = help: write `Pair[int, string]`
+
+syntax_angle_generics.csafe:51:22: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+51 |     fixed leaf = Tree<int>.Leaf;
+   |                      ^
+   = help: write `Tree[int]`
+
+syntax_angle_generics.csafe:52:21: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+52 |     fixed s = Sorted<int>{};
+   |                     ^
+   = help: write `Sorted[int]`
+
+syntax_angle_generics.csafe:53:27: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+53 |     fixed names = s.mapped<string>(x => "{x}");
+   |                           ^
+   = help: write `mapped[string]`
+
+syntax_angle_generics.csafe:54:10: error: type arguments are written between `[` and `]`, not `<` and `>`
+   |
+54 |     Mutex<int[]> results = Mutex([]);
+   |          ^
+   = help: write `Mutex[int[]]`
+
+csafe: 19 errors

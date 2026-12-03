@@ -1,0 +1,5 @@
+// Breaks 3.4: `where` is a reserved word.
+int main() {
+    int where = 3; // ERROR
+    return 0;
+}

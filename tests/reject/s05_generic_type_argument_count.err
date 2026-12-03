@@ -1,0 +1,6 @@
+s05_generic_type_argument_count.csafe:8:5: error: `Pair` needs 2 type arguments, as in `Pair[...]`
+  |
+8 |     Pair[int] p = Pair[int, int]{first: 1, second: 2}; // ERROR
+  |     ^^^^
+
+csafe: 1 error

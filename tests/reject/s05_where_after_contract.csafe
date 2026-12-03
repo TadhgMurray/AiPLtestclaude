@@ -1,0 +1,9 @@
+// Breaks 5.5: `where` comes before the contracts.
+T largest(T[] xs) requires len(xs) > 0 where T: Ordered { // ERROR
+    return xs[0];
+}
+
+int main() {
+    print(largest([1]));
+    return 0;
+}

@@ -1,0 +1,105 @@
+// 5.5: a method of a generic type uses the type's placeholders, and may have its own.
+struct Pair[A, B] {
+    A first;
+    B second;
+
+    // `A` and `B` belong to `Pair`; nothing is implied.
+    Pair[B, A] flipped() {
+        return Pair[B, A]{first: second, second: first};
+    }
+
+    // `C` is the method's own.
+    Pair[A, C] with_second(C other) {
+        return Pair[A, C]{first: first, second: other};
+    }
+}
+
+class Stack[T] {
+    T[] items = [];
+
+    void push(T x) {
+        items.push(x);
+    }
+
+    int size() {
+        return len(items);
+    }
+
+    // `U` belongs to the method, `T` to the stack.
+    U[] mapped((T => U) f) {
+        return [f(x) for x in items];
+    }
+
+    // The method's own placeholders, in the order written: R, then S.
+    R folded(S seed, ((S, T) => R) last, ((S, T) => S) step) requires len(items) > 0 {
+        S acc = seed;
+        for i in 0..len(items) - 1 {
+            acc = step(acc, items[i]);
+        }
+        return last(acc, items[len(items) - 1]);
+    }
+
+    // What the method's placeholder must provide.
+    K best((T => K) key) where K: Ordered requires len(items) > 0 {
+        K top = key(items[0]);
+        for x in items {
+            if (key(x) > top) {
+                top = key(x);
+            }
+        }
+        return top;
+    }
+}
+
+enum Tree[T] {
+    Leaf,
+    Node(Tree[T] left, T value, Tree[T] right)
+}
+
+Tree[T] insert(Tree[T] t, T v) where T: Ordered {
+    case (t) {
+        | Leaf => return Node(Leaf, v, Leaf);
+        | Node(l, x, r) => {
+            if (v < x) {
+                return Node(insert(l, v), x, r);
+            }
+            return Node(l, x, insert(r, v));
+        }
+    }
+}
+
+T[] in_order(Tree[T] t) {
+    case (t) {
+        | Leaf => return [];
+        | Node(l, x, r) => return in_order(l) + [x] + in_order(r);
+    }
+}
+
+int main() {
+    fixed p = Pair[int, string]{first: 1, second: "one"};
+    fixed q = p.flipped();
+    print(q.first);
+    fixed r = p.with_second(2.5);
+    print(r.second);
+    fixed r2 = p.with_second[bool](true);
+    print(r2.second);
+
+    fixed s = Stack[int]{};
+    s.push(3);
+    s.push(4);
+    s.push(5);
+    print(s.size());
+    print(s.mapped(n => "<{n}>"));
+    print(s.mapped[float](n => float(n) / 2.0));
+    print(s.folded(0, (acc, x) => "{acc} then {x}", (acc, x) => acc + x));
+    print(s.folded[string, int](10, (acc, x) => "{acc} then {x}", (acc, x) => acc + x));
+    print(s.best(n => -n));
+    print(s.best[string](n => "k{n}"));
+
+    Tree[string] words = Leaf;
+    for w in ["pear", "apple", "quince"] {
+        words = insert(words, w);
+    }
+    print(in_order(words));
+    return 0;
+}

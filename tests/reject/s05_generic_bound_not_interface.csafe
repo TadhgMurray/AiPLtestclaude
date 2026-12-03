@@ -1,0 +1,13 @@
+// Breaks 5.5: what a placeholder must provide is an interface, not any type.
+struct Point {
+    int x;
+}
+
+struct Line[T: Point] { // ERROR
+    T from;
+    T to;
+}
+
+int main() {
+    return 0;
+}

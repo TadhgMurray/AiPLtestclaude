@@ -1,0 +1,6 @@
+s05_where_after_contract.csafe:2:40: error: `where` comes right after the parameters, before `requires`, `ensures` and `decreases`
+  |
+2 | T largest(T[] xs) requires len(xs) > 0 where T: Ordered { // ERROR
+  |                                        ^^^^^
+
+csafe: 1 error

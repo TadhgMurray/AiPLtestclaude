@@ -1,0 +1,5 @@
+// Breaks 5.5: type arguments go between `[` and `]`.
+int main() {
+    map<string, int[]> index = {}; // ERROR
+    return len(index);
+}
