@@ -1,0 +1,31 @@
+// Multiply two n-by-n matrices held in two-dimensional arrays: `bench/matmul.csafe`
+// with the lists replaced. The length is in the type, so no index is tested.
+fixed int n = 400;
+
+void matmul(ref float[n][n] a, ref float[n][n] b, ref float[n][n] c) {
+    for i in 0..n {
+        for k in 0..n {
+            fixed aik = a[i][k];
+            for j in 0..n {
+                c[i][j] += aik * b[k][j];
+            }
+        }
+    }
+}
+
+int main() {
+    float[n][n] a = [[0.0] * n] * n;
+    float[n][n] b = [[0.0] * n] * n;
+    float[n][n] c = [[0.0] * n] * n;
+    for i in 0..n {
+        for j in 0..n {
+            a[i][j] = float((i * n + j) % 7) * 0.5;
+            b[i][j] = float((i * n + j) % 5) - 1.0;
+        }
+    }
+    matmul(ref a, ref b, ref c);
+    float trace = 0.0;
+    for i in 0..n { trace += c[i][i]; }
+    print(trace);
+    return 0;
+}
