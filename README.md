@@ -70,6 +70,7 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 | `lib/` | The standard library, written in CSafe |
 | `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, expected messages and expected stop reports |
 | `bench/` | Benchmarks, each in CSafe and C++ |
+| `examples/` | Twelve complete programs (calculator, Life, Mandelbrot, bank, Dijkstra, a Brainf*** VM, C and Python callers, ...) with their expected output; `make examples` builds and runs them with both back ends |
 
 ## Status
 

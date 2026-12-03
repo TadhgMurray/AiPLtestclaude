@@ -1,0 +1,130 @@
+// A tiny text adventure played from a script: a state machine in CSafe.
+//
+// Shows: plain enums as states, enums with data as commands, `case` on a
+// tuple of (command, room), a struct as the game state that is passed by
+// value and returned updated, sets (inventory), maps (exits), optionals,
+// `string` methods, and a pure `step` function that is easy to test.
+//
+// Run:  csafe run examples/adventure.csafe                     (the built-in script)
+//       csafe run examples/adventure.csafe "look" "take lamp"  (your own moves)
+enum Room { Cellar, Hall, Library, Garden, Vault }
+
+enum Command {
+    Go(string direction),
+    Take(string item),
+    Use(string item),
+    Look,
+    Inventory,
+    Unknown(string text)
+}
+
+struct Game {
+    Room room;
+    set<string> bag;
+    set<string> opened;       // things already unlocked
+    int moves;
+    bool won;
+}
+
+string name_of(Room r) {
+    | Cellar => return "the cellar";
+    | Hall => return "the great hall";
+    | Library => return "the library";
+    | Garden => return "the garden";
+    | Vault => return "the vault";
+}
+
+// Where each door leads: (room, direction) -> room
+Room? exit(Room from, string dir) {
+    | (Cellar, "up") => return Hall;
+    | (Hall, "down") => return Cellar;
+    | (Hall, "east") => return Library;
+    | (Library, "west") => return Hall;
+    | (Hall, "north") => return Garden;
+    | (Garden, "south") => return Hall;
+    | (Garden, "down") => return Vault;
+    | (Vault, "up") => return Garden;
+    | _ => return none;
+}
+
+// What lies on the floor of each room at the start.
+map<string, Room> items = {"lamp": Cellar, "book": Library, "key": Garden, "crown": Vault};
+
+Command parse(string line) {
+    fixed words = line.trim().lower().split(" ");
+    fixed verb = words[0];
+    fixed rest = len(words) > 1 ? words[1] : "";
+    if (verb == "go" || verb == "walk") { return Go(rest); }
+    if (verb == "take" || verb == "get") { return Take(rest); }
+    if (verb == "use") { return Use(rest); }
+    if (verb == "look") { return Look; }
+    if (verb == "inventory" || verb == "i") { return Inventory; }
+    return Unknown(line);
+}
+
+// One move: the new state and what the game says. Nothing is printed here.
+(Game, string) step(Game g, Command cmd) {
+    Game next = g;
+    next.moves += 1;
+    case (cmd) {
+        | Go(dir) => {
+            fixed to = exit(g.room, dir);
+            if (to == none) { return (next, "You cannot go {dir} from {name_of(g.room)}."); }
+            if (to == Library && !("lamp" in g.bag)) {
+                return (next, "It is too dark to enter the library without a light.");
+            }
+            if (to == Vault && !("vault" in g.opened)) {
+                return (next, "A steel hatch blocks the way down. It is locked.");
+            }
+            next.room = to;
+            return (next, "You walk {dir} to {name_of(to)}.");
+        }
+        | Take(item) => {
+            fixed home = items.get(item);
+            if (home == none) { return (next, "There is no {item}."); }
+            if (item in g.bag) { return (next, "You already have the {item}."); }
+            if (home != g.room) { return (next, "The {item} is not here."); }
+            next.bag.add(item);
+            if (item == "crown") { next.won = true; }
+            return (next, "Taken: {item}.");
+        }
+        | Use(item) => {
+            if (!(item in g.bag)) { return (next, "You have no {item}."); }
+            if (item == "key" && g.room == Garden) {
+                next.opened.add("vault");
+                return (next, "The hatch in the garden floor clicks open.");
+            }
+            if (item == "book") { return (next, "It says: the key is hidden where flowers grow."); }
+            return (next, "Nothing happens.");
+        }
+        | Look => return (next, "You are in {name_of(g.room)}.");
+        | Inventory => {
+            if (len(g.bag) == 0) { return (next, "You carry nothing."); }
+            return (next, "You carry: {sorted(g.bag.items()).join(", ")}.");
+        }
+        | Unknown(text) => return (next, "I do not understand `{text}`.");
+    }
+}
+
+int main(string[] args) {
+    string[] script = args;
+    if (len(script) == 0) {
+        script = ["look", "go up", "go east", "take lamp", "go east", "go down", "take lamp", "go up",
+                  "go east", "take book", "use book", "go west", "go north", "go down", "take key",
+                  "dance", "take sword", "use key", "i", "go down", "look", "take crown", "go up"];
+    }
+    Game g = Game { room: Cellar, bag: {}, opened: {}, moves: 0, won: false };
+    int turn = 0;
+    for line in script {
+        turn++;
+        fixed result = step(g, parse(line));
+        g = result.0;
+        print("{turn:2}. {line:12} {result.1}");
+        if (g.won) {
+            print("You found the crown in {g.moves} moves. You win!");
+            return 0;
+        }
+    }
+    print("The script ended in {name_of(g.room)} after {g.moves} moves.");
+    return 0;
+}

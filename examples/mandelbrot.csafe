@@ -1,0 +1,111 @@
+// The Mandelbrot set as ASCII art, computed in parallel.
+//
+// Shows: `parallel for` where each pass owns one row of a flat list (the
+// compiler proves the passes cannot collide), `reduce`, a `Mutex` guarding a
+// shared histogram, a parallel comprehension, writing a PPM picture with `fs`.
+//
+// Run:  csafe run examples/mandelbrot.csafe             (prints the picture)
+//       csafe run examples/mandelbrot.csafe out.ppm     (also writes a colour PPM)
+// The result is the same on every run and with any number of threads
+// (CSAFE_THREADS=1 ... 64): `reduce` combines in a fixed order.
+import fs;
+
+fixed int width = 72;
+fixed int height = 30;
+fixed int max_iter = 200;
+
+// How many steps z -> z*z + c takes to leave the circle of radius 2 (or max_iter).
+int escape_time(float cr, float ci) {
+    float zr = 0.0;
+    float zi = 0.0;
+    int n = 0;
+    while (n < max_iter && zr * zr + zi * zi <= 4.0) {
+        fixed t = zr * zr - zi * zi + cr;
+        zi = 2.0 * zr * zi + ci;
+        zr = t;
+        n++;
+    }
+    return n;
+}
+
+string glyph(int n) {
+    fixed shades = " .:-=+*#%@";
+    if (n >= max_iter) { return "@"; }
+    fixed k = min(n / 3, 8);
+    return shades[k..k + 1];
+}
+
+Result<int, string> write_ppm(string path, int[] counts) {
+    string body = "P3\n{width} {height}\n255\n";
+    for n in counts {
+        fixed r = n >= max_iter ? 0 : (n * 9) % 256;
+        fixed g = n >= max_iter ? 0 : (n * 5) % 256;
+        fixed b = n >= max_iter ? 0 : 255 - (n * 7) % 256;
+        body = body + "{r} {g} {b}\n";
+    }
+    return fs.write_file(path, body);
+}
+
+int main(string[] args) {
+    fixed w = width;
+    fixed h = height;
+    int[] counts = [0] * (w * h);
+
+    // Every pass `y` writes only the stripe y*width .. y*width+width of `counts`.
+    parallel for y in 0..h {
+        for x in 0..w {
+            fixed cr = -2.2 + 3.2 * float(x) / float(w);
+            fixed ci = -1.2 + 2.4 * float(y) / float(h);
+            counts[y * w + x] = escape_time(cr, ci);
+        }
+    }
+
+    for y in 0..height {
+        string line = "";
+        for x in 0..width { line = line + glyph(counts[y * width + x]); }
+        print(line);
+    }
+
+    // `reduce`: each task sums its own rows, the partial sums are combined in order.
+    int inside = 0;
+    int work = 0;
+    int slowest = 0;
+    parallel for n in counts reduce (inside: +, work: +, slowest: max) {
+        if (n >= max_iter) { inside++; }
+        work += n;
+        slowest = max(slowest, n);
+    }
+    print("{inside} of {len(counts)} points never escaped; {work} iterations in all; slowest escape {slowest}");
+
+    // A shared structure needs a Mutex: a histogram of escape times by decade.
+    fixed Mutex<map<int, int>> histogram = Mutex({});
+    parallel for y in 0..height {
+        for x in 0..width {
+            fixed bucket = counts[y * width + x] / 50;
+            lock (histogram) as hist {
+                hist[bucket] = (hist.get(bucket) ?? 0) + 1;
+            }
+        }
+    }
+    lock (histogram) as hist {
+        for b in sorted(hist.keys()) { print("escape time {b * 50}..{b * 50 + 49}: {hist[b]} points"); }
+    }
+
+    // A parallel comprehension keeps the order of its input.
+    fixed row_totals = parallel [sum_row(counts, y) for y in 0..height];
+    print("busiest row: {row_totals.index_of(row_totals.max() ?? 0) ?? -1}");
+
+    if (len(args) > 0) {
+        case (write_ppm(args[0], counts)) {
+            | Ok(n) => print("wrote {n} bytes to {args[0]}");
+            | Err(why) => { print(why); return 1; }
+        }
+    }
+    return 0;
+}
+
+int sum_row(int[] counts, int y) requires 0 <= y < height {
+    int total = 0;
+    for x in 0..width { total += counts[y * width + x]; }
+    return total;
+}

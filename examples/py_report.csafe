@@ -1,0 +1,77 @@
+// Calling Python: statistics, JSON, regular expressions and exact fractions.
+//
+// Shows: `import python` (whole modules, with `as`), values that stay in
+// Python (`Py`) and values converted to CSafe types (with a run-time check),
+// handing CSafe lists, maps and tuples to Python, calling methods on `Py`
+// values, and `Py.attempt` to turn a Python exception into a `Result`.
+// Foreign code is not proved: `--explain` lists it as trusted.
+//
+// Needs the C back end and Python's development files (`python3-config`):
+//   csafe run examples/py_report.csafe
+import python json;
+import python statistics as stats;
+import python re;
+import python fractions;
+
+struct Student {
+    string name;
+    int[] scores;
+}
+
+float mean_of(int[] xs) {
+    fixed float m = stats.mean(xs);          // a Python float becomes a CSafe float
+    return m;
+}
+
+void main() {
+    fixed class_list = [
+        Student { name: "ada", scores: [93, 88, 97] },
+        Student { name: "brook", scores: [71, 64, 80] },
+        Student { name: "chen", scores: [85, 85, 90] },
+        Student { name: "dara", scores: [55, 92, 70] }
+    ];
+
+    // CSafe lists and maps are converted to Python objects on the way in
+    map<string, int[]> by_name = {};
+    for s in class_list { by_name[s.name] = s.scores; }
+    fixed string text = json.dumps(by_name);
+    print("as JSON: {text}");
+
+    // and back: a Py value is checked and converted where a CSafe type is wanted
+    fixed Py doc = json.loads(text);
+    print("{len(doc)} students; first key {[k for k in doc][0]}");
+    fixed int[] chen = doc["chen"];
+    print("chen: {chen}, mean {mean_of(chen)}");
+
+    // calling Python functions with CSafe arguments
+    for s in class_list {
+        fixed m = mean_of(s.scores);
+        fixed float spread = stats.stdev(s.scores);
+        print("{s.name:6} mean {m:.2} stdev {spread:.2} median {stats.median(s.scores)}");
+    }
+    int[] all = [];
+    for s in class_list { all = all + s.scores; }
+    print("everyone: mean {float(stats.mean(all)):.2}, mode {stats.mode(all)}, median {stats.median(all)}");
+
+    // a Py value can be indexed, iterated and used with operators
+    fixed Py sorted_scores = doc["dara"];
+    print("dara has {len(sorted_scores)} scores, the last is {int(sorted_scores[2])}");
+
+    // regular expressions
+    fixed line = "ada:93 brook:71 chen:85 dara:55";
+    fixed Py found = re.findall("(\\w+):(\\d+)", line);
+    fixed (string, string)[] pairs = found;
+    print("regex found {pairs}");
+    fixed string tidy = re.sub("\\s+", " ", "  too    many   spaces  ").strip();
+    print("tidied: `{tidy}`");
+
+    // exact arithmetic with Python's Fraction
+    fixed Py third = fractions.Fraction(1, 3);
+    fixed Py sum = third + fractions.Fraction(1, 6);
+    print("1/3 + 1/6 = {string(sum)}");
+
+    // Python errors are stops, unless you ask for a Result
+    print(Py.attempt(() => float(stats.mean([]))));
+    print(Py.attempt(() => string(json.loads("\{oops}"))));
+    print(Py.attempt(() => int(stats.mean([2, 4]))));
+}

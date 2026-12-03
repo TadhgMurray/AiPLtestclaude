@@ -1,0 +1,10 @@
+check    crc32 cbf43926  adler32 091e01de  fnv1a bb86b11c
+empty    crc32 00000000  adler32 00000001  fnv1a 811c9dc5
+hello    crc32 ffab723a  adler32 1d540489  fnv1a 4d0ea41d
+sample   crc32 6b0837cb  adler32 01c39260  fnv1a d0788372
+array_sum 31
+1000 = 142 * 7 + 6
+hypot(3, 4) = 5.0, ldexp(3, 4) = 48.0
+abs(-5) = 5
+clamp01: 0.0 0.25 1.0
+fnv1a(a) * 3 wrapped: ac247b84

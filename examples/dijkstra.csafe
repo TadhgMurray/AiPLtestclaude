@@ -1,0 +1,159 @@
+// Shortest paths in a road map (Dijkstra) with a generic binary heap.
+//
+// Shows: a generic class (`Heap<T: Ordered>`), maps of lists, sets, tuples
+// as heap entries, optionals (`prev.get(...)`), parsing text with `split`,
+// `Result`/`try` for bad input, command-line arguments.
+//
+// Run:  csafe run examples/dijkstra.csafe                 (a demo)
+//       csafe run examples/dijkstra.csafe Oslo Lund       (another route)
+
+// A min-heap kept in a list: the smallest element is `items[0]`.
+class Heap<T: Ordered> {
+    T[] items = [];
+
+    int size() { return len(items); }
+
+    void push(T x) {
+        items.push(x);
+        int i = len(items) - 1;
+        while (i > 0) {
+            fixed parent = (i - 1) / 2;
+            if (!(items[i] < items[parent])) { break; }
+            items[i], items[parent] = items[parent], items[i];
+            i = parent;
+        }
+    }
+
+    T? pop() {
+        fixed n = len(items);
+        if (n == 0) { return none; }
+        fixed top = items[0];
+        fixed last = items.pop();
+        if (n > 1) {
+            items[0] = last;
+            int i = 0;
+            while (true) {
+                fixed l = 2 * i + 1;
+                fixed r = l + 1;
+                int smallest = i;
+                if (l < len(items) && items[l] < items[smallest]) { smallest = l; }
+                if (r < len(items) && items[r] < items[smallest]) { smallest = r; }
+                if (smallest == i) { break; }
+                items[i], items[smallest] = items[smallest], items[i];
+                i = smallest;
+            }
+        }
+        return top;
+    }
+}
+
+struct Road {
+    string to;
+    int km;
+}
+
+// "Oslo Lund 590" per line; roads go both ways.
+Result<map<string, Road[]>, string> parse_map(string[] text) {
+    map<string, Road[]> graph = {};
+    for n, line in text {
+        fixed parts = line.trim().split(" ");
+        if (len(parts) == 1 && len(parts[0]) == 0) { continue; }
+        if (len(parts) != 3) { return Err("line {n + 1}: expected `from to km`, got `{line}`"); }
+        fixed km = parse_int(parts[2]);
+        if (km == none || km <= 0) { return Err("line {n + 1}: bad distance `{parts[2]}`"); }
+        for (a, b) in [(parts[0], parts[1]), (parts[1], parts[0])] {
+            if (!(a in graph)) { graph[a] = []; }
+            graph[a].push(Road { to: b, km: km });
+        }
+    }
+    return Ok(graph);
+}
+
+// Distance to every city reachable from `start`, and the city we came from.
+(map<string, int>, map<string, string>) dijkstra(map<string, Road[]> graph, string start) {
+    map<string, int> dist = {start: 0};
+    map<string, string> prev = {};
+    set<string> done = {};
+    fixed queue = Heap<(int, string)>{};
+    queue.push((0, start));
+    while (queue.size() > 0) {
+        fixed top = queue.pop();
+        if (top == none) { break; }
+        fixed d = top.0;
+        fixed city = top.1;
+        if (city in done) { continue; }
+        done.add(city);
+        for road in graph.get(city) ?? [] {
+            fixed nd = d + road.km;
+            fixed known = dist.get(road.to);
+            if (known == none || nd < known) {
+                dist[road.to] = nd;
+                prev[road.to] = city;
+                queue.push((nd, road.to));
+            }
+        }
+    }
+    return (dist, prev);
+}
+
+string[] path_to(map<string, string> prev, string start, string goal) {
+    string[] path = [goal];
+    string at = goal;
+    while (at != start) {
+        fixed before = prev.get(at);
+        if (before == none) { return []; }
+        path.push(before);
+        at = before;
+    }
+    return reversed(path);
+}
+
+fixed string[] roads = [
+    "Oslo Stockholm 520",
+    "Oslo Gothenburg 290",
+    "Gothenburg Stockholm 470",
+    "Gothenburg Malmo 280",
+    "Malmo Copenhagen 40",
+    "Copenhagen Aarhus 190",
+    "Malmo Stockholm 610",
+    "Stockholm Helsinki 400",
+    "Helsinki Tallinn 90",
+    "Aarhus Hamburg 300",
+    "Copenhagen Hamburg 300",
+    "Lund Malmo 20",
+    "Kiruna Narvik 150"
+];
+
+int main(string[] args) {
+    fixed start = len(args) > 0 ? args[0] : "Oslo";
+    fixed goal = len(args) > 1 ? args[1] : "Hamburg";
+
+    // the heap works on any ordered type
+    fixed h = Heap<int>{};
+    for x in [5, 3, 8, 1, 9, 2] { h.push(x); }
+    string[] order = [];
+    while (h.size() > 0) { order.push(string(h.pop() ?? -1)); }
+    print("heap sorts: {order.join(" ")}");
+
+    case (parse_map(roads)) {
+        | Err(why) => { print("bad map: {why}"); return 1; }
+        | Ok(graph) => {
+            fixed found = dijkstra(graph, start);
+            fixed dist = found.0;
+            fixed prev = found.1;
+            print("{len(graph)} cities, {len(dist)} reachable from {start}");
+            for city in sorted(dist.keys()) {
+                print("  {city:12} {dist[city]:5} km");
+            }
+            fixed path = path_to(prev, start, goal);
+            if (len(path) == 0) {
+                print("no route from {start} to {goal}");
+            } else {
+                print("route: {path.join(" -> ")} ({dist.get(goal) ?? 0} km)");
+            }
+            print("Narvik from {start}: {path_to(prev, start, "Narvik")}");
+        }
+    }
+    print(parse_map(["Oslo Lund far"]));
+    return 0;
+}

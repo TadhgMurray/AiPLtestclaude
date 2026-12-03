@@ -1,0 +1,8 @@
+examples/data/sample.txt: 7 lines, 85 words, 29 distinct (stop words left out)
+  the          ########### 11
+  it           ########## 10
+  was          ########## 10
+  age          ## 2
+  all          ## 2
+18 words occur only once, e.g. ["belief", "best", "darkness", "despair"]
+longest (11 letters): ["foolishness", "incredulity"]

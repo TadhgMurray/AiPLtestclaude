@@ -1,0 +1,73 @@
+// Calling C: a local header of checksum functions plus the C math library.
+//
+// Shows: `import c` with a system header (`<math.h>`, `<stdlib.h>`) and a header
+// next to this file (`checksum.h`), CSafe types on C functions, sized integers
+// (`u32`), `string` and list arguments, a `ref` out-parameter, `requires` /
+// `ensures` written on a C function, and a `= "expression"` declaration.
+// Foreign code cannot be proved, so `--explain` lists it as trusted.
+//
+// Needs the C back end (the default; `--backend native` cannot link C). Run it
+// from the repository root, because it reads examples/data/sample.txt:
+//   csafe run examples/c_checksums.csafe
+//   csafe build --explain examples/c_checksums.csafe     (see "foreign code")
+import fs;
+
+import c "<math.h>", "<stdlib.h>", "checksum.h" link "m" {
+    u32 fnv1a(string s);
+    u32 adler32(string s);
+    u32 crc32(string s);
+    int array_sum(int[] xs, int n);
+    int divmod(int a, int b, ref int rem) requires b != 0;
+    float hypot(float x, float y);
+    float ldexp(float x, i32 e);
+    i32 abs(i32 x) requires x > -2147483648 ensures result >= 0;
+    float clamp01(float x) = "(($1) < 0.0 ? 0.0 : (($1) > 1.0 ? 1.0 : ($1)))";
+}
+
+string hex(u32 n) {
+    fixed digits = "0123456789abcdef";
+    string out = "";
+    int v = int(n);
+    for _ in 0..8 {
+        fixed d = v % 16;
+        out = digits[d..d + 1] + out;
+        v = v / 16;
+    }
+    return out;
+}
+
+void show(string label, string text) {
+    print("{label:8} crc32 {hex(crc32(text))}  adler32 {hex(adler32(text))}  fnv1a {hex(fnv1a(text))}");
+}
+
+int main() {
+    // the well-known check values: crc32("123456789") is cbf43926
+    show("check", "123456789");
+    show("empty", "");
+    show("hello", "hello, world");
+
+    // the same functions on the contents of a file
+    case (fs.read_file("examples/data/sample.txt")) {
+        | Ok(text) => show("sample", text);
+        | Err(why) => print(why);
+    }
+
+    // a list goes to C as pointer and length
+    fixed xs = [3, 1, 4, 1, 5, 9, 2, 6];
+    print("array_sum {array_sum(xs, len(xs))}");
+
+    // `ref` gives C a pointer to a local variable
+    int rem = 0;
+    fixed q = divmod(1000, 7, ref rem);
+    print("1000 = {q} * 7 + {rem}");
+
+    // the C library's own functions, with CSafe types
+    print("hypot(3, 4) = {hypot(3.0, 4.0)}, ldexp(3, 4) = {ldexp(3.0, i32(4))}");
+    print("abs(-5) = {abs(i32(-5))}");
+    print("clamp01: {clamp01(-0.5)} {clamp01(0.25)} {clamp01(7.0)}");
+
+    // u32 arithmetic wraps like in C only with the wrapping operators
+    fixed h = fnv1a("a");
+    print("fnv1a(a) * 3 wrapped: {hex(h *% 3)}");
+    return 0;
+}

@@ -30,6 +30,10 @@ build/csafe_rt_debug.bin: runtime/native_rt.c runtime/csafe_rt.h src/x64_abi.h
 test: all
 	./tests/run_tests.sh
 
+# Build and run the programs in examples/ with both back ends and compare their output
+examples: all
+	./examples/run.sh
+
 # The second implementation: the same compiler with its parts written by hand in
 # x86-64 assembly. Every asm/NAME.asm stands in for src/NAME.c; parts not yet
 # written in assembly are still taken from the C sources, so the result can be
@@ -81,4 +85,4 @@ leaks: all build/csafe_rt_debug.bin
 clean:
 	rm -rf build
 
-.PHONY: all test clean asm compare asm-check asm-layouts leaks fuzz
+.PHONY: all test examples clean asm compare asm-check asm-layouts leaks fuzz

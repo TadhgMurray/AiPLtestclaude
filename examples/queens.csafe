@@ -1,0 +1,137 @@
+// N-queens as a lazy stream of solutions, plus a few lazy sequences.
+//
+// Shows: generators (`stream<T>`, `yield`), a recursive generator, lazy and
+// endless streams (primes, fibonacci), generic stream helpers (`take`,
+// `keep`, `each`), lambdas passed to generics, comprehensions, `zip`,
+// `for i, x in stream`, and `s.next()` for pulling one value by hand.
+//
+// Run:  csafe run examples/queens.csafe
+//       csafe run examples/queens.csafe 10            (board size, default 6)
+
+// All ways to put queens on the first rows of an n x n board. `cols[r]` is the
+// column of the queen in row r. Rows are filled one at a time.
+stream<int[]> place(int n, int[] cols) {
+    fixed row = len(cols);
+    if (row == n) {
+        yield cols;
+        return;
+    }
+    for c in 0..n {
+        if (safe(cols, c)) {
+            for solution in place(n, cols + [c]) { yield solution; }
+        }
+    }
+}
+
+// Can a queen go in column `c` of the next row?
+bool safe(int[] cols, int c) {
+    fixed row = len(cols);
+    for r, other in cols {
+        if (other == c) { return false; }                       // same column
+        if (abs(other - c) == row - r) { return false; }        // same diagonal
+    }
+    return true;
+}
+
+
+string board(int[] cols) {
+    string out = "";
+    for c in cols {
+        for x in 0..len(cols) { out = out + (x == c ? "Q " : ". "); }
+        out = out + "\n";
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- lazy sequences
+
+stream<int> naturals(int from) {
+    int n = from;
+    while (true) { yield n; n++; }
+}
+
+stream<int> primes() {
+    int[] found = [];
+    for n in naturals(2) {
+        bool prime = true;
+        for p in found {
+            if (p * p > n) { break; }
+            if (n % p == 0) { prime = false; break; }
+        }
+        if (prime) {
+            found.push(n);
+            yield n;
+        }
+    }
+}
+
+stream<int> fibonacci() {
+    int a = 0;
+    int b = 1;
+    while (true) {
+        yield a;
+        a, b = b, a + b;
+    }
+}
+
+stream<T> take<T>(stream<T> s, int count) {
+    for i, x in s {
+        if (i >= count) { return; }
+        yield x;
+    }
+}
+
+stream<T> keep<T>(stream<T> s, (T => bool) test) {
+    for x in s {
+        if (test(x)) { yield x; }
+    }
+}
+
+stream<U> each<T, U>(stream<T> s, (T => U) f) {
+    for x in s { yield f(x); }
+}
+
+int main(string[] args) {
+    int n = 6;
+    if (len(args) > 0) { n = parse_int(args[0]) ?? 6; }
+    check (n >= 1 && n <= 12) else "board size must be 1..12";
+
+    // only as much of the search as we ask for is run
+    fixed first = place(n, []).next();
+    case (first) {
+        | none => print("no solution on a {n}x{n} board");
+        | cols => {
+            print("first solution for n = {n}: {cols}");
+            write(board(cols));
+        }
+    }
+
+    // counting forces the whole search
+    int[] counts = [];
+    for size in 1..9 {
+        int total = 0;
+        for _ in place(size, []) { total++; }
+        counts.push(total);
+    }
+    print("solutions for n = 1..8: {counts}");
+
+    print("primes:    {[p for p in take(primes(), 15)]}");
+    print("fibonacci: {[f for f in take(fibonacci(), 15)]}");
+
+    // streams compose: the first six even Fibonacci numbers, squared
+    fixed evens = keep(fibonacci(), (int f) => f % 2 == 0);
+    fixed squares = each(evens, (int f) => f * f);
+    print("squares of even fibonacci: {[s for s in take(squares, 6)]}");
+
+    // twin primes by pairing a prime list with itself shifted by one
+    fixed ps = [p for p in take(primes(), 40)];
+    fixed twins = [(a, b) for (a, b) in zip(ps, ps[1..]) if b - a == 2];
+    print("twin primes under {ps[39]}: {twins}");
+
+    // pull values by hand
+    fixed s = primes();
+    s.next();
+    s.next();
+    print("the third prime is {s.next()}");
+    return 0;
+}

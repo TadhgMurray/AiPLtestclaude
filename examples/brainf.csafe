@@ -1,0 +1,131 @@
+// A Brainf*** compiler and virtual machine.
+//
+// Shows: an enum of instructions with data, a compiler pass written with
+// `case`, a virtual machine loop that dispatches on the enum, `byte`
+// arithmetic with wrapping operators, tuples, `Result` for compile errors,
+// and `check` for a limit on run time.
+//
+// Source text is first compiled to `Op`s: runs of `+++` become one `Add(3)`,
+// `[-]` becomes `Clear`, and brackets get their jump targets filled in, so the
+// machine never searches for a matching bracket.
+//
+// Run:  csafe run examples/brainf.csafe
+enum Op {
+    Add(int n),          // cell += n  (wraps at 256)
+    Move(int n),         // pointer += n
+    Out,
+    In,
+    Clear,               // [-]
+    JumpIfZero(int to),  // [  jump past the matching ]
+    JumpBack(int to)     // ]  jump to the matching [ (and test again)
+}
+
+bool is_op_char(char c) { return c in "+-<>.,[]"; }
+
+Result<Op[], string> compile(string source) {
+    Op[] code = [];
+    int[] open = [];                       // positions of unmatched `[`
+    fixed chars = [c for c in source if is_op_char(c)];
+    int i = 0;
+    while (i < len(chars)) {
+        fixed c = chars[i];
+        if (c == '+' || c == '-' || c == '>' || c == '<') {
+            // collapse a run of the same character into one instruction
+            int n = 0;
+            while (i < len(chars) && (chars[i] == c)) { n++; i++; }
+            if (c == '+') { code.push(Add(n)); }
+            else if (c == '-') { code.push(Add(-n)); }
+            else if (c == '>') { code.push(Move(n)); }
+            else { code.push(Move(-n)); }
+            continue;
+        }
+        if (c == '.') { code.push(Out); }
+        else if (c == ',') { code.push(In); }
+        else if (c == '[') {
+            if (i + 2 < len(chars) && chars[i + 1] == '-' && chars[i + 2] == ']') {
+                code.push(Clear);
+                i += 3;
+                continue;
+            }
+            open.push(len(code));
+            code.push(JumpIfZero(0));      // target patched at the matching `]`
+        } else {
+            if (len(open) == 0) { return Err("`]` without `[` (instruction {len(code)})"); }
+            fixed start = open.pop();
+            code[start] = JumpIfZero(len(code));
+            code.push(JumpBack(start));
+        }
+        i++;
+    }
+    if (len(open) > 0) { return Err("{len(open)} unclosed `[`"); }
+    return Ok(code);
+}
+
+// Run the program. Returns what it printed and how many instructions it took.
+Result<(string, int), string> run(Op[] code, byte[] input, int limit) {
+    byte[] tape = [byte(0)] * 300;
+    int head = 0;
+    int pc = 0;
+    int steps = 0;
+    int in_pos = 0;
+    byte[] out = [];
+    while (pc < len(code)) {
+        steps++;
+        if (steps > limit) { return Err("gave up after {limit} instructions"); }
+        case (code[pc]) {
+            | Add(n) => tape[head] = tape[head] +% byte((n % 256 + 256) % 256);
+            | Move(n) => {
+                head += n;
+                if (head < 0 || head >= len(tape)) { return Err("the pointer left the tape (cell {head})"); }
+            }
+            | Out => out.push(tape[head]);
+            | In => {
+                tape[head] = in_pos < len(input) ? input[in_pos] : byte(0);
+                in_pos++;
+            }
+            | Clear => tape[head] = 0;
+            | JumpIfZero(to) => { if (tape[head] == 0) { pc = to; } }
+            | JumpBack(to) => { if (tape[head] != 0) { pc = to; } }
+        }
+        pc++;
+    }
+    return Ok((to_text(out), steps));
+}
+
+string to_text(byte[] bytes) {
+    string s = "";
+    for b in bytes { s = s + string(char(int(b))); }
+    return s;
+}
+
+void execute(string name, string source, byte[] input) {
+    case (compile(source)) {
+        | Err(why) => print("{name}: compile error: {why}");
+        | Ok(code) => {
+            case (run(code, input, 1000000)) {
+                | Ok((text, steps)) => print("{name}: {len(code)} ops, {steps} steps, output {text.trim()}");
+                | Err(why) => print("{name}: run-time error: {why}");
+            }
+        }
+    }
+}
+
+void main() {
+    execute("hello", "++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.", []);
+    // reads two numbers (as bytes) and prints their sum as a character
+    execute("add", ",>,<[->+<]>++++++++++++++++++++++++++++++++++++++++++++++++.", [byte(2), byte(3)]);
+    // cat: copy input to output until a zero byte
+    execute("cat", ",[.,]", [byte(72), byte(105), byte(33)]);
+    execute("clear", "+++++[-]++++++++[>++++++++<-]>+.", []);
+    execute("wrap", "-.", []);
+    execute("forever", "+[]", []);
+    execute("off-tape", "<", []);
+    execute("unbalanced", "[[+]", []);
+    execute("stray", "+]", []);
+
+    // look at the compiled form of a small program
+    case (compile("++[>+++<-]>.")) {
+        | Ok(code) => print(code);
+        | Err(why) => print(why);
+    }
+}

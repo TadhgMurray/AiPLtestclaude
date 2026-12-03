@@ -1,0 +1,254 @@
+// An expression calculator: tokenizer, recursive-descent parser, evaluator.
+//
+// Shows: enums with data (and recursive enums), `case` patterns, classes,
+// `Result` and `try` for errors, optionals, maps, command-line arguments.
+//
+// Run:  csafe run examples/calc.csafe                  (built-in demo)
+//       csafe run examples/calc.csafe "2 * (3 + 4)"    (your own expressions)
+import math;
+
+enum Token {
+    Number(float value),
+    Name(string text),
+    Op(char symbol),      // + - * / ^
+    Open,
+    Close
+}
+
+enum Expr {
+    Lit(float value),
+    Var(string name),
+    Neg(Expr inner),
+    Bin(char op, Expr left, Expr right),
+    Call(string func, Expr arg)
+}
+
+bool is_digit(char c) { return '0' <= c <= '9'; }
+bool is_letter(char c) { return 'a' <= c <= 'z' || 'A' <= c <= 'Z'; }
+
+Result<Token[], string> tokenize(string src) {
+    Token[] out = [];
+    fixed cs = src.chars();
+    int i = 0;
+    while (i < len(cs)) {
+        fixed c = cs[i];
+        if (c == ' ') {
+            i++;
+        } else if (is_digit(c) || c == '.') {
+            string text = "";
+            while (i < len(cs) && (is_digit(cs[i]) || cs[i] == '.')) {
+                text = text + string(cs[i]);
+                i++;
+            }
+            fixed n = parse_float(text);
+            if (n == none) { return Err("bad number `{text}`"); }
+            out.push(Number(n));
+        } else if (is_letter(c)) {
+            string text = "";
+            while (i < len(cs) && is_letter(cs[i])) {
+                text = text + string(cs[i]);
+                i++;
+            }
+            out.push(Name(text));
+        } else if (c in "+-*/^") {
+            out.push(Op(c));
+            i++;
+        } else if (c == '(') {
+            out.push(Open);
+            i++;
+        } else if (c == ')') {
+            out.push(Close);
+            i++;
+        } else {
+            return Err("unexpected character `{c}`");
+        }
+    }
+    return Ok(out);
+}
+
+// Grammar:  expr  = term (('+'|'-') term)*
+//           term  = power (('*'|'/') power)*
+//           power = unary ('^' power)?
+//           unary = '-' unary | atom
+//           atom  = number | name | name '(' expr ')' | '(' expr ')'
+class Parser {
+    Token[] toks;
+    int pos = 0;
+
+    Parser(Token[] ts) { toks = ts; }
+
+    Token? peek() {
+        if (pos < len(toks)) { return toks[pos]; }
+        return none;
+    }
+
+    // the operator at the cursor if it is one of `choices`
+    char? peek_op(string choices) {
+        fixed t = peek();
+        if (t == none) { return none; }
+        case (t) {
+            | Op(c) if (c in choices) => return c;
+            | _ => return none;
+        }
+    }
+
+    Result<Expr, string> parse_expr() {
+        Expr left = try parse_term();
+        while (true) {
+            fixed op = peek_op("+-");
+            if (op == none) { break; }
+            pos++;
+            fixed right = try parse_term();
+            left = Bin(op, left, right);
+        }
+        return Ok(left);
+    }
+
+    Result<Expr, string> parse_term() {
+        Expr left = try parse_power();
+        while (true) {
+            fixed op = peek_op("*/");
+            if (op == none) { break; }
+            pos++;
+            fixed right = try parse_power();
+            left = Bin(op, left, right);
+        }
+        return Ok(left);
+    }
+
+    Result<Expr, string> parse_power() {
+        fixed base = try parse_unary();
+        if (peek_op("^") != none) {
+            pos++;
+            fixed exponent = try parse_power();     // right associative
+            return Ok(Bin('^', base, exponent));
+        }
+        return Ok(base);
+    }
+
+    Result<Expr, string> parse_unary() {
+        if (peek_op("-") != none) {
+            pos++;
+            fixed inner = try parse_unary();
+            return Ok(Neg(inner));
+        }
+        return parse_atom();
+    }
+
+    Result<Expr, string> parse_atom() {
+        fixed t = peek();
+        if (t == none) { return Err("unexpected end of input"); }
+        pos++;
+        case (t) {
+            | Number(v) => return Ok(Lit(v));
+            | Name(n) => {
+                if (is_open(peek())) {
+                    pos++;
+                    fixed arg = try parse_expr();
+                    try expect_close();
+                    return Ok(Call(n, arg));
+                }
+                return Ok(Var(n));
+            }
+            | Open => {
+                fixed inner = try parse_expr();
+                try expect_close();
+                return Ok(inner);
+            }
+            | Close => return Err("unexpected `)`");
+            | Op(c) => return Err("unexpected `{c}`");
+        }
+    }
+
+    Result<bool, string> expect_close() {
+        fixed t = peek();
+        if (t == none) { return Err("missing `)`"); }
+        case (t) {
+            | Close => { pos++; return Ok(true); }
+            | _ => return Err("expected `)`");
+        }
+    }
+}
+
+bool is_open(Token? t) {
+    | none => return false;
+    | Open => return true;
+    | _ => return false;
+}
+
+Result<Expr, string> parse(string src) {
+    fixed toks = try tokenize(src);
+    fixed p = Parser(toks);
+    fixed e = try p.parse_expr();
+    if (p.pos < len(toks)) { return Err("unexpected input after the expression"); }
+    return Ok(e);
+}
+
+Result<float, string> eval(Expr e, map<string, float> vars) {
+    case (e) {
+        | Lit(v) => return Ok(v);
+        | Var(n) => {
+            fixed v = vars.get(n);
+            if (v == none) { return Err("unknown variable `{n}`"); }
+            return Ok(v);
+        }
+        | Neg(x) => {
+            fixed v = try eval(x, vars);
+            return Ok(-v);
+        }
+        | Call(f, a) => {
+            fixed x = try eval(a, vars);
+            if (f == "sqrt") {
+                if (x < 0.0) { return Err("sqrt of a negative number"); }
+                return Ok(math.sqrt(x));
+            }
+            if (f == "sin") { return Ok(math.sin(x)); }
+            if (f == "cos") { return Ok(math.cos(x)); }
+            if (f == "abs") { return Ok(x < 0.0 ? -x : x); }
+            return Err("unknown function `{f}`");
+        }
+        | Bin(op, l, r) => {
+            fixed a = try eval(l, vars);
+            fixed b = try eval(r, vars);
+            if (op == '+') { return Ok(a + b); }
+            if (op == '-') { return Ok(a - b); }
+            if (op == '*') { return Ok(a * b); }
+            if (op == '/') {
+                if (b == 0.0) { return Err("division by zero"); }
+                return Ok(a / b);
+            }
+            return Ok(math.pow(a, b));
+        }
+    }
+}
+
+string show(Expr e) {
+    | Lit(v) => return string(v);
+    | Var(n) => return n;
+    | Neg(x) => return "(-{show(x)})";
+    | Call(f, a) => return "{f}({show(a)})";
+    | Bin(op, l, r) => return "({show(l)} {op} {show(r)})";
+}
+
+void run_line(string src, map<string, float> vars) {
+    case (parse(src)) {
+        | Err(why) => print("{src}  =>  parse error: {why}");
+        | Ok(tree) => {
+            case (eval(tree, vars)) {
+                | Ok(v) => print("{src}  =>  {show(tree)} = {v}");
+                | Err(why) => print("{src}  =>  error: {why}");
+            }
+        }
+    }
+}
+
+int main(string[] args) {
+    fixed vars = {"x": 3.0, "pi": math.pi};
+    string[] lines = args;
+    if (len(lines) == 0) {
+        lines = ["1 + 2 * 3", "(1 + 2) * 3", "2 ^ 3 ^ 2", "-x ^ 2", "sqrt(16) + abs(-2.5)",
+                 "10 / (5 - 5)", "2 * (3 + ", "4 $ 4", "y + 1", "cos(pi) * 2", "1.2.3"];
+    }
+    for line in lines { run_line(line, vars); }
+    return 0;
+}

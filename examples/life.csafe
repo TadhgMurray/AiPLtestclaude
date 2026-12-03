@@ -1,0 +1,106 @@
+// Conway's Game of Life on a wrapping board.
+//
+// Shows: structs as values (a whole board is copied on assignment), struct
+// methods, a flat list indexed as `y * w + x`, a stream of generations.
+//
+// Run:  csafe run examples/life.csafe
+//       csafe build --explain examples/life.csafe     (what the prover shows)
+struct Board {
+    int w;
+    int h;
+    bool[] cells;       // row by row: cell (x, y) is cells[y * w + x]
+
+    // The cell at (x, y), with the board wrapping around at the edges.
+    bool alive(int x, int y) {
+        fixed cx = (x % w + w) % w;
+        fixed cy = (y % h + h) % h;
+        return cells[cy * w + cx];
+    }
+
+    int neighbours(int x, int y) {
+        int n = 0;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if ((dx != 0 || dy != 0) && alive(x + dx, y + dy)) { n++; }
+            }
+        }
+        return n;
+    }
+
+    int population() {
+        int n = 0;
+        for c in cells { if (c) { n++; } }
+        return n;
+    }
+
+    string render() {
+        string out = "";
+        for y in 0..h {
+            for x in 0..w {
+                out = out + (cells[y * w + x] ? "#" : ".");
+            }
+            out = out + "\n";
+        }
+        return out;
+    }
+}
+
+Board empty(int w, int h) requires 0 < w <= 1000 && 0 < h <= 1000 {
+    return Board { w: w, h: h, cells: [false] * (w * h) };
+}
+
+// Put a pattern, given as rows of text, with its top left corner at (x0, y0).
+Board stamp(Board b, string[] rows, int x0, int y0) {
+    Board out = b;
+    for dy, row in rows {
+        int dx = 0;
+        for c in row {
+            if (c == '#') {
+                fixed x = ((x0 + dx) % out.w + out.w) % out.w;
+                fixed y = ((y0 + dy) % out.h + out.h) % out.h;
+                out.cells[y * out.w + x] = true;
+            }
+            dx++;
+        }
+    }
+    return out;
+}
+
+Board step(Board b) {
+    fixed w = b.w;
+    fixed h = b.h;
+    bool[] next = [false] * (w * h);
+    for y in 0..h {
+        for x in 0..w {
+            fixed n = b.neighbours(x, y);
+            fixed now = b.cells[y * w + x];
+            next[y * w + x] = (n == 3) || (now && n == 2);
+        }
+    }
+    return Board { w: w, h: h, cells: next };
+}
+
+stream<Board> generations(Board start) {
+    Board b = start;
+    while (true) {
+        yield b;
+        b = step(b);
+    }
+}
+
+void main() {
+    Board b = empty(16, 8);
+    b = stamp(b, [".#.", "..#", "###"], 1, 0);       // a glider
+    b = stamp(b, ["###"], 10, 5);                    // a blinker
+
+    fixed history = b;                // structs are values: this copy never changes
+    for gen, board in generations(b) {
+        if (gen % 4 == 0) {
+            print("generation {gen}, population {board.population()}");
+            write(board.render());
+            print("");
+        }
+        if (gen == 12) { break; }
+    }
+    print("start still has {history.population()} cells");
+}

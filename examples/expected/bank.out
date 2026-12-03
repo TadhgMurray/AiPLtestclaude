@@ -1,0 +1,18 @@
+ada: $1000.00 (savings, 25 bp)
+bob: $50.00 (current, overdrawn $0.00)
+cy: $0.00
+day 1: cy: cannot withdraw $23.37, only $0.00 available
+day 3: cy: cannot withdraw $0.98, only $0.00 available
+day 4: cy: cannot withdraw $159.70, only $0.00 available
+--- month 1 ---
+ada: $519.46 (savings, 25 bp)
+bob: $43.91 (current, overdrawn $76.34)
+cy: $564.26
+--- month 2 ---
+ada: $289.86 (savings, 25 bp)
+bob: $57.33 (current, overdrawn $81.44)
+cy: $786.26
+13 transfers refused
+ada is a savings account paying 25 bp
+bob is a current account with a $200.00 limit
+cy is a plain account with 12 deposits

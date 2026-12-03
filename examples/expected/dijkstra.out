@@ -1,0 +1,15 @@
+heap sorts: 1 2 3 5 8 9
+12 cities, 10 reachable from Oslo
+  Aarhus         800 km
+  Copenhagen     610 km
+  Gothenburg     290 km
+  Hamburg        910 km
+  Helsinki       920 km
+  Lund           590 km
+  Malmo          570 km
+  Oslo             0 km
+  Stockholm      520 km
+  Tallinn       1010 km
+route: Oslo -> Stockholm -> Helsinki -> Tallinn (1010 km)
+Narvik from Oslo: []
+Err("line 1: bad distance `far`")

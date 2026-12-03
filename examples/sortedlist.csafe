@@ -1,0 +1,128 @@
+// A small sorted-list library whose contracts are all proved.
+//
+// Shows: `strict` (the compiler refuses to build unless every obligation is
+// proved), `requires`/`ensures` with `result` and `old(...)`, `decreases` for
+// recursion, generics with `Ordered`, `ref` parameters.
+//
+// Run:  csafe run examples/sortedlist.csafe
+//       csafe build --explain examples/sortedlist.csafe
+//           every function, `main` included, reports all its obligations proved.
+
+// Binary search on the half-open window [lo, hi): the first position in it where
+// `target` could go. Written as a recursion because the prover follows each
+// branch of an `if` separately but cannot yet merge them at the end of a loop body.
+strict int search<T: Ordered>(T[] xs, T target, int lo, int hi)
+    requires 0 <= lo <= hi <= len(xs)
+    ensures lo <= result <= hi
+    decreases hi - lo
+{
+    if (lo == hi) { return lo; }
+    fixed mid = lo + (hi - lo) / 2;
+    if (xs[mid] < target) { return search(xs, target, mid + 1, hi); }
+    return search(xs, target, lo, mid);
+}
+
+// The first position where `target` could be inserted and keep the list in order.
+strict int lower_bound<T: Ordered>(T[] xs, T target)
+    ensures 0 <= result <= len(xs)
+{
+    return search(xs, target, 0, len(xs));
+}
+
+// Where `target` is, or `none`.
+strict int? find<T: Ordered>(T[] xs, T target) {
+    fixed i = lower_bound(xs, target);
+    if (i < len(xs) && xs[i] == target) { return i; }
+    return none;
+}
+
+// Insert keeping the order; the list grows by exactly one.
+strict void insert_sorted<T: Ordered>(ref T[] xs, T v)
+    ensures len(xs) == old(len(xs)) + 1
+{
+    fixed i = lower_bound(xs, v);
+    xs.insert(i, v);
+}
+
+// Remove one copy of `v` if present; says whether it did.
+strict bool remove_sorted<T: Ordered>(ref T[] xs, T v)
+    ensures len(xs) == old(len(xs)) || len(xs) == old(len(xs)) - 1
+{
+    fixed i = lower_bound(xs, v);
+    if (i < len(xs) && xs[i] == v) {
+        xs.remove_at(i);
+        return true;
+    }
+    return false;
+}
+
+// The k-th smallest element (k counts from 0).
+strict T nth<T>(T[] xs, int k) requires 0 <= k < len(xs) {
+    return xs[k];
+}
+
+// How many elements lie in the half-open interval [lo, hi).
+strict int count_between<T: Ordered>(T[] xs, T lo, T hi)
+    ensures 0 <= result <= len(xs)
+{
+    fixed a = lower_bound(xs, lo);
+    fixed b = lower_bound(xs, hi);
+    if (b < a) { return 0; }
+    return b - a;
+}
+
+// Merge two sorted lists; the length is the sum of the lengths. `acc` holds the
+// `i + j` smallest elements so far.
+strict int[] merge_from(int[] a, int[] b, int i, int j, int[] acc)
+    requires 0 <= i <= len(a) && 0 <= j <= len(b) && len(acc) == i + j
+    ensures len(result) == len(a) + len(b)
+    decreases len(a) + len(b) - i - j
+{
+    int[] next = acc;
+    if (j >= len(b)) {
+        if (i >= len(a)) { return acc; }
+        next.push(a[i]);
+        return merge_from(a, b, i + 1, j, next);
+    }
+    if (i < len(a) && a[i] <= b[j]) {
+        next.push(a[i]);
+        return merge_from(a, b, i + 1, j, next);
+    }
+    next.push(b[j]);
+    return merge_from(a, b, i, j + 1, next);
+}
+
+strict int[] merge(int[] a, int[] b) ensures len(result) == len(a) + len(b) {
+    return merge_from(a, b, 0, 0, []);
+}
+
+bool is_sorted<T: Ordered>(T[] xs) {
+    for i in 1..len(xs) {
+        if (xs[i] < xs[i - 1]) { return false; }
+    }
+    return true;
+}
+
+void main() {
+    int[] xs = [];
+    for v in [42, 7, 19, 3, 88, 19, 56, 1] { insert_sorted(ref xs, v); }
+    print(xs);
+    print("sorted: {is_sorted(xs)}");
+
+    print("find 56: {find(xs, 56)}, find 57: {find(xs, 57)}");
+    print("19 would go at {lower_bound(xs, 19)}, 100 at {lower_bound(xs, 100)}, 0 at {lower_bound(xs, 0)}");
+    print("between 7 and 50: {count_between(xs, 7, 50)}");
+    print("removed 19: {remove_sorted(ref xs, 19)}, again: {remove_sorted(ref xs, 19)}, 20: {remove_sorted(ref xs, 20)}");
+    print(xs);
+
+    check (len(xs) > 2);                   // main must establish the `requires` of `nth`
+    print("third smallest: {nth(xs, 2)}");
+
+    print(merge([1, 4, 9], [2, 3, 10, 11]));
+
+    // the same code on text
+    string[] names = [];
+    for n in ["mallory", "alice", "trent", "bob"] { insert_sorted(ref names, n); }
+    print(names);
+    print("find bob: {find(names, "bob")}");
+}

@@ -1,0 +1,11 @@
+[1, 3, 7, 19, 19, 42, 56, 88]
+sorted: true
+find 56: 6, find 57: none
+19 would go at 3, 100 at 8, 0 at 0
+between 7 and 50: 4
+removed 19: true, again: true, 20: false
+[1, 3, 7, 42, 56, 88]
+third smallest: 7
+[1, 2, 3, 4, 9, 10, 11]
+["alice", "bob", "mallory", "trent"]
+find bob: 1

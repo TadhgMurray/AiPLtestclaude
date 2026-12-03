@@ -1,0 +1,23 @@
+ 1. look         You are in the cellar.
+ 2. go up        You walk up to the great hall.
+ 3. go east      It is too dark to enter the library without a light.
+ 4. take lamp    The lamp is not here.
+ 5. go east      It is too dark to enter the library without a light.
+ 6. go down      You walk down to the cellar.
+ 7. take lamp    Taken: lamp.
+ 8. go up        You walk up to the great hall.
+ 9. go east      You walk east to the library.
+10. take book    Taken: book.
+11. use book     It says: the key is hidden where flowers grow.
+12. go west      You walk west to the great hall.
+13. go north     You walk north to the garden.
+14. go down      A steel hatch blocks the way down. It is locked.
+15. take key     Taken: key.
+16. dance        I do not understand `dance`.
+17. take sword   There is no sword.
+18. use key      The hatch in the garden floor clicks open.
+19. i            You carry: book, key, lamp.
+20. go down      You walk down to the vault.
+21. look         You are in the vault.
+22. take crown   Taken: crown.
+You found the crown in 22 moves. You win!

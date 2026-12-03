@@ -1,0 +1,159 @@
+// A small bank: classes, inheritance, an interface, and a class `invariant`.
+//
+// Shows: `invariant` on a class (balance never negative, proved wherever the
+// compiler can and tested otherwise), `requires` on methods, `override` and
+// `super`, an interface used as a type, `Result` for business-rule failures,
+// a map of objects (shared, not copied), `case` on a class type, and a
+// deterministic simulation driven by a hand-written random generator.
+//
+// Run:  csafe run examples/bank.csafe
+interface Describable {
+    string describe();
+}
+
+class Account : Describable {
+    fixed string owner;
+    int balance;                        // in cents
+    int deposits = 0;
+    invariant balance >= 0;
+
+    Account(string name, int opening) requires opening >= 0 {
+        owner = name;
+        balance = opening;
+    }
+
+    void deposit(int amount) requires amount > 0 && amount <= 1000000000 {
+        balance += amount;
+        deposits += 1;
+    }
+
+    // Money can only leave if it is there: the failure is a value, not a crash.
+    Result<int, string> withdraw(int amount) requires amount > 0 {
+        if (amount > available()) {
+            return Err("{owner}: cannot withdraw {money(amount)}, only {money(available())} available");
+        }
+        balance -= amount;
+        return Ok(balance);
+    }
+
+    int available() { return balance; }
+
+    string describe() { return "{owner}: {money(balance)}"; }
+
+    void month_end() { }
+}
+
+// A savings account earns interest every month.
+class Savings : Account {
+    int rate_bp;                        // interest in basis points per month
+
+    Savings(string name, int opening, int rate) requires opening >= 0 && 0 <= rate <= 10000 {
+        super(name, opening);
+        rate_bp = rate;
+    }
+
+    override void month_end() {
+        fixed interest = balance * rate_bp / 10000;
+        if (interest > 0) { deposit(interest); }
+    }
+
+    override string describe() { return super.describe() + " (savings, {rate_bp} bp)"; }
+}
+
+// A current account may dip into an overdraft limit, but `balance` itself
+// stays non-negative: the overdraft is tracked separately.
+class Current : Account {
+    int overdraft_limit;
+    int overdrawn = 0;
+
+    Current(string name, int opening, int limit) requires opening >= 0 && limit >= 0 {
+        super(name, opening);
+        overdraft_limit = limit;
+    }
+
+    override int available() { return balance + overdraft_limit - overdrawn; }
+
+    override Result<int, string> withdraw(int amount) {
+        if (amount > available()) {
+            return Err("{owner}: refused {money(amount)}, limit is {money(overdraft_limit)}");
+        }
+        if (amount <= balance) {
+            balance -= amount;
+        } else {
+            overdrawn += amount - balance;
+            balance = 0;
+        }
+        return Ok(balance);
+    }
+
+    override string describe() { return super.describe() + " (current, overdrawn {money(overdrawn)})"; }
+}
+
+string money(int cents) {
+    fixed c = cents % 100;
+    return "${cents / 100}.{c < 10 ? "0" : ""}{c}";
+}
+
+Result<bool, string> transfer(Account from, Account to, int amount) requires amount > 0 && amount <= 1000000000 {
+    fixed _left = try from.withdraw(amount);
+    to.deposit(amount);
+    return Ok(true);
+}
+
+// A tiny linear congruential generator, so the simulation is the same on every run.
+class Dice {
+    int state;
+    Dice(int seed) { state = seed; }
+    int next(int below) requires below > 0 {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return (state / 65536) % below;
+    }
+}
+
+void main() {
+    map<string, Account> bank = {};
+    bank["ada"] = Savings("ada", 100000, 25);
+    bank["bob"] = Current("bob", 5000, 20000);
+    bank["cy"] = Account("cy", 0);
+    fixed names = ["ada", "bob", "cy"];
+
+    Describable[] things = [];
+    for n in names { things.push(bank[n]); }
+    for t in things { print(t.describe()); }
+
+    fixed dice = Dice(2024);
+    int refused = 0;
+    for day in 1..61 {
+        fixed a = bank[names[dice.next(3)]];
+        fixed b = bank[names[dice.next(3)]];
+        fixed amount = 1 + dice.next(40000);
+        if (a != b) {
+            case (transfer(a, b, amount)) {
+                | Ok(_) => { }
+                | Err(why) => {
+                    refused++;
+                    if (refused <= 3) { print("day {day}: {why}"); }
+                }
+            }
+        }
+        if (day % 30 == 0) {
+            for n in names { bank[n].month_end(); }
+            print("--- month {day / 30} ---");
+            for n in names { print(bank[n].describe()); }
+        }
+    }
+    print("{refused} transfers refused");
+
+    // `case` can ask what kind of account an object is
+    for n in names {
+        case (bank[n]) {
+            | Savings s => print("{n} is a savings account paying {s.rate_bp} bp");
+            | Current c => print("{n} is a current account with a {money(c.overdraft_limit)} limit");
+            | Account a => print("{n} is a plain account with {a.deposits} deposits");
+        }
+    }
+
+    // The invariant guards the object itself: this would stop the program.
+    // bank["cy"].balance = -5;
+    // bank["cy"].deposit(1);
+}

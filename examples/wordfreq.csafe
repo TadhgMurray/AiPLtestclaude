@@ -1,0 +1,87 @@
+// Word frequencies of a text file.
+//
+// Shows: `fs` (files as `Result`), command-line arguments, maps and sets,
+// comprehensions, lambdas, sorting tuples, formatted text, `try`.
+//
+// Run:  csafe run examples/wordfreq.csafe examples/data/sample.txt [top-N]
+import fs;
+import os;
+
+// Split text into lower-case words: runs of letters and apostrophes.
+string[] words_of(string text) {
+    string[] out = [];
+    string current = "";
+    for c in text.lower() {
+        if ('a' <= c <= 'z' || c == '\'') {
+            current = current + string(c);
+        } else if (len(current) > 0) {
+            out.push(current);
+            current = "";
+        }
+    }
+    if (len(current) > 0) { out.push(current); }
+    return out;
+}
+
+map<string, int> count_words(string[] words, set<string> ignore) {
+    map<string, int> counts = {};
+    for w in words {
+        if (w in ignore) { continue; }
+        counts[w] = (counts.get(w) ?? 0) + 1;
+    }
+    return counts;
+}
+
+// The `n` most frequent words, ties broken alphabetically.
+(string, int)[] top(map<string, int> counts, int n) {
+    // sort (-count, word) pairs: the smallest is the most frequent
+    fixed keyed = [(-c, w) for w, c in counts];
+    fixed best = sorted(keyed);
+    fixed k = min(n, len(best));
+    return [(w, -c) for (c, w) in best[0..k]];
+}
+
+Result<int, string> report(string path, int n) {
+    fixed text = try fs.read_file(path);
+    fixed lines = try fs.read_lines(path);
+    fixed words = words_of(text);
+    fixed stop = {"of", "we", "us", "had", "were"};
+    fixed counts = count_words(words, stop);
+
+    print("{path}: {len(lines)} lines, {len(words)} words, {len(counts)} distinct (stop words left out)");
+    fixed rows = top(counts, n);
+    for (w, c) in rows {
+        fixed bar = (["#"] * c).join();      // there is no `"#" * c` for text
+        print("  {w:12} {bar} {c}");
+    }
+
+    // a set operation: words that occur once
+    fixed once = {w for w, c in counts if c == 1};
+    print("{len(once)} words occur only once, e.g. {sorted(once.items())[0..4]}");
+
+    // words grouped by length, as a map of lists
+    map<int, string[]> by_len = {};
+    for w in sorted(counts.keys()) {
+        if (!(len(w) in by_len)) { by_len[len(w)] = []; }
+        by_len[len(w)].push(w);
+    }
+    fixed longest = by_len.keys().max() ?? 0;
+    print("longest ({longest} letters): {by_len[longest]}");
+    return Ok(len(words));
+}
+
+int main(string[] args) {
+    if (len(args) == 0) {
+        print("usage: wordfreq FILE [TOP-N]");
+        return 2;
+    }
+    int n = 5;
+    if (len(args) > 1) { n = parse_int(args[1]) ?? 5; }
+    case (report(args[0], n)) {
+        | Ok(_) => return 0;
+        | Err(why) => {
+            print("error: {why}");
+            return 1;
+        }
+    }
+}

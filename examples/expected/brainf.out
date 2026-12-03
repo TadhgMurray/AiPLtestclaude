@@ -1,0 +1,10 @@
+hello: 59 ops, 583 steps, output Hello World!
+add: 13 ops, 18 steps, output 5
+cat: 5 ops, 11 steps, output Hi!
+clear: 12 ops, 47 steps, output A
+wrap: 2 ops, 2 steps, output ÿ
+forever: run-time error: gave up after 1000000 instructions
+off-tape: run-time error: the pointer left the tape (cell -1)
+unbalanced: compile error: 1 unclosed `[`
+stray: compile error: `]` without `[` (instruction 1)
+[Add(2), JumpIfZero(6), Move(1), Add(3), Move(-1), Add(-1), JumpBack(1), Move(1), Out]
