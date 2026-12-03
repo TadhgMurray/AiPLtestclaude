@@ -20,7 +20,7 @@ In the order I would do them:
 | C2 | Threads in natively built programs | Row 5 | Medium | Do |
 | T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
 | S3 | Drop `ptr<T>` from the specification | Row 1 | Negative | Do |
-| L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decide before 1.0 |
+| L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
 | C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
 | N1 | Types with a range or a condition | Shorter contracts | Large | Design first |
 | E1 | Longer explanations per kind of mistake; fixes an editor can apply | Row 7 (errors) | Medium | Later |
@@ -225,6 +225,10 @@ learned.
 known to the compiler, since `lock` needs them.
 
 ### L1. What could be cut
+
+**Decided: nothing is cut.** The owner's aim for CSafe is to try language features, not
+to keep the language small, so class inheritance and `import cpp` stay. The counts
+below are kept as a record of what the tests lean on.
 
 The specification is 15,600 words. Counted in the repository:
 

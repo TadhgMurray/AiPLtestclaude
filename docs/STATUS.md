@@ -157,7 +157,7 @@ document recommends. None is started; none is decided.
 | C2 | Threads in natively built programs | The two generators would differ only in speed | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
 | S3 | Drop `ptr<T>` from the specification | Foreign code is the one way out; say so | Negative |
-| L1 | Cut class inheritance and `import cpp` | The language is large for what these two add | Negative |
+| L1 | ~~Cut class inheritance and `import cpp`~~ | Decided: both stay. The reason to cut was the size of the language, and size is not a goal here | — |
 | C1 | `parallel for … tasks N` for many waiting tasks; no `async` | Input and output in parallel | Medium |
 | N1 | Types with a condition: `type Index = int where value >= 0;` | Shorter contracts | Large; design first |
 | E1 | Messages: recovery inside a statement, `csafe explain`, fixes an editor can apply | The rest of the message work | Medium |
@@ -184,7 +184,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 
 | Decision | Options | My recommendation |
 |---|---|---|
-| Inheritance and `import cpp` (L1) | Keep both; cut both; cut one | Cut both before anything is called 1.0: 14 of the tests use them, and C covers what `import cpp` is used for |
+| Inheritance and `import cpp` (L1) | Keep both; cut both; cut one | **Decided: keep both.** CSafe is a language for trying features; nothing is cut to make it smaller |
 | `len` and indexes of text count bytes, `for` counts characters | Keep; make `len` count characters and reach bytes through `bytes(s)` | Keep, and say why in the specification: indexing by character cannot be constant time in UTF-8 |
 | "Build time is not a goal" | Keep; make `check` and `run` fast | Change it for `check` and `run`: D1 takes back most of the 13 seconds |
 | The native generator | Keep it in step with the C path; freeze it like the assembly compiler | Keep it in step, and stop there: it is the cross-check for the C path and costs little per feature (`--trace` took about 30 lines there). No more work on its speed |
