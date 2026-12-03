@@ -1360,6 +1360,110 @@ static Val ev_loc(State *st, CExpr *e, bool run) {
     return v;
 }
 
+static void set_place(State *st, CExpr *place, Val v);
+
+// ---- what a struct method may change in the struct it is called on
+// The parts are those the prover follows: fields and tuple parts up to the first element
+// taken. Storing into an element of a list field changes none of them (the length stays).
+typedef struct { bool all; int n; Key k[8]; } ThisMods;
+
+static void tm_place(ThisMods *tm, CVar *self, CExpr *p) {
+    int path[16], np = 0;
+    bool elem = false, object = false;
+    for (;;) {
+        if (np >= 16) { tm->all = true; return; }
+        switch (p->kind) {
+        case CE_VAR:
+            if (p->var->alias) { tm->all = true; return; }
+            if (p->var != self) return;
+            if (elem && !object) return;        // an element of a list or map of the struct: none of the parts that are followed
+            if (np == 0 || tm->n >= 8) { tm->all = true; return; }
+            {
+                Key k = { self, 0, {0} };
+                for (int i = np - 1; i >= 0 && k.nf < 3; i--) k.f[k.nf++] = path[i];     // a longer path is covered by its start
+                tm->k[tm->n++] = k;
+            }
+            return;
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) { np = 0; object = true; }     // inside an object: what holds the object is taken as changed
+            else path[np++] = p->index;
+            p = p->a;
+            break;
+        case CE_TUPLE_GET: path[np++] = 1000 + p->index; p = p->a; break;
+        case CE_OPT_GET: path[np++] = -2; p = p->a; break;
+        case CE_UPCAST: case CE_DOWNCAST: p = p->a; break;
+        case CE_INDEX: case CE_MAP_GET: np = 0; elem = true; p = p->a; break;
+        default: tm->all = true; return;
+        }
+    }
+}
+static void tm_stmts(ThisMods *tm, CVar *self, CStmt **ss, int n);
+static void tm_expr(ThisMods *tm, CVar *self, CExpr *e) {
+    if (!e || tm->all) return;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) {
+            bool recv = i == 0 && e->fn && e->fn->is_method && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->nargs > e->fn->nparams && e->fn->mutates_this;
+            if ((e->refs && e->refs[i]) || recv) tm_place(tm, self, e->args[i]);
+        }
+        break;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
+        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:
+            tm_place(tm, self, e->args[0]);
+            break;
+        default: break;
+        }
+        break;
+    case CE_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) tm_place(tm, self, e->args[i]);
+        break;
+    case CE_BLOCK:
+        tm_stmts(tm, self, e->stmts, e->nstmts);
+        break;
+    default: break;
+    }
+    tm_expr(tm, self, e->a);
+    tm_expr(tm, self, e->b);
+    tm_expr(tm, self, e->c);
+    for (int i = 0; i < e->nargs; i++) tm_expr(tm, self, e->args[i]);
+}
+static void tm_stmts(ThisMods *tm, CVar *self, CStmt **ss, int n) {
+    for (int i = 0; i < n && !tm->all; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN) tm_place(tm, self, s->target);
+        if (s->kind == CS_LET && s->var == self) tm->all = true;
+        tm_expr(tm, self, s->e);
+        tm_expr(tm, self, s->target);
+        tm_expr(tm, self, s->msg);
+        tm_stmts(tm, self, s->body, s->nbody);
+        tm_stmts(tm, self, s->els, s->nels);
+        tm_stmts(tm, self, s->step, s->nstep);
+    }
+}
+static ThisMods *this_mods(Func *f) {
+    if (!f->this_mods) {
+        ThisMods *tm = xalloc(sizeof *tm);
+        if (f->state != 2 || !f->this_var) tm->all = true;
+        else if (f->mutates_this) tm_stmts(tm, f->this_var, f->body, f->nbody);
+        f->this_mods = tm;
+    }
+    return f->this_mods;
+}
+// A struct method has run on the struct at `arg`: what is known about the parts it may have changed is dropped.
+static void forget_receiver(State *st, CExpr *arg, Func *f) {
+    ThisMods *tm = this_mods(f);
+    Key rk;
+    bool heap = false;
+    if (tm->all || !key_of(arg, &rk, &heap) || heap) { set_place(st, arg, NOVAL); return; }
+    for (int i = 0; i < tm->n; i++) {
+        Key k = rk;
+        for (int q = 0; q < tm->k[i].nf && k.nf < 3; q++) k.f[k.nf++] = tm->k[i].f[q];
+        forget_under(st, &k);
+    }
+}
+
 static void set_place(State *st, CExpr *place, Val v) {
     // the place has just been given a new value (or, for a list, a new length)
     Key k;
@@ -1673,7 +1777,12 @@ static Val ev_call(State *st, CExpr *e) {
             if (post[i + off].has) bind_set(&sc, &k, post[i + off].lin, seq_like(f->params[i]->type), false);
         }
         // ... and so do a struct the method was called on, and the fields of objects, if the call may change them
-        if (f->this_var && f->owner && f->owner->kind == TY_STRUCT) forget_root(&sc, f->this_var);
+        if (f->this_var && f->owner && f->owner->kind == TY_STRUCT) {
+            // (of the struct, only the parts the method may change)
+            ThisMods *tm = f->is_ctor ? NULL : this_mods(f);
+            if (!tm || tm->all) forget_root(&sc, f->this_var);
+            else for (int i = 0; i < tm->n; i++) forget_under(&sc, &tm->k[i]);
+        }
         if (call_changes_objects(e)) clobber_heap(&sc);
         if (f->nens && (f->ens_result || f->ret == t_void)) {
             if (f->ens_result) {
@@ -1742,6 +1851,7 @@ static Val ev_call(State *st, CExpr *e) {
         bool is_ref = e->refs && e->refs[i];
         bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT && f->mutates_this;
         if (!is_ref && !recv) continue;
+        if (recv && !is_ref) { forget_receiver(st, e->args[i], f); continue; }      // only the parts the method may change
         set_place(st, e->args[i], is_ref ? post[i] : NOVAL);
     }
     // What the `ensures` said about the fields of an object or struct the callee could change
@@ -2587,6 +2697,37 @@ static void cond_candidates(State *entry, State *head, CExpr *c, LinVec *cands) 
     if (entails(entry, &ge)) lv_push(cands, gh);
 }
 
+// A variable that starts as a struct or tuple written out in full, from plain values: the
+// whole-number and list parts are known by their places from then on (`row.n`, `len(row.cells)`).
+static bool lit_simple(CExpr *a) {
+    switch (a->kind) {
+    case CE_INT: case CE_FLOAT: case CE_BOOL: case CE_STR: case CE_NONE: case CE_VAR: return true;
+    case CE_FIELD: case CE_TUPLE_GET: return lit_simple(a->a);
+    case CE_LIST: case CE_STRUCT: case CE_TUPLE:
+        for (int i = 0; i < a->nargs; i++) if (!a->args[i] || !lit_simple(a->args[i])) return false;
+        return true;
+    default: return false;
+    }
+}
+static void bind_parts(State *st, Key k, CExpr *lit) {
+    if (k.nf >= 3) return;
+    for (int i = 0; i < lit->nargs; i++) {
+        CExpr *a = lit->args[i];
+        Key kk = k;
+        kk.f[kk.nf++] = lit->kind == CE_TUPLE ? 1000 + i : i;
+        if (a->kind == CE_STRUCT || a->kind == CE_TUPLE) { bind_parts(st, kk, a); continue; }
+        if (!int_like(a->type) && !seq_like(a->type)) continue;
+        Val v = NOVAL;
+        if (a->kind == CE_LIST) { v.has = true; v.lin = lin_const(a->nargs); }
+        else if (a->kind == CE_INT || a->kind == CE_STR || a->kind == CE_VAR || a->kind == CE_FIELD || a->kind == CE_TUPLE_GET) {
+            recording_off++;
+            v = ev(st, a, false);
+            recording_off--;
+        }
+        if (v.has) bind_set(st, &kk, v.lin, seq_like(a->type), false);
+    }
+}
+
 static void ex_loop(State *st, CStmt *s) {
     ModSet ms;
     memset(&ms, 0, sizeof ms);
@@ -2741,6 +2882,8 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             bind_set(st, &k, val.lin, seq_like(v->type), false);
         }
         if (s->e->type == v->type) { bind_made(st, &k, s->e, false); bind_opt(st, &k, s->e, false); }
+        // (tuples, and structs written inside the struct, part by part)
+        if ((s->e->kind == CE_STRUCT || s->e->kind == CE_TUPLE) && !v->is_global && !v->alias && lit_simple(s->e)) bind_parts(st, k, s->e);
         return;
     }
     case CS_ASSIGN: {

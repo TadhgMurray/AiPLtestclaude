@@ -77,6 +77,7 @@ struct TypeInfo {
     Type **subclasses; int nsubclasses;
     bool body_checked;
     unsigned builtins;        // bit per BI_*: the built-in interfaces the type provides (a class also its parents')
+    unsigned bad_builtins;    // listed, but with a mistake that is reported at the type: uses of them say nothing more
     unsigned own_builtins;    // the ones this declaration lists itself
     Func *order_fn;           // provides Ordered: the library's `__order` for this type, giving -1, 0 or 1
     Func *text_fn;            // provides Printable: the library's `__text` for this type, giving its `to_text()`
@@ -276,6 +277,7 @@ struct Func {
     bool is_strict;
     // prover: what the body was found to need from callers (see prove.c)
     void *needs;
+    void *this_mods;          // struct method: which parts of its struct it may change (see prove.c)
     int *entry_syms;
     bool prove_done, needs_blocked;
     bool is_task;             // the body of a parallel loop or block: runs on several threads at once
