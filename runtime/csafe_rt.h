@@ -39,7 +39,10 @@
 // Counts of users. While parallel tasks are running the counts are changed atomically;
 // the rest of the time, and in programs without parallel code, they are plain.
 #ifdef CS_PARALLEL
-static int cs_par_active;
+#ifndef CS_PAR_STORAGE
+#define CS_PAR_STORAGE static
+#endif
+CS_PAR_STORAGE int cs_par_active;       // not zero while tasks are running
 // (The read is an acquire: a task that sees a count of one, and so changes storage in place,
 // is then ordered after the other tasks' last uses of that storage, which ended with their release.)
 #define CS_RC(p) (__builtin_expect(cs_par_active, 0) ? __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE) : (p)->rc)
@@ -184,11 +187,28 @@ static void cs_stop_rest(const cs_loc *l) {
                            depth - i, depth - i == 1 ? "" : "s", i == 1 ? "it" : "these");
 }
 
-static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int loc, const char *fmt, ...) {
+// The first task to stop reports; the rest wait for the exit. This takes no lock, so the
+// handler that catches running out of stack uses it too: two tasks that stop at the same
+// moment, in either way, give one report.
 #ifdef CS_PARALLEL
-    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;       // the first task to stop reports; the rest wait for the exit
-    pthread_mutex_lock(&one);
+static int cs_stop_taken;
+static __thread int cs_stop_mine;
+static void cs_stop_one(bool in_handler) {
+    if (cs_stop_mine) return;           // this thread is reporting already (it ran out of stack while doing so)
+    if (__atomic_exchange_n(&cs_stop_taken, 1, __ATOMIC_SEQ_CST)) {
+        // The handler interrupted its thread anywhere, perhaps inside the output library with
+        // a lock held that the report needs: it gives the report time, then ends the program itself.
+        if (in_handler) { struct timespec ts = { 2, 0 }; nanosleep(&ts, NULL); _exit(70); }
+        for (;;) pause();
+    }
+    cs_stop_mine = 1;
+}
+#else
+#define cs_stop_one(in_handler) ((void)0)
 #endif
+
+static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int loc, const char *fmt, ...) {
+    cs_stop_one(false);
     fflush(stdout);
     const cs_loc *l = loc >= 0 && cs_locp ? &cs_locp[loc] : NULL;
     if (l) cs_errf("%s%s:%d:%d: %s", CS_C_BOLD, l->file, l->line, l->col, CS_C_RESET);
@@ -1408,17 +1428,20 @@ static int64_t cs_par_gen;
 static int cs_par_threads;        // 0 until the first parallel form runs
 static __thread int cs_in_task;
 
+// A worker's stack is 8 MB, as the main thread's usually is. Below it is a megabyte that
+// cannot be touched, as the system keeps below the main thread's: a call with a big frame
+// that runs out of stack faults there instead of landing in other memory.
+#define CS_PAR_STACK ((size_t)8 << 20)
+#define CS_PAR_GUARD ((size_t)1 << 20)
+
+// arg: the low end of the worker's memory (the part that cannot be touched, then the stack)
 static void *cs_par_worker(void *arg) {
-    (void)arg;
     // a worker stops cleanly when it runs out of stack, like the main thread
-    pthread_attr_t at;
-    void *sp; size_t sz;
-    if (pthread_getattr_np(pthread_self(), &at) == 0) {
-        if (pthread_attr_getstack(&at, &sp, &sz) == 0) { cs_stack_lo = sp; cs_stack_hi = (char *)sp + sz; }
-        pthread_attr_destroy(&at);
-    }
-    stack_t ss = { malloc(1 << 16), 0, 1 << 16 };
-    if (ss.ss_sp) sigaltstack(&ss, NULL);
+    cs_stack_lo = (char *)arg + 65536;
+    cs_stack_hi = (char *)arg + CS_PAR_GUARD + CS_PAR_STACK;
+    // (the handler's own stack comes from the system, not from malloc: it is never given back)
+    stack_t ss = { mmap(NULL, 1 << 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), 0, 1 << 16 };
+    if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
     cs_in_task = 1;
     int64_t seen = 0;
     pthread_mutex_lock(&cs_par_mu);
@@ -1447,13 +1470,16 @@ static void cs_par_go(cs_par_job *j) {
         if (nt > 256) nt = 256;
         cs_par_threads = (int)nt;
         for (long i = 1; i < nt; i++) {
+            char *low = mmap(NULL, CS_PAR_GUARD + CS_PAR_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+            if (low == MAP_FAILED) { cs_par_threads = (int)i; break; }
             pthread_t th;
             pthread_attr_t at;
             pthread_attr_init(&at);
-            pthread_attr_setstacksize(&at, (size_t)8 << 20);
+            pthread_attr_setstack(&at, low + CS_PAR_GUARD, CS_PAR_STACK);
             pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-            if (pthread_create(&th, &at, cs_par_worker, NULL) != 0) { cs_par_threads = (int)i; pthread_attr_destroy(&at); break; }
+            bool ok = mprotect(low + CS_PAR_GUARD, CS_PAR_STACK, PROT_READ | PROT_WRITE) == 0 && pthread_create(&th, &at, cs_par_worker, low) == 0;
             pthread_attr_destroy(&at);
+            if (!ok) { munmap(low, CS_PAR_GUARD + CS_PAR_STACK); cs_par_threads = (int)i; break; }       // fewer workers than asked for
         }
     }
     if (cs_par_threads == 1) { cs_par_work(j); return; }
@@ -1799,6 +1825,7 @@ static PyObject *cs_py_items(PyObject *o, const char *want, int loc) {
 static void cs_on_segv(int sig, siginfo_t *si, void *ctx) {
     (void)sig; (void)ctx;
     char *a = (char *)si->si_addr;
+    cs_stop_one(true);
     fflush(stdout);
     bool stack = a >= cs_stack_lo - 65536 && a < cs_stack_hi;
     cs_errf("%sstop:%s %s%s%s\n", CS_C_STOP, CS_C_RESET, CS_C_BOLD, stack ? "out of stack" : "internal error: the program touched memory it should not have", CS_C_RESET);

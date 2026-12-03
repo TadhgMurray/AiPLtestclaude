@@ -1,0 +1,23 @@
+// 11.8, 13.5: a task that runs out of stack stops the whole program, like the main thread does.
+int forever(int n) {
+    return 1 + forever(n + 1); // STOP
+}
+
+int depth(int n) {
+    if (n == 0) { return 0; }
+    return 1 + depth(n - 1);
+}
+
+void main() {
+    int[] out = [0] * 64;
+    print("start");
+    // deep, but within a worker's stack
+    parallel for i in 0..64 {
+        out[i] = depth(20000 + i);
+    }
+    print(out[63]);
+    parallel for i in 0..64 {
+        out[i] = forever(i);
+    }
+    print(out);
+}
