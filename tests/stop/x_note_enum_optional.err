@@ -1,0 +1,6 @@
+x_note_enum_optional.csafe:5:5: stop: check failed
+  |
+5 |     check (l == Green && wait == none && why == none); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `l` is Amber, `wait` is 3, `why` is none
+  = help: build with `--trace` to see the calls that led here

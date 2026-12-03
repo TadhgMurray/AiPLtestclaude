@@ -1,0 +1,9 @@
+// 11.8: the one division that overflows.
+int ratio(int a, int b) {
+    return a / b; // STOP
+}
+
+void main() {
+    print(ratio(-9, -1));
+    print(ratio(-9223372036854775807 - 1, -1));
+}

@@ -1,0 +1,11 @@
+// 11.8: `result` is named as in the contract.
+int half(int n)
+    ensures result * 2 == n // STOP
+{
+    return n / 2;
+}
+
+void main() {
+    print(half(8));
+    print(half(7));
+}

@@ -1,0 +1,5 @@
+x_note_negate_i8.csafe:3:12: stop: whole-number overflow: -(-128) does not fit in i8
+  |
+3 |     return -v; // STOP
+  |            ^~
+  = help: build with `--trace` to see the calls that led here

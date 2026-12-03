@@ -1,0 +1,6 @@
+x_note_loop_invariant.csafe:5:41: stop: invariant failed
+  |
+5 |     while (i < len(xs)) invariant total <= 10 { // STOP
+  |                                   ~~~~~~^^~~~
+  = note: `total` is 11
+  = help: build with `--trace` to see the calls that led here

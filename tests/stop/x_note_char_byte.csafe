@@ -1,0 +1,10 @@
+// 11.8: a char is shown quoted and a byte as its number.
+void put(char c, byte b) {
+    check (c != '\n' && b < 200); // STOP
+    print("put {c}");
+}
+
+void main() {
+    put('a', 10);
+    put('\n', 250);
+}

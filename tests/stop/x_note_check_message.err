@@ -1,0 +1,6 @@
+x_note_check_message.csafe:3:5: stop: bob cannot have a negative age
+  |
+3 |     check (age >= 0) else "{who} cannot have a negative age"; // STOP
+  |     ^^^^^~~~~~~~~~~~
+  = note: `age` is -5
+  = help: build with `--trace` to see the calls that led here

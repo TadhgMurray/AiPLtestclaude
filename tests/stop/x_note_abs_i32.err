@@ -1,0 +1,5 @@
+x_note_abs_i32.csafe:3:12: stop: whole-number overflow: abs(-2147483648) does not fit in i32
+  |
+3 |     return abs(v); // STOP
+  |            ^^^~~~
+  = help: build with `--trace` to see the calls that led here

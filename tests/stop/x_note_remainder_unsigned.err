@@ -1,0 +1,5 @@
+x_note_remainder_unsigned.csafe:3:14: stop: remainder of 4000000000 by zero
+  |
+3 |     return h % n; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

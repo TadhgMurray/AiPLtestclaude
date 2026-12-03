@@ -1,0 +1,9 @@
+// 11.8: the operands are said in the order they are written, whatever order the machine took them in.
+int grow(int n, int m) {
+    return n * (m + 1); // STOP
+}
+
+void main() {
+    print(grow(2, 3));
+    print(grow(5000000000, 2000000000));
+}

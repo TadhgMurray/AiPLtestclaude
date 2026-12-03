@@ -1,0 +1,13 @@
+// 11.8: `x += y` that does not fit says the value of x before and y.
+int sum(int[] xs) {
+    int total = 0;
+    for x in xs {
+        total += x; // STOP
+    }
+    return total;
+}
+
+void main() {
+    print(sum([1, 2, 3]));
+    print(sum([9223372036854775000, 800, 8]));
+}

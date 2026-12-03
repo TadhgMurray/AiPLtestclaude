@@ -1,0 +1,6 @@
+x_note_ensures_result.csafe:3:24: stop: ensures failed
+  |
+3 |     ensures result * 2 == n // STOP
+  |             ~~~~~~~~~~~^^~~
+  = note: `result` is 3, `n` is 7
+  = help: build with `--trace` to see the calls that led here

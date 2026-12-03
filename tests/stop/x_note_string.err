@@ -1,0 +1,6 @@
+x_note_string.csafe:3:5: stop: check failed
+  |
+3 |     check (len(name) < 10 || name == "ada"); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `len(name)` is 18, `name` is "Ada \"the\"\nCountess"
+  = help: build with `--trace` to see the calls that led here

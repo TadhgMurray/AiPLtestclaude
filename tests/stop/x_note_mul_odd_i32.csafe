@@ -1,0 +1,9 @@
+// 11.8: the same with a sized type, whose product is cut to 32 bits before the stop sees it.
+i32 sevenfold(i32 n) {
+    return n * 7; // STOP
+}
+
+void main() {
+    print(sevenfold(300000000));
+    print(sevenfold(-1000000000));
+}

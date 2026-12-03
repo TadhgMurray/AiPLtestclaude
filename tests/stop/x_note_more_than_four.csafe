@@ -1,0 +1,10 @@
+// 11.8: at most four values are shown, the first four in the condition; a repeated one once.
+void order(int a, int b, int c, int d, int e) {
+    check (a < b && b < c && c < d && d < e); // STOP
+    print("in order");
+}
+
+void main() {
+    order(1, 2, 3, 4, 5);
+    order(1, 2, 3, 5, 4);
+}

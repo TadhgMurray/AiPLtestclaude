@@ -1,0 +1,9 @@
+// 11.8: an unsigned difference below zero.
+u32 left(u32 have, u32 spend) {
+    return have - spend; // STOP
+}
+
+void main() {
+    print(left(10, 3));
+    print(left(3, 10));
+}

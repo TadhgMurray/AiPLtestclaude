@@ -1,0 +1,5 @@
+x_note_mul_i16.csafe:3:14: stop: whole-number overflow: 300 * (-300) does not fit in i16
+  |
+3 |     return a * b; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

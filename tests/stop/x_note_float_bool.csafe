@@ -1,0 +1,10 @@
+// 11.8: floats and bools in a failed `check`.
+void mix(float ratio, bool ready) {
+    check (ready || ratio < 0.5); // STOP
+    print("mixed");
+}
+
+void main() {
+    mix(0.25, false);
+    mix(0.75, false);
+}

@@ -1,0 +1,15 @@
+// 11.8: the saved value of `old(e)` is shown, named as it is written, when an `ensures` fails.
+int grow(ref int[] xs, int n)
+    ensures len(xs) == old(len(xs)) + n // STOP
+{
+    for i in 0..n {
+        if (i < 3) { xs.push(i); }
+    }
+    return n;
+}
+
+void main() {
+    var xs = [1];
+    print(grow(ref xs, 2));
+    print(grow(ref xs, 5));
+}

@@ -1,0 +1,5 @@
+x_note_mul_vars.csafe:3:14: stop: whole-number overflow: 3037000500 * 3037000500 does not fit in int
+  |
+3 |     return a * b; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

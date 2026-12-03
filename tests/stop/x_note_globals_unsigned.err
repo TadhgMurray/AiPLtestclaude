@@ -1,0 +1,6 @@
+x_note_globals_unsigned.csafe:5:5: stop: check failed
+  |
+5 |     check (cost < limit && n < 100 && m > 0 && k > -100); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `cost` is 18446744073709551615, `limit` is 18000000000000000000, `n` is 4294967295, `m` is -32768
+  = help: build with `--trace` to see the calls that led here

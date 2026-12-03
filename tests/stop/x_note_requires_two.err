@@ -1,0 +1,6 @@
+x_note_requires_two.csafe:3:17: stop: requires failed
+  |
+3 |     requires lo <= hi // STOP
+  |              ~~~^^~~~
+  = note: `lo` is 9, `hi` is 4
+  = help: build with `--trace` to see the calls that led here

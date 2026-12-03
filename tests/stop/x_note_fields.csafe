@@ -1,0 +1,14 @@
+// 11.8: fields and `len` of a variable are shown; a call or an index is not worked out again.
+struct Range { int lo; int hi; }
+
+int first(int[] xs) { return xs[0]; }
+
+void take(Range r, int[] xs) {
+    check (r.hi <= len(xs) && first(xs) >= 0 && xs[r.lo] >= 0); // STOP
+    print(r.hi);
+}
+
+void main() {
+    take(Range{lo: 0, hi: 2}, [1, 2, 3]);
+    take(Range{lo: 1, hi: 5}, [1, 2, 3]);
+}

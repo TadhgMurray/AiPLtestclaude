@@ -1,0 +1,6 @@
+x_note_class_fields.csafe:5:21: stop: invariant failed
+  |
+5 |     invariant level <= capacity; // STOP
+  |               ~~~~~~^^~~~~~~~~~
+  = note: `level` is 13, `capacity` is 10
+  = help: build with `--trace` to see the calls that led here

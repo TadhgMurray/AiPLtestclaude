@@ -1,0 +1,6 @@
+x_note_more_than_four.csafe:3:5: stop: check failed
+  |
+3 |     check (a < b && b < c && c < d && d < e); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `a` is 1, `b` is 2, `c` is 3, `d` is 5
+  = help: build with `--trace` to see the calls that led here

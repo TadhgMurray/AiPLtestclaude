@@ -1,0 +1,10 @@
+// 11.8: text is quoted, with its newlines and quotes written as escapes.
+void greet(string name) {
+    check (len(name) < 10 || name == "ada"); // STOP
+    print("hello {name}");
+}
+
+void main() {
+    greet("ada");
+    greet("Ada \"the\"\nCountess");
+}

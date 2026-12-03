@@ -1,0 +1,9 @@
+// 11.8: a product by an odd constant, whose left operand the stop works back from the result.
+int triple(int n) {
+    return 3 * n + 1; // STOP
+}
+
+void main() {
+    print(triple(5));
+    print(triple(-3074457345618258603));
+}

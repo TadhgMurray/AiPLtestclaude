@@ -1,0 +1,1 @@
+whole-number overflow: 5000000000 * 2000000001 does not fit in int

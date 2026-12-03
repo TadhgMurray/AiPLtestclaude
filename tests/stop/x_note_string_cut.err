@@ -1,0 +1,6 @@
+x_note_string_cut.csafe:3:5: stop: check failed
+  |
+3 |     check (s == "ok"); // STOP
+  |     ^^^^^~~~~~~~~~~~~
+  = note: `s` is "éééééééééééééééééé\""...
+  = help: build with `--trace` to see the calls that led here

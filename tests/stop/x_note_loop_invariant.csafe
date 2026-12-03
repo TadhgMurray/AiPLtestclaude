@@ -1,0 +1,15 @@
+// 11.8: a loop invariant that fails says the values in it.
+int count_up(int[] xs) {
+    int total = 0;
+    int i = 0;
+    while (i < len(xs)) invariant total <= 10 { // STOP
+        total += xs[i];
+        i++;
+    }
+    return total;
+}
+
+void main() {
+    print(count_up([1, 2, 3]));
+    print(count_up([5, 6, 7]));
+}

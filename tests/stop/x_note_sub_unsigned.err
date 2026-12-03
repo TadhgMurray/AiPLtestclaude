@@ -1,0 +1,5 @@
+x_note_sub_unsigned.csafe:3:17: stop: whole-number overflow: 3 - 10 does not fit in u32
+  |
+3 |     return have - spend; // STOP
+  |            ~~~~~^~~~~~~
+  = help: build with `--trace` to see the calls that led here

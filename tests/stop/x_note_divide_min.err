@@ -1,0 +1,5 @@
+x_note_divide_min.csafe:3:14: stop: whole-number overflow: -9223372036854775808 / (-1) does not fit in int
+  |
+3 |     return a / b; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

@@ -1,0 +1,5 @@
+x_note_compound_add.csafe:5:15: stop: whole-number overflow: 9223372036854775800 + 8 does not fit in int
+  |
+5 |         total += x; // STOP
+  |               ^^
+  = help: build with `--trace` to see the calls that led here

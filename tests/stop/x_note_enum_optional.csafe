@@ -1,0 +1,12 @@
+// 11.8: an enum case is shown by its name, a maybe-nothing value by its value or `none`.
+enum Light { Red, Amber, Green }
+
+void go(Light l, int? wait, string? why) {
+    check (l == Green && wait == none && why == none); // STOP
+    print("go");
+}
+
+void main() {
+    go(Green, none, none);
+    go(Amber, 3, none);
+}

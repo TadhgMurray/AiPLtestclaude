@@ -1,0 +1,6 @@
+x_note_decreases_call.csafe:6:26: stop: decreases failed: this loop or recursion is not getting closer to its end
+  |
+6 |     if (n == 3) { return walk(n) + 1; } // STOP
+  |                          ^^^^~~~
+  = note: `n` is 3, the measure was 3
+  = help: build with `--trace` to see the calls that led here

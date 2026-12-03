@@ -1,0 +1,13 @@
+// 11.8: `x *= y` on a sized type names that type.
+i32 power(i32 base, int n) {
+    i32 r = 1;
+    for i in 0..n {
+        r *= base; // STOP
+    }
+    return r;
+}
+
+void main() {
+    print(power(3, 4));
+    print(power(-3, 25));
+}

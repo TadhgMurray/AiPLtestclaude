@@ -1,0 +1,5 @@
+x_note_mul_order.csafe:3:14: stop: whole-number overflow: 5000000000 * 2000000001 does not fit in int
+  |
+3 |     return n * (m + 1); // STOP
+  |            ~~^~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

@@ -1,0 +1,9 @@
+// 11.8: an overflow says its operands and the type they did not fit.
+int area(int a, int b) {
+    return a * b; // STOP
+}
+
+void main() {
+    print(area(3, 4));
+    print(area(3037000500, 3037000500));
+}

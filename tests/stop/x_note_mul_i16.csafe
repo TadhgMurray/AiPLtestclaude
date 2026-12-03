@@ -1,0 +1,9 @@
+// 11.8: a negative right operand is written in brackets.
+i16 times(i16 a, i16 b) {
+    return a * b; // STOP
+}
+
+void main() {
+    print(times(100, -300));
+    print(times(300, -300));
+}

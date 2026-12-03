@@ -1,0 +1,6 @@
+x_note_ensures_old.csafe:3:21: stop: ensures failed
+  |
+3 |     ensures len(xs) == old(len(xs)) + n // STOP
+  |             ~~~~~~~~^^~~~~~~~~~~~~~~~~~
+  = note: `len(xs)` is 6, `old(len(xs))` is 3, `n` is 5
+  = help: build with `--trace` to see the calls that led here

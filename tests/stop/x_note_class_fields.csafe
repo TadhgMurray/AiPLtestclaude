@@ -1,0 +1,17 @@
+// 11.8: in a class invariant the fields are named as written, without `this`.
+class Tank {
+    int level;
+    int capacity;
+    invariant level <= capacity; // STOP
+
+    Tank(int c) { capacity = c; level = 0; }
+    void fill(int n) { level += n; }
+}
+
+void main() {
+    fixed t = Tank(10);
+    t.fill(4);
+    print(t.level);
+    t.fill(9);
+    print(t.level);
+}

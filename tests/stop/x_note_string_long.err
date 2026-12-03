@@ -1,0 +1,6 @@
+x_note_string_long.csafe:3:5: stop: check failed
+  |
+3 |     check (len(t) <= 40 || t == ""); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `len(t)` is 70, `t` is "On Computable Numbers, with an Applicat"...
+  = help: build with `--trace` to see the calls that led here

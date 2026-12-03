@@ -1,0 +1,10 @@
+// 11.8: long text is cut after about 40 bytes, and `...` says so.
+void title(string t) {
+    check (len(t) <= 40 || t == ""); // STOP
+    print(t);
+}
+
+void main() {
+    title("Short");
+    title("On Computable Numbers, with an Application to the Entscheidungsproblem");
+}

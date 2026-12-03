@@ -1,0 +1,6 @@
+x_note_float_bool.csafe:3:5: stop: check failed
+  |
+3 |     check (ready || ratio < 0.5); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `ready` is false, `ratio` is 0.75
+  = help: build with `--trace` to see the calls that led here

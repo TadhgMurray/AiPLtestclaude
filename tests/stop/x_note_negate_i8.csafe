@@ -1,0 +1,9 @@
+// 11.8: negating the lowest value of a type.
+i8 flip(i8 v) {
+    return -v; // STOP
+}
+
+void main() {
+    print(flip(127));
+    print(flip(-128));
+}

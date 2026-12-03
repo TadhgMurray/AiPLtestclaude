@@ -1,0 +1,12 @@
+// 11.8: a global, and whole numbers of the other sizes.
+u64 limit = 18000000000000000000;
+
+void spend(u64 cost, u32 n, i16 m, i8 k) {
+    check (cost < limit && n < 100 && m > 0 && k > -100); // STOP
+    print("spent");
+}
+
+void main() {
+    spend(1, 1, 1, 1);
+    spend(18446744073709551615, 4294967295, -32768, -128);
+}

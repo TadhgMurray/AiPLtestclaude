@@ -1,0 +1,1 @@
+whole-number overflow: 300 * (-300) does not fit in i16

@@ -1,0 +1,1 @@
+whole-number overflow: -1000000000 * 7 does not fit in i32

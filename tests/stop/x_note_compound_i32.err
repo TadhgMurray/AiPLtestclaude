@@ -1,0 +1,5 @@
+x_note_compound_i32.csafe:5:11: stop: whole-number overflow: -1162261467 * (-3) does not fit in i32
+  |
+5 |         r *= base; // STOP
+  |           ^^
+  = help: build with `--trace` to see the calls that led here

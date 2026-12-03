@@ -1,0 +1,13 @@
+// 11.8: a recursion whose measure does not shrink says the new value and the one on entry.
+int walk(int n)
+    decreases n
+{
+    if (n == 0) { return 0; }
+    if (n == 3) { return walk(n) + 1; } // STOP
+    return walk(n - 1) + 1;
+}
+
+void main() {
+    print(walk(2));
+    print(walk(5));
+}

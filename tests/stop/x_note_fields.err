@@ -1,0 +1,6 @@
+x_note_fields.csafe:7:5: stop: check failed
+  |
+7 |     check (r.hi <= len(xs) && first(xs) >= 0 && xs[r.lo] >= 0); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `r.hi` is 5, `len(xs)` is 3, `r.lo` is 1
+  = help: build with `--trace` to see the calls that led here

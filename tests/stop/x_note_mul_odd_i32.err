@@ -1,0 +1,5 @@
+x_note_mul_odd_i32.csafe:3:14: stop: whole-number overflow: -1000000000 * 7 does not fit in i32
+  |
+3 |     return n * 7; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

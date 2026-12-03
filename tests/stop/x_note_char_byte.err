@@ -1,0 +1,6 @@
+x_note_char_byte.csafe:3:5: stop: check failed
+  |
+3 |     check (c != '\n' && b < 200); // STOP
+  |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `c` is '\n', `b` is 250
+  = help: build with `--trace` to see the calls that led here

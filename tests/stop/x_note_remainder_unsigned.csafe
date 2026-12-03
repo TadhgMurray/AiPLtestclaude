@@ -1,0 +1,9 @@
+// 11.8: a remainder by zero says the number that was to be divided.
+u32 bucket(u32 h, u32 n) {
+    return h % n; // STOP
+}
+
+void main() {
+    print(bucket(4000000000, 7));
+    print(bucket(4000000000, 0));
+}

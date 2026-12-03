@@ -1,0 +1,10 @@
+// 11.8: a `check` with its own message still says the values in its condition.
+void set_age(int age, string who) {
+    check (age >= 0) else "{who} cannot have a negative age"; // STOP
+    print("{who} is {age}");
+}
+
+void main() {
+    set_age(30, "ada");
+    set_age(-5, "bob");
+}

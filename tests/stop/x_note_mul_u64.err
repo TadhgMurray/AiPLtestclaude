@@ -1,0 +1,5 @@
+x_note_mul_u64.csafe:3:14: stop: whole-number overflow: 4294967296 * 4294967296 does not fit in u64
+  |
+3 |     return a * b; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

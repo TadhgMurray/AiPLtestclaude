@@ -1,0 +1,9 @@
+// 11.8: `abs` of the lowest value of a type.
+i32 size(i32 v) {
+    return abs(v); // STOP
+}
+
+void main() {
+    print(size(-7));
+    print(size(-2147483648));
+}

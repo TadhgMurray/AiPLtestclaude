@@ -1,0 +1,10 @@
+// 11.8: long text is cut where a character and an escape are whole.
+void say(string s) {
+    check (s == "ok"); // STOP
+    print(s);
+}
+
+void main() {
+    say("ok");
+    say("éééééééééééééééééé\"\"\" and the rest of it");
+}

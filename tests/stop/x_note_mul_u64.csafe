@@ -1,0 +1,9 @@
+// 11.8: a u64 product that does not fit.
+u64 scale(u64 a, u64 b) {
+    return a * b; // STOP
+}
+
+void main() {
+    print(scale(1000000, 1000000));
+    print(scale(4294967296, 4294967296));
+}
