@@ -1,6 +1,6 @@
 # CSafe Language Specification
 
-**Draft 0.1.** Nothing in this document is implemented yet. It describes what the compilers will be built to do. Sections marked *provisional* are designed in outline and will be completed before the stage that builds them.
+**Draft 0.1.** This document describes what the compiler is built to do. [docs/STATUS.md](docs/STATUS.md) lists what is implemented today, what is not, and what is planned. Sections marked *provisional* are designed in outline.
 
 ## Contents
 
@@ -553,7 +553,7 @@ enum Result<T, E> {
 
 ```
 Result<int, string> read_number(string path) {
-    string text = try fs.read(path);      // on Err, return that Err from read_number
+    string text = try fs.read_file(path); // on Err, return that Err from read_number
     int? n = parse_int(text.trim());
     if (n == none) { return Err("not a number: {text}"); }
     return Ok(n);
@@ -1173,11 +1173,36 @@ A stop happens when a run-time check fails, memory runs out, or the stack runs o
 
 ```
 shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
+   |
+21 |     return prices[i];
+   |            ~~~~~~^~~
+   = help: build with `--trace` to see the calls that led here
 ```
 
-- The message goes to the error output, with file, line and column.
+- The report goes to the error output. Its first line has the file, line and column and says what happened; under it come the line of source and a marker, drawn as in the compiler's own messages ([17.2](#172-messages)). The program carries these lines with it: it does not read the source file when it stops.
 - Output already printed is flushed. The exit status is 70.
 - A stop cannot be caught or resumed. In parallel code it stops the whole program.
+- The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
+
+A program built with `--trace` also lists the calls that led to the stop, the newest first. The first call is shown with its line of source; the others take a line each:
+
+```
+shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
+   |
+21 |     return prices[i];
+   |            ~~~~~~^~~
+shop.csafe:30:17: note: called from `total`
+   |
+30 |         sum += price_of(prices, n);
+   |                ^^^^^^^^~~~~~~~~~~~
+shop.csafe:44:11: note: called from `main`
+```
+
+- Each line names the function the call is written in: `name`, `Type.name` for a method, `Type` for a constructor. A function value is named by the function it is written in.
+- A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form.
+- A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
+- A `tail return` leaves no call behind ([7.3](#73-returning)), so it leaves none in the list either.
+- With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this.
 
 | Cause | Message after `stop: ` |
 |---|---|
@@ -1196,7 +1221,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end` |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
-| Stack, memory | `out of stack`, `out of memory` (these two are printed without a location) |
+| Stack, memory | `out of stack`, `out of memory` (these two are printed without a location; with `--trace`, the calls are listed all the same) |
 
 ### 11.9 The proof report
 
@@ -1230,7 +1255,7 @@ The example is found by trying small and extreme values for the variables the mi
 
 The build option `--checked` puts a run-time test back on every obligation the compiler claims to have proved. A program that stops under `--checked` where the ordinary build does not has found a bug in the compiler; the stop message is the usual one for that obligation. The test suite runs every program this way.
 
-The two compilers ([17](#17-the-compilers)) must also agree exactly, which cross-checks each against the other.
+The two code generators ([17.4](#174-two-code-generators)) must also agree exactly, which cross-checks each against the other.
 
 ---
 
@@ -1472,7 +1497,7 @@ Only concrete uses of templates can be named. Arbitrary template code cannot be 
 
 ## 16. Standard library *(provisional)*
 
-The standard library is written in CSafe and shared by both compilers. This list is the planned starting point.
+The standard library is written in CSafe. This list is the planned starting point.
 
 **Always available**
 
@@ -1551,6 +1576,7 @@ csafe check main.csafe             check and prove, build nothing
 | `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
 | `--no-prove` | Turn the prover off: every obligation is tested at run time. |
 | `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
+| `--trace` | When the program stops, it also lists the calls that led there ([11.8](#118-stops)). Calls get slower. |
 | `--emit-c PATH` | Keep the generated C. |
 | `--opt N` | The optimization level given to the C compiler. |
 | `--quiet` | Do not print warnings. |
@@ -1623,18 +1649,16 @@ The compiler reads all of a program's CSafe source at once. Build time is not a 
 - **Through C.** The compiler writes one C file and has clang optimize it. This is the path for best speed, and the one that foreign code uses.
 - **Native.** The compiler chooses the x86-64 instructions, encodes them, and writes the executable file itself. It needs no other tool when a program is built. The run-time library is the same one, kept as a ready-made image beside the compiler; the executable is that image plus the program's code and data. It exists for independence and for comparison, and makes no attempt at loop optimization.
 
-Both generators give programs that behave the same: the same output and the same stops, with the same messages and locations. Two differences: programs with foreign imports need the C path, and natively built programs run their parallel loops on one thread (the results are the same, because how a loop is cut into chunks never depends on the number of threads).
+Both generators give programs that behave the same: the same output and the same stops, with the same reports, locations and lists of calls. Two differences: programs with foreign imports need the C path, and natively built programs run their parallel loops on one thread (the results are the same, because how a loop is cut into chunks never depends on the number of threads).
 
 A benchmark suite holds the same programs in CSafe and C++, and reports both generators against C++.
 
 ### 17.5 Two implementations
 
-The compiler is written twice: once in C, and once in hand-written x86-64 assembly.
+The compiler was written twice: once in C, and once in hand-written x86-64 assembly.
 
-- Both accept exactly the language in this document.
-- For the same input, both must produce byte-for-byte identical output: the generated C, the native executable, and every message.
-- The C implementation is written first and is the reference while the language is still changing.
-- The assembly implementation replaces the C one part by part. Each part follows the same calling convention as the C it replaces, so that a compiler built from any mixture of the two can be tested against the reference at every step.
+- The C implementation is the compiler. It alone is kept up with this document.
+- The assembly implementation is frozen. It followed the C one part by part, each part with the same calling convention as the C it replaced, and at its last common point the two produced byte-for-byte identical output for the same input: the generated C, the native executable, and every message. It does not have what was added after that point ([docs/STATUS.md](docs/STATUS.md) says what).
 
 ### 17.6 Tests
 
@@ -1643,7 +1667,7 @@ The compiler is written twice: once in C, and once in hand-written x86-64 assemb
 | run | A program and its expected output | The output matches, under both code generators and with `--checked` |
 | reject | A program, its expected error, and the whole expected message | The compiler gives that error, and prints exactly that message |
 | messages | A program with several mistakes and everything the compiler should say about it, as text and as JSON | The output matches exactly |
-| stop | A program and its expected stop | It stops with that message |
+| stop | A program and its expected stop; for some, everything the stop prints | It stops with that message on the marked line, and prints exactly the stored report |
 | prove | A program and its expected proof report | The report matches |
 
 ### 17.7 Platform

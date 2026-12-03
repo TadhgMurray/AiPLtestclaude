@@ -1,6 +1,6 @@
 # CSafe
 
-CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++. The language is defined in [SPEC.md](SPEC.md), and [docs/TOUR.md](docs/TOUR.md) walks through it with programs that the test suite runs.
+CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++. The language is defined in [SPEC.md](SPEC.md), [docs/TOUR.md](docs/TOUR.md) walks through it with programs that the test suite runs, and [docs/STATUS.md](docs/STATUS.md) lists what exists today and what is planned.
 
 ```
 enum Shape {
@@ -23,7 +23,7 @@ int main() {
 
 ## Building and using it
 
-You need `make` and a C compiler for building the compiler, and `clang` for the run-time image of the native back end. Building a CSafe program needs `clang` with the default C back end; with `--backend native` it needs nothing else (see below). Programs that import C++ also need `clang++`, and programs that import Python need Python's development files (`python3-config`). The assembly version of the compiler needs `nasm`.
+You need `make` and a C compiler for building the compiler, and `clang` for the run-time image of the native back end. Building a CSafe program needs `clang` with the default C back end; with `--backend native` it needs nothing else (see below). Programs that import C++ also need `clang++`, and programs that import Python need Python's development files (`python3-config`).
 
 ```
 make                                   # builds build/csafe
@@ -32,9 +32,6 @@ build/csafe run hello.csafe            # compile and run
 build/csafe check hello.csafe          # check only
 make test                              # run the conformance tests
 CSAFE_FLAGS="--backend native" make test   # the same tests through the native back end
-
-make asm                               # builds build/csafe-asm: the same compiler, written in assembly
-make compare                           # checks that the two compilers give identical output
 make leaks                             # checks that test programs release all their memory, with both back ends
 ```
 
@@ -47,6 +44,7 @@ Options go before the file name:
 | `--checked` | Keep a run-time test on everything the prover claims, to test the prover itself |
 | `--no-prove` | Turn the prover off: every obligation is checked at run time |
 | `--leak-check` | Report class instances still alive when `main` returns |
+| `--trace` | When the program stops, it also lists the calls that led there. Calls get slower |
 | `--backend native` | Write the executable directly, without clang (see below). The default is `--backend c`. |
 | `--quiet` | Hide warnings |
 | `--color WHEN` | Colour in messages: `auto` (only on a terminal; the default), `always`, `never` |
@@ -62,14 +60,15 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 |---|---|
 | `SPEC.md` | The language specification |
 | `docs/TOUR.md` | A tour of the language in tested examples |
-| `docs/ERRORS.md` | The error messages: what they contain, the rules for writing them, how they are tested |
+| `docs/STATUS.md` | What exists today, what does not, what is planned, and what is proposed |
+| `docs/ERRORS.md` | The messages of the compiler and of a program that stops: what they contain, the rules for writing them, how they are tested |
 | `docs/REVIEW.md` | Outside reviews of the language, as received, and what was done about each |
 | `docs/DESIGN_NOTES.md` | Proposals for after version 1 |
 | `src/` | The compiler, in C: lexer, parser, checker, prover, C code generator |
-| `asm/` | The second implementation of the compiler, in hand-written x86-64 assembly |
+| `asm/` | A second implementation of the compiler, in hand-written x86-64 assembly. Frozen: it is no longer kept up with `src/` |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
-| `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, and expected messages |
+| `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, expected messages and expected stop reports |
 | `bench/` | Benchmarks, each in CSafe and C++ |
 
 ## Status
@@ -85,7 +84,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | Done: all 19 parts (21,438 lines of C) are also written by hand in x86-64 assembly (84,804 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 374 test and benchmark programs; see `asm/README.md` |
+| 8 | The compiler again in assembly | Done, then frozen: all 19 parts were also written by hand in x86-64 assembly (84,804 lines), and at commit `130f0fe` that compiler gave the same messages, proof reports, generated C and native executables as the C one, byte for byte, on all 374 test and benchmark programs. Since then only the C compiler is kept up; see below and `asm/README.md` |
 
 ### Messages
 
@@ -110,7 +109,21 @@ A message says what is wrong and where, what the compiler knows about it, and wh
 - One mistake gives one message, and warnings are held back until there are no errors.
 - `--messages json` prints the same messages as one JSON object per line.
 
-Both compilers print them identically. Every program in `tests/reject` and 45 more in `tests/messages` are compared with the full text they should produce. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+A program that stops at run time reports it in the same shape. The line of source and the marker are carried in the program, and a program built with `--trace` adds the calls that led there:
+
+```
+shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
+   |
+21 |     return prices[i];
+   |            ~~~~~~^~~
+shop.csafe:30:17: note: called from `total`
+   |
+30 |         sum += price_of(prices, n);
+   |                ^^^^^^^^~~~~~~~~~~~
+shop.csafe:44:11: note: called from `main`
+```
+
+Every program in `tests/reject` and 45 more in `tests/messages` are compared with the full text they should produce, and nine programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 
@@ -156,13 +169,11 @@ The native generator is there for independence and for comparison, not for speed
 
 ### The compiler in assembly
 
-`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file in `src/`, 84,804 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
+`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file in `src/`, 84,804 lines in all. It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way.
 
-The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 374 programs agree, and the 367 conformance tests pass with either compiler.
+**It is frozen.** Its last common point with the C compiler is commit `130f0fe`. There, for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, the two gave the same messages, exit status, proof report, generated C and native executable, byte for byte (374 programs), and the 367 conformance tests of that commit passed with either. The same held over 1,400 more programs written while the parts were translated, over random programs, and over 1,500 programs broken on purpose; valgrind reported nothing; the two took the same time to compile the test suite, and the assembly one was about two thirds the size.
 
-Further checks made on it: the same comparison over 1,400 more programs written while the parts were translated, over random programs (`make fuzz`), and over 1,500 test programs broken on purpose (a misspelled word, a dropped or doubled token), where the messages are what is compared, found no difference; valgrind reports nothing when it compiles the test suite; and the output of the C version does not depend on which C compiler builds it (gcc and clang at three optimization levels give identical results). The two compilers take the same time to compile the test suite; the assembly one is about two thirds the size.
-
-It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way. `asm/README.md` lists the parts and the rules they follow.
+Since then the language and the run-time library have moved on in `src/` and `runtime/` only. What the assembly compiler lacks is listed in [docs/STATUS.md](docs/STATUS.md). `make asm` still builds `build/csafe-asm` (it needs `nasm`), but `make compare`, `make fuzz` and `make asm-check` now report the differences, and a program it builds with `--backend native` is laid out for the run-time library as it was at `130f0fe`. To use it, check out that commit. `asm/README.md` lists the parts and the rules they followed.
 
 ### Known gaps
 

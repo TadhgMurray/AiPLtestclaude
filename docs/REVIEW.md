@@ -25,7 +25,7 @@ Four rows are a plain yes. The five that are not, and what each needs, are worke
 
 | # | Gap | Status |
 |---|---|---|
-| 7 | Error messages | **Done in this round**, in both compilers. Messages were overhauled: see [SPEC.md §17.2](../SPEC.md#172-messages) and [ERRORS.md](ERRORS.md). |
+| 7 | Error messages | **Done.** The compiler's messages were overhauled, and so was what a program prints when it stops: see [SPEC.md §17.2](../SPEC.md#172-messages), [§11.8](../SPEC.md#118-stops) and [ERRORS.md](ERRORS.md). |
 | 7 | Build time | Open. Measured: the prover's time is almost all spent re-proving the standard library in every build. Proposal D1 (prove the library once; a step budget). |
 | 7 | Tools | Open. Proposals T1–T5 (`csafe test`, formatter, editor support, packages with an audit, debugger line numbers). `--messages json` is the first piece of editor support. |
 | 1 | No in-language escape hatch | Open, and proposed to stay that way. `ptr<T>` as specified is a checked pointer, not an escape hatch; proposal S3 argues for dropping it and for saying plainly that foreign code is the only way out. |

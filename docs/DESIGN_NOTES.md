@@ -330,9 +330,11 @@ it is the one proposal here that makes the language larger in a way users must l
 
 Done since these notes were first written: the parser goes on after a syntax error,
 so one run reports more than one, and a marker covers the whole expression
-([ERRORS.md §7](ERRORS.md#7-after-a-syntax-error)).
+([ERRORS.md §7](ERRORS.md#7-after-a-syntax-error)); and a program that stops shows the
+line of source, and with `--trace` the calls that led there
+([ERRORS.md §8](ERRORS.md#8-when-the-program-stops)).
 
-Still open, from [ERRORS.md §12](ERRORS.md#12-what-is-still-missing): recovery inside
+Still open, from [ERRORS.md §13](ERRORS.md#13-what-is-still-missing): recovery inside
 a statement (an error in the head of an `if` or a loop skips its body); a longer
 explanation per kind of mistake (`csafe explain`); and fixes that an editor can apply.
 

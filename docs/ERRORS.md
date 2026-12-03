@@ -1,9 +1,10 @@
 # Error messages
 
-How CSafe's compilers report mistakes: what a message contains, the rules its text
-follows, and how the messages are kept from getting worse. The specification's
-requirements are in [SPEC.md §17.2](../SPEC.md#172-messages); this document is for the
-people who write and change the messages.
+How the CSafe compiler reports mistakes, and how a CSafe program reports that it has
+stopped: what a message contains, the rules its text follows, and how the messages are
+kept from getting worse. The specification's requirements are in
+[SPEC.md §17.2](../SPEC.md#172-messages) and [§11.8](../SPEC.md#118-stops); this
+document is for the people who write and change the messages.
 
 ## 1. What a message looks like
 
@@ -253,7 +254,56 @@ token dropped, doubled, or replaced by a bracket, a `;`, a `=`, a `,` or a `.`).
 three; in nearly all of them the slip took away a brace, which leaves two things to
 say: the token that does not fit, and the block that is now not closed.
 
-## 8. Warnings
+## 8. When the program stops
+
+A run-time check that fails, the stack running out and memory running out are *stops*
+([SPEC.md §11.8](../SPEC.md#118-stops)). The program reports a stop itself, in the
+shape of a compiler message:
+
+```
+shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
+   |
+21 |     return prices[i];
+   |            ~~~~~~^~~
+   = help: build with `--trace` to see the calls that led here
+```
+
+Before, a stop was the first line alone.
+
+| Part | Where it comes from |
+|---|---|
+| Headline | The place of the check, and the values that failed it: the index and the length, the number that does not fit and the type, the key that is missing. A `check (c) else "text"` prints its own text. |
+| Source line and marker | The compiler writes them into the program, once for every place that can stop. The program does not look for its source file, so the report is the same wherever it runs. A `check` or an `assert` is marked from its word to the end of its condition. |
+| The calls | Only in a program built with `--trace`. |
+
+**`--trace`.** Each call writes down the place it is made from and takes the note away
+when it returns; a stop prints the notes, the newest first:
+
+```
+calls.csafe:13:21: stop: division by zero
+   |
+13 |         return side / by;
+   |                ~~~~~^~~~
+calls.csafe:22:14: note: called from `through_interface`
+   |
+22 |     return s.scaled(by);
+   |            ~~^^^^^^~~~~
+calls.csafe:33:23: note: called from `main`
+calls.csafe:26:12: note: called from `apply`
+calls.csafe:33:11: note: called from `main`
+```
+
+| Rule | Why |
+|---|---|
+| The first call is shown with its line of source, the others take one line each | The first is where to look when the stop is a `requires` the caller did not keep. The rest is a path, and a path should fit on a screen. |
+| A call is named by the function it is written in: `name`, `Type.name`, `Type` for a constructor | A function value has no name of its own; the function it is written in is where the reader will find it. |
+| The same call many times in a row is one line with a count | A function that calls itself 40,000 times is one fact. |
+| Twelve lines at most, then `and N calls before these` | The program keeps the newest 256 calls; it counts all of them. |
+| A stream is traced to the `for` or `next()` that read it, a parallel task to the calls that led to the parallel loop | These are the two places where the code that runs is not called by the code around it. |
+| `out of stack` lists the calls too | It has no place of its own, and the calls are the whole answer. |
+| It is an option | A note is two writes to memory for every call. `fib`, which does nothing but call, takes twice as long with it; the other five benchmarks are within a hundredth. Without the option nothing is added to the program. |
+
+## 9. Warnings
 
 Warnings are for code that is accepted but could be better. There are two: a variable
 that never changes and is not declared `fixed`, and a `forall` or `exists` that could
@@ -261,7 +311,7 @@ not be proved and is therefore tested with a loop each time the program gets the
 They are printed only when there are no errors: a program with errors shows only what
 has to be fixed first. `--quiet` hides them.
 
-## 9. Colour and JSON
+## 10. Colour and JSON
 
 `--color auto|always|never`. With `auto`, the default, colour is used only when the
 messages go to a terminal, `NO_COLOR` is not set and `TERM` is not `dumb`. Colour marks
@@ -279,9 +329,9 @@ the kind and the marker; nothing is said by colour alone.
 | `lines` | The note and help lines, in order, each starting `note: ` or `help: ` |
 | `notes` | The second places: objects with `file`, `line`, `column`, `width`, `start`, `end`, `message` |
 
-## 10. In the compilers
+## 11. In the compiler
 
-Both compilers print through the same four functions (`src/util.c`, `asm/util.asm`):
+The compiler prints through four functions (`src/util.c`):
 
 ```c
 void error_at(Loc loc, const char *fmt, ...);
@@ -299,7 +349,7 @@ error_at(loc, "`%s` needs `%s`, but this is `%s`\nnote: it may be `none`\n"
 ```
 
 Keeping the whole message in one text is what makes a wording change cheap: it is a
-change to one string in the C compiler and the same string in the assembly one.
+change to one string.
 
 A search for the nearest name is `near_start(name)`, then one `near_try(candidate)` per
 name that would have been accepted (the helpers in `src/check_near.c` offer whole
@@ -327,10 +377,22 @@ the innermost `guarded`, which calls `skip_item` to find where the next one star
 an error the parser can read past; both go through `vsay`, which is where an error
 that follows from an earlier one is dropped.
 
-## 11. Tests
+**A stop.** Both code generators number the places that can stop and write one table
+of them into the program (`cs_loc` in `runtime/csafe_rt.h`): file, line, column, the
+line of source, the marker under it (`source_excerpt` in `src/util.c`, the same code
+that draws the compiler's own markers) and the function the place is in. Every check
+passes its number to the run-time library, and `cs_stopf` prints the report: the
+generated code holds no text of its own. With `--trace`, a call to a function of the
+program is wrapped in `CS_TRACE_IN(place)` and `CS_TRACE_OUT()` (in the native
+generator, five instructions before the call and two after, in `do_call`), which keep
+the newest 256 places in a ring; `cs_stop_rest` prints them. The arguments of a call
+are worked out before its note is made, so a call among the arguments is not listed as
+made from inside it. The report is written with `write`, piece by piece, without
+locks or memory: the handler for running out of stack uses the same code.
 
-Messages are part of what the two compilers must agree on, byte for byte, and they are
-tested on their own:
+## 12. Tests
+
+Messages are tested on their own:
 
 - Every program in `tests/reject` has a `NAME.err` holding everything the compiler
   prints for it. The test passes when the expected error is given **and** the whole
@@ -343,12 +405,18 @@ tested on their own:
   a function, a method and a type, a function inside a function, statements outside
   any function, mistakes in the characters.
 - Recovery is also tested by breaking programs at random and counting the messages
-  (§7), and by comparing the two compilers on the broken programs.
-- After changing a message: `tests/update_messages.sh` rewrites the expected files
-  from the C compiler, and the change is then read in `git diff` like any other. A
-  wording that reads badly in the diff reads badly in the terminal.
+  (§7).
+- Every program in `tests/stop` must stop on the line marked `// STOP` with the stored
+  first line. Nine of them also have a `NAME.err` holding the whole report: five
+  ordinary stops, and four built with `--trace` (a line `// FLAGS: --trace` in the
+  program): calls through a method, an interface and a function value, a function that
+  calls itself, a chain longer than the list shows, and a stream read inside a parallel
+  loop. The tests are run with both code generators, which must print the same report.
+- After changing a message: `tests/update_messages.sh` rewrites the expected files,
+  and the change is then read in `git diff` like any other. A wording that reads badly
+  in the diff reads badly in the terminal.
 
-## 12. What is still missing
+## 13. What is still missing
 
 - **Recovery is by statement, not inside one.** An error in the head of an `if`, a
   loop or a `case` skips its body, so a mistake in that body is found in the next run.
@@ -370,3 +438,10 @@ tested on their own:
 - **Examples for failed proofs** cover goals that are comparisons between sums of
   variables, lengths and fields. For a goal inside a `forall`, or one that depends on
   more than five variables, the message says what could not be shown without an example.
+- **A stop does not say which values failed a contract.** `requires failed` shows the
+  clause and, with `--trace`, the call that broke it, but not the values of the
+  variables in it. `whole-number overflow` shows the operation but not the operands.
+- **The calls are listed only with `--trace`.** A program built without it says how to
+  get them; it cannot say them. Listing them at no cost would need the generated code
+  to carry a table from return addresses to places, which the native generator could
+  write and the C path could not.

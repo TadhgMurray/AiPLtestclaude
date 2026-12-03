@@ -1,8 +1,16 @@
 # The compiler in assembly
 
-The specification asks for the compiler to be written twice: once in C (`src/`), and
-once by hand in x86-64 assembly (this directory). Both must give byte-for-byte the same
-output for the same input.
+**Frozen.** This compiler is no longer kept up with the C one in `src/`. Their last
+common point is commit `130f0fe`: everything below describes that commit, where the two
+gave byte-for-byte the same output. Later changes to the language, the messages and the
+run-time library were made in `src/` and `runtime/` only
+([docs/STATUS.md](../docs/STATUS.md) lists them), so at later commits `make compare`,
+`make fuzz` and `make asm-check` report differences, and programs this compiler builds
+with `--backend native` are laid out for the run-time library as it was then. To build
+and use it, check out `130f0fe`.
+
+The compiler was written twice: once in C (`src/`), and once by hand in x86-64 assembly
+(this directory). Both gave byte-for-byte the same output for the same input.
 
 The assembly version was built up one part at a time. Each file `asm/NAME.asm` replaces
 `src/NAME.c` as a whole: it defines the same global functions and variables, with the

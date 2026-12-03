@@ -35,6 +35,9 @@ test: all
 # written in assembly are still taken from the C sources, so the result can be
 # tested at every step. tests/compare_compilers.sh checks that the two compilers
 # give the same output, byte for byte.
+# FROZEN: the assembly sources follow src/ as it was at commit 130f0fe and are no
+# longer kept up. `make asm` still builds them; `compare`, `fuzz` and `asm-check`
+# report what has changed in src/ since (see asm/README.md).
 ASM_UNITS = $(wildcard asm/*.asm)
 ASM_NAMES = $(ASM_UNITS:asm/%.asm=%)
 ASM_OBJ = $(ASM_NAMES:%=build/asm/%.o)

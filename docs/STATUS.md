@@ -1,0 +1,207 @@
+# CSafe: where it stands
+
+What the language and its compiler have today, what they do not have, what is planned,
+and what else is proposed. Written on 3 December 2026 from the specification, the
+tests and the other documents; each line says where the detail is. When this file and
+another disagree, the tests decide.
+
+- [1. In short](#1-in-short)
+- [2. What exists today](#2-what-exists-today)
+- [3. What does not exist](#3-what-does-not-exist)
+- [4. Plans, in order](#4-plans-in-order)
+- [5. Proposed additions](#5-proposed-additions)
+- [6. Decisions that are waiting](#6-decisions-that-are-waiting)
+- [7. The assembly compiler](#7-the-assembly-compiler)
+
+## 1. In short
+
+CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
+what is proved costs nothing at run time, what is not proved is checked at run time,
+and `strict` code must be proved in full. The compiler is 21,531 lines of C and
+builds programs either through C (clang) or straight to an x86-64 Linux executable.
+
+| Stage of the specification | State |
+|---|---|
+| 1. Core language through C | Done |
+| 2. Memory management, standard library, generators | Done |
+| 3. The prover | First version done |
+| 4. Parallel code | Done |
+| 5. Foreign code: C, C++, Python | Done |
+| 6. Wider reach for the prover | Partly: see [3](#3-what-does-not-exist) |
+| 7. Native x86-64 code generator | Done for the core language |
+| 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
+
+The 371 conformance tests pass in each of five set-ups: through C, natively, each of
+those with `--trace`, and through C with `--checked`. Programs with foreign imports
+(12 tests) cannot be built natively and are left out there.
+
+## 2. What exists today
+
+### 2.1 The language
+
+| Area | What there is | Spec |
+|---|---|---|
+| Basic types | `int` (64 bits), `float`, `bool`, `string`, `char` (a code point), `byte`; sized `i8`…`u64`, `f32`, `f64` | §4.1 |
+| Arithmetic | Overflow never wraps silently: it is proved impossible or it stops. Wrapping operators `+%` `-%` `*%` where wrapping is meant. Conversions only where nothing is lost; the others are written (`i32(n)`) and checked | §4.2 |
+| Text | UTF-8, immutable; `"{expr}"` with formats (`:.2`, `:8`, `:x`); `len` and indexes count bytes, `for c in s` gives characters; a slice may not cut a character | §4.3, §9.6 |
+| Collections | Lists `T[]`, `map<K,V>`, `set<T>` (insertion order, the same every run), tuples, ranges `a..b`, slices, comprehensions | §4.4–4.8, §9.5 |
+| Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
+| Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
+| Variables | Typed or `var`; `fixed` for what never changes (deep for values); no reuse of a visible name; assigned on every path before use | §6 |
+| Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness | §8, §10 |
+| Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`), no overloading | §7 |
+| Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |
+| Generics | On functions, structs, enums, interfaces; bounds such as `T: Ordered`; one copy per type used | §5.5 |
+| Data types | Structs (values), enums with data (also recursive and generic), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
+| Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for` and `var` | §10 |
+| Errors | `Result<T, E>` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
+| Streams | `stream<T>` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
+| Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
+| Contracts | `requires`, `ensures` (with `result` and `old(e)`), loop `invariant`, `decreases`, class `invariant`, `assert` (must be proved), `check` (tested at run time), `forall`/`exists` | §11.3, §8.7 |
+| Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex<T>` with `lock`, `Atomic<int>`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |
+| Foreign code | `import c` (headers, libraries, inline expressions), `import cpp` (through a generated wrapper), `import python` (any module or pip package; the interpreter is built in). Foreign code is trusted and listed by `--explain` | §15 |
+| Modules | One file is one module; `import m`, `import a, B from m`, `private`; cycles allowed | §14 |
+
+### 2.2 The prover
+
+| | |
+|---|---|
+| Proves | List and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
+| Works out by itself | Loop facts, facts from branch conditions, what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
+| When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
+| Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
+
+Source: README "The prover", SPEC §11, `tests/prove`.
+
+### 2.3 The compiler and its tools
+
+| | |
+|---|---|
+| Commands | `csafe build FILE [-o OUT]`, `csafe run FILE [ARGS]`, `csafe check FILE` |
+| Code generators | `--backend c` (the default: one C file, built by clang) and `--backend native` (the compiler writes the executable itself, no other tool). They must give the same output, the same stops and the same reports; the tests run under both |
+| Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
+| Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
+| Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
+| Tests | 371: 156 programs that must run and print exactly their output, 108 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
+| Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
+
+### 2.4 The standard library
+
+Written in CSafe (`lib/`, 448 lines), except for a few built-ins of the compiler.
+
+| | |
+|---|---|
+| Always there | `print`, `write`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `Result`, `Mutex`, `Atomic`, `Py` |
+| Lists | `push`, `pop`, `insert`, `remove_at`, `clear`, `sort`, `reverse`, `contains`, `index_of`, `first`, `last`, `min`, `max`, `map`, `filter`, `reduce`, `sum`, `join` |
+| Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes` |
+| Maps and sets | `get`, `remove`, `contains`, `clear`, `keys`, `values`; `add`, `items` |
+| `math` | `pi`, `e`, roots, powers, trigonometry, logarithms, rounding |
+| `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `list_dir`, `file_exists`, `remove`, each giving a `Result` |
+| `os`, `time`, `random` | `args`, `env`, `exit`; `now`, `clock`, `sleep`; `random`, `rand_int`, `seed`, `choice`, `shuffled` |
+
+### 2.5 Speed
+
+C++ time divided by CSafe time, from the README (best of several runs on the
+development machine; about a tenth of noise):
+
+| Benchmark | Through C | Native | Obligations proved |
+|---|---|---|---|
+| sieve | 109% | 92% | 7 of 7 |
+| nbody | 105% | 37% | 33 of 33 |
+| matmul | 95% | 19% | 26 of 27 |
+| fib | 58% | 42% | 2 of 3 |
+| collatz | 62% | 51% | 2 of 5 |
+| words | 59% | 46% | 4 of 13 |
+
+Where everything is proved, CSafe through C matches C++. The slower three have known
+causes: overflow tests that cannot be proved away (`fib`, `collatz`) and one
+allocation for every short string (`words`).
+
+## 3. What does not exist
+
+| Missing | State | Where |
+|---|---|---|
+| The prover learning about one element from a known `forall`; proving `exists`; facts about map keys; what a result satisfies without `ensures`; `decreases` across functions that call each other; a hand-off to Z3 | Not built (the rest of stage 6) | SPEC §11.7, §21 |
+| `ptr<T>` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
+| Cleanup that runs by itself (files, locks) | Not in the language; proposal R1 | SPEC §21 |
+| Catching a stop | Decided against | SPEC §11.8 |
+| Overloading, named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
+| Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
+| Threads in natively built programs | Parallel code runs on one thread there; proposal C2 | README |
+| Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
+| Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
+| Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.7 |
+| `csafe test`, a formatter, editor support beyond JSON messages, packages, line numbers for a debugger | Not built; proposals T1–T5 | DESIGN_NOTES |
+| Fast builds: the standard library is proved again in every build (13.2 s against 0.7 s without the prover, over 168 programs) | Known; proposal D1 | DESIGN_NOTES D1 |
+| In messages: recovery inside a statement, parsing a file that has a mistake in its characters, markers over several lines, error numbers, fixes an editor can apply | Open | ERRORS §13 |
+| In stop reports: the values that failed a contract, the operands of an overflow; the calls without `--trace` | Open | ERRORS §13 |
+| A licence, a version number, an install step, tests run automatically on every push | Not in the repository | [5](#5-proposed-additions) |
+
+Limits that are part of the design (no race detection at run time because races are
+ruled out when compiling; foreign code is trusted, not proved; cycles of objects leak
+unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
+
+## 4. Plans, in order
+
+These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
+document recommends. None is started; none is decided.
+
+| # | Plan | Why | Size |
+|---|---|---|---|
+| D1 | Prove the standard library once and store the result; a step budget for each obligation | Build time: almost all of it is the library proved again | Medium |
+| G1 | A proof ratchet: the build fails when something that was proved becomes checked | Keeps "proved" true as the code changes | Small |
+| R1 | `using (File f = …) { }` and a `Closable` interface | Files and locks that close themselves, with no hidden code | Medium |
+| T1 | `csafe test`: functions named `test_*`, each in its own process, with `requires` as the oracle for random inputs | The first tool people ask for | Medium |
+| Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
+| C2 | Threads in natively built programs | The two generators would differ only in speed | Medium |
+| T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
+| S3 | Drop `ptr<T>` from the specification | Foreign code is the one way out; say so | Negative |
+| L1 | Cut class inheritance and `import cpp` | The language is large for what these two add | Negative |
+| C1 | `parallel for … tasks N` for many waiting tasks; no `async` | Input and output in parallel | Medium |
+| N1 | Types with a condition: `type Index = int where value >= 0;` | Shorter contracts | Large; design first |
+| E1 | Messages: recovery inside a statement, `csafe explain`, fixes an editor can apply | The rest of the message work | Medium |
+| K1 | A stop inside an isolated task becomes an `Err` | Programs that must keep running | Large; idea only |
+
+## 5. Proposed additions
+
+Not in the design notes; proposed here. The order is the order I would take them in.
+
+| # | Proposal | Why | Size |
+|---|---|---|---|
+| A1 | **`make test-all`, run on every push.** One target for the five set-ups of [1](#1-in-short), and a workflow that runs it | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
+| A2 | **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug. `tools/random_programs.py` and `tests/fuzz_compare.sh` are most of it | The same reason: the second compiler used to catch these | Small |
+| A3 | **The values in a failed contract**: `` requires failed: `b != 0`, with `b` = 0 ``; the operands of an overflow | The stop report now shows where and how the program got there; this is the what | Small |
+| A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
+| A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
+| A6 | **Library, written in CSafe: `json`, `path`, binary files, `process`** | The first programs people write need them, and 448 lines of library is too little to have tested the language on itself | Medium |
+| A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |
+| A8 | **Repository basics**: a licence, `csafe --version`, `make install`, a grammar file for editor colouring | Needed before anyone else uses it; each is an hour | Small |
+| A9 | **Examples**: ten real programs in `examples/` (a word count, a JSON printer, a ray tracer with `parallel for`, a script that uses a pip package) | Tests show that features work; examples show what the language is for, and find what is awkward | Small |
+| A10 | **The compiler in CSafe** | The second implementation, again, but in the language itself: it brings back the cross-check and is the largest test the language can have. The design notes already decide that tools are written in CSafe | Large; after D1 and A6 |
+
+## 6. Decisions that are waiting
+
+| Decision | Options | My recommendation |
+|---|---|---|
+| Inheritance and `import cpp` (L1) | Keep both; cut both; cut one | Cut both before anything is called 1.0: 14 of the tests use them, and C covers what `import cpp` is used for |
+| `len` and indexes of text count bytes, `for` counts characters | Keep; make `len` count characters and reach bytes through `bytes(s)` | Keep, and say why in the specification: indexing by character cannot be constant time in UTF-8 |
+| "Build time is not a goal" | Keep; make `check` and `run` fast | Change it for `check` and `run`: D1 takes back most of the 13 seconds |
+| The native generator | Keep it in step with the C path; freeze it like the assembly compiler | Keep it in step, and stop there: it is the cross-check for the C path and costs little per feature (`--trace` took about 30 lines there). No more work on its speed |
+| `asm/` | Leave it in the tree, frozen; tag the commit and remove it | Tag `130f0fe` and remove it: it is four fifths of the source lines and no longer matches `src/` |
+| Calls in a stop report | Only with `--trace` (today); always | Only with `--trace`: always costs every call two writes |
+| Error numbers and `csafe explain` | Add; leave | Leave until the wording of the messages has stopped changing |
+| A licence | MIT, Apache 2.0, other | The owner's choice; needed before the repository is shared |
+
+## 7. The assembly compiler
+
+`asm/` is the whole compiler a second time in hand-written x86-64 assembly (84,804
+lines). Until commit `130f0fe` it gave byte-for-byte the same output as the C compiler
+on every test. It is frozen there, by decision of 3 December 2026. What it lacks:
+
+- stop reports with the line of source and the marker (the programs it builds print the first line only);
+- `--trace`;
+- the marker of a `check` or an `assert` reaching to the end of its condition;
+- `--trace` and `--leak-check` in the usage text.
+
+Everything later will be added to this list rather than to `asm/`.
