@@ -1,0 +1,10 @@
+x_trace_stream_parallel.csafe:5:16: stop: division by zero
+  |
+5 |     return 100 / (x - 5); // STOP
+  |            ~~~~^~~~~~~~~
+x_trace_stream_parallel.csafe:10:15: note: called from `shares`
+   |
+10 |         yield share(i * 2 + 1);
+   |               ^^^^^~~~~~~~~~~~
+x_trace_stream_parallel.csafe:17:29: note: called from `fill`
+x_trace_stream_parallel.csafe:24:11: note: called from `main`

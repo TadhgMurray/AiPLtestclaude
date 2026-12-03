@@ -48,6 +48,7 @@ void note_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3))
 // The parser tells the printer how far an expression reaches: its marker is at `at`, and
 // `first` and `last` are its first and last token.
 void span_note(Loc at, Loc first, Loc last);
+bool source_excerpt(Loc loc, const char **text, const char **mark);   // the source line of a place and the marker under it
 _Noreturn void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void show_warnings(void);                     // warnings are held back until this is called, and dropped if there was an error
 extern int error_count, warning_count;

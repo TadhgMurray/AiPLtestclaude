@@ -1753,6 +1753,7 @@ static Stmt *parse_stmt(Parser *p) {
         expect(p, T_LPAREN, t->kind == K_ASSERT ? "after `assert`" : "after `check`");
         s->cond = parse_expr(p);
         expect(p, T_RPAREN, "to close the condition");
+        if (!p->spec) span_note(loc, loc, p->toks[p->pos - 1].loc);     // a message about it marks the word and its condition
         if (t->kind == K_CHECK && accept(p, K_ELSE)) s->msg = parse_expr(p);
         expect(p, T_SEMI, "at the end of the statement");
         return s;

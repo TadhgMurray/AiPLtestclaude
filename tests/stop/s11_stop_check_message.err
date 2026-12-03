@@ -1,0 +1,5 @@
+s11_stop_check_message.csafe:2:5: stop: age was -5
+  |
+2 |     check (age >= 0) else "age was {age}"; // STOP
+  |     ^^^^^~~~~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

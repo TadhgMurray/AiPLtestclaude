@@ -1,0 +1,25 @@
+// FLAGS: --trace
+// A stop inside a stream is traced back to where the stream was read, and a stop inside a
+// parallel task to the calls that led to the parallel loop.
+int share(int x) {
+    return 100 / (x - 5); // STOP
+}
+
+stream<int> shares(int upto) {
+    for i in 0..upto {
+        yield share(i * 2 + 1);
+    }
+}
+
+int[] fill(int[] xs) {
+    int[] out = [0] * len(xs);
+    parallel for i, x in xs {
+        out[i] = share(x) + [v for v in shares(i)].sum();
+    }
+    return out;
+}
+
+void main() {
+    print(fill([1, 2, 6]));
+    print(fill([9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 3]));
+}

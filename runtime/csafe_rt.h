@@ -53,8 +53,122 @@ static int cs_par_active;
 
 // ---------------------------------------------------------------- stops
 
-typedef struct { const char *file; int line, col; } cs_loc;
+// A place in the source that a stop can name. The compiler writes the table: with each place
+// come its line of source, the marker that goes under it, and the function it is in.
+typedef struct { const char *file; int line, col; const char *text, *mark, *fn; } cs_loc;
 static const cs_loc *cs_locp;
+
+// The calls that are running, kept by a program built with `--trace`: a call notes the place
+// it is made from on its way in and drops the note on its way out. Only the newest
+// CS_TRACE_KEPT notes are kept, so a note costs the same however deep the calls go.
+#define CS_TRACE_KEPT 256
+typedef struct { uint64_t depth; int32_t at[CS_TRACE_KEPT]; } cs_trace;
+#ifndef CS_TRACE_STORAGE
+#ifdef CS_PARALLEL
+#define CS_TRACE_STORAGE static __thread       // each task has its own calls
+#else
+#define CS_TRACE_STORAGE static
+#endif
+#endif
+CS_TRACE_STORAGE cs_trace cs_tr;
+#ifdef CS_TRACE
+static int cs_trace_on = 1;
+#else
+static int cs_trace_on = 0;
+#endif
+#define CS_TRACE_IN(loc) ((void)(cs_tr.at[cs_tr.depth++ & (CS_TRACE_KEPT - 1)] = (loc)))
+#define CS_TRACE_OUT() ((void)cs_tr.depth--)
+
+// A stop is written straight to the error output, in pieces: nothing here waits for a lock
+// or needs memory, so it also works from the handler that catches running out of stack.
+static void cs_err(const char *s, size_t n) {
+    while (n) {
+        ssize_t w = write(2, s, n);
+        if (w <= 0) return;
+        s += w; n -= (size_t)w;
+    }
+}
+static void cs_errs(const char *s) { cs_err(s, strlen(s)); }
+static void cs_verrf(const char *fmt, va_list ap) {
+    char buf[512];
+    va_list again;
+    va_copy(again, ap);
+    int k = vsnprintf(buf, sizeof buf, fmt, ap);
+    if (k < (int)sizeof buf) { if (k > 0) cs_err(buf, (size_t)k); }
+    else {
+        // a long message of the program's own (`check ... else "..."`)
+        char *big = malloc((size_t)k + 1);
+        if (big) { vsnprintf(big, (size_t)k + 1, fmt, again); cs_err(big, (size_t)k); free(big); }
+        else cs_err(buf, sizeof buf - 1);
+    }
+    va_end(again);
+}
+static __attribute__((format(printf, 1, 2))) void cs_errf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    cs_verrf(fmt, ap);
+    va_end(ap);
+}
+
+// Colour, as in the compiler's messages: only on a terminal, and not where NO_COLOR is set.
+static const char *cs_paint(const char *code) {
+    static int on = -1;
+    if (on < 0) {
+        const char *term = getenv("TERM");
+        on = isatty(2) && !getenv("NO_COLOR") && !(term && strcmp(term, "dumb") == 0);
+    }
+    return on ? code : "";
+}
+#define CS_C_RESET cs_paint("\033[0m")
+#define CS_C_BOLD  cs_paint("\033[1m")
+#define CS_C_EDGE  cs_paint("\033[1;34m")
+#define CS_C_STOP  cs_paint("\033[1;31m")
+#define CS_C_NOTE  cs_paint("\033[1;36m")
+#define CS_C_HELP  cs_paint("\033[1;32m")
+
+// The line of source of a place, with its number, and the marker under it. Returns the
+// width of the left edge.
+static int cs_show_source(const cs_loc *l, const char *color) {
+    if (!l || l->line <= 0 || !l->mark || !*l->mark) return 1;
+    int w = 1;
+    for (int n = l->line; n >= 10; n /= 10) w++;
+    size_t blank = strspn(l->mark, " \t");
+    cs_errf("%s%*s |%s\n%s%*d |%s ", CS_C_EDGE, w, "", CS_C_RESET, CS_C_EDGE, w, l->line, CS_C_RESET);
+    cs_errs(l->text);
+    cs_errf("\n%s%*s |%s ", CS_C_EDGE, w, "", CS_C_RESET);
+    cs_err(l->mark, blank);
+    cs_errs(color);
+    cs_errs(l->mark + blank);
+    cs_errf("%s\n", CS_C_RESET);
+    return w;
+}
+
+// What follows the first line of a stop: the line of source, then the calls that led there,
+// the newest first. The first call is shown with its line of source, the next ones take a
+// line each, and a call made many times over (a function that calls itself) is shown once.
+static void cs_stop_rest(const cs_loc *l) {
+    int w = cs_show_source(l, CS_C_STOP);
+    if (!cs_trace_on) {
+        cs_errf("%s%*s =%s %shelp%s: build with `--trace` to see the calls that led here\n", CS_C_EDGE, w, "", CS_C_RESET, CS_C_HELP, CS_C_RESET);
+        return;
+    }
+    uint64_t depth = cs_tr.depth, kept = depth < CS_TRACE_KEPT ? depth : CS_TRACE_KEPT, i = 0;
+    for (int shown = 0; i < kept && shown < 12; shown++) {
+        int32_t at = cs_tr.at[(depth - 1 - i) & (CS_TRACE_KEPT - 1)];
+        uint64_t same = 1;
+        while (i + same < kept && cs_tr.at[(depth - 1 - i - same) & (CS_TRACE_KEPT - 1)] == at) same++;
+        const cs_loc *c = &cs_locp[at];
+        cs_errf("%s%s:%d:%d: %s%snote:%s called from ", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+        if (c->fn && *c->fn) { cs_errs("`"); cs_errs(c->fn); cs_errs("`"); }
+        else cs_errs("here");
+        if (same > 1) cs_errf(", %" PRIu64 " times in a row", same);
+        cs_errs("\n");
+        if (i == 0) cs_show_source(c, CS_C_NOTE);
+        i += same;
+    }
+    if (i < depth) cs_errf("%s%*s =%s %snote%s: and %" PRIu64 " call%s before %s\n", CS_C_EDGE, 1, "", CS_C_RESET, CS_C_NOTE, CS_C_RESET,
+                           depth - i, depth - i == 1 ? "" : "s", i == 1 ? "it" : "these");
+}
 
 static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int loc, const char *fmt, ...) {
 #ifdef CS_PARALLEL
@@ -62,14 +176,15 @@ static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int l
     pthread_mutex_lock(&one);
 #endif
     fflush(stdout);
-    if (loc >= 0 && cs_locp) fprintf(stderr, "%s:%d:%d: stop: ", cs_locp[loc].file, cs_locp[loc].line, cs_locp[loc].col);
-    else fprintf(stderr, "stop: ");
+    const cs_loc *l = loc >= 0 && cs_locp ? &cs_locp[loc] : NULL;
+    if (l) cs_errf("%s%s:%d:%d: %s", CS_C_BOLD, l->file, l->line, l->col, CS_C_RESET);
+    cs_errf("%sstop:%s %s", CS_C_STOP, CS_C_RESET, CS_C_BOLD);
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    cs_verrf(fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
-    fflush(stderr);
+    cs_errf("%s\n", CS_C_RESET);
+    cs_stop_rest(l);
     _exit(70);
 }
 
@@ -852,6 +967,13 @@ static inline bool cs_gen_next(cs_gen *g, void *out, int loc) {
         if (g->state == -2) cs_stopf(loc, "a stream was asked for its next value while it was still working out the previous one");
         return false;
     }
+    if (cs_trace_on) {
+        // the stream's own code runs now: a stop inside it is traced back to where it was asked
+        CS_TRACE_IN(loc);
+        bool more = g->resume(g, out);
+        CS_TRACE_OUT();
+        return more;
+    }
     return g->resume(g, out);
 }
 
@@ -1146,6 +1268,7 @@ typedef struct {
     int64_t n, nchunks;
     int64_t next;                 // the next chunk nobody has taken yet
     int workers;                  // threads still inside this job
+    const cs_trace *calls;        // with `--trace`: the calls that led to the parallel form
 } cs_par_job;
 
 static void cs_par_work(cs_par_job *j) {
@@ -1190,6 +1313,7 @@ static void *cs_par_worker(void *arg) {
         if (!j) continue;
         j->workers++;
         pthread_mutex_unlock(&cs_par_mu);
+        if (j->calls) cs_tr = *j->calls;        // a stop in this task lists them after the task's own calls
         cs_par_work(j);
         pthread_mutex_lock(&cs_par_mu);
         if (--j->workers == 0) pthread_cond_broadcast(&cs_par_done);
@@ -1221,6 +1345,8 @@ static void cs_par_go(cs_par_job *j) {
     PyThreadState *pyts = PyEval_SaveThread();
     cs_py_shared = 1;
 #endif
+    cs_trace calls;
+    if (cs_trace_on) { calls = cs_tr; j->calls = &calls; }
     pthread_mutex_lock(&cs_par_mu);
     j->workers = 1;
     cs_par_cur = j;
@@ -1247,11 +1373,11 @@ static void cs_par_go(cs_par_job *j) { cs_par_work(j); }
 #endif
 
 static void cs_parallel_for(int64_t n, cs_closure *task) {
-    cs_par_job j = { task, NULL, n, cs_par_chunks(n), 0, 0 };
+    cs_par_job j = { task, NULL, n, cs_par_chunks(n), 0, 0, NULL };
     cs_par_go(&j);
 }
 static void cs_parallel_run(cs_list *tasks) {
-    cs_par_job j = { NULL, (cs_closure **)tasks->data, tasks->len, tasks->len, 0, 0 };
+    cs_par_job j = { NULL, (cs_closure **)tasks->data, tasks->len, tasks->len, 0, 0, NULL };
     cs_par_go(&j);
 }
 
@@ -1343,6 +1469,7 @@ static __attribute__((noreturn, cold)) void cs_py_fail(int loc) {
 }
 static cs_str *cs_py_attempt(cs_closure *task) {
     jmp_buf jb, *outer = cs_py_catch;
+    uint64_t calls = cs_tr.depth;
     cs_py_catch = &jb;
     if (setjmp(jb) == 0) {
         ((void (*)(cs_closure *, int64_t, int64_t, int64_t))task->fn)(task, 0, 1, 0);
@@ -1350,6 +1477,7 @@ static cs_str *cs_py_attempt(cs_closure *task) {
         return NULL;
     }
     cs_py_catch = outer;
+    cs_tr.depth = calls;            // the calls that were cut short are not running any more
     return cs_py_caught;
 }
 static __attribute__((noreturn, cold)) void cs_py_wrong(PyObject *o, const char *want, int loc) {
@@ -1555,11 +1683,10 @@ static PyObject *cs_py_items(PyObject *o, const char *want, int loc) {
 static void cs_on_segv(int sig, siginfo_t *si, void *ctx) {
     (void)sig; (void)ctx;
     char *a = (char *)si->si_addr;
-    static const char m1[] = "stop: out of stack\n";
-    static const char m2[] = "stop: internal error: the program touched memory it should not have\n";
     fflush(stdout);
-    if (a >= cs_stack_lo - 65536 && a < cs_stack_hi) { ssize_t r = write(2, m1, sizeof m1 - 1); (void)r; }
-    else { ssize_t r = write(2, m2, sizeof m2 - 1); (void)r; }
+    bool stack = a >= cs_stack_lo - 65536 && a < cs_stack_hi;
+    cs_errf("%sstop:%s %s%s%s\n", CS_C_STOP, CS_C_RESET, CS_C_BOLD, stack ? "out of stack" : "internal error: the program touched memory it should not have", CS_C_RESET);
+    if (stack) cs_stop_rest(NULL);
     _exit(70);
 }
 static void cs_rt_init(int argc, char **argv) {

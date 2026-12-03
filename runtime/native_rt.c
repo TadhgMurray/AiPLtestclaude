@@ -57,6 +57,7 @@ static int dbg_memalign(void **out, size_t a, size_t n) { (void)a; *out = dbg_ma
 // CS_PARALLEL) take the chunks in order on the calling thread. The chunks do not
 // depend on the number of threads, so the results are the same as with threads.
 #define CS_WEAK 1
+#define CS_TRACE_STORAGE __attribute__((used))      // cs_tr is a symbol of the image: the generated code writes to it
 #include "csafe_rt.h"
 #include "../src/x64_abi.h"
 
@@ -90,7 +91,8 @@ _Static_assert(sizeof(cs_obj) == CSN_OBJ_HDR, "cs_obj layout");
 
 // Filled in by the compiler in the finished executable. The initial values keep it
 // in the file's data, where it can be patched.
-struct { int64_t (*entry)(void); const cs_loc *locs; } csn_prog __attribute__((used)) = { (int64_t (*)(void))1, (const cs_loc *)1 };
+struct { int64_t (*entry)(void); const cs_loc *locs; int64_t flags; } csn_prog __attribute__((used)) = { (int64_t (*)(void))1, (const cs_loc *)1, 2 };
+_Static_assert(sizeof(csn_prog) == 8 * CSN_P_WORDS && __builtin_offsetof(cs_trace, at) == 8 && CS_TRACE_KEPT == CSN_TRACE_KEPT, "csn_prog and cs_trace layouts");
 
 #ifdef CSN_DEBUG_ALLOC
 static long csn_live_start;
@@ -102,6 +104,7 @@ static void csn_report(void) {
 int main(int argc, char **argv) {
     cs_rt_init(argc, argv);
     cs_locp = csn_prog.locs;
+    cs_trace_on = (int)(csn_prog.flags & 1);
 #ifdef CSN_DEBUG_ALLOC
     csn_live_start = csn_live;
     atexit(csn_report);

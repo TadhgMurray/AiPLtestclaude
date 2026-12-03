@@ -1,0 +1,9 @@
+x_trace_recursion.csafe:7:5: stop: reached 3
+  |
+7 |     check (n != 3) else "reached {n}"; // STOP
+  |     ^^^^^~~~~~~~~~
+x_trace_recursion.csafe:8:12: note: called from `count_down`, 37 times in a row
+  |
+8 |     return count_down(n - 1) + 1;
+  |            ^^^^^^^^^^~~~~~~~
+x_trace_recursion.csafe:13:11: note: called from `main`

@@ -1,0 +1,19 @@
+// FLAGS: --trace
+// A long chain of calls: the twelve newest are listed, and the rest are counted.
+int ping(int n) {
+    if (n == 0) {
+        fixed int[] none_here = [];
+        return none_here[n]; // STOP
+    }
+    return pong(n - 1) + 1;
+}
+
+int pong(int n) {
+    return ping(n - 1) + 1;
+}
+
+int main() {
+    print("start");
+    print(ping(30));
+    return 0;
+}

@@ -1,0 +1,11 @@
+x_trace_calls.csafe:13:21: stop: division by zero
+   |
+13 |         return side / by; // STOP
+   |                ~~~~~^~~~
+x_trace_calls.csafe:22:14: note: called from `through_interface`
+   |
+22 |     return s.scaled(by);
+   |            ~~^^^^^^~~~~
+x_trace_calls.csafe:33:23: note: called from `main`
+x_trace_calls.csafe:26:12: note: called from `apply`
+x_trace_calls.csafe:33:11: note: called from `main`

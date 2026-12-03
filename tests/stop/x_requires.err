@@ -1,0 +1,5 @@
+x_requires.csafe:2:16: stop: requires failed
+  |
+2 |     requires b != 0 // STOP
+  |              ~~^^~~
+  = help: build with `--trace` to see the calls that led here

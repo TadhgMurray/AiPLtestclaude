@@ -38,7 +38,9 @@ enum {
 // the program header the image's main() reads (symbol `csn_prog`)
 #define CSN_P_ENTRY     0     // int64_t (*)(void): runs the program, gives the exit status
 #define CSN_P_LOCS      8     // const cs_loc *
-#define CSN_P_WORDS     2
+#define CSN_P_FLAGS     16    // bit 0: built with `--trace`
+#define CSN_P_WORDS     3
+#define CSN_TRACE_KEPT  256   // cs_trace: the count of calls (8 bytes), then this many int32 places
 
 // object layouts the generated code relies on
 #define CSN_OBJ_HDR     24    // cs_obj: rc, cls, wk (the image is built with CS_WEAK)

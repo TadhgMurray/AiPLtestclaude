@@ -46,11 +46,26 @@ static void line(const char *fmt, ...) {
 // ---------------------------------------------------------------- locations and text literals
 
 static VEC(Loc) locs;
+static VEC(const char *) loc_fns;        // for each of them, the function it is in, as a stop names it
 static int locid(Loc l) {
     for (int i = locs.len - 1; i >= 0 && i >= locs.len - 8; i--)
         if (locs.data[i].file == l.file && locs.data[i].line == l.line && locs.data[i].col == l.col) return i;
     vec_push(locs, l);
+    vec_push(loc_fns, func_shown(fn));
     return locs.len - 1;
+}
+
+static const char *ctype(Type *t);
+
+// With `--trace`, a call notes the place it is made from for as long as it runs, so that a stop
+// can say which calls led to it. The arguments are worked out before the note is made: a call
+// among them is not a call made from inside this one.
+static char *traced(Type *rt, CExpr *e, char *call) {
+    if (!opt_trace) return call;
+    int loc = locid(e->loc);
+    if (rt == t_void) return xfmt("({ CS_TRACE_IN(%d); %s; CS_TRACE_OUT(); })", loc, call);
+    char *r = tmpn();
+    return xfmt("({ CS_TRACE_IN(%d); %s %s = %s; CS_TRACE_OUT(); %s; })", loc, ctype(rt), r, call, r);
 }
 
 static char *c_escape(const char *s, int len) {
@@ -970,7 +985,7 @@ static char *call_x(CExpr *e) {
     char **a = xalloc(sizeof(char *) * (size_t)(n + 2));
     int nonsimple = 0;
     for (int i = 0; i < n; i++) if (!is_path(e->args[i]) || (e->refs && e->refs[i])) nonsimple++;
-    bool seq = n >= 2 && nonsimple >= 1;
+    bool seq = (n >= 2 || opt_trace) && nonsimple >= 1;
     SB after = {0};
     // the object is made before its arguments: it is released if one of them leaves early
     char *ob = NULL;
@@ -1047,8 +1062,9 @@ static char *call_x(CExpr *e) {
     if (is_new) {
         Type *ct = f->owner;
         if (!ob) ob = tmpn();
-        return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s %s(%s%s%s); %s; })",
-                    ctype(ct), ob, ct->id, ob, ob, ct->id, ct->id, sb_str(&q.pre), f->cname, ob, n ? ", " : "", sb_str(&args), ob);
+        return xfmt("({ %s%s = cs_small_alloc0(sizeof(T%d)); ((cs_obj *)%s)->rc = 1; ((cs_obj *)%s)->cls = &cls_%d; CS_LEAK_NEW(&cls_%d); %s %s; %s; })",
+                    ctype(ct), ob, ct->id, ob, ob, ct->id, ct->id, sb_str(&q.pre),
+                    traced(t_void, e, xfmt("%s(%s%s%s)", f->cname, ob, n ? ", " : "", sb_str(&args))), ob);
     }
     char *callee = (char *)f->cname;
     if (e->kind == CE_CALL_VIRT && f->has_overrides) {
@@ -1059,9 +1075,10 @@ static char *call_x(CExpr *e) {
         sb_puts(&args2, r);
         for (int i = 1; i < n; i++) sb_printf(&args2, ", %s", a[i]);
         callee = xfmt("(%s((cs_obj *)%s)->cls->vtable[%d])", fnptr_cast(f->ret, ctype(e->args[0]->type), e->args, 1, n, e->refs), r, f->slot);
-        return wrap(f->ret, &q, xfmt("%s(%s)", callee, sb_str(&args2)));
+        return wrap(f->ret, &q, traced(f->ret, e, xfmt("%s(%s)", callee, sb_str(&args2))));
     }
-    return wrap(f->is_ctor ? t_void : f->ret, &q, xfmt("%s(%s)", callee, sb_str(&args)));
+    Type *rt = f->is_ctor ? t_void : f->ret;
+    return wrap(rt, &q, traced(rt, e, xfmt("%s(%s)", callee, sb_str(&args))));
 }
 
 static char *map_put_x(char *m, Type *mt, CExpr *key, char *val) {
@@ -1978,7 +1995,7 @@ static char *ex(CExpr *e) {
             sb_printf(&args, ", %s", tn);
         }
         pop_escope(false);
-        return wrap(t, &q, xfmt("(%s%s.tab[%d])(%s)", fnptr_cast(t, "void *", e->args, 1, e->nargs, e->refs), r, e->index, sb_str(&args)));
+        return wrap(t, &q, traced(t, e, xfmt("(%s%s.tab[%d])(%s)", fnptr_cast(t, "void *", e->args, 1, e->nargs, e->refs), r, e->index, sb_str(&args))));
     }
     case CE_CALL_CLOSURE: {
         char *f = borrow1(e->a, &q);
@@ -2000,7 +2017,7 @@ static char *ex(CExpr *e) {
             sb_printf(&args, ", %s", tn);
         }
         pop_escope(false);
-        return wrap(t, &q, xfmt("(%s%s->fn)(%s)", fnptr_cast(t, "cs_closure *", e->args, 0, e->nargs, NULL), f, sb_str(&args)));
+        return wrap(t, &q, traced(t, e, xfmt("(%s%s->fn)(%s)", fnptr_cast(t, "cs_closure *", e->args, 0, e->nargs, NULL), f, sb_str(&args))));
     }
     case CE_INTR: return intr_x(e);
     case CE_LIST: {
@@ -2822,6 +2839,7 @@ char *emit_c_program(void) {
     if (program_uses_python) sb_puts(&out, "#define CS_PYTHON 1\n");
     if (program_uses_weak) sb_puts(&out, "#define CS_WEAK 1\n");
     if (opt_leak_check) sb_puts(&out, "#define CS_LEAK_CHECK 1\n");
+    if (opt_trace) sb_puts(&out, "#define CS_TRACE 1\n");
     if (foreign_imports.len) sb_puts(&out, "#define CS_FOREIGN 1\n");
     sb_puts(&out, "#include \"csafe_rt.h\"\n");
     SB cpp = {0};
@@ -2868,9 +2886,14 @@ char *emit_c_program(void) {
         sb_printf(&out, "}\nstatic const cs_leak_ent cs_leak_tab[] = {\n%s    { NULL, NULL }\n};\n\n", sb_str(&s_leaks));
     }
     sb_puts(&out, "static const cs_loc cs_locs_data[] = {\n");
-    for (int i = 0; i < locs.len; i++)
-        sb_printf(&out, "    { \"%s\", %d, %d },\n", c_escape(src_path(locs.data[i].file), (int)strlen(src_path(locs.data[i].file))), locs.data[i].line, locs.data[i].col);
-    sb_puts(&out, "    { \"\", 0, 0 }\n};\n\n");
+    for (int i = 0; i < locs.len; i++) {
+        // the line of source and the marker under it are written out here: the program has them to show when it stops
+        const char *text = "", *mark = "", *in = loc_fns.data[i];
+        source_excerpt(locs.data[i], &text, &mark);
+        sb_printf(&out, "    { \"%s\", %d, %d, \"%s\", \"%s\", \"%s\" },\n", c_escape(src_path(locs.data[i].file), (int)strlen(src_path(locs.data[i].file))),
+                  locs.data[i].line, locs.data[i].col, c_escape(text, (int)strlen(text)), c_escape(mark, (int)strlen(mark)), c_escape(in, (int)strlen(in)));
+    }
+    sb_puts(&out, "    { \"\", 0, 0, \"\", \"\", \"\" }\n};\n\n");
     sb_puts(&out, sb_str(&mainb));
     return sb_str(&out);
 }

@@ -1,0 +1,15 @@
+// FLAGS: --trace
+// A function that calls itself is listed once, with the number of calls in a row.
+int count_down(int n) {
+    if (n == 0) {
+        return 0;
+    }
+    check (n != 3) else "reached {n}"; // STOP
+    return count_down(n - 1) + 1;
+}
+
+int main() {
+    print(count_down(2));
+    print(count_down(40));
+    return 0;
+}

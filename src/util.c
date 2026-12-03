@@ -277,8 +277,23 @@ static void mark_columns(Loc loc, const char *t, const char *e, int *col, int *w
     }
 }
 
-// The source line with its number, and the marker under it: `^` under the word at the place,
-// `~` under the rest of the expression it belongs to. Returns the width of the left edge.
+// The marker line for a place on the source line `t`..`e`: blanks up to the expression (a tab
+// where the source has one, so that the two lines stay in step), then `^` under the word at
+// the place and `~` under the rest of the expression it belongs to. `color` is written where
+// the marker starts.
+static void put_marker(SB *o, Loc loc, const char *t, const char *e, const char *color) {
+    int col, width, from, to;
+    mark_columns(loc, t, e, &col, &width, &from, &to);
+    const char *p = t;
+    for (int c = 1; c <= to; c++) {
+        if (c == from) sb_puts(o, color);
+        if (p < e && *p == '\t') sb_putc(o, '\t');
+        else sb_putc(o, c < from ? ' ' : c >= col && c < col + width ? '^' : '~');
+        if (p < e) { p++; while (p < e && ((unsigned char)*p & 0xC0) == 0x80) p++; }
+    }
+}
+
+// The source line with its number, and the marker under it. Returns the width of the left edge.
 static int show_source(SB *o, Loc loc, const char *kind) {
     const char *t, *e;
     if (!source_line(loc, &t, &e)) return 1;
@@ -287,17 +302,22 @@ static int show_source(SB *o, Loc loc, const char *kind) {
     sb_printf(o, "%s%*s |%s\n", C_EDGE, w, "", C_RESET);
     sb_printf(o, "%s%*d |%s %.*s\n", C_EDGE, w, loc.line, C_RESET, (int)(e - t), t);
     sb_printf(o, "%s%*s |%s ", C_EDGE, w, "", C_RESET);
-    int col, width, from, to;
-    mark_columns(loc, t, e, &col, &width, &from, &to);
-    const char *p = t;
-    for (int c = 1; c <= to; c++) {
-        if (c == from) sb_puts(o, kind_color(kind));
-        if (p < e && *p == '\t') sb_putc(o, '\t');
-        else sb_putc(o, c < from ? ' ' : c >= col && c < col + width ? '^' : '~');
-        if (p < e) { p++; while (p < e && ((unsigned char)*p & 0xC0) == 0x80) p++; }
-    }
+    put_marker(o, loc, t, e, kind_color(kind));
     sb_printf(o, "%s\n", C_RESET);
     return w;
+}
+
+// For a stop at run time, which the program reports itself: the line of source a place is on,
+// and the marker line that goes under it. False if the place has no line.
+bool source_excerpt(Loc loc, const char **text, const char **mark) {
+    const char *t, *e;
+    if (!source_line(loc, &t, &e)) return false;
+    SB m = {0};
+    put_marker(&m, loc, t, e, "");
+    *text = xstrndup(t, (size_t)(e - t));
+    *mark = xstrndup(m.data ? m.data : "", m.len);
+    free(m.data);
+    return true;
 }
 
 // An extra line of a message. The word of a "help: ..." or "note: ..." line is coloured.

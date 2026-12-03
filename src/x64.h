@@ -102,7 +102,7 @@ void x_andp(int d, int s);
 void rt_load_image(const char *path);
 uint64_t rt_sym(const char *name);               // address of a symbol in the image; stops the compiler if missing
 uint64_t rt_image_end(void);
-void write_executable(const char *out, uint64_t entry, uint64_t locs);
+void write_executable(const char *out, uint64_t entry, uint64_t locs, uint64_t prog_flags);
 
 // ---------------------------------------------------------------- emit_c.c helpers this generator shares
 void find_unique_locals(Func *f);

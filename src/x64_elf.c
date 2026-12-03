@@ -67,7 +67,7 @@ static int cmp_phdr(const void *a, const void *b) {
     return x->p_vaddr < y->p_vaddr ? -1 : x->p_vaddr > y->p_vaddr;
 }
 
-void write_executable(const char *out, uint64_t entry, uint64_t locs) {
+void write_executable(const char *out, uint64_t entry, uint64_t locs, uint64_t prog_flags) {
     // the new segments go after the image's bytes, each on its own page
     size_t off[3];
     size_t pos = (img_len + 0xfff) & ~(size_t)0xfff;
@@ -89,7 +89,8 @@ void write_executable(const char *out, uint64_t entry, uint64_t locs) {
     // the program header the image's main() reads
     size_t p = file_off(rt_sym("csn_prog"));
     memcpy(buf + p, &entry, 8);
-    memcpy(buf + p + 8, &locs, 8);
+    memcpy(buf + p + CSN_P_LOCS, &locs, 8);
+    memcpy(buf + p + CSN_P_FLAGS, &prog_flags, 8);
 
     // three more PT_LOAD entries, in the slots of headers a static program can do without
     Elf64_Ehdr *e = (Elf64_Ehdr *)buf;

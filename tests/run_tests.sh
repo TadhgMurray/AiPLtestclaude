@@ -9,7 +9,9 @@
 #                                              exactly that under `--messages json`). tests/update_messages.sh rewrites these.
 #   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
 #   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
-#                                              on the line marked `// STOP`
+#                                              on the line marked `// STOP`; with NAME.err, everything the stop
+#                                              prints must be exactly that. A line `// FLAGS: --trace` in the
+#                                              program adds options to its build.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export CS="${CSAFE:-$ROOT/build/csafe}"
 export TMP=$(mktemp -d)
@@ -57,17 +59,23 @@ one() {
         echo "PASS $kind/$name";;
     stop)
         want=$(grep -n '// STOP' "$f" | head -1 | cut -d: -f1)
-        if ! "$CS" build $CSAFE_FLAGS --quiet --opt "$OPT" "$f" -o "$exe" 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
+        flags=$(sed -n 's|^// FLAGS: ||p' "$f" | head -1)
+        if ! ( cd "$dir" && "$CS" build $CSAFE_FLAGS $flags --quiet --opt "$OPT" "$name.csafe" -o "$exe" ) 2>"$exe.err"; then echo "FAIL $kind/$name (does not build: $(head -1 "$exe.err"))"; return; fi
         timeout 20 "$exe" >"$exe.out" 2>"$exe.err2" </dev/null; rc=$?
         if [ $rc -ne 70 ]; then echo "FAIL $kind/$name (exit status $rc, expected 70)"; return; fi
         if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output before the stop)"; return; fi
         msg=$(cat "$dir/$name.stop")
         line=$(head -1 "$exe.err2")
         case "$line" in
-        "stop: $msg") echo "PASS $kind/$name";;
-        *":$want:"*": stop: $msg") echo "PASS $kind/$name";;
-        *) echo "FAIL $kind/$name (got: $line)";;
-        esac;;
+        "stop: $msg") ;;
+        *":$want:"*": stop: $msg") ;;
+        *) echo "FAIL $kind/$name (got: $line)"; return;;
+        esac
+        # (with `--trace` given for every test, a report has the calls in it and is not the stored one)
+        case " $CSAFE_FLAGS " in *" --trace "*) ;; *)
+            if [ -f "$dir/$name.err" ] && ! cmp -s "$exe.err2" "$dir/$name.err"; then echo "FAIL $kind/$name (the report of the stop changed: see tests/update_messages.sh)"; return; fi;;
+        esac
+        echo "PASS $kind/$name";;
     esac
 }
 export -f one

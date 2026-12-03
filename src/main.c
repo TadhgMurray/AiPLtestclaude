@@ -25,7 +25,9 @@ static void usage(void) {
         "  --explain       print what was proved and what is still checked at run time\n"
         "  --strict        every obligation must be proved\n"
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
-        "  --no-prove      skip the prover: every obligation is checked at run time\n");
+        "  --no-prove      skip the prover: every obligation is checked at run time\n"
+        "  --trace         when the program stops, it also lists the calls that led there (calls get slower)\n"
+        "  --leak-check    the program says at its end which objects were never let go (needs `--backend c`)\n");
     exit(2);
 }
 
@@ -93,6 +95,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
         else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
         else if (strcmp(argv[i], "--leak-check") == 0) opt_leak_check = true;
+        else if (strcmp(argv[i], "--trace") == 0) opt_trace = true;
         else if (strcmp(argv[i], "--no-prove") == 0) opt_no_prove = true;
         else if (!file) { file = argv[i]; if (is_run) { rest = i + 1; break; } }
         else usage();

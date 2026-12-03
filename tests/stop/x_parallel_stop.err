@@ -1,0 +1,5 @@
+x_parallel_stop.csafe:7:22: stop: division by zero
+  |
+7 |         out[i] = 100 / (x - 5); // STOP
+  |                  ~~~~^~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

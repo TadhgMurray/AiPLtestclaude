@@ -309,6 +309,8 @@ extern bool program_uses_threads;    // has parallel code, a Mutex or an Atomic
 extern bool program_uses_python;
 extern bool program_uses_weak;       // some class has a `weak` field
 extern bool opt_leak_check;
+extern bool opt_trace;               // `--trace`: the program keeps the calls that are running, and a stop lists them
+const char *func_shown(Func *f);     // how a stop names the function a place is in ("" outside every function)
 Type *type_weak(Type *cls);
 extern Type *t_py;
 Type *type_foreign(TypeDecl *d);

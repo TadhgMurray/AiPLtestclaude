@@ -111,12 +111,12 @@ static VL var_loc(CVar *v) {
 
 // ---------------------------------------------------------------- source locations for stops
 
-typedef struct { int file, line, col; } LocKey;
+typedef struct { int file, line, col; const char *fn; } LocKey;     // fn: the function the place is in, as a stop names it
 static VEC(LocKey) locs;
 static int locid(Loc l) {
     for (int i = locs.len - 1; i >= 0 && i >= locs.len - 64; i--)
         if (locs.data[i].file == l.file && locs.data[i].line == l.line && locs.data[i].col == l.col) return i;
-    LocKey k = { l.file, l.line, l.col };
+    LocKey k = { l.file, l.line, l.col, func_shown(fn) };
     vec_push(locs, k);
     return locs.len - 1;
 }
@@ -581,6 +581,11 @@ static void put_arg(Arg *a, int reg, bool is_x) {
 
 // load the arguments into registers and the outgoing stack area, then call
 // `label`, or the address in `ind` (a frame slot) when label < 0
+// With `--trace`, the next call that do_call writes notes this place while it runs (-1: no note).
+// Set just before a call to a function of the program; calls into the run-time library have none.
+static int trace_at = -1;
+static void trace_call(CExpr *e) { if (opt_trace) trace_at = locid(e->loc); }
+
 static void do_call(Args *a, int label, VL ind) {
     int ng = 0, nx = 0, ns = 0;
     int *where = xalloc(sizeof(int) * (size_t)(a->len + 1));
@@ -606,8 +611,24 @@ static void do_call(Args *a, int label, VL ind) {
             if (g->cls != VC_INT) put_arg(g, where[i], true);
             else put_arg(g, gpr_args[where[i]], false);
         }
+    int at = trace_at;
+    trace_at = -1;
+    if (at >= 0) {
+        // --trace: note the place the call is made from (CS_TRACE_IN in the run-time header).
+        // The arguments are in their registers by now, so only r10 and r11 are used.
+        x_lea_label(R10, rt("cs_tr"));
+        x_load(R11, mb(R10, 0), 8, false);
+        x_inc_m(mb(R10, 0));
+        x_alu_ri(ALU_AND, R11, CSN_TRACE_KEPT - 1);
+        x_mov_mi(mbi(R10, R11, 4, 8), at, 4);
+    }
     if (label >= 0) xcall(label);
     else { x_load(R11, lmem(ind, R11), 8, false); xcall_r(R11); }
+    if (at >= 0) {
+        // and drop the note (CS_TRACE_OUT): the result is in rax or xmm0, which this leaves alone
+        x_lea_label(R10, rt("cs_tr"));
+        x_dec_m(mb(R10, 0));
+    }
 }
 
 // call a run-time function; the result (if any) is normalized to type `ret`
@@ -1090,8 +1111,9 @@ static void call_x(CExpr *e, VL *dst) {
         x_load(RAX, mb(RAX, 32), 8, false);
         x_load(RAX, mb(RAX, 8 * f->slot), 8, false);
         x_store(mb(RBP, fp.off), RAX, 8);
+        trace_call(e);
         do_call(&args, -1, fp);
-    } else do_call(&args, func_label(f), (VL){ 0 });
+    } else { trace_call(e); do_call(&args, func_label(f), (VL){ 0 }); }
     if (is_new) { load_int(RAX, ob, t_int); return; }
     if (q.len || after.len) {
         Type *rt_ = f->is_ctor ? t_void : f->ret;
@@ -2561,6 +2583,7 @@ static void call_iface_x(CExpr *e, VL *dst) {
     x_load(RAX, lmem(lplus(r, 8), R11), 8, false);
     x_load(RAX, mb(RAX, 8 * e->index), 8, false);
     x_store(mb(RBP, fp.off), RAX, 8);
+    trace_call(e);
     do_call(&a, -1, fp);
     run_post(&q, t);
 }
@@ -2589,6 +2612,7 @@ static void call_closure_x(CExpr *e, VL *dst) {
     load_int(RAX, a.data[mem_ret ? 1 : 0].src, t_int);
     x_load(RAX, mb(RAX, 8), 8, false);
     x_store(mb(RBP, fp.off), RAX, 8);
+    trace_call(e);
     do_call(&a, -1, fp);
     run_post(&q, t);
 }
@@ -3817,20 +3841,28 @@ void x64_build(const char *out) {
 
     // the location table used by stops
     Bytes *ro = &segs[SEG_RO];
-    int *names = xalloc(sizeof(int) * (size_t)(locs.len + 1));
+    // (with each place go its line of source and the marker under it: the program has them to show when it stops)
+    int *names = xalloc(sizeof(int) * (size_t)(locs.len + 1) * 4);
     for (int i = 0; i < locs.len; i++) {
         const char *p = src_path(locs.data[i].file);
-        names[i] = cstr_label(p, (int)strlen(p));
+        const char *text = "", *mark = "", *in = locs.data[i].fn;
+        Loc at = { locs.data[i].file, locs.data[i].line, locs.data[i].col };
+        source_excerpt(at, &text, &mark);
+        names[4 * i] = cstr_label(p, (int)strlen(p));
+        names[4 * i + 1] = cstr_label(text, (int)strlen(text));
+        names[4 * i + 2] = cstr_label(mark, (int)strlen(mark));
+        names[4 * i + 3] = cstr_label(in, (int)strlen(in));
     }
     bytes_align(ro, 16);
     int loctab = new_label();
     bind_label_at(loctab, SEG_RO, ro->len);
     for (int i = 0; i < locs.len; i++) {
-        put_addr(SEG_RO, names[i]);
+        put_addr(SEG_RO, names[4 * i]);
         put32(ro, (uint32_t)locs.data[i].line);
         put32(ro, (uint32_t)locs.data[i].col);
+        for (int k = 1; k < 4; k++) put_addr(SEG_RO, names[4 * i + k]);
     }
-    put64(ro, 0); put64(ro, 0);
+    for (int i = 0; i < 5; i++) put64(ro, 0);
 
     // lay out the new segments above the image
     if (!segs[SEG_DATA].len) put64(&segs[SEG_DATA], 0);
@@ -3842,7 +3874,7 @@ void x64_build(const char *out) {
     seg_base[SEG_ABS] = 0;
     if (seg_base[SEG_DATA] + (uint64_t)segs[SEG_DATA].len > 0x7fff0000ull) fatal("the program is too big for the native code generator");
     apply_fixups();
-    write_executable(out, label_addr(entry), label_addr(loctab));
+    write_executable(out, label_addr(entry), label_addr(loctab), opt_trace ? 1 : 0);
     // CSAFE_NATIVE_MAP=path: where each function went, for reading the machine code
     const char *mp = getenv("CSAFE_NATIVE_MAP");
     if (mp) {

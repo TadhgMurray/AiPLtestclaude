@@ -7,6 +7,19 @@
 bool program_uses_python;
 bool program_uses_weak;
 bool opt_leak_check;
+bool opt_trace;
+extern Func *init_func;
+
+// How a stop names the function a place is in: `name`, `Type.name` for a method, and
+// `Type` for a constructor. A function value is named by the function it is written in.
+// The values of the global variables are worked out in no function: "".
+const char *func_shown(Func *f) {
+    while (f && f->is_lambda && f->outer) f = f->outer;
+    if (!f || f == init_func || f->is_lambda) return "";
+    if (f->is_ctor && f->owner) return type_str(f->owner);
+    if (f->is_method && f->owner) return xfmt("%s.%s", type_str(f->owner), f->name);
+    return f->name;
+}
 Type *t_py;
 ImportList foreign_imports;
 char *foreign_cpp_source;
