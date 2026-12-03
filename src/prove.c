@@ -299,10 +299,14 @@ static void clobber_written(State *st, CExpr *place) {
     clobber_heap(st);
 }
 
+// The one function a call runs: a direct call, or a method that nothing overrides.
+static bool call_is_direct(CExpr *e) {
+    return e->fn && (e->kind == CE_CALL || (e->kind == CE_CALL_VIRT && !e->fn->has_overrides));
+}
 // Can running this function change a field of any object? (Worked out for the whole program beforehand.)
 static bool call_changes_objects(CExpr *e) {
     Func *f = e->fn;
-    if (!effects_known || !f || e->kind != CE_CALL) return true;
+    if (!effects_known || !call_is_direct(e)) return true;
     return (f->effects & EFF_HEAP) != 0;
 }
 
@@ -955,6 +959,38 @@ static bool in_range(State *st, Val v, Type *t) {
     return ent_ge_c(st, &v.lin, lo) && ent_le_c(st, &v.lin, hi);
 }
 
+// A method's condition about `this`, as the caller sees it: `this` replaced by the object the
+// method is called on. Only for plain conditions over fields; NULL otherwise.
+static CExpr *as_caller_sees(CExpr *c, CVar *this_var, CExpr *recv) {
+    if (!c) return NULL;
+    switch (c->kind) {
+    case CE_INT: case CE_BOOL: return c;
+    case CE_VAR: return c->var == this_var ? recv : NULL;
+    case CE_FIELD: case CE_NOT: case CE_UPCAST: {
+        CExpr *a = as_caller_sees(c->a, this_var, recv);
+        if (!a) return NULL;
+        CExpr *n = xalloc(sizeof *n);
+        *n = *c;
+        n->a = a;
+        return n;
+    }
+    case CE_CMP: case CE_AND: case CE_OR: case CE_BINOP: {
+        CExpr *a = as_caller_sees(c->a, this_var, recv), *b = as_caller_sees(c->b, this_var, recv);
+        if (!a || !b || c->checked) return NULL;
+        CExpr *n = xalloc(sizeof *n);
+        *n = *c;
+        n->a = a;
+        n->b = b;
+        return n;
+    }
+    default: return NULL;
+    }
+}
+static bool is_plain_place(CExpr *e) {
+    while (e->kind == CE_FIELD || e->kind == CE_UPCAST) e = e->a;
+    return e->kind == CE_VAR;
+}
+
 static Val ev_call(State *st, CExpr *e) {
     Func *f = e->fn;
     int n = e->nargs;
@@ -999,6 +1035,18 @@ static Val ev_call(State *st, CExpr *e) {
             }
         }
     }
+    // a `requires` of a method that is only about the object's fields is shown, and known
+    // afterwards, as a condition on the object it is called on
+    CExpr **reqs = NULL;
+    if (direct && f->nreq && f->this_var && off && is_plain_place(e->args[0])) {
+        reqs = xalloc(sizeof(CExpr *) * (size_t)f->nreq);
+        recording_off++;
+        for (int i = 0; i < f->nreq; i++) {
+            reqs[i] = as_caller_sees(f->req[i]->e, f->this_var, e->args[0]);
+            if (reqs[i]) ev(st, reqs[i], true);         // the fields it reads get their values here, in the caller
+        }
+        recording_off--;
+    }
     if (direct && (f->nreq || f->nens)) {
         FactNode *base = st->facts, *dbase = st->diseq;
         State sc = st_copy(st);
@@ -1014,12 +1062,13 @@ static Val ev_call(State *st, CExpr *e) {
             int bad = -1;
             Missing why = {0};
             for (int i = 0; i < f->nreq; i++) {
-                ev(&sc, f->req[i]->e, true);
-                if (!prove(&sc, f->req[i]->e)) {
+                CExpr *rc = reqs && reqs[i] ? reqs[i] : f->req[i]->e;
+                ev(&sc, rc, true);
+                if (!prove(&sc, rc)) {
                     all = false;
-                    if (bad < 0) { bad = i; if (plain_cond(f->req[i]->e)) why = missing; }
+                    if (bad < 0) { bad = i; if (plain_cond(rc)) why = missing; }
                 }
-                assume(&sc, f->req[i]->e, true);       // it holds once the call has returned: proved here, or tested there
+                assume(&sc, rc, true);       // it holds once the call has returned: proved here, or tested there
             }
             recording_off--;
             if (!recording_off) {
@@ -1064,8 +1113,18 @@ static Val ev_call(State *st, CExpr *e) {
             else if (strcmp(f->name, "max") == 0) { add_ge(st, &res.lin, &av[0].lin, 0); add_ge(st, &res.lin, &av[1].lin, 0); }
         }
     }
-    // what the call may have changed
-    if (call_changes_objects(e)) clobber_heap(st);
+    // what the call may have changed: when every field of an object that it may write is known,
+    // only what is known about those fields is forgotten
+    if (call_changes_objects(e)) {
+        if (call_is_direct(e) && !f->heap_any && f->nheap) {
+            for (int k = 0; k < f->nheap; k++) {
+                int m = 0;
+                for (int i = 0; i < st->nenv; i++)
+                    if (!(st->env[i].heap && key_mentions_field(&st->env[i].key, f->heap_cls[k], f->heap_fidx[k]))) st->env[m++] = st->env[i];
+                st->nenv = m;
+            }
+        } else clobber_heap(st);
+    }
     for (int i = 0; i < n; i++) {
         bool is_ref = e->refs && e->refs[i];
         bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT;

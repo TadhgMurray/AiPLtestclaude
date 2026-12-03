@@ -554,6 +554,15 @@ typedef struct { Func *from, *to; int kind; const char *name; Type *ftype; Loc l
 static VEC(Edge) edges;
 static Func *cur;
 
+static bool heap_add(Func *f, Type *cls, int idx) {
+    for (int i = 0; i < f->nheap; i++) if (f->heap_cls[i] == cls && f->heap_fidx[i] == idx) return false;
+    f->heap_cls = xgrow(f->heap_cls, sizeof(Type *) * (size_t)f->nheap, sizeof(Type *) * (size_t)(f->nheap + 1));
+    f->heap_fidx = xgrow(f->heap_fidx, sizeof(int) * (size_t)f->nheap, sizeof(int) * (size_t)(f->nheap + 1));
+    f->heap_cls[f->nheap] = cls;
+    f->heap_fidx[f->nheap++] = idx;
+    return true;
+}
+
 static void eff_note(Func *f, int bit, Loc loc, const char *what) {
     if (f->effects & bit) return;
     // the description kept is of a change to a global or an object if there is one, else of the first effect
@@ -568,6 +577,10 @@ static const char *intr_io(int op) {
     case I_EXIT: return "ends the program";
     case I_WRITE_FILE: case I_APPEND_FILE: case I_REMOVE_FILE: return "changes a file";
     case I_READ_FILE: case I_LIST_DIR: case I_FILE_EXISTS: case I_ENV: case I_ARGS: return NULL;       // only looks
+    case I_FD_OPEN: case I_FD_READ: case I_FD_WRITE: case I_FD_WRITE_TEXT: case I_FD_SEEK: case I_FD_TELL:
+    case I_FD_SYNC: case I_FD_CLOSE: case I_OS_ERROR: return "uses a file";
+    case I_MAKE_DIR: return "changes a file";
+    case I_PROC_RUN: case I_PROC_START: case I_PROC_WAIT: return "runs a program";
     case I_SLEEP: return "waits";
     case I_RANDOM: case I_SEED: return "uses random numbers";
     case I_CLOCK: case I_NOW: return "reads the clock";
@@ -593,6 +606,7 @@ static void eff_write(CExpr *p) {
                 // unless it lets the object out before it is finished
                 bool building = cur->is_ctor && !cur->this_escapes && p->a->kind == CE_VAR && p->a->var == cur->this_var;
                 if (!building) {
+                    heap_add(cur, p->a->type, p->index);
                     TypeInfo *ti = type_info(p->a->type);
                     eff_note(cur, EFF_HEAP, top->loc, xfmt("changes the field `%s` of a `%s`, which other code may share", ti->fields[p->index].name, type_str(p->a->type)));
                 }
@@ -632,8 +646,10 @@ static void eff_expr(CExpr *e) {
     switch (e->kind) {
     case CE_INTR:
         if (intr_writes(e->op) && e->nargs) eff_write(e->args[0]);
-        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream))
+        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) {
             eff_note(cur, EFF_HEAP, e->loc, "takes a value from a stream that other code may share");
+            cur->heap_any = true;
+        }
         if (intr_io(e->op)) eff_note(cur, EFF_IO, e->loc, intr_io(e->op));
         break;
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
@@ -687,8 +703,13 @@ static bool overrides(Func *g, Func *base) {
 }
 
 static bool eff_flow(Func *from, Func *to, Loc loc) {
+    if (to == from) return false;
+    // the fields it changes, which the prover keeps apart (see prove.c)
+    bool more = to->heap_any && !from->heap_any;
+    from->heap_any |= to->heap_any;
+    for (int i = 0; i < to->nheap; i++) more |= heap_add(from, to->heap_cls[i], to->heap_fidx[i]);
     int add = to->effects & ~from->effects;
-    if (!add || to == from) return false;
+    if (!add) return more;
     if (!from->effects) {
         from->eff_loc = loc;
         const char *nm = to->is_task ? "a parallel task" : to->is_lambda && !to->decl ? "a lambda" : xfmt("`%s`", to->name);

@@ -147,6 +147,10 @@ typedef enum {
     I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
     I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
     I_SLEEP, I_NOW, I_SEED, I_LIST_DIR, I_APPEND_FILE, I_FILE_EXISTS, I_REMOVE_FILE,
+    // files and programs, through the system's numbers for them (lib/fs.csafe, lib/process.csafe)
+    I_FD_OPEN, I_FD_READ, I_FD_WRITE, I_FD_WRITE_TEXT, I_FD_SEEK, I_FD_TELL, I_FD_SYNC, I_FD_CLOSE,
+    I_OS_ERROR,            // why the last of those failed, in the system's words
+    I_MAKE_DIR, I_PROC_RUN, I_PROC_START, I_PROC_WAIT,
     I_WEAK_NEW,            // (C?): the weak cell for that object
     I_WEAK_GET,            // (cell): the object as a C?, none once it is gone
     I_FOREIGN,             // inside a foreign function's wrapper: the call itself, with the wrapper's parameters
@@ -268,6 +272,9 @@ struct Func {
     bool is_task;             // the body of a parallel loop or block: runs on several threads at once
     int effects;              // EFF_* bits: what running it may change
     Loc eff_loc;              // where the first such change is
+    // the fields of objects that running it may change: field heap_fidx[i] of class heap_cls[i];
+    // or, with heap_any, anything reached through an object
+    Type **heap_cls; int *heap_fidx; int nheap; bool heap_any;
     const char *eff_what;
     bool address_taken;       // used as a function value
     bool this_escapes;        // constructor: calls a method of the object it is building, or hands the object on
