@@ -1,0 +1,9 @@
+// Breaks 4.4.1: an array is held inline, so a struct cannot hold an array of itself.
+struct Node { // ERROR
+    int value;
+    Node[2] next;
+}
+
+int main() {
+    return 0;
+}

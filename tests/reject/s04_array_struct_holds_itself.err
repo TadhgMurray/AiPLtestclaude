@@ -1,0 +1,7 @@
+s04_array_struct_holds_itself.csafe:2:8: error: the struct `Node` contains an array of itself, which would need endless space
+  |
+2 | struct Node { // ERROR
+  |        ^^^^
+  = help: hold it in a list, or make it a class
+
+csafe: 1 error

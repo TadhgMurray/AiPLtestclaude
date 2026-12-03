@@ -1,0 +1,2 @@
+stop: out of stack
+  = help: build with `--trace` to see the calls that led here

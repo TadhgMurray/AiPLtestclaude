@@ -1,0 +1,6 @@
+// Breaks 4.4.1: the repeated list must fill the array exactly.
+int main() {
+    fixed float[16] m = [0.0] * 15; // ERROR
+    print(m);
+    return 0;
+}

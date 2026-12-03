@@ -1,0 +1,11 @@
+// Breaks 4.4.1: an array always has the same length, so its pattern has no `..`.
+int first(int[3] a) {
+    return case (a) {
+        | [x, ..] => x; // ERROR
+    };
+}
+
+int main() {
+    print(first([1, 2, 3]));
+    return 0;
+}

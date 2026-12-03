@@ -1,0 +1,7 @@
+s04_array_index_out_of_range.csafe:4:13: error: index 3 is out of range for `int[3]`
+  |
+4 |     print(a[3]); // ERROR
+  |             ^
+  = note: its elements are numbered 0 to 2
+
+csafe: 1 error

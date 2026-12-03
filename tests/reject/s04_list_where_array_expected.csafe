@@ -1,0 +1,10 @@
+// Breaks 4.4.1: a list is not an array. The conversion `int[3](...)` tests its length.
+int total(int[3] a) {
+    return a[0] + a[1] + a[2];
+}
+
+int main() {
+    fixed int[] xs = [1, 2, 3];
+    print(total(xs)); // ERROR
+    return 0;
+}

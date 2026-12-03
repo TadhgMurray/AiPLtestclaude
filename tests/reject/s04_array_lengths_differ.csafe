@@ -1,0 +1,7 @@
+// Breaks 4.4.1: the length is part of the type, so arrays of different lengths are different types.
+int main() {
+    fixed int[4] a = [1, 2, 3, 4];
+    fixed int[3] b = a; // ERROR
+    print(b);
+    return 0;
+}

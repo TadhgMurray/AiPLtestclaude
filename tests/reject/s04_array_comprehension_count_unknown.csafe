@@ -1,0 +1,7 @@
+// Breaks 4.4.1: a comprehension makes an array only when how many values it gives is known.
+int main() {
+    fixed int[] xs = [1, 2, 3];
+    fixed int[3] a = [x * 2 for x in xs]; // ERROR
+    print(a);
+    return 0;
+}

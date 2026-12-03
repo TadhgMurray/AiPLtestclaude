@@ -1,0 +1,8 @@
+s04_array_pattern_incomplete.csafe:3:12: error: this `case` does not cover every value
+  |
+3 |     return case (b) { // ERROR
+  |            ^^^^~~~~~~
+  = note: nothing matches: [true, false]
+  = help: add an arm for each, or end with `| _ => ...` to take everything else
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+s04_array_pattern_wrong_count.csafe:4:11: error: this pattern has 2 elements, but `int[3]` has exactly 3
+  |
+4 |     fixed [_, _] = a; // ERROR
+  |           ^
+
+csafe: 1 error

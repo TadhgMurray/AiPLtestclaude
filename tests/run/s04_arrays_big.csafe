@@ -1,0 +1,48 @@
+// Big arrays. A local array lives on the stack, so a megabyte or two is fine there;
+// a table too big for the stack is a field of an object, or the element of a list.
+fixed int n = 200;
+fixed int wide_n = 131072;
+
+class Field {
+    float[1000][1000] cells;        // eight megabytes, held in the object
+
+    Field() { cells = [[0.0] * 1000] * 1000; }
+}
+
+float corner(float[n][n] m) {
+    return m[0][0] + m[n - 1][n - 1];
+}
+
+void fill(ref float[n][n] m, float v) {
+    for i in 0..n {
+        for j in 0..n { m[i][j] = v + float(i * n + j); }
+    }
+}
+
+int main() {
+    float[n][n] a = [[0.0] * n] * n;        // 320 000 bytes
+    fill(ref a, 1.0);
+    print(corner(a));
+    float[n][n] b = a;
+    b[0][0] = -5.0;
+    print(a[0][0]);
+    print(corner(b));
+    byte[100000] bytes = [7] * 100000;
+    bytes[99999] = 9;
+    int s = 0;
+    for x in bytes { s += int(x); }
+    print(s);
+    int[wide_n] wide = [1, 2] * (wide_n / 2);      // a megabyte
+    print(wide[0] + wide[wide_n - 1]);
+    fixed Field f = Field();
+    f.cells[999][999] = 2.5;
+    f.cells[0] = f.cells[999];
+    print(f.cells[0][999]);
+    float[][n] kept = [];
+    for i in 0..5 { kept.push(a[i]); }
+    print(kept[4][n - 1]);
+    float[][n][n] one = [a];
+    one[0][1][1] = 0.25;
+    print(one[0][1][1] + a[1][1]);
+    return 0;
+}

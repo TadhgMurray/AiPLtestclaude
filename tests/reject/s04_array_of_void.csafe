@@ -1,0 +1,7 @@
+// Breaks 4.4.1: an array holds values.
+void[3] nothing() { // ERROR
+}
+
+int main() {
+    return 0;
+}

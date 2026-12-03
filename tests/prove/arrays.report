@@ -1,0 +1,11 @@
+arrays.csafe
+  total                      1 obligation    1 proved
+  scale                      2 obligations   2 proved
+  turned                     4 obligations   4 proved
+  smooth                     6 obligations   6 proved
+  step                       6 obligations   6 proved
+  pick                       1 obligation    0 proved    1 checked  line 46: index
+  pick_known                 1 obligation    1 proved
+  main                       3 obligations   2 proved    1 checked  line 64: index
+foreign code: none
+total: 24 obligations, 22 proved, 2 checked at run time

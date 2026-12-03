@@ -1,0 +1,7 @@
+s04_array_index_out_of_range_fixed_global.csafe:7:12: error: index 4 is out of range for `int[3]`
+  |
+7 |     a[size + 1] = 0; // ERROR
+  |       ~~~~~^~~
+  = note: its elements are numbered 0 to 2
+
+csafe: 1 error

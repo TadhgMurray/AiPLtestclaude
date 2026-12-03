@@ -1,0 +1,6 @@
+// Breaks 4.4.1: `a[-k]` counts from the end, and must be inside the array too.
+int main() {
+    fixed int[3] a = [1, 2, 3];
+    print(a[-4]); // ERROR
+    return 0;
+}

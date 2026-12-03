@@ -1,0 +1,82 @@
+// More dimensions repeat the suffix, read in the order of the indexes:
+// `float[4][3] m` is 4 rows of 3, so `m[i]` is a `float[3]` and `m[i][j]` a float.
+fixed int rows = 4;
+fixed int cols = 3;
+
+float trace(float[3][3] m) {
+    float t = 0.0;
+    for i in 0..3 { t += m[i][i]; }
+    return t;
+}
+
+float[cols][rows] turned(float[rows][cols] m) {
+    float[cols][rows] t = [[0.0] * rows] * cols;
+    for i in 0..rows {
+        for j in 0..cols { t[j][i] = m[i][j]; }
+    }
+    return t;
+}
+
+int main() {
+    float[rows][cols] m = [[0.0] * cols] * rows;
+    for i in 0..rows {
+        for j in 0..cols { m[i][j] = float(i * 10 + j); }
+    }
+    print(m);
+    print(len(m));
+    print(len(m[0]));
+    print(m[2]);
+    print(m[3][2]);
+    print(m[-1][-1]);
+
+    // a row taken out is a copy
+    float[cols] row = m[1];
+    row[0] = 99.0;
+    print(row);
+    print(m[1]);
+
+    // a whole row can be put in
+    m[0] = [7.0, 8.0, 9.0];
+    m[3] = m[0];
+    print(m);
+    print(turned(m));
+
+    for r in m { print(r[0] + r[1] + r[2]); }
+    for i, r in m { print("{i}: {r}"); }
+    for ref r in m { r[1] = 0.0; }
+    print(m);
+
+    fixed float[3][3] unit = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    print(trace(unit));
+    print(unit == unit);
+
+    // three dimensions: 2 layers of 3 rows of 4
+    int[2][3][4] cube = [[[0] * 4] * 3] * 2;
+    for i in 0..2 {
+        for j in 0..3 {
+            for k in 0..4 { cube[i][j][k] = i * 100 + j * 10 + k; }
+        }
+    }
+    print(cube[1][2][3]);
+    print(cube[0]);
+    print(cube[1][1]);
+    print("{len(cube)} {len(cube[0])} {len(cube[0][0])}");
+    fixed int[2][2][2] small = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
+    print(small[1][0][1]);
+    print(small);
+
+    // a list of arrays, and an array of lists
+    float[][3] points = [];          // any number of float[3]
+    points.push([1.0, 2.0, 3.0]);
+    points.push(row);
+    points[0][2] = -1.0;
+    print(points);
+    print(len(points));
+    int[2][] pair = [[], []];        // exactly 2 lists
+    pair[0].push(1);
+    pair[1].push(2);
+    pair[1].push(3);
+    print(pair);
+    print("{len(pair)} {len(pair[1])}");
+    return 0;
+}

@@ -1,0 +1,5 @@
+s11_stop_list_to_array.csafe:3:12: stop: a list of length 2 cannot be converted to `int[3]`
+  |
+3 |     return int[3](xs); // STOP
+  |            ^^^~~~~~~~
+  = help: build with `--trace` to see the calls that led here

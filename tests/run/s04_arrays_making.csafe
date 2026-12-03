@@ -1,0 +1,80 @@
+// Ways to make an array, and the ways between arrays and lists.
+fixed int n = 6;
+
+struct Cell {
+    int row;
+    int col;
+}
+
+int[3] thirds(int x) {
+    return [x, x * 2, x * 3];
+}
+
+float mean(float[] xs) requires len(xs) > 0 {
+    float s = 0.0;
+    for x in xs { s += x; }
+    return s / float(len(xs));
+}
+
+int main() {
+    // written out: where an array is expected, a list with that many elements is one
+    fixed int[3] a = [1, 2, 3];
+    print(a);
+    print(thirds(4));
+    fixed float[2] halves = [1, 0.5];        // the elements take the array's element type
+    print(halves);
+
+    // the same values over and over; the count is known when compiling
+    fixed float[n] zeros = [0.0] * n;
+    print(zeros);
+    fixed int[n] stripes = [1, 0] * 3;
+    print(stripes);
+    fixed string[3] dashes = ["-"] * 3;
+    print(dashes);
+    fixed int[2][n] grid = [[7] * n] * 2;
+    print(grid);
+    fixed Cell[2] cells = [Cell { row: 1, col: 2 }] * 2;
+    print(cells);
+
+    // one value for each number of a range between two known numbers, or for each element of an array
+    fixed int[n] squares = [i * i for i in 0..n];
+    print(squares);
+    fixed int[3] from_two = [k for k in 2..5];
+    print(from_two);
+    fixed float[n] roots = [float(s) / 2.0 for s in squares];
+    print(roots);
+    fixed int[3][3] table = [[i * 3 + j for j in 0..3] for i in 0..3];
+    print(table);
+    fixed string[3] texts = ["#{x}" for x in a];
+    print(texts);
+
+    // declared first, given its value later: the whole array at once
+    int[3] later;
+    if (len(texts) > 2) { later = [9, 8, 7]; } else { later = [0] * 3; }
+    later[0] = 1;
+    print(later);
+
+    // an array to a list: `list(...)` or a slice
+    int[] l = list(squares);
+    l.push(36);
+    print(l);
+    print(len(l));
+    print(squares[1..4]);
+    print(squares[..2]);
+    print(squares[4..]);
+    print(mean(list(roots)));
+    print(mean(roots[0..2]));
+
+    // a list to an array: only by the conversion, which tests the length
+    fixed int[3] head = int[3](l[0..3]);
+    print(head);
+    fixed int[7] all = int[7](l);
+    print(all);
+    fixed float[2] two = float[2]([1.5, 2.5]);
+    print(two);
+    int[][2] pairs = [];
+    for i in 0..3 { pairs.push([i, i * i]); }
+    fixed int[3][2] fixed_pairs = int[3][2](pairs);
+    print(fixed_pairs);
+    return 0;
+}

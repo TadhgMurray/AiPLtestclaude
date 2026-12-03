@@ -1,0 +1,6 @@
+// Breaks 4.4.1: a list written where an array is expected has exactly as many elements.
+int main() {
+    fixed int[3] a = [1, 2]; // ERROR
+    print(a);
+    return 0;
+}

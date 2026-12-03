@@ -1,0 +1,136 @@
+// Arrays inside other things: struct and class fields, tuples, maybe-nothing types,
+// type arguments, lists, maps and sets. Wherever one is held, it is held as a value.
+
+struct Body {
+    float[3] pos;
+    float[3] vel;
+    float mass;
+
+    float speed2() {
+        return vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2];
+    }
+
+    void push(float dt) {
+        for k in 0..3 { pos[k] += vel[k] * dt; }
+    }
+}
+
+struct Pair[A, B] {
+    A first;
+    B second;
+}
+
+class Board {
+    int[3][3] cells;
+    string[2] players;
+    int moves = 0;
+
+    Board(string a, string b) {
+        cells = [[0] * 3] * 3;
+        players = [a, b];
+    }
+
+    void play(int r, int c) requires 0 <= r && r < 3 && 0 <= c && c < 3 {
+        cells[r][c] = moves % 2 + 1;
+        moves += 1;
+    }
+
+    int[3] column(int c) requires 0 <= c && c < 3 {
+        return [cells[0][c], cells[1][c], cells[2][c]];
+    }
+}
+
+(float[2], float[2]) bounds(float[][2] pts) requires len(pts) > 0 {
+    float[2] lo = pts[0];
+    float[2] hi = pts[0];
+    for p in pts {
+        for k in 0..2 {
+            if (p[k] < lo[k]) { lo[k] = p[k]; }
+            if (p[k] > hi[k]) { hi[k] = p[k]; }
+        }
+    }
+    return (lo, hi);
+}
+
+int[2]? find(int[][2] steps, int first) {
+    for s in steps {
+        if (s[0] == first) { return s; }
+    }
+    return none;
+}
+
+int main() {
+    Body b = Body { pos: [0.0, 0.0, 0.0], vel: [1.0, 2.0, 2.0], mass: 5.0 };
+    b.pos[1] = 5.0;
+    b.push(0.5);
+    print(b);
+    print(b.speed2());
+    Body c = b;                     // the arrays are copied with the struct
+    c.vel[0] = -1.0;
+    print(b.vel);
+    print(c.vel);
+    print(b == c);
+
+    // an array of structs, and a list of structs with arrays in them
+    Body[2] two = [b, c];
+    two[1].pos[2] = 9.0;
+    two[0].mass = 1.0;
+    print(two[1].pos);
+    print(two[0].mass);
+    print(c.pos);
+    Body[] many = [b];
+    many.push(c);
+    many[1].vel[2] = 0.5;
+    many[0].push(1.0);
+    print(many[1].vel);
+    print(many[0].pos);
+
+    // as a type argument
+    Pair[float[3], int] tagged = Pair[float[3], int] { first: [1.0, 2.0, 3.0], second: 7 };
+    tagged.first[0] = 4.0;
+    print(tagged);
+    Pair[int[2], string[2]] names = Pair[int[2], string[2]] { first: [1, 2], second: ["one", "two"] };
+    print(names.second[names.first[0]]);
+
+    // in a class: the object holds the arrays
+    fixed Board game = Board("x", "o");
+    game.play(1, 1);
+    game.play(0, 1);
+    game.play(2, 2);
+    print(game.cells);
+    print(game.column(1));
+    print(game.players);
+    int[3][3] snapshot = game.cells;        // a copy of what the object holds
+    snapshot[0][0] = 9;
+    print(game.cells[0]);
+    print(snapshot[0]);
+
+    // tuples and maybe-nothing
+    var (lo, hi) = bounds([[1.0, 5.0], [-2.0, 3.0], [4.0, 4.0]]);
+    print(lo);
+    print(hi);
+    fixed int[][2] steps = [[1, 10], [2, 20], [3, 30]];
+    fixed int[2]? hit = find(steps, 2);
+    if (hit != none) { print(hit[1]); }
+    print(find(steps, 9));
+    print(find(steps, 3));
+
+    // map keys and values, set elements
+    map[int[2], string] at = {};
+    at[[0, 0]] = "home";
+    at[[3, 4]] = "away";
+    print(at[[3, 4]]);
+    print([0, 0] in at);
+    print([1, 1] in at);
+    print(len(at));
+    map[string, float[3]] place = {};
+    place["sun"] = [0.0, 0.0, 0.0];
+    place["earth"] = [1.0, 0.0, 0.0];
+    print(place["earth"]);
+    set[char[2]] seen = {};
+    seen.add(['a', 'b']);
+    seen.add(['a', 'b']);
+    seen.add(['b', 'a']);
+    print(len(seen));
+    return 0;
+}

@@ -1,0 +1,13 @@
+// A local array is held in the function's own stack space. One that does not fit
+// stops the program the usual way, as running out of stack.
+fixed int n = 2000;
+
+float corner() {
+    fixed float[n][n] m = [[0.5] * n] * n;        // 32 megabytes
+    return m[0][0] + m[n - 1][n - 1];
+}
+
+int main() {
+    print(corner());
+    return 0;
+}

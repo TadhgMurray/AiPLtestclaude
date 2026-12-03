@@ -1,0 +1,7 @@
+// Breaks 4.4.1: how many times the list is repeated must be known when compiling.
+int main() {
+    fixed int n = 4;
+    fixed int[4] a = [0] * n; // ERROR
+    print(a);
+    return 0;
+}

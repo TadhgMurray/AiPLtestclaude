@@ -1,0 +1,7 @@
+s04_array_conversion_not_a_list.csafe:3:22: error: a `int` cannot be converted to `int[3]`
+  |
+3 |     fixed int[3] a = int[3](5); // ERROR
+  |                      ^^^~~~~~~
+  = note: `int[3](...)` takes a list of `int` and tests that it has 3 elements
+
+csafe: 1 error

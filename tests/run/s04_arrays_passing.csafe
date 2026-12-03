@@ -1,0 +1,101 @@
+// Passing an array copies it, like assigning one. `ref` passes the caller's own array.
+// A function can return one.
+
+void try_change(int[4] a) {
+    int[4] mine = a;                // a parameter is fixed: change a copy
+    mine[0] = 100;
+    print(mine);
+}
+
+void fill(ref int[4] a, int v) {
+    for i in 0..len(a) { a[i] = v + i; }
+}
+
+void swap_ends(ref int[4] a) {
+    fixed int t = a[0];
+    a[0] = a[3];
+    a[3] = t;
+}
+
+int[4] reversed(int[4] a) {
+    int[4] r = a;
+    for i in 0..4 { r[i] = a[3 - i]; }
+    return r;
+}
+
+int[4] plus(int[4] a, int[4] b) {
+    return [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+}
+
+float[2][2] times(float[2][2] a, float[2][2] b) {
+    float[2][2] c = [[0.0] * 2] * 2;
+    for i in 0..2 {
+        for j in 0..2 {
+            for k in 0..2 { c[i][j] += a[i][k] * b[k][j]; }
+        }
+    }
+    return c;
+}
+
+void clear_row(ref float[2][2] m, int r) requires 0 <= r && r < 2 {
+    m[r] = [0.0, 0.0];
+}
+
+void double_all(ref float[2] row) {
+    for ref x in row { x *= 2.0; }
+}
+
+T[2] both(T x) {
+    return [x, x];
+}
+
+T last(T[3] xs) {
+    return xs[2];
+}
+
+int total(int[4] a) {
+    int t = 0;
+    for x in a { t += x; }
+    return t;
+}
+
+int main() {
+    int[4] a = [1, 2, 3, 4];
+    try_change(a);
+    print(a);                       // unchanged
+    fill(ref a, 10);
+    print(a);
+    swap_ends(ref a);
+    print(a);
+    print(reversed(a));
+    print(a);
+    print(plus(a, reversed(a)));
+    print(total(plus(a, a)));
+    a = reversed(a);
+    print(a);
+    a = plus(a, a);
+    print(a);
+
+    float[2][2] m = [[1.0, 2.0], [3.0, 4.0]];
+    fixed float[2][2] unit = [[1.0, 0.0], [0.0, 1.0]];
+    print(times(m, unit) == m);
+    print(times(m, m));
+    double_all(ref m[1]);           // one row of the caller's array
+    print(m);
+    clear_row(ref m, 0);
+    print(m);
+
+    // written once for any element type; the length is not a placeholder
+    print(both("ab"));
+    print(both(3));
+    print(last([1.5, 2.5, 3.5]));
+    print(last(["x", "y", "z"]));
+
+    // a function value keeps its own copy of an array it uses
+    int[4] kept = [1, 1, 1, 1];
+    fixed (int => int) at = (int i) => kept[i % 4] * 10;
+    kept[2] = 5;
+    print(at(2));
+    print(kept[2]);
+    return 0;
+}

@@ -1,0 +1,7 @@
+s04_array_index_negative_out_of_range.csafe:4:13: error: index -4 is out of range for `int[3]`
+  |
+4 |     print(a[-4]); // ERROR
+  |             ^~
+  = note: `-1` is its last element and `-3` its first
+
+csafe: 1 error

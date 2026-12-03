@@ -1,0 +1,7 @@
+// Breaks 6.3: a fixed array cannot have an element changed.
+int main() {
+    fixed int[3] a = [1, 2, 3];
+    a[0] = 5; // ERROR
+    print(a);
+    return 0;
+}

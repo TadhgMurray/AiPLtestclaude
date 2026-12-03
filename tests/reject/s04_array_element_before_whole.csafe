@@ -1,0 +1,9 @@
+// Breaks 6.6: an array gets its first value as a whole, not element by element.
+int main() {
+    int[3] a;
+    a[0] = 1; // ERROR
+    a[1] = 2;
+    a[2] = 3;
+    print(a);
+    return 0;
+}

@@ -1,0 +1,12 @@
+// Breaks 4.4.1: an array is not a list. `list(...)` makes a list from one.
+int total(int[] xs) {
+    int t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+
+int main() {
+    fixed int[3] a = [1, 2, 3];
+    print(total(a)); // ERROR
+    return 0;
+}

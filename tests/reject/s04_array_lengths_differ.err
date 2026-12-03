@@ -1,0 +1,7 @@
+s04_array_lengths_differ.csafe:4:22: error: `b` needs `int[3]`, but this is `int[4]`
+  |
+4 |     fixed int[3] b = a; // ERROR
+  |                      ^
+  = note: the length is part of an array's type
+
+csafe: 1 error

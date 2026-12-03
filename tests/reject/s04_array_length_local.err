@@ -1,0 +1,7 @@
+s04_array_length_local.csafe:4:15: error: the length of an array must be known when compiling, but `n` is not a global
+  |
+4 |     fixed int[n] a = [0] * 4; // ERROR
+  |               ^
+  = help: write a whole number, or the name of a `fixed` global such as `fixed int size = 16;`
+
+csafe: 1 error

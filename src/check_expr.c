@@ -273,7 +273,8 @@ bool core_const_int(CExpr *e, int64_t *out) {
         if (!e->var->is_global || !e->var->is_fixed || !e->var->gdecl || !type_is_int(e->var->type)) return false;
         return const_int_expr(e->var->gdecl->module, e->var->gdecl->init, out, 1);
     case CE_CONV:
-        return type_is_int(e->type) && core_const_int(e->a, out);
+        // (a narrower type keeps a small number as it is; a bigger one is left to the run-time test)
+        return type_is_int(e->type) && core_const_int(e->a, out) && (e->type == t_int || (*out >= 0 && *out <= 127));
     case CE_UNOP: {
         int64_t a;
         if (e->op != OP_NEG || !core_const_int(e->a, &a)) return false;
@@ -285,6 +286,9 @@ bool core_const_int(CExpr *e, int64_t *out) {
         if (e->op == OP_ADD) return !__builtin_add_overflow(a, b, out);
         if (e->op == OP_SUB) return !__builtin_sub_overflow(a, b, out);
         if (e->op == OP_MUL) return !__builtin_mul_overflow(a, b, out);
+        // (between numbers that are not negative, every way of rounding gives the same)
+        if (e->op == OP_DIV && a >= 0 && b > 0) { *out = a / b; return true; }
+        if (e->op == OP_MOD && a >= 0 && b > 0) { *out = a % b; return true; }
         return false;
     }
     default: return false;

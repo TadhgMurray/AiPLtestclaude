@@ -1,0 +1,45 @@
+enum Cell { Empty, Mark(int who) }
+
+string name(int[2] p) {
+    return case (p) {
+        | [0, 0] => "origin";
+        | [x, 0] => "on x at " + string(x);
+        | [0, y] => "on y at " + string(y);
+        | [x, y] => string(x) + "," + string(y);
+    };
+}
+
+int winner(Cell[3] row) {
+    case (row) {
+        | [Mark(a), Mark(b), Mark(c)] if (a == b && b == c) => return a;
+        | [Empty, _, _] => return -1;
+        | _ => return 0;
+    }
+}
+
+bool both(bool[2] b) {
+    return case (b) {
+        | [true, true] => true;
+        | [false, _] => false;
+        | [_, false] => false;
+    };
+}
+
+int main() {
+    print(name([0, 0]));
+    print(name([3, 0]));
+    print(name([0, 4]));
+    print(name([5, 6]));
+    fixed float[3] v = [1.0, 2.0, 3.0];
+    fixed [x, y, z] = v;
+    print(x + y + z);
+    print(winner([Mark(2), Mark(2), Mark(2)]));
+    print(winner([Mark(2), Empty, Mark(2)]));
+    print(winner([Empty, Empty, Mark(2)]));
+    fixed string[2][2] g = [["a", "b"], ["c", "d"]];
+    fixed [[a, _], [_, d]] = g;
+    print(a + d);
+    print(both([true, true]));
+    print(both([true, false]));
+    return 0;
+}

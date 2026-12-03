@@ -1,0 +1,71 @@
+// A fixed-size array, `T[N]`: N values held right where the array is. Its length is part
+// of its type. Assigning one copies it.
+fixed int size = 4;
+fixed int twice = size * 2;
+
+float sum(float[3] v) {
+    float s = 0.0;
+    for x in v { s += x; }
+    return s;
+}
+
+int main() {
+    fixed float[3] a = [1.0, 2.0, 3.0];
+    float[3] b = a;                 // a copy: the two do not share anything
+    b[0] = 10.0;
+    print(a);
+    print(b);
+    print(len(a));
+    print(sum(a));
+    print(a[0] + a[2]);
+    print(a[-1]);                   // counted from the end, as with a list
+
+    // the length can be the name of a fixed global
+    int[size] xs = [0] * size;
+    for i in 0..len(xs) { xs[i] = i * i; }
+    print(xs);
+    fixed int[twice] ys = [1, 2] * size;
+    print(ys);
+    print(len(ys));
+
+    // going through one
+    for x in a { print(x); }
+    for i, x in b { print("{i}: {x}"); }
+    for ref x in xs { x += 1; }
+    print(xs);
+
+    // equal when every element is equal; ordered like lists
+    print(a == b);
+    print(a != b);
+    fixed float[3] c = [1.0, 2.0, 3.0];
+    print(a == c);
+    print(a < b);
+    fixed int[3] p = [1, 2, 3];
+    fixed int[3] q = [1, 3, 0];
+    print(p < q);
+    print(p >= q);
+
+    print(5 in xs);
+    print(7 in xs);
+    print("a = {a}, xs = {xs}");
+
+    // other element types
+    bool[2] flags = [true, false];
+    flags[1] = !flags[1];
+    print(flags);
+    char[3] letters = ['a', 'b', 'c'];
+    letters[0] = 'z';
+    print(letters);
+    fixed byte[4] bytes = [1, 2, 3, 255];
+    print(bytes);
+    fixed i16[2] small = [-5, 5];
+    print(small);
+    string[2] names = ["ada", "bob"];
+    names[1] = names[0] + "!";
+    print(names);
+    fixed string[2] kept = names;
+    names[0] = "eve";
+    print(kept);
+    print(names);
+    return 0;
+}

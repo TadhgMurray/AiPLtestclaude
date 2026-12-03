@@ -1,0 +1,6 @@
+// Breaks 4.4.1: a comprehension with `if` gives a number of values that is not known.
+int main() {
+    fixed int[3] a = [i for i in 0..6 if i % 2 == 0]; // ERROR
+    print(a);
+    return 0;
+}

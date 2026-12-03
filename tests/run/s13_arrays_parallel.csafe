@@ -1,0 +1,75 @@
+// Parallel loops and arrays: a pass may change its own element of an array declared
+// outside the loop, and its own stripe of a table kept in one array (13.2).
+fixed int n = 64;
+fixed int w = 8;
+
+int work(int i) {
+    int s = 0;
+    for k in 0..(i + 1) { s += k * k % 7; }
+    return s;
+}
+
+struct Grid {
+    int[w][w] cells;
+    int count;
+}
+
+int main() {
+    // a pass's own element
+    int[n] out = [0] * n;
+    parallel for i in 0..len(out) {
+        out[i] = work(i);
+    }
+    int total = 0;
+    for x in out { total += x; }
+    print(total);
+    print(out[0..6]);
+
+    // rows of a two-dimensional array: pass i owns out2[i] and everything in it
+    float[w][w] table = [[0.0] * w] * w;
+    parallel for i in 0..w {
+        for j in 0..w { table[i][j] = float(i * j); }
+        table[i][0] = -1.0;
+    }
+    print(table[3]);
+    print(table[7][7]);
+
+    // a pass's own stripe of a table kept in one array
+    int[n] flat = [0] * n;
+    parallel for i in 0..w {
+        for j in 0..w { flat[i * w + j] = i * 10 + j; }
+    }
+    print(flat[w * 2 + 3]);
+    print(flat[63]);
+
+    // through a field of an outer struct
+    Grid g = Grid { cells: [[0] * w] * w, count: 0 };
+    parallel for i in 0..w {
+        for j in 0..w { g.cells[i][j] = i + j; }
+    }
+    print(g.cells[5]);
+
+    // going through an array in parallel, with reduce
+    int sum = 0;
+    parallel for x in out reduce (sum: +) {
+        sum += x;
+    }
+    print(sum == total);
+    int best = 0;
+    parallel for i, x in flat reduce (best: max) {
+        if (x - i > best) { best = x - i; }
+    }
+    print(best);
+
+    // an array read by every pass, a list written by its own pass
+    fixed float[4] weights = [0.5, 1.0, 1.5, 2.0];
+    float[] scaled = [0.0] * 16;
+    parallel for i in 0..16 {
+        scaled[i] = weights[i % 4] * float(i);
+    }
+    print(scaled[5]);
+    print(scaled[15]);
+    fixed doubled = parallel [x * 2 for x in flat];
+    print(doubled[63]);
+    return 0;
+}

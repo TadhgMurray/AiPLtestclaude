@@ -1,0 +1,6 @@
+s04_array_fill_wrong_length.csafe:3:31: error: this makes 15 elements, but `float[16]` has exactly 16
+  |
+3 |     fixed float[16] m = [0.0] * 15; // ERROR
+  |                         ~~~~~~^~~~
+
+csafe: 1 error

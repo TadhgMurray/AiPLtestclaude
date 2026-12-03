@@ -1,0 +1,7 @@
+s04_array_length_negative.csafe:5:15: error: an array has at least one element, but this length is -2
+  |
+5 |     fixed int[size] a = [0] * 2; // ERROR
+  |               ^^^^
+  = help: a list, `int[]`, can be empty
+
+csafe: 1 error

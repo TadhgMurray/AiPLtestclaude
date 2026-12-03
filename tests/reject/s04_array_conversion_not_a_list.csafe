@@ -1,0 +1,6 @@
+// Breaks 4.4.1: the conversion to an array takes a list of its elements.
+int main() {
+    fixed int[3] a = int[3](5); // ERROR
+    print(a);
+    return 0;
+}

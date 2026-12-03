@@ -1,0 +1,106 @@
+// Arrays whose elements own memory: strings, lists, objects, other arrays of those.
+// Copying the array shares nothing that can be seen: each copy has its own elements.
+
+class Counter {
+    int n = 0;
+    string name;
+
+    Counter(string who) { name = who; }
+
+    void tick() { n += 1; }
+}
+
+struct Named {
+    string name;
+    int[] marks;
+}
+
+enum Shape {
+    Dot,
+    Line(float length),
+    Poly(float[] sides)
+}
+
+string[3] upper(string[3] words) {
+    string[3] out = words;
+    for i in 0..3 { out[i] = words[i] + "!"; }
+    return out;
+}
+
+int[][2] split(int[] xs) {
+    int[2][] halves = [[], []];
+    for i, x in xs { halves[i % 2].push(x); }
+    int[][2] out = [];
+    out.push([len(halves[0]), len(halves[1])]);
+    for i in 0..len(halves[1]) { out.push([halves[0][i], halves[1][i]]); }
+    return out;
+}
+
+void rename(ref Named[2] people, string to) {
+    for ref p in people { p.name = to + p.name; }
+}
+
+int main() {
+    string[3] words = ["one", "two", "three"];
+    string[3] copy = words;
+    copy[1] = copy[1] + copy[1];
+    print(words);
+    print(copy);
+    print(upper(words));
+    words = upper(upper(words));
+    print(words);
+
+    // lists as elements: each element is a list of its own
+    int[3][] buckets = [[]] * 3;
+    for i in 0..10 { buckets[i % 3].push(i); }
+    print(buckets);
+    int[3][] snapshot = buckets;
+    buckets[0].push(99);
+    snapshot[2] = [];
+    print(buckets);
+    print(snapshot);
+    print(split([1, 2, 3, 4, 5, 6]));
+
+    // objects as elements: an object is shared, as everywhere
+    fixed Counter c = Counter("c");
+    Counter[2] pair = [c, Counter("d")];
+    fixed Counter[2] again = pair;
+    pair[0].tick();
+    again[0].tick();
+    print(c.n);
+    pair[1] = c;
+    pair[1].tick();
+    print(again[1].name);
+    print(c.n);
+
+    // structs with strings and lists in them
+    Named[2] people = [Named { name: "ada", marks: [1, 2] }, Named { name: "bob", marks: [] }];
+    people[1].marks.push(7);
+    fixed Named[2] before = people;
+    rename(ref people, "dr ");
+    people[0].marks[0] = 100;
+    print(people);
+    print(before);
+
+    // cases, maybe-nothing, nested arrays of text
+    Shape[3] shapes = [Dot, Line(2.0), Poly([3.0, 4.0, 5.0])];
+    shapes[0] = shapes[2];
+    print(shapes);
+    string?[2] maybe = [none, "here"];
+    print(maybe);
+    maybe[0] = maybe[1];
+    maybe[1] = none;
+    print(maybe);
+    string[2][2] grid = [["a", "b"], ["c", "d"]];
+    fixed string[2] top = grid[0];
+    grid[0][0] = grid[1][1] + grid[0][1];
+    grid[1] = top;
+    print(grid);
+    fixed string[4] filled = ["x" + "y"] * 4;
+    print(filled);
+    fixed string[][2] rows = [grid[0], grid[1], top];
+    print(rows);
+    print(list(grid[0]));
+    print("d" + "b" in grid[0]);
+    return 0;
+}

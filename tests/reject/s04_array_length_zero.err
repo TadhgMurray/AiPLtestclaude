@@ -1,0 +1,7 @@
+s04_array_length_zero.csafe:3:15: error: an array has at least one element, but this length is 0
+  |
+3 |     fixed int[0] a = []; // ERROR
+  |               ^
+  = help: a list, `int[]`, can be empty
+
+csafe: 1 error

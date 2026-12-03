@@ -1,0 +1,12 @@
+s04_array_element_before_whole.csafe:4:5: error: `a` may not have a value yet here
+  |
+4 |     a[0] = 1; // ERROR
+  |     ^
+  = note: a variable must be given a value on every path before it is used
+  = help: an array gets its first value as a whole, as in `a = [...];`
+s04_array_element_before_whole.csafe:3:12: note: `a` is declared here without a value
+  |
+3 |     int[3] a;
+  |            ^
+
+csafe: 1 error

@@ -1,0 +1,8 @@
+s04_array_no_methods.csafe:4:7: error: `int[3]` has no method named `push`
+  |
+4 |     a.push(4); // ERROR
+  |     ~~^^^^~~~
+  = note: an array has no methods: its length never changes
+  = help: `list(...)` gives a list with the same elements
+
+csafe: 1 error

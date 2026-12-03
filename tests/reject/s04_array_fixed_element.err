@@ -1,0 +1,10 @@
+s04_array_fixed_element.csafe:4:6: error: cannot assign to `a`: it is fixed
+  |
+4 |     a[0] = 5; // ERROR
+  |     ~^~~
+s04_array_fixed_element.csafe:3:18: note: `a` is declared here, and keeps the first value it is given
+  |
+3 |     fixed int[3] a = [1, 2, 3];
+  |                  ^
+
+csafe: 1 error

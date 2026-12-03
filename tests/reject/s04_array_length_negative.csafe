@@ -1,0 +1,8 @@
+// Breaks 4.4.1: an array has at least one element.
+fixed int size = 3 - 5;
+
+int main() {
+    fixed int[size] a = [0] * 2; // ERROR
+    print(a);
+    return 0;
+}

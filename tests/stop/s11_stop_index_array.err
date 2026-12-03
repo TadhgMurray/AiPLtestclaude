@@ -1,0 +1,5 @@
+s11_stop_index_array.csafe:2:14: stop: index 5 is out of range for an array of length 4
+  |
+2 |     return xs[i]; // STOP
+  |            ~~^~~
+  = help: build with `--trace` to see the calls that led here

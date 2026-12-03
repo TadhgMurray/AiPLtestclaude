@@ -1,0 +1,8 @@
+// Breaks 4.4.1: each dimension has its own length.
+int main() {
+    int[4][3] m = [[0] * 3] * 4;
+    m[3][2] = 1;
+    m[2][3] = 1; // ERROR
+    print(m);
+    return 0;
+}

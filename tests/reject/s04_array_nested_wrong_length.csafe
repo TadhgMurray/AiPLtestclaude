@@ -1,0 +1,6 @@
+// Breaks 4.4.1: every row of a two-dimensional array has the length its type says.
+int main() {
+    fixed int[2][3] m = [[1, 2, 3], [4, 5]]; // ERROR
+    print(m);
+    return 0;
+}

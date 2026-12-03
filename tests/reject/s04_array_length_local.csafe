@@ -1,0 +1,7 @@
+// Breaks 4.4.1: the length must be known when compiling; a local variable is not.
+int main() {
+    fixed int n = 4;
+    fixed int[n] a = [0] * 4; // ERROR
+    print(a);
+    return 0;
+}

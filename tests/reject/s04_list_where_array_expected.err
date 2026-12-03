@@ -1,0 +1,12 @@
+s04_list_where_array_expected.csafe:8:17: error: the argument for `a` needs `int[3]`, but this is `int[]`
+  |
+8 |     print(total(xs)); // ERROR
+  |                 ^^
+  = note: a list can have any length, and this needs exactly 3 elements
+  = help: convert it with `int[3](...)`, which tests the length
+s04_list_where_array_expected.csafe:2:18: note: the parameter `a` is declared here
+  |
+2 | int total(int[3] a) {
+  |                  ^
+
+csafe: 1 error

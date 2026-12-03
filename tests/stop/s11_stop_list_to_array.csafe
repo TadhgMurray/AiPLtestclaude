@@ -1,0 +1,13 @@
+// A list becomes an array only through the conversion, which tests the length.
+int[3] first_three(int[] xs) {
+    return int[3](xs); // STOP
+}
+
+int main() {
+    print(first_three([1, 2, 3]));
+    int[] short = [1];
+    short.push(2);
+    print(first_three(short));
+    print("not reached");
+    return 0;
+}

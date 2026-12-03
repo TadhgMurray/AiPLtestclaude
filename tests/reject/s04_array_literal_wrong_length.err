@@ -1,0 +1,6 @@
+s04_array_literal_wrong_length.csafe:3:22: error: this makes 2 elements, but `int[3]` has exactly 3
+  |
+3 |     fixed int[3] a = [1, 2]; // ERROR
+  |                      ^~~~~~
+
+csafe: 1 error

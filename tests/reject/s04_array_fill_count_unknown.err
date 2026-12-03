@@ -1,0 +1,7 @@
+s04_array_fill_count_unknown.csafe:4:28: error: how many times the list is repeated must be known when compiling, to make `int[4]`
+  |
+4 |     fixed int[4] a = [0] * n; // ERROR
+  |                            ^
+  = help: write a whole number, or the name of a `fixed` global
+
+csafe: 1 error

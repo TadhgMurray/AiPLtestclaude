@@ -1,0 +1,7 @@
+s04_array_too_big.csafe:2:21: error: `float[100000][100000]` is too big for an array: it would take more than a gigabyte
+  |
+2 | int total(ref float[100000][100000] m) { // ERROR
+  |                     ^^^^^^
+  = help: hold that many values in a list, `float[][100000]`
+
+csafe: 1 error

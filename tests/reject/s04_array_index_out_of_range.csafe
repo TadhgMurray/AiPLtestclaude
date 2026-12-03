@@ -1,0 +1,6 @@
+// Breaks 4.4.1: an index known when compiling must be inside the array.
+int main() {
+    fixed int[3] a = [1, 2, 3];
+    print(a[3]); // ERROR
+    return 0;
+}

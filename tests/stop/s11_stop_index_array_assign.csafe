@@ -1,0 +1,12 @@
+// The row is worked out when the program runs, so it is tested then. The column is a
+// number written in the program: the compiler settles it.
+int main() {
+    int[3][2] m = [[0] * 2] * 3;
+    int[] rows = [0, 2, 1, 3, 0];
+    rows.push(1);
+    for r in rows {
+        m[r][1] = r + 1; // STOP
+        print(m);
+    }
+    return 0;
+}

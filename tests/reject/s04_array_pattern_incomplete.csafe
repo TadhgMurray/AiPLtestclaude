@@ -1,0 +1,12 @@
+// Breaks 8.7: the arms of a `case` over an array must cover every value it can hold.
+bool both(bool[2] b) {
+    return case (b) { // ERROR
+        | [true, true] => true;
+        | [false, _] => false;
+    };
+}
+
+int main() {
+    print(both([true, false]));
+    return 0;
+}

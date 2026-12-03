@@ -1,0 +1,7 @@
+s04_array_pattern_rest.csafe:4:11: error: `..` cannot be used in a pattern for an array: `int[3]` always has 3 elements
+  |
+4 |         | [x, ..] => x; // ERROR
+  |           ^
+  = help: write `_` for each element that does not matter
+
+csafe: 1 error

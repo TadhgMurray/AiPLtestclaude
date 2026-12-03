@@ -1,0 +1,8 @@
+// Breaks 4.4.1: an array takes at most a gigabyte.
+int total(ref float[100000][100000] m) { // ERROR
+    return len(m);
+}
+
+int main() {
+    return 0;
+}

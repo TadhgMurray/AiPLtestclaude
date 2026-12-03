@@ -1,0 +1,12 @@
+s04_array_where_list_expected.csafe:10:17: error: the argument for `xs` needs `int[]`, but this is `int[3]`
+   |
+10 |     print(total(a)); // ERROR
+   |                 ^
+   = note: an array is not a list: its length is part of its type
+   = help: `list(...)` gives a list with the same elements
+s04_array_where_list_expected.csafe:2:17: note: the parameter `xs` is declared here
+  |
+2 | int total(int[] xs) {
+  |                 ^^
+
+csafe: 1 error

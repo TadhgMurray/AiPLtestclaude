@@ -1,0 +1,6 @@
+s04_array_nested_wrong_length.csafe:3:37: error: this makes 2 elements, but `int[3]` has exactly 3
+  |
+3 |     fixed int[2][3] m = [[1, 2, 3], [4, 5]]; // ERROR
+  |                                     ^~~~~~
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+s13_array_parallel_same_element.csafe:5:10: error: two passes of this parallel loop could change the same part of `a`
+  |
+5 |         a[0] = i; // ERROR
+  |         ~^~~
+  = note: a pass may change only the element at its own position, as in `a[i]` with `for i, x in ...`
+
+csafe: 1 error

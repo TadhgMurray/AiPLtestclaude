@@ -1,0 +1,8 @@
+// Breaks 4.4.1: the fixed global that names a length must be a whole number.
+fixed float size = 4.0;
+
+int main() {
+    fixed int[size] a = [0] * 4; // ERROR
+    print(a);
+    return 0;
+}

@@ -1,0 +1,11 @@
+s13_array_parallel_whole_read.csafe:5:29: error: this uses `a` while other passes of the parallel loop are changing it
+  |
+5 |         fixed int[4] seen = a; // ERROR
+  |                             ^
+  = note: a pass may only use the element at its own position
+s13_array_parallel_whole_read.csafe:6:10: note: `a` is changed here
+  |
+6 |         a[i] = seen[0] + i;
+  |         ~^~~
+
+csafe: 1 error

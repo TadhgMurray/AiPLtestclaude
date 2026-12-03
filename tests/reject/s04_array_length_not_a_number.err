@@ -1,0 +1,7 @@
+s04_array_length_not_a_number.csafe:5:15: error: the length of an array must be known when compiling, but `size` does not have a whole number known when compiling as its value
+  |
+5 |     fixed int[size] a = [0] * 4; // ERROR
+  |               ^^^^
+  = help: write a whole number, or the name of a `fixed` global such as `fixed int size = 16;`
+
+csafe: 1 error

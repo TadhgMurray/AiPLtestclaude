@@ -1,0 +1,5 @@
+s11_stop_index_array_assign.csafe:8:10: stop: index 3 is out of range for an array of length 3
+  |
+8 |         m[r][1] = r + 1; // STOP
+  |         ~^~~
+  = help: build with `--trace` to see the calls that led here

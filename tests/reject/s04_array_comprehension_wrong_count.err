@@ -1,0 +1,6 @@
+s04_array_comprehension_wrong_count.csafe:3:22: error: this makes 5 elements, but `int[4]` has exactly 4
+  |
+3 |     fixed int[4] a = [i * i for i in 0..5]; // ERROR
+  |                      ^~~~~~~~~~~~~~~~~~~~~
+
+csafe: 1 error

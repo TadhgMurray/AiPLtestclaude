@@ -1,0 +1,7 @@
+s04_array_compare_lengths_differ.csafe:5:13: error: cannot compare `int[4]` with `int[3]`
+  |
+5 |     print(a == b); // ERROR
+  |           ~~^^~~
+  = note: only two values of the same type can be compared
+
+csafe: 1 error

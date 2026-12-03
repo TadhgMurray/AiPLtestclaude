@@ -1,0 +1,10 @@
+// Breaks 4.4.1: an index known when compiling must be inside the array, also when
+// it is worked out from fixed globals.
+fixed int size = 3;
+
+int main() {
+    int[size] a = [1, 2, 3];
+    a[size + 1] = 0; // ERROR
+    print(a);
+    return 0;
+}

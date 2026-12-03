@@ -1,0 +1,7 @@
+// Breaks 4.4.1: an array cannot grow or shrink, so it has none of the methods of a list.
+int main() {
+    int[3] a = [1, 2, 3];
+    a.push(4); // ERROR
+    print(a);
+    return 0;
+}

@@ -1,0 +1,7 @@
+// Breaks 4.4.1: only arrays of the same type can be compared.
+int main() {
+    fixed int[4] a = [1, 2, 3, 4];
+    fixed int[3] b = [1, 2, 3];
+    print(a == b); // ERROR
+    return 0;
+}

@@ -1,0 +1,7 @@
+s04_array_index_second_dimension.csafe:5:10: error: index 3 is out of range for `int[3]`
+  |
+5 |     m[2][3] = 1; // ERROR
+  |          ^
+  = note: its elements are numbered 0 to 2
+
+csafe: 1 error

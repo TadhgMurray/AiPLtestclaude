@@ -1,0 +1,8 @@
+s04_array_comprehension_count_unknown.csafe:4:38: error: how many values this gives is not known when compiling, and `int[3]` needs exactly 3
+  |
+4 |     fixed int[3] a = [x * 2 for x in xs]; // ERROR
+  |                                      ^^
+  = note: a range between two known numbers, or an array, gives a known count
+  = help: make a list and convert it, as in `int[3]([...])`, which tests the length
+
+csafe: 1 error

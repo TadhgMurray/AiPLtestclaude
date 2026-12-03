@@ -1,0 +1,6 @@
+s04_array_of_void.csafe:2:5: error: an array cannot hold `void`
+  |
+2 | void[3] nothing() { // ERROR
+  |     ^
+
+csafe: 1 error
