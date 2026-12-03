@@ -1,0 +1,68 @@
+// 13.4: every way out of a `lock` body gives the Mutex back: the end of the body, `return`,
+// `break`, `continue` and `try`. A way out that kept it would leave the other tasks waiting for ever.
+Result<int, string> half(int n) {
+    if (n % 2 == 1) { return Err("odd"); }
+    return Ok(n / 2);
+}
+
+// leaves by `return`, from inside a loop inside the lock, or at the end of the body
+// (what it adds is never over a limit, so the answers do not depend on which task came first)
+int first_over(Mutex<int[]> m, int limit) {
+    lock (m) as xs {
+        for x in xs {
+            if (x > limit) { return x; }
+        }
+        xs.push(0);
+    }
+    return -1;
+}
+
+// leaves by `try`
+Result<int, string> add_half(Mutex<int> total, int n) {
+    lock (total) as t {
+        fixed h = try half(n);
+        t += h;
+    }
+    return Ok(n);
+}
+
+// leaves by `break` and by `continue`
+int count_small(Mutex<int[]> m, int upto) {
+    int seen = 0;
+    for i in 0..upto {
+        lock (m) as xs {
+            if (i >= len(xs)) { break; }
+            if (xs[i] > 50) { continue; }
+            seen++;
+        }
+    }
+    return seen;
+}
+
+void main() {
+    fixed n = 4000;
+    fixed Mutex<int[]> nums = Mutex([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    fixed Mutex<int[]> fixed_nums = Mutex([10, 60, 20, 70, 30]);
+    fixed Mutex<int> total = Mutex(0);
+    fixed odd = Atomic(0);
+    int[] firsts = [0] * n;
+    int[] smalls = [0] * n;
+    parallel for i in 0..n {
+        firsts[i] = first_over(nums, 5 + i % 100);
+        fixed r = add_half(total, i);
+        case (r) {
+            | Ok(v)  => { }
+            | Err(e) => { odd.add(1); }
+        }
+        smalls[i] = count_small(fixed_nums, 4 + i % 4);
+    }
+    int a = 0;
+    int b = 0;
+    for v in firsts { a += v; }
+    for v in smalls { b += v; }
+    print(a);
+    print(b);
+    print(odd.get());
+    lock (total) as t { print(t); }
+    lock (nums) as xs { print(len(xs)); }
+}

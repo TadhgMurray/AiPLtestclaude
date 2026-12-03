@@ -1,0 +1,114 @@
+// 13.5, 12: values made in one thread and released in another. Tasks make strings, lists, maps,
+// objects, function values and streams that the program uses after the parallel form, and tasks
+// release values that were made before it. A parallel form inside a task runs in that task.
+class Box {
+    string label;
+    int[] nums;
+
+    Box(string l, int n) {
+        label = l;
+        nums = [k * n for k in 0..4];
+    }
+
+    int weight() { return len(label) + nums.sum(); }
+}
+
+enum Shape {
+    Dot,
+    Line(string name, int length),
+    Group(Shape first, Shape rest)
+}
+
+int size(Shape s) {
+    | Dot           => return 1;
+    | Line(nm, l)   => return l + len(nm);
+    | Group(f, r)   => return size(f) + size(r);
+}
+
+stream<int> count_from(int start, int step) {
+    int v = start;
+    while (true) {
+        yield v;
+        v += step;
+    }
+}
+
+(int => int) adder(int k, string tag) {
+    return x => x + k + len(tag);
+}
+
+// a stream made, read and dropped unfinished, all in one task
+int gap(int start) {
+    int first = -1;
+    for v in count_from(start, 3) {
+        if (first < 0) { first = v; continue; }
+        return v - first;
+    }
+    return 0;
+}
+
+// a parallel form inside a task: its passes run in that task, in order
+int inner_total(int base) {
+    int t = 0;
+    parallel for j in 0..300 reduce (t: +) {
+        t += (base + j) % 11;
+    }
+    return t;
+}
+
+void main() {
+    fixed n = 12000;
+
+    // made before, released by the tasks: each pass replaces its own element
+    string[] names = ["name-{i}" for i in 0..n];
+    Box[] boxes = [Box("box{i}", i % 5) for i in 0..n];
+    map<string, int>[] tables = [{"a{i}": i} for i in 0..n];
+    Shape[] shapes = [Line("l{i}", i % 9) for i in 0..n];
+    parallel for i in 0..n {
+        names[i] = names[i] + "!" + string(i % 3);
+        boxes[i] = Box(names[i], i % 7);
+        tables[i] = {names[i]: i, "k": len(names[i])};
+        shapes[i] = Group(shapes[i], Group(Dot, Line(names[i], i % 4)));
+    }
+    int a = 0;
+    for i in 0..n { a = (a + boxes[i].weight() + tables[i]["k"] + size(shapes[i]) + len(names[i])) % 1000003; }
+    print(a);
+
+    // function values and streams made by the tasks, used afterwards
+    (int => int)[] fs = [adder(0, "")] * n;
+    stream<int>[] ss = [count_from(0, 1) for i in 0..n];
+    parallel for i in 0..n {
+        fs[i] = adder(i, names[i]);
+        ss[i] = count_from(i, 2);
+        fs[i] = adder(gap(i) + i, names[i]);
+    }
+    int b = 0;
+    for i in 0..n {
+        b = (b + fs[i](1)) % 1000003;
+        fixed v = ss[i].next() ?? -1;
+        fixed w = ss[i].next() ?? -1;
+        b = (b + v + w) % 1000003;
+    }
+    print(b);
+
+    // results of tasks that run a parallel form themselves
+    int[] totals = [0] * 64;
+    parallel for i in 0..64 {
+        totals[i] = inner_total(i);
+    }
+    print(totals.sum());
+
+    // lists of new values, put together in order
+    string[] all = [];
+    Box[] made = [];
+    parallel for i in 0..n reduce (all: +, made: +) {
+        if (i % 1000 == 0) {
+            all.push(names[i] + "?");
+            made.push(Box(names[i], 2));
+        }
+    }
+    print(all);
+    print(made[11].weight());
+    fixed pairs = parallel [(names[i], boxes[i].nums) for i in 0..n if i % 4000 == 7];
+    print(pairs);
+}
