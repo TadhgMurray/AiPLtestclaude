@@ -5,6 +5,11 @@ enum Result[T, E] {
     Err(E error)
 }
 
+// What `using (T name = ...) { ... }` closes on every way out of its block.
+interface Closable {
+    void close();
+}
+
 T min(T a, T b) where T: Ordered {
     if (b < a) { return b; }
     return a;

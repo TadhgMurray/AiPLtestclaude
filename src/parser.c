@@ -2275,6 +2275,32 @@ static Stmt *parse_stmt(Parser *p) {
         s->body = parse_block(p);
         return s;
     }
+    case K_USING: {
+        p->pos++;
+        Stmt *s = mk_stmt(S_USING, loc);
+        expect(p, T_LPAREN, "after `using`");
+        VEC(Stmt *) decls = {0};
+        do {
+            bool decl = at(p, K_VAR) || at(p, K_FIXED);
+            if (!decl) {
+                int save = p->pos;
+                decl = try_decl_start(p) != NULL;
+                p->pos = save;
+            }
+            if (!decl)
+                perr(p, loc_here(p), "`using` declares what it closes: write `using (File f = ...) { ... }`");
+            Stmt *d = parse_vardecl(p, false);
+            if (d->pat) perr(p, d->loc, "`using` declares one name for each thing it closes, not a pattern");
+            if (!d->init) perr(p, d->loc, "`%s` needs a value here: `using` closes what it is given", d->name);
+            vec_push(decls, d);
+        } while (accept(p, T_COMMA));
+        expect(p, T_RPAREN, "to close `using (...)`");
+        if (!at(p, T_LBRACE)) perr(p, loc_here(p), "the body of `using` must be in `{ }`");
+        s->stmts = decls.data;
+        s->nstmts = decls.len;
+        s->body = parse_block(p);
+        return s;
+    }
     case K_ELSE:
         perr(p, loc, "`else` without a matching `if`");
     default:

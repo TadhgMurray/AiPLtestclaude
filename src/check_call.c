@@ -1603,9 +1603,15 @@ CExpr *check_try(FnCtx *ctx, Expr *e) {
     mk->args[0] = errv;
     CStmt *r = cs_new(CS_RETURN, loc);
     r->e = mk;
-    c->body = xalloc(sizeof(CStmt *));
-    c->body[0] = r;
-    c->nbody = 1;
+    // what the `using` blocks around this point close is closed before the failure is passed up
+    StmtVec leave = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &leave;
+    emit_using_closes(ctx, 0);
+    ctx->out = save;
+    vec_push(leave, r);
+    c->body = leave.data;
+    c->nbody = leave.len;
     vec_push(sv, c);
     CExpr *okv = ce_new(CE_ENUM_GET, v->type->args[0], loc);
     okv->a = ce_var(t, loc);

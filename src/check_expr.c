@@ -653,6 +653,10 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
             error_at(loc, "cannot %s `%s`: a parameter is fixed\nhelp: copy it into a local variable, or declare the parameter `ref` to change the caller's variable", what, v->name);
             return false;
         }
+        if (v->is_using) {
+            error_at(loc, "cannot %s `%s` inside its `using` block\nnote: `using` closes the value it was given, so the name keeps that value to the end of the block", what, v->name);
+            return false;
+        }
         if (v->is_fixed && !(direct && v->da >= 0)) {
             error_at(loc, "cannot %s `%s`: it is fixed", what, v->name);
             note_at(v->loc, "`%s` is declared here, and keeps the first value it is given", v->name);

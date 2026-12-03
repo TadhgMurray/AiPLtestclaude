@@ -270,6 +270,7 @@ static void collect_assigned(Stmt *s, NameVec *out) {
         break;
     case S_IF: collect_assigned(s->then_s, out); collect_assigned(s->else_s, out); break;
     case S_WHILE: case S_FORIN: case S_LOCK: case S_PARALLEL: collect_assigned(s->body, out); break;
+    case S_USING: for (int i = 0; i < s->nstmts; i++) collect_assigned(s->stmts[i], out); collect_assigned(s->body, out); break;
     case S_FORC: collect_assigned(s->init_s, out); collect_assigned(s->step_s, out); collect_assigned(s->body, out); break;
     case S_CASE: for (int i = 0; i < s->narms; i++) { collect_ref_args(s->arms[i].guard, out); collect_assigned(s->arms[i].body, out); } break;
     case S_BLOCK: for (int i = 0; i < s->nstmts; i++) collect_assigned(s->stmts[i], out); break;
@@ -862,6 +863,160 @@ static void loop_dec_step(FnCtx *ctx, LoopDec *ld, StmtVec *step) {      // goes
     ctx->out = save;
 }
 
+// ---------------------------------------------------------------- using
+
+static Type *closable_iface(void) {
+    Sym *s = prelude ? mod_lookup_own(prelude, intern("Closable")) : NULL;
+    if (!s || s->kind != SYM_TYPE || s->type->kind != D_INTERFACE) return NULL;
+    return type_nominal(s->type, NULL, 0);
+}
+
+bool type_is_closable(Type *t) {
+    Type *c = closable_iface();
+    if (!c || !t) return false;
+    if (t == c) return true;
+    for (Type *x = t; x; x = x->kind == TY_CLASS ? type_info(x)->parent : NULL)
+        if (type_implements(x, c)) return true;
+    return false;
+}
+
+// `name.close();` for a resource of a `using` block. The statement closes it, though the
+// name is fixed inside the block (a struct's `close` may change the struct).
+static void emit_close(FnCtx *ctx, UsingRes *r) {
+    Expr *recv = xalloc(sizeof *recv);
+    recv->kind = E_CORE;
+    recv->loc = r->loc;
+    recv->core = ce_var(r->var, r->loc);
+    Expr *fld = xalloc(sizeof *fld);
+    fld->kind = E_FIELD;
+    fld->loc = r->loc;
+    fld->a = recv;
+    fld->name = intern("close");
+    Expr *call = xalloc(sizeof *call);
+    call->kind = E_CALL;
+    call->loc = r->loc;
+    call->a = fld;
+    bool fx = r->var->is_fixed, us = r->var->is_using;
+    r->var->is_fixed = r->var->is_using = false;
+    CExpr *c = check_expr(ctx, call, NULL);
+    r->var->is_fixed = fx;
+    r->var->is_using = us;
+    if (c->type->kind != TY_ERROR) emit(ctx, cs_expr(c));
+}
+
+void emit_using_closes(FnCtx *ctx, int min_depth) {
+    for (int i = ctx->usings.len - 1; i >= 0; i--)
+        if (ctx->usings.data[i].loop_depth >= min_depth) emit_close(ctx, &ctx->usings.data[i]);
+}
+
+// `using (A a = ..., B b = ...) { body }`: each resource is declared in turn and is closed on
+// every way out after it is declared. The ways out (the end, `return`, `break`, `continue`,
+// `try`) each call `close()` themselves, so the core program has no new statement.
+static void check_using(FnCtx *ctx, Stmt *s) {
+    StmtVec body = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &body;
+    push_scope(ctx);
+    int base = ctx->usings.len;
+    for (int i = 0; i < s->nstmts; i++) {
+        Stmt *d = s->stmts[i];
+        check_stmt(ctx, d);
+        FnCtx *owner = NULL;
+        CVar *v = lookup_local(ctx, d->name, &owner);
+        if (!v || owner != ctx || !v->type || v->type->kind == TY_ERROR) continue;
+        if (!type_is_closable(v->type)) {
+            error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nhelp: list `Closable` after the type's name and give it a method `void close()`", v->name, type_str(v->type));
+            continue;
+        }
+        v->is_fixed = true;
+        v->is_using = true;
+        UsingRes r = { v, ctx->loop_depth, d->loc };
+        vec_push(ctx->usings, r);
+    }
+    push_scope(ctx);
+    for (int i = 0; i < s->body->nstmts; i++) check_stmt(ctx, s->body->stmts[i]);
+    pop_scope(ctx);
+    if (!ctx->flow.dead)
+        for (int i = ctx->usings.len - 1; i >= base; i--) emit_close(ctx, &ctx->usings.data[i]);
+    for (int i = base; i < ctx->usings.len; i++) ctx->usings.data[i].var->is_using = false;
+    ctx->usings.len = base;
+    pop_scope(ctx);
+    ctx->out = save;
+    CStmt *b = cs_new(CS_BLOCK, s->loc);
+    b->body = body.data;
+    b->nbody = body.len;
+    emit(ctx, b);
+}
+
+// The warning for the one that got away: a local of a `Closable` type, given a new value
+// (not a name for one held elsewhere), that is not closed, returned, stored or passed on.
+typedef struct { CVar *v; bool away; } Unclosed;
+static VEC(Unclosed) unclosed;
+
+static Unclosed *unclosed_of(CVar *v) {
+    for (int i = 0; i < unclosed.len; i++) if (unclosed.data[i].v == v) return &unclosed.data[i];
+    return NULL;
+}
+static bool makes_value(CExpr *e) {
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_STRUCT: case CE_ENUM:
+    case CE_BLOCK: case CE_INTR:
+        return true;
+    default: return false;
+    }
+}
+static void unclosed_stmts(CStmt **ss, int n, int pass);
+static void unclosed_expr(CExpr *e, int pass) {
+    if (!e) return;
+    if (pass == 1 && e->kind == CE_VAR) {
+        Unclosed *u = unclosed_of(e->var);
+        if (u) u->away = true;
+        return;
+    }
+    if (pass == 1 && (e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE) && e->fn && e->fn->is_method && e->nargs > 0) {
+        // a method called on it: not handing it on, unless the method is `close`
+        CExpr *r = e->args[0];
+        while (r->kind == CE_UPCAST) r = r->a;
+        if (r->kind == CE_VAR && unclosed_of(r->var)) {
+            if (strcmp(e->fn->name, "close") == 0) unclosed_of(r->var)->away = true;
+            for (int i = 1; i < e->nargs; i++) unclosed_expr(e->args[i], pass);
+            return;
+        }
+    }
+    if (pass == 1 && e->kind == CE_FIELD && e->a->kind == CE_VAR && unclosed_of(e->a->var)) return;
+    if (e->kind == CE_BLOCK) unclosed_stmts(e->stmts, e->nstmts, pass);
+    unclosed_expr(e->a, pass);
+    unclosed_expr(e->b, pass);
+    unclosed_expr(e->c, pass);
+    for (int i = 0; i < e->nargs; i++) unclosed_expr(e->args[i], pass);
+}
+static void unclosed_stmts(CStmt **ss, int n, int pass) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (pass == 0 && s->kind == CS_LET && s->var && !s->var->is_tmp && !s->var->is_using && !s->var->is_param &&
+            s->e && makes_value(s->e) && type_is_closable(s->var->type)) {
+            Unclosed u = { s->var, false };
+            vec_push(unclosed, u);
+        }
+        unclosed_expr(s->e, pass);
+        if (s->target && !(s->kind == CS_ASSIGN && s->target->kind == CE_VAR)) unclosed_expr(s->target, pass);
+        unclosed_expr(s->msg, pass);
+        unclosed_stmts(s->body, s->nbody, pass);
+        unclosed_stmts(s->els, s->nels, pass);
+        unclosed_stmts(s->step, s->nstep, pass);
+    }
+}
+
+void warn_unclosed(Func *f) {
+    unclosed.len = 0;
+    unclosed_stmts(f->body, f->nbody, 0);
+    if (!unclosed.len) return;
+    unclosed_stmts(f->body, f->nbody, 1);
+    for (int i = 0; i < unclosed.len; i++)
+        if (!unclosed.data[i].away)
+            warn_at(unclosed.data[i].v->loc, "`%s` is never closed; declare it in `using`", unclosed.data[i].v->name);
+}
+
 static void check_return(FnCtx *ctx, Stmt *s) {
     Func *f = ctx->fn;
     Loc loc = s->loc;
@@ -872,8 +1027,12 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         ctx->flow.dead = true;
         return;
     }
+    bool in_using = ctx->usings.len > 0;
+    if (in_using && s->is_tail)
+        error_at(loc, "`tail return` cannot be used inside `using`\nnote: `%s` is closed after the call comes back, so the call is not the last thing the function does\nhelp: write `return`; the call is then an ordinary one", ctx->usings.data[ctx->usings.len - 1].var->name);
     if (f->is_ctor) {
         if (s->expr) error_at(loc, "a constructor does not return a value");
+        emit_using_closes(ctx, 0);
         emit_class_invariants(ctx);
         emit(ctx, cs_new(CS_RETURN, loc));
         ctx->flow.dead = true;
@@ -927,6 +1086,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         if (ctx->ret_unknown) { ctx->ret_type = t_void; ctx->ret_unknown = false; }
         if (ctx->ret_type != t_void && ctx->ret_type->kind != TY_ERROR)
             error_at(loc, "this function returns `%s`, so `return` needs a value", type_str(ctx->ret_type));
+        emit_using_closes(ctx, 0);
         if (nens) emit_contract_checks(ctx, d->ensures, nens, STOP_ENSURES);
         emit_class_invariants(ctx);
         emit(ctx, cs_new(CS_RETURN, loc));
@@ -951,11 +1111,19 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         ctx->ret_type = e->type;
         ctx->ret_unknown = false;
     }
+    if (in_using) {
+        // the value is worked out first, then what `using` closes is closed, then the function returns
+        e = coerce(ctx, e, ctx->ret_type, s->expr->loc, "the returned value");
+        CVar *r = new_tmp(ctx, e->type);
+        emit(ctx, cs_let(r, e, loc));
+        emit_using_closes(ctx, 0);
+        e = ce_var(r, loc);
+    }
     // a call in tail position
     bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE;
     nens += ninv;           // either kind of test runs after the call comes back
-    bool self = e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
-    if (e->kind == CE_CALL_CLOSURE && ctx->self_fn && e->a->kind == CE_VAR && e->a->var == ctx->self_fn && e->type == ctx->ret_type && nens == 0) {
+    bool self = !in_using && e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
+    if (!in_using && e->kind == CE_CALL_CLOSURE && ctx->self_fn && e->a->kind == CE_VAR && e->a->var == ctx->self_fn && e->type == ctx->ret_type && nens == 0) {
         // a function declared in a block calling itself by its name: it starts again
         CExpr *c = ce_new(CE_CALL, e->type, e->loc);
         c->fn = f;
@@ -978,7 +1146,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         ctx->flow.dead = true;
         return;
     }
-    if (s->is_tail || (s->tail_if_call && is_call)) {
+    if (!in_using && (s->is_tail || (s->tail_if_call && is_call))) {
         if (!is_call) error_at(loc, "`tail return` must return a call directly, such as `tail return f(x);`");
         else if (e->type != ctx->ret_type) error_at(loc, "this is not a tail call: the result of the call is converted from `%s` to `%s` afterwards", type_str(e->type), type_str(ctx->ret_type));
         else if (nens) error_at(loc, "this is not a tail call: the function's `ensures`%s checked after the call returns", ninv ? " or its class's `invariant` is" : " is");
@@ -1220,6 +1388,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             return;
         }
         if (s->kind == S_BREAK) ctx->break_seen = true;
+        emit_using_closes(ctx, ctx->loop_depth);
         emit(ctx, cs_new(s->kind == S_BREAK ? CS_BREAK : CS_CONTINUE, loc));
         ctx->flow.dead = true;
         return;
@@ -1242,6 +1411,10 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             return;
         }
         if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }
+        if (ctx->usings.len) {
+            error_at(loc, "`yield` cannot be used inside `using`\nnote: whoever reads the stream may never ask for the next value, and then `%s` would never be closed\nhelp: collect the values in a list inside the block, and `yield` them after it", ctx->usings.data[ctx->usings.len - 1].var->name);
+            return;
+        }
         if (ctx->case_loops) { error_at(loc, "`yield` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `yield` it"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
         y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
@@ -1257,6 +1430,8 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         return;
     case S_FUNC:
         check_nested_func(ctx, s);
+    case S_USING:
+        check_using(ctx, s);
         return;
     case S_BLOCK: {
         StmtVec body = {0};
@@ -1617,6 +1792,7 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
     f->nbody = body.len;
     f->state = 2;
     if (d->foreign) trust_ensures(f->body, f->nbody);
+    else warn_unclosed(f);
     if (done) *done = ctx;
 }
 

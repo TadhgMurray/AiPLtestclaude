@@ -92,7 +92,8 @@ struct Pat {
 
 typedef enum {
     S_VARDECL, S_ASSIGN, S_INCDEC, S_IF, S_WHILE, S_FORIN, S_FORC, S_CASE, S_RETURN, S_BREAK,
-    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR, S_PARALLEL, S_LOCK, S_FUNC
+    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR, S_PARALLEL, S_LOCK, S_FUNC,
+    S_USING                         // `using (decl, ...) body`: the declarations are in `stmts`
 } SKind;
 // `reduce (name: op)`: op is T_PLUS, T_STAR, T_ANDAND, T_OROR, RD_MIN or RD_MAX
 enum { RD_MIN = -1, RD_MAX = -2 };

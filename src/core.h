@@ -108,6 +108,7 @@ struct CVar {
     Module *module;
     const char *stop_name;    // a temporary a stop may show: how its note names it (`result`, `old(n)`)
     bool is_measure;          // the `decreases` measure as it was before: a stop's note says "the measure was ..."
+    bool is_using;            // declared by `using`, which closes it on every way out of its block
 };
 
 typedef enum {

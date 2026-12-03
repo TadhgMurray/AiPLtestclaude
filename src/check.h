@@ -27,6 +27,7 @@ typedef struct Scope {
 typedef struct { uint64_t assigned[4]; uint64_t maybe[4]; bool dead; } Flow;
 typedef struct { CVar *var; Type *prev; bool unhide; } Narrow;   // unhide: a name from `is` made visible
 typedef VEC(CStmt *) StmtVec;
+typedef struct { CVar *var; int loop_depth; Loc loc; } UsingRes;   // a resource a `using` block closes
 
 typedef struct FnCtx {
     struct FnCtx *outer;       // enclosing function, for a lambda
@@ -56,6 +57,7 @@ typedef struct FnCtx {
     bool is_task;              // the body of a parallel loop or block: outer variables are reached in place
     int task_loop_depth;       // loop depth of the task's own body
     int lock_depth;            // how many `lock` bodies enclose this point
+    VEC(UsingRes) usings;      // what the `using` blocks around this point close, innermost last
     bool allow_quant;          // inside a contract, `assert` or `check`: `forall` and `exists` may be used
     Expr **old_exprs;          // `old(e)` calls in the function's `ensures` ...
     CVar **old_vars;           // ... and the variables holding what e was on entry
@@ -124,6 +126,11 @@ void check_stmt(FnCtx *ctx, Stmt *s);
 Flow flow_merge(Flow a, Flow b);
 void da_assign(FnCtx *ctx, CVar *v, Loc loc);
 void push_narrow(FnCtx *ctx, CVar *v, Type *t);
+bool type_is_closable(Type *t);            // provides the prelude's `Closable`
+// Emit the `close()` calls of the `using` resources a way out leaves: those declared at
+// loop depth `min_depth` or deeper (0 for a `return`), innermost first.
+void emit_using_closes(FnCtx *ctx, int min_depth);
+void warn_unclosed(Func *f);               // locals of a `Closable` type that nothing closes
 void pop_narrows(FnCtx *ctx, int mark);
 void narrow_from_cond(FnCtx *ctx, Expr *cond, bool truth);
 bool stmts_diverge(CStmt **s, int n);
