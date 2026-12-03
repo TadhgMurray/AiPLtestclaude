@@ -1,0 +1,106 @@
+// 11.5, 11.6: what the prover knows about optionals: whether one holds a value, the
+// value it holds, and what an `ensures` of the form `result == none || ...` says to a
+// caller that has tested the result. Each proof has a case next to it that must stay
+// a run-time test.
+
+// The result is none or a valid index: shown at both returns.
+int? find(int[] xs, int key)
+    ensures result == none || (0 <= result && result < len(xs))
+{
+    for i, x in xs { if (x == key) { return i; } }
+    return none;
+}
+
+// Counter-case: this one may answer one past the end. Its `ensures` stays a test.
+int? find_after(int[] xs, int key)
+    ensures result == none || (0 <= result && result < len(xs))
+{
+    for i, x in xs { if (x == key) { return i + 1; } }
+    return none;
+}
+
+// A caller that has tested the result may use it as an index: proved.
+int at_found(int[] xs, int key) {
+    fixed r = find(xs, key);
+    if (r != none) { return xs[r]; }
+    return 0;
+}
+
+// The same with the test turned round and an early return: proved.
+int at_found_early(int[] xs, int key) {
+    fixed r = find(xs, key);
+    if (r == none) { return -1; }
+    return xs[r];
+}
+
+// Counter-case: the result is an index into `xs`, not into `ys`.
+int at_other(int[] xs, int[] ys, int key) {
+    fixed r = find(xs, key);
+    if (r != none) { return ys[r]; }
+    return 0;
+}
+
+// Counter-case: the variable was given another result after the test.
+int at_stale(int[] xs, int[] ys, int key) {
+    var r = find(xs, key);
+    if (r != none) {
+        r = find(ys, key);
+        if (r != none) { return xs[r]; }
+    }
+    return 0;
+}
+
+// An optional that was just given a value holds that value: proved.
+int pick(int[] xs) requires len(xs) > 2 {
+    fixed int? k = 2;
+    if (k != none) { return xs[k]; }
+    return 0;
+}
+
+// The same for a field of an object, until a call may have changed the object.
+class Cursor {
+    int? at = none;
+    void clear() { at = none; }
+    void step() { fixed a = at; if (a != none && a < 1000) { at = a + 1; } }
+}
+
+int read_set(Cursor c, int[] xs) requires len(xs) > 0 {
+    c.at = 0;
+    fixed k = c.at;
+    if (k != none) { return xs[k]; }
+    return 0;
+}
+
+// Counter-case: `step` may have changed `c.at` in between.
+int read_stepped(Cursor c, int[] xs) requires len(xs) > 0 {
+    c.at = 0;
+    c.step();
+    fixed k = c.at;
+    if (k != none) { return xs[k]; }
+    return 0;
+}
+
+// `a || b` is shown by showing b where a is false (here with plain numbers).
+int clamp_index(int[] xs, int i) requires len(xs) > 0
+    ensures i < 0 || i >= len(xs) || result == i
+{
+    if (i < 0) { return 0; }
+    if (i >= len(xs)) { return len(xs) - 1; }
+    return i;
+}
+
+void main() {
+    fixed xs = [4, 8, 15, 16];
+    print(find(xs, 15));
+    print(find(xs, 5));
+    print(at_found(xs, 16));
+    print(at_found_early(xs, 23));
+    print(at_other(xs, [1, 2, 3, 4], 8));
+    print(at_stale(xs, xs, 4));
+    print(pick(xs));
+    fixed c = Cursor{};
+    print(read_set(c, xs));
+    print(read_stepped(c, xs));
+    print(clamp_index(xs, 9));
+    print(find_after([1, 2], 1));
+}

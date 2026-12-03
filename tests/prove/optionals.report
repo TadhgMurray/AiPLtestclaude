@@ -1,0 +1,15 @@
+optionals.csafe
+  Cursor.step                1 obligation    1 proved
+  find                       2 obligations   2 proved
+  find_after                 3 obligations   2 proved    1 checked  line 16: ensures
+  at_found                   1 obligation    1 proved
+  at_found_early             1 obligation    1 proved
+  at_other                   1 obligation    0 proved    1 checked  line 39: index
+  at_stale                   1 obligation    0 proved    1 checked  line 48: index
+  pick                       1 obligation    1 proved
+  read_set                   1 obligation    1 proved
+  read_stepped               1 obligation    0 proved    1 checked  line 79: index
+  clamp_index                4 obligations   4 proved
+  main                       4 obligations   4 proved
+foreign code: none
+total: 21 obligations, 17 proved, 4 checked at run time

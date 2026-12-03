@@ -157,9 +157,13 @@ static bool fm_unsat(LinVec *w) {
 typedef struct FactNode { Lin l; struct FactNode *next; int depth; } FactNode;
 typedef struct { CVar *root; int nf; int f[3]; } Key;
 typedef struct { Key key; Lin val; bool is_len; bool heap; } Bind;
+// What is known only once an optional is known to hold a value (or to hold none):
+// "if sym >= 1 then l >= 0" (`when_has`), or "if sym <= 0 then l >= 0".
+typedef struct CondNode { int sym; bool when_has; Lin l; struct CondNode *next; } CondNode;
 typedef struct {
     FactNode *facts;       // each: l >= 0
     FactNode *diseq;       // each: l != 0
+    CondNode *conds;       // newest first; states share the older part of the list
     Bind *env;
     int nenv, capenv;
     bool dead;             // this point cannot be reached
@@ -256,6 +260,7 @@ static bool key_mentions_field(const Key *k, Type *cls, int idx) {
     for (int i = 0; i < k->nf; i++) {
         int f = k->f[i];
         if (!t) return true;
+        if (f == -3) continue;      // "holds a value": not a field
         if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
         while (t->kind == TY_OPT) t = t->elem;
         if (f >= 1000) {
@@ -544,6 +549,9 @@ static void join(State *out, State *a, State *b) {
             else if (ent_ge(a, &diffs[j].va, &diffs[k].va, 0) && ent_ge(b, &diffs[j].vb, &diffs[k].vb, 0)) add_ge(&r, &sj, &sk, 0);
         }
     }
+    // what depends on an optional: only what both sides learned (the part of the list they share)
+    for (CondNode *x = a->conds; x && !r.conds; x = x->next)
+        for (CondNode *y = b->conds; y; y = y->next) if (x == y) { r.conds = x; break; }
     *out = r;
 }
 
@@ -633,6 +641,7 @@ static const char *sym_text(State *st, int sym) {
     for (int i = 0; i < b->key.nf; i++) {
         int f = b->key.f[i];
         if (!t) return NULL;
+        if (f == -3) continue;      // "holds a value": not a field
         if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
         while (t->kind == TY_OPT) t = t->elem;
         if (f >= 1000) {
@@ -997,7 +1006,13 @@ static bool inv_ok(ClassInv *ci, CExpr *e, CVar *self) {
     case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UNOP: case CE_NOT: case CE_CONV:
     case CE_OPT_WRAP: case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_UPCAST: case CE_DOWNCAST:
         return inv_ok(ci, e->a, self);
-    case CE_INDEX: case CE_MAP_GET: case CE_BINOP: case CE_CMP: case CE_AND: case CE_OR: case CE_RANGE:
+    case CE_CMP: {
+        FuncVec fs = {0};
+        cmp_calls(e, &fs);
+        if (fs.len) return false;       // runs a `compare` method: a call
+        return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self);
+    }
+    case CE_INDEX: case CE_MAP_GET: case CE_BINOP: case CE_AND: case CE_OR: case CE_RANGE:
         return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self);
     case CE_COND: case CE_SLICE:
         return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self) && inv_ok(ci, e->c, self);
@@ -1362,6 +1377,69 @@ static void bind_made(State *st, const Key *k, CExpr *e, bool heap) {
     }
 }
 
+// ---- optionals
+//
+// Whether an optional variable or field holds a value is kept as a number, 1 or 0, under
+// the place's key with -3 added; the value it holds, when it is a whole number or a list,
+// under the key with -2 added (the key `x!` and a narrowed `x` are read by). Both entries
+// are dropped like any other when the place is written or may have been changed.
+// The entry for the value says nothing by itself: for an optional that holds none it is a
+// name for a value nobody reads.
+static struct { CExpr *e; Lin has; Val payload; } optmade;      // the optional the expression `e` just gave
+
+static bool opt_key(CExpr *x, Key *k, bool *heap) {
+    if (!x || !x->type || x->type->kind != TY_OPT) return false;
+    if (!key_of(x, k, heap) || k->nf >= 3) return false;
+    k->f[k->nf++] = -3;
+    return true;
+}
+// "x holds a value" as a number: 1 or 0. With `make`, a place not met before gets a name.
+static bool opt_has_lin(State *st, CExpr *x, bool make, Lin *out) {
+    if (!x) return false;
+    if (x->kind == CE_OPT_WRAP) { *out = lin_const(1); return true; }
+    if (x->kind == CE_NONE) { *out = lin_const(0); return true; }
+    Key k;
+    bool heap = false;
+    if (!opt_key(x, &k, &heap)) return false;
+    Bind *b = bind_find(st, &k);
+    if (b) { *out = b->val; return true; }
+    if (!make) return false;
+    Lin h = lin_sym(fresh_sym()), one = lin_const(1), zero = lin_const(0);
+    add_ge(st, &h, &zero, 0);
+    add_ge(st, &one, &h, 0);
+    bind_set(st, &k, h, false, heap);
+    *out = h;
+    return true;
+}
+// `place` (key `k`) was just given the optional that `e` worked out.
+// Sound: `some(v)` holds v; `none` holds nothing; a call's result is the optional the callee's
+// `ensures` spoke of; a copy of another variable holds what that one holds. The names used are
+// names of values, which do not change, and nothing runs between working `e` out and the store.
+static void bind_opt(State *st, const Key *k, CExpr *e, bool heap) {
+    if (!e || !e->type || e->type->kind != TY_OPT || k->nf >= 3) return;
+    Type *pt = e->type->elem;
+    Key hk = *k, pk = *k;
+    hk.f[hk.nf++] = -3;
+    pk.f[pk.nf++] = -2;
+    if (e->kind == CE_NONE) { bind_set(st, &hk, lin_const(0), false, heap); return; }
+    if (optmade.e == e) {
+        bind_set(st, &hk, optmade.has, false, heap);
+        if (optmade.payload.has && (int_like(pt) || seq_like(pt))) bind_set(st, &pk, optmade.payload.lin, seq_like(pt), heap);
+        return;
+    }
+    Key ek;
+    bool eheap = false;
+    if (key_of(e, &ek, &eheap) && ek.root != k->root && ek.nf < 3) {
+        Key ehk = ek, epk = ek;
+        ehk.f[ehk.nf++] = -3;
+        epk.f[epk.nf++] = -2;
+        Bind *b = bind_find(st, &ehk);
+        if (b) { Lin v = b->val; bind_set(st, &hk, v, false, heap); }
+        b = bind_find(st, &epk);
+        if (b && (int_like(pt) || seq_like(pt))) { Lin v = b->val; bool il = b->is_len; bind_set(st, &pk, v, il, heap); }
+    }
+}
+
 // (d): an object was created by naming its fields. Do the invariants of its class (and of the
 // classes it extends) hold for the values given? If that cannot be shown, the class keeps its entry tests.
 static void inv_created(State *st, CExpr *e, Val *vs) {
@@ -1512,6 +1590,7 @@ static Val ev_call(State *st, CExpr *e) {
     bool have_sc = false, quiet_args = true;
     if (direct && (f->nreq || f->nens)) {
         FactNode *base = st->facts, *dbase = st->diseq;
+        CondNode *cbase = st->conds;
         sc = st_copy(st);
         have_sc = true;
         if (f->this_var) forget_root(&sc, f->this_var);
@@ -1582,11 +1661,32 @@ static Val ev_call(State *st, CExpr *e) {
                 Key rk = { f->ens_result, 0, {0} };
                 forget_root(&sc, f->ens_result);
                 if (res.has) bind_set(&sc, &rk, res.lin, seq_like(e->type), false);
+                if (e->type->kind == TY_OPT) {
+                    // an optional result: names for "holds a value" and for the value, so that
+                    // what the `ensures` says about them reaches the variable the result is put in
+                    CExpr rv = {0};
+                    rv.kind = CE_VAR; rv.type = e->type; rv.var = f->ens_result; rv.loc = e->loc;
+                    Type *pt = e->type->elem;
+                    Lin h;
+                    if (opt_has_lin(&sc, &rv, true, &h)) {
+                        optmade.e = e;
+                        optmade.has = h;
+                        optmade.payload = NOVAL;
+                        if (int_like(pt) || seq_like(pt)) {
+                            Key pk = { f->ens_result, 1, { -2 } };
+                            optmade.payload = fresh_val(&sc, pt);
+                            if (optmade.payload.has) bind_set(&sc, &pk, optmade.payload.lin, seq_like(pt), false);
+                        }
+                    }
+                }
             }
             recording_off++;
             for (int i = 0; i < f->nens; i++) { ev(&sc, f->ens[i], true); assume(&sc, f->ens[i], true); }
             recording_off--;
         }
+        // what was learned that depends on an optional (the new part of the list sits on the caller's)
+        for (CondNode *x = sc.conds; x; x = x->next) if (x == cbase) { st->conds = sc.conds; break; }
+        if (!cbase && !st->conds) st->conds = sc.conds;
         // carry what was learned over to the caller, oldest first
         Lin tmp[96];
         int nt = 0;
@@ -2127,7 +2227,14 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     case CE_FUNCREF:
         e->fn->unknown_callers = true;
         return NOVAL;
-    case CE_OPT_WRAP: case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_TO_IFACE:
+    case CE_OPT_WRAP: {
+        Val a = ev(st, e->a, true);
+        optmade.e = e;
+        optmade.has = lin_const(1);
+        optmade.payload = a;
+        return NOVAL;
+    }
+    case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_TO_IFACE:
         ev(st, e->a, true);
         return NOVAL;
     case CE_RANGE:
@@ -2178,6 +2285,7 @@ static bool cmp_terms(State *st, CExpr *c, Lin *d) {
 // condition changed nothing it reads: no variable, list or object.
 static bool rereadable(CExpr *c) { return (expr_effects(c) & (EFF_LOCAL | EFF_HEAP)) == 0; }
 
+static bool prove_not_quiet(State *st, CExpr *c);
 static void assume(State *st, CExpr *c, bool truth) {
     if (c && !rereadable(c)) return;
     if (!c || st->dead) return;
@@ -2189,11 +2297,47 @@ static void assume(State *st, CExpr *c, bool truth) {
     case CE_AND:
         if (truth) { assume(st, c->a, true); assume(st, c->b, true); }
         return;
-    case CE_OR:
-        if (!truth) { assume(st, c->a, false); assume(st, c->b, false); }
-        else if (prove_not(st, c->a)) assume(st, c->b, true);       // one side known false: the other holds
-        else if (prove_not(st, c->b)) assume(st, c->a, true);
+    case CE_OR: {
+        if (!truth) { assume(st, c->a, false); assume(st, c->b, false); return; }
+        // `a || b` holds. If one side is known to be false, the other holds.
+        if (prove_not_quiet(st, c->a)) { assume(st, c->b, true); return; }
+        if (prove_not_quiet(st, c->b)) { assume(st, c->a, true); return; }
+        // `x == none || b`: b holds once x is known to hold a value (and `x != none || b` the other
+        // way round). What b says is worked out now, on a copy that takes a to be false, and kept
+        // with its condition. Sound: each fact kept follows from what is known here and "a is
+        // false"; it is used only after that same condition has been learned of the same value.
+        CExpr *g = c->a;
+        bool when_has = false;
+        if (g->kind == CE_NOT) { g = g->a; when_has = true; }
+        Lin h;
+        if (g->kind != CE_OPT_HAS || !opt_has_lin(st, g->a, true, &h) || h.n != 1 || h.coef[0] != 1 || h.c != 0) return;
+        State t = st_copy(st);
+        assume(&t, c->a, false);
+        FactNode *mark = t.facts;
+        assume(&t, c->b, true);
+        if (t.dead) return;
+        int n = 0;
+        for (FactNode *x = t.facts; x && x != mark && n < 16; x = x->next, n++) {
+            CondNode *cn = xalloc(sizeof *cn);
+            cn->sym = h.sym[0];
+            cn->when_has = when_has;
+            cn->l = x->l;
+            cn->next = st->conds;
+            st->conds = cn;
+        }
         return;
+    }
+    case CE_OPT_HAS: {
+        Lin h;
+        if (!opt_has_lin(st, c->a, true, &h)) return;
+        Lin m;
+        if (truth) { h.c -= 1; add_fact(st, h); h.c += 1; }
+        else if (lin_scale(&m, &h, -1)) add_fact(st, m);
+        // what was waiting for this
+        if (h.n == 1 && h.coef[0] == 1 && h.c == 0)
+            for (CondNode *x = st->conds; x; x = x->next) if (x->sym == h.sym[0] && x->when_has == truth) add_fact(st, x->l);
+        return;
+    }
     case CE_BLOCK:
         if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;       // what a quantifier says about each element is not kept (yet)
         if (c->index == PAT_BIND && truth) ex_stmts(st, c->stmts, c->nstmts, NULL);     // the names of `x is P` hold their parts
@@ -2256,7 +2400,18 @@ static bool prove(State *st, CExpr *c) {
     case CE_BOOL: return c->ival != 0;
     case CE_NOT: return prove_not(st, c->a);
     case CE_AND: return prove(st, c->a) && prove(st, c->b);
-    case CE_OR: return prove(st, c->a) || prove(st, c->b);
+    case CE_OR: {
+        if (prove(st, c->a) || prove(st, c->b)) return true;
+        // a || b also holds if b holds wherever a does not
+        State *t = xalloc(sizeof *t);
+        *t = st_copy(st);
+        assume(t, c->a, false);
+        return prove(t, c->b);
+    }
+    case CE_OPT_HAS: {
+        Lin h;
+        return opt_has_lin(st, c->a, false, &h) && ent_ge_c(st, &h, 1);
+    }
     case CE_BLOCK:
         if (c->index == QUANT_ALL && c->nargs == 3) {
             // true if the condition holds for an arbitrary i in the range (and so also if the range is empty)
@@ -2279,8 +2434,21 @@ static bool prove_not(State *st, CExpr *c) {
     case CE_OR: return prove_not(st, c->a) && prove_not(st, c->b);
     case CE_BLOCK: return prove_not(st, c->a);
     case CE_CMP: return prove_cmp(st, c, negate_op(c->op));
+    case CE_OPT_HAS: {
+        Lin h;
+        return opt_has_lin(st, c->a, false, &h) && ent_le_c(st, &h, 0);
+    }
     default: return false;
     }
+}
+static bool prove_not_quiet(State *st, CExpr *c) {
+    if (!rereadable(c)) return false;
+    Missing save = missing;
+    recording_off++;
+    bool ok = prove_not(st, c);
+    recording_off--;
+    missing = save;
+    return ok;
 }
 
 // ---------------------------------------------------------------- loops
@@ -2544,6 +2712,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         return;
     case CS_LET: {
         CVar *v = s->var;
+        optmade.e = NULL;
         Val val = s->e ? ev(st, s->e, true) : NOVAL;
         if (!v->type) return;
         Key k = { v, 0, {0} };
@@ -2553,10 +2722,11 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             if (!val.has) val = fresh_val(st, v->type);
             bind_set(st, &k, val.lin, seq_like(v->type), false);
         }
-        if (s->e->type == v->type) bind_made(st, &k, s->e, false);
+        if (s->e->type == v->type) { bind_made(st, &k, s->e, false); bind_opt(st, &k, s->e, false); }
         return;
     }
     case CS_ASSIGN: {
+        optmade.e = NULL;
         Val val = ev(st, s->e, true);
         CExpr *t = s->target;
         // the target's own indexes are worked out (and tested) too
@@ -2583,7 +2753,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         {
             Key k;
             bool heap = false;
-            if (s->e->type == t->type && key_of(t, &k, &heap)) bind_made(st, &k, s->e, heap);
+            if (s->e->type == t->type && key_of(t, &k, &heap)) { bind_made(st, &k, s->e, heap); bind_opt(st, &k, s->e, heap); }
         }
         return;
     }
