@@ -1,0 +1,8 @@
+s05_own_index_not_a_place.csafe:19:13: error: cannot assign to this: it is a temporary value, not a variable
+   |
+19 |     path[0].x = 5; // ERROR
+   |     ~~~~~~~~^
+   = note: `x[key]` here is the value that `get` gave, not a place inside `x`
+   = help: take the value out, change it, and store it back with `x[key] = ...`
+
+csafe: 1 error

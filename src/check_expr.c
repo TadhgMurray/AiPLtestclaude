@@ -697,9 +697,15 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         return require_writable(ctx, p->a, loc, what, false);
     case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
         return require_writable(ctx, p->a, loc, what, false);
-    default:
-        if (p->type->kind != TY_ERROR) error_at(loc, "cannot %s this: it is a temporary value, not a variable", what);
+    default: {
+        // `m[k]` on a type that lists `Indexed` is what its `get` gave: a value, not a place in `m`
+        CExpr *k = p->kind == CE_BLOCK && p->index == DEC_WRAP ? p->a : p;
+        bool got = k && (k->kind == CE_CALL || k->kind == CE_CALL_VIRT) && k->use_note && k->fn && k->fn->decl && strcmp(k->fn->decl->name, "get") == 0;
+        if (p->type->kind != TY_ERROR)
+            error_at(loc, "cannot %s this: it is a temporary value, not a variable%s", what,
+                     got ? "\nnote: `x[key]` here is the value that `get` gave, not a place inside `x`\nhelp: take the value out, change it, and store it back with `x[key] = ...`" : "");
         return false;
+    }
     }
 }
 

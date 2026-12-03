@@ -1,0 +1,22 @@
+// Breaks 5.7: `m[k]` on a type that lists `Indexed` is the value `get` gave, not a place inside `m`.
+struct Point {
+    int x;
+    int y;
+}
+
+struct Path : Indexed {
+    Point[] points;
+    Point get(int i) requires 0 <= i && i < len(points) {
+        return points[i];
+    }
+    void set(int i, Point p) requires 0 <= i && i < len(points) {
+        points[i] = p;
+    }
+}
+
+int main() {
+    Path path = Path{points: [Point{x: 1, y: 2}]};
+    path[0].x = 5; // ERROR
+    print(path[0].x);
+    return 0;
+}
