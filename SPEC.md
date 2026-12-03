@@ -170,7 +170,7 @@ var       void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by` and `with` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
 A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.7](#57-operators-for-your-own-types)).
 
@@ -733,7 +733,75 @@ A constructor and a method declared in an interface have no placeholders of thei
 - After a lowercase name, `[...]` is a list of type arguments only when what is inside reads as types and `(` follows; otherwise it is an index. Where both readings fit, as in `steps[Red](10)`, the name decides: after a function it is type arguments, after a variable or field it is an index.
 - The compiler builds a separate, fully specialized copy for each type actually used, so generic code runs as fast as code written for one type.
 
-### 5.6 Errors as values
+### 5.6 Named types and types with a condition
+
+**Another name.** `type Name = T;` at the top level of a file gives the type `T` another name. The two are the same type everywhere: a value of one is a value of the other, and nothing is converted.
+
+```
+type Meters = float;
+type Grid[T] = map[(int, int), T];
+
+Meters double(Meters m) { return m * 2.0; }
+
+Grid[string] g = {};
+g[(0, 0)] = "start";
+fixed float f = double(1.5);
+```
+
+A named type may have placeholders, written as for a struct, and is used with type arguments as `Grid[string]`. A name may stand for another name, but not, through any chain, for itself. `private type` keeps the name inside its module ([14](#14-modules)).
+
+**A condition.** `type Name = T where condition;` is a new type: the values of `T` for which the condition holds. Inside the condition, `value` is the value being tested.
+
+```
+type Index = int where value >= 0;
+type Digit = Index where value <= 9;
+type Word  = string where len(value) > 0 && len(value) <= 8;
+type Board = int[] where len(value) == 64;
+type Span  = (int, int) where value.0 <= value.1;
+type Date  = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d <= 31;
+type Round = Shape where value is Circle(_);
+```
+
+`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or an enum, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
+
+The condition is a `bool`, uses `value`, and follows the rules of a contract ([11.3](#113-contracts)): it changes nothing, does not depend on itself, and reads no global that can change. It may call functions that follow the same rules, and read `fixed` globals.
+
+**Going in.** A value becomes a `Name` wherever a `Name` is wanted: in an assignment, an argument, a `return`, a field of a struct literal, an element of a list, map or tuple literal, or written out as `Name(x)`. Each such conversion is an obligation ([11.1](#111-obligations)):
+
+- if the compiler proves the condition, nothing is tested when the program runs;
+- if it shows the condition false, as for `fixed Index i = -1;`, that is an error;
+- otherwise the value is tested when the program runs, and a value that fails stops the program ([11.8](#118-stops)); in `strict` code it is an error.
+
+```
+int at(int[] xs, Index i) {
+    return i < len(xs) ? xs[i] : -1;     // `i >= 0` is known: no test on the index
+}
+
+fixed n = parse_int(text) ?? 0;
+print(at(xs, n));                        // `n` is tested on the way in
+```
+
+```
+shop.csafe:12:22: stop: the value does not meet the condition of `Index`: `value >= 0`
+   |
+12 |         print(at(xs, n));
+   |                      ^
+   = note: `value` is -1
+```
+
+A list, map, set or tuple converts as a whole only from a literal, part by part. `int[]` does not become `Index[]`, since nothing says its elements meet the condition; build the new list an element at a time. An optional has at most one part, so `int?` does become `Index?`: the value is tested when there is one. A struct or enum with type arguments is a different type for each: `Box[Index]` is not `Box[int]`.
+
+**Coming out.** A `Name` is a `T` wherever a `T` is wanted, with no test and no cost: a `Digit` is an `Index`, which is an `int`. The same holds inside lists, maps, sets, tuples and optionals (an `Index[]` is an `int[]`), and a function that gives a `Digit` can be used where one that gives an `int` is wanted. Arithmetic, slices and the other operations work on the plain value and give the plain type: `i + 1` is an `int`, and goes back into an `Index` only by a conversion as above. `var` and `fixed` keep the type of the value they are given, condition and all.
+
+**Changing.** A variable of a type with a condition is changed only by giving it a whole new value, which is converted as above. No part of it is changed on its own: `r.lo = 9`, `xs[0] = 1` and `xs.push(3)` are errors there. Work out the new value in a variable of the plain type, then assign all of it.
+
+**What is known.** Wherever a value of the type is read, the compiler knows that its condition holds: in a parameter, a field, an element of a list or map, a tuple, an optional that is not `none`, a pattern, or a call's result. This is what lets a type state once what each function would otherwise have to `require` ([11.5](#115-what-the-compiler-knows)).
+
+**Foreign code.** A foreign function may be declared with types that have a condition ([15](#15-foreign-code-provisional)). What it gives back is tested on the way in like any other value, and the stop names the call. A `ref` parameter with a condition is an error: foreign code could leave a value there that does not meet it.
+
+At run time a value of a type with a condition is the plain value: the type costs nothing but the tests that were not proved. `case` and patterns match the plain value; the parts they name keep their own types. A `case` must still cover every value of the plain type ([10.2](#102-rules)).
+
+### 5.7 Errors as values
 
 Failures that a program is expected to handle, such as a missing file, are ordinary values of the built-in type:
 
@@ -1289,7 +1357,7 @@ Differences from C:
 - Comparisons chain: `0 <= i < n` means `0 <= i && i < n`, with `i` worked out once. Later operands are not worked out once an earlier comparison is false.
 - `x is P` ([10.4](#104-testing-a-pattern)) does not chain: write `(x is P) == b`. `!x is P` means `(!x) is P`, so a test that the pattern does not match is written `!(x is P)`.
 - There is no comma operator and no assignment inside expressions.
-- `try` ([5.6](#56-errors-as-values)) binds like the other prefix operators on level 2.
+- `try` ([5.7](#57-errors-as-values)) binds like the other prefix operators on level 2.
 - `>>` on a signed number keeps the sign.
 - `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
 - `c ? a : b` works out only the side it picks.
@@ -1376,7 +1444,7 @@ To choose by the shape of a value, use a `case` that gives a value ([8.6](#86-ca
 
 ### 9.8 `try`
 
-See [5.6](#56-errors-as-values).
+See [5.7](#57-errors-as-values).
 
 ---
 
@@ -1469,6 +1537,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | `+`, `-`, `*`, unary `-` on whole numbers | The result fits the type |
 | `a << n`, `a >> n` | `0 <= n` and `n` is less than the number of bits |
 | `int(f)`, `i32(n)`, `byte(n)`, `char(n)` | The value fits the target type |
+| Converting into a type with a condition ([5.6](#56-named-types-and-types-with-a-condition)) | The value meets the condition |
 | `xs * n` | `n >= 0` |
 | `s * n`, `s.repeat(n)` on text | `n >= 0` |
 | `s.char_at(i)` | `0 <= i < len(s)`, and a character starts at byte `i` |
@@ -1490,12 +1559,14 @@ For each obligation the compiler first tries to prove it. What happens next depe
 
 | Obligation | Proved | Not proved, ordinary code | Not proved, `strict` code |
 |---|---|---|---|
-| Built into an operation (index, divide, overflow, key, conversion, pointer) | No test at run time | Checked at run time | Error |
+| Built into an operation (index, divide, overflow, key, conversion, pointer), or the condition of a type | No test at run time | Checked at run time | Error |
 | `requires`, `ensures`, `invariant`, `decreases`, class `invariant` | No test at run time | Checked at run time | Error |
 | `assert` | No test at run time | Error | Error |
 | Parallel writes do not collide | Allowed | Error | Error |
 
 So in ordinary code a program is never rejected for want of a proof, except where you asked for one with `assert`, and for parallel writes, which cannot be tested cheaply while running.
+
+An obligation that the compiler shows is certainly false, such as `fixed Index i = -1;` for `type Index = int where value >= 0`, is an error in any code.
 
 The prover must never claim a proof it does not have. If it runs out of time or cannot decide, the obligation counts as not proved.
 
@@ -1553,6 +1624,8 @@ What a function's result is known to satisfy is not worked out in this version; 
 
 Written contracts are for three purposes: demanding proof in `strict` code, stating what "correct" means beyond "does not stop", and describing foreign functions.
 
+A condition that many functions would `require` of the same kind of value can be put on a type instead ([5.6](#56-named-types-and-types-with-a-condition)): `int cell(Board board, Coord row, Coord col)` with `type Coord = int where 0 <= value && value < 8;` needs no `requires`, and every caller that hands it a `Coord` has already met it.
+
 ### 11.4 `strict`
 
 `strict` before a function means every obligation inside it must be proved. The function then contains no run-time checks at all, apart from any `check` statements you wrote yourself.
@@ -1580,6 +1653,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the values of `fixed` variables and literals, including `fixed` global variables whose value is a constant, and the lengths of `fixed` global lists and strings,
 - the length of an array, which is the number in its type: `len(a)` is that number, and so is the bound of `for i, x in a`,
 - the limits of types: a `byte` is between 0 and 255, a length is never negative,
+- the conditions of types ([5.6](#56-named-types-and-types-with-a-condition)): wherever a value of a type with a condition is read, from a variable, a parameter, a field, an element, a pattern or a call, its condition holds,
 - how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on,
 - a calculation that is tested while running: after the test, its result is known to fit its type,
 - the values a struct or an object was created with, and what an `ensures` says about the fields of an object or of a `ref` argument,
@@ -1596,6 +1670,8 @@ A fact about a variable is dropped when the variable, or any part of it, is assi
 
 Because lists, maps, structs and the other values can change only through their own name ([4.10](#410-values-and-shared-objects)), nothing else can invalidate a fact about them.
 
+The condition of a variable's type is never dropped: each new value it is given meets it, and no part of it is changed on its own ([5.6](#56-named-types-and-types-with-a-condition)). Two reads of a changeable global of such a type may give different values, but each meets the condition.
+
 Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything. An operator on a type of your own is a call of its method ([5.7](#57-operators-for-your-own-types)) and counts as one, also where `<` goes through a list or a tuple of such values.
 
 What is known about an optional is dropped with the variable or field that holds it.
@@ -1609,7 +1685,9 @@ A class invariant known inside a method is dropped at a call that may change the
 | 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
 | 6 | `forall` over a range, when its condition can be shown for an arbitrary position. `decreases` on loops and on a function that calls itself. Class invariants, known at the start of each method and proved there for classes that only change their own fields ([11.3](#113-contracts)). `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. What holds on both sides where branches meet, including how two changed variables stand to each other. Optionals: `none` or not, and the value held. Products that share a factor (stage 3 already). |
 
-Not in this version, and so always tested at run time or unavailable: using a known `forall` to learn about one element, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
+The conditions of types are facts like any other, and are proved with the same reach as the other obligations: whole numbers, lengths of lists and text, and fields of structs. A condition about anything else, such as a `float`, a `bool`, whether an optional is `none`, which case an enum value is, the parts of a tuple or the length of a map or set literal, is tested at run time when a value is converted into the type. (Converting from a type that already carries the condition is free and tests nothing.)
+
+Not in this version, and so always tested at run time or unavailable: using a known `forall` to learn about one element, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
 
 No prover can settle every question; that is a mathematical limit. Whatever is not proved is handled as in [11.2](#112-proved-checked-or-rejected).
 
@@ -1664,6 +1742,7 @@ shop.csafe:44:11: note: called from `main`
 | Overflow | `whole-number overflow: 3037000500 * 3037000500 does not fit in int` (the operands, then the type); `whole-number overflow: -(-128) does not fit in i8`; `x += y` gives the value of `x` before |
 | Shift | `shift by 70 is out of range` |
 | Conversion | `300 does not fit in byte` (value, then target type) |
+| Type with a condition | ``the value does not meet the condition of `Index`: `value >= 0` ``; the value follows in a note |
 | `xs * n` | `cannot repeat a list -1 times` |
 | `s * n` on text, `s.repeat(n)` | `cannot repeat text -1 times` |
 | `s.char_at(i)` | `byte 2 is inside a character, not at its start` |
@@ -1866,7 +1945,7 @@ import net.http;                        // the file net/http.csafe
 ### 15.1 Principles
 
 - Foreign code cannot be proved. Whatever is declared about it is **trusted**, not checked.
-- Values crossing the boundary are converted, and each conversion that can fail is checked at run time.
+- Values crossing the boundary are converted, and each conversion that can fail is checked at run time. A value declared with a type that has a condition ([5.6](#56-named-types-and-types-with-a-condition)) is tested against it as it comes back, and a `Py` value as it is converted into such a type. (Inside an `import c` or `import cpp` block, `type Name = c type;` is something else: it names a foreign type.)
 - A program with foreign imports no longer has the unconditional guarantee of [1.1](#11-the-guarantee). The guarantee then holds as long as the foreign code behaves as declared and does not itself corrupt memory.
 - Every foreign import and every trusted declaration is listed in the proof report.
 - Programs that use foreign code are linked with the system's libraries. Programs that do not are fully self-contained.
@@ -2267,8 +2346,9 @@ import      = "import" modpath [ "as" name ] ";"
             | "import" anyname { "," anyname } "from" modpath ";" ;
 modpath     = name { "." name } ;
 
-declaration = [ "private" ] ( function | struct | class | enum | interface | global ) ;
+declaration = [ "private" ] ( function | struct | class | enum | interface | named | global ) ;
 global      = [ "fixed" ] type name "=" expr ";" ;
+named       = "type" Name [ generics ] "=" type [ "where" expr ] ";" ;
 test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" params ")" ) block ;
 
 function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" [ where ] { contract } body ;
@@ -2449,13 +2529,14 @@ Writing this document required choices that had not been discussed. Each can be 
 7. **Assignment and `++` are statements, and conditions must be `bool` ([8.1](#81-assignment), [8.2](#82-if)).**
 8. **Whole numbers convert to `float` by themselves; nothing else lossy does ([4.2](#42-numbers)).**
 9. **Lambdas copy what they capture and cannot assign to it ([7.5](#75-lambdas-and-closures)).**
-10. **Errors are `Result` values with `try`; stops cannot be caught ([5.6](#56-errors-as-values)).**
+10. **Errors are `Result` values with `try`; stops cannot be caught ([5.7](#57-errors-as-values)).**
 11. **A generator's return type is `stream[T]` ([7.6](#76-generators)).**
 12. **Bit operators bind tighter than comparisons, and comparisons chain ([9.1](#91-operators)).**
 13. **No function overloading ([7.1](#71-declaring)).**
 14. **Ranges never include their end ([4.8](#48-ranges)).**
 15. **A parameter or local cannot share a name with a field of its class ([5.3](#53-classes)).**
 16. **Type arguments are written in `[ ]`, and a type named by one capital letter in a signature is a placeholder without being listed ([5.5](#55-generics)).** `<` and `>` are comparisons only. The price is that `name[X](...)` can be a call with a type argument or a call of an element; the name decides.
+17. **A type with a condition is the plain type with a promise ([5.6](#56-named-types-and-types-with-a-condition)).** Arithmetic on it gives the plain type, conversions out are free, and conversions in are tested unless proved. A value of it is changed only as a whole, and a list that is not a literal does not convert into a list of it.
 
 ---
 
@@ -2478,6 +2559,8 @@ Described in this document but not in the present compiler:
 - Pointers, `ptr[T]` ([12.4](#124-pointers-provisional-stage-6)).
 - Handing leftover obligations to the Z3 solver ([11.7](#117-reach-of-the-prover)).
 - Learning about single elements from a `forall` that is known to hold, and proving `exists`; both are tested at run time.
+- Using the condition of a type to decide that a `case` covers every value: `case` arms must cover the plain type ([5.6](#56-named-types-and-types-with-a-condition)).
+- Converting a list, map or set that is not a literal into a list, map or set of a type with a condition, testing each element ([5.6](#56-named-types-and-types-with-a-condition)).
 - Working out what a function's result satisfies when it has no `ensures`.
 - Termination of functions that call each other in a circle.
 - Changing a class instance from a parallel task, even one that only that task can reach.

@@ -33,7 +33,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 
 The 658 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
-(12 tests) cannot be built natively and are left out there.
+(13 tests) cannot be built natively and are left out there.
 
 ## 2. What exists today
 
@@ -55,9 +55,10 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Functions in a block | Declared among the statements, visible to the end of the block; call themselves; contracts; capture as lambdas do | §7.9 |
 | Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
 | Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `Name()` when every field has a default, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
+| Named types | `type Meters = float;` is another name for the same type, also with placeholders (`type Grid[T] = map[(int, int), T];`). `type Index = int where value >= 0;` is a type with a condition: a conversion into it is proved, tested at run time, or an error (in `strict` code, or where the condition is certainly false); wherever it is read the condition is known; arithmetic gives the plain type; no cost at run time. On numbers, text, lists, maps, sets, tuples, optionals, structs and enums; not on classes or anything else that can change from elsewhere | §5.6 |
 | Operators for your own types | A struct, class or enum lists a built-in interface and has its method; the operator is a call of that method. `Ordered` (`less`: `<` `>` `<=` `>=`, `min`, `max`, `sort`, `sorted`), `Add` `Sub` `Mul` `Div` `Rem` `Neg`, `Indexed` (`get`, `set`: `m[k]`, `m[k] = v`, `m[k] += v`), `Iterable` (`items`: `for x in m`), `Sized` (`len`), `Container` (`contains`: `in`), `Printable` (`to_text`: `print`, `{x}`, `string(x)`). No overloading: the left side decides. A `requires` on the method is proved or tested at each use, and a stop names the place of the use | §5.7 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
-| Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
+| Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.7, §11.8 |
 | Closing | `using (File f = …) { }` closes what it declares on every way out of the block (end, `return`, `break`, `continue`, `try`), in reverse order, by calls written where the block is left; types that must be closed provide `Closable`, and a local of such a type that nothing closes is warned about | §8.9, §5.4 |
 | Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
@@ -73,7 +74,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | | |
 |---|---|
 | Proves | List, array and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
-| Works out by itself | The length of an array from its type and the value of a `fixed` global, so `for i in 0..len(a)` and `for i in 0..rows` need no `requires`; loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
+| Works out by itself | The length of an array from its type and the value of a `fixed` global, so `for i in 0..len(a)` and `for i in 0..rows` need no `requires`; loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), the condition of the type of every value it reads, what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
 | Knows | What holds on both sides where branches meet (a binary search as a loop is proved). A class invariant at the start of each method; the test there is proved for classes that only change their own fields. Values of `fixed` globals, fields at creation, what `ensures` says about fields. Whether an optional holds a value, and which (`ensures result == none || ...` is proved and used by callers) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
 | Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
@@ -137,6 +138,7 @@ allocation for every short string (`words`).
 | Missing | State | Where |
 |---|---|---|
 | The prover learning about one element from a known `forall`; proving `exists`; facts about map keys; what a result satisfies without `ensures`; `decreases` across functions that call each other; a hand-off to Z3 | Not built (the rest of stage 6) | SPEC §11.7, §21 |
+| Types with a condition: a `case` that uses the condition to cover fewer values; converting a list, map or set that is not a literal into one of a type with a condition (each element tested); proofs of conditions about floats, bools, enum cases, optionals, tuple parts and map or set literal lengths (these are tested at run time) | Not built | SPEC §5.6, §11.7, §21 |
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
@@ -161,8 +163,8 @@ unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
 
 These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
 document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6,
-and so are C2 (threads in natively built programs) and R1 (`using`, SPEC §8.9); none of
-the others is started or decided.
+and so are C2 (threads in natively built programs), R1 (`using`, SPEC §8.9) and N1
+(types with a condition, SPEC §5.6); none of the others is started or decided.
 
 | # | Plan | Why | Size |
 |---|---|---|---|
@@ -175,7 +177,7 @@ the others is started or decided.
 | S3 | Drop `ptr[T]` from the specification | Foreign code is the one way out; say so | Negative |
 | L1 | ~~Cut class inheritance and `import cpp`~~ | Decided: both stay. The reason to cut was the size of the language, and size is not a goal here | — |
 | C1 | `parallel for … tasks N` for many waiting tasks; no `async` | Input and output in parallel | Medium |
-| N1 | Types with a condition: `type Index = int where value >= 0;` | Shorter contracts | Large; design first |
+| N1 | **Done.** Types with a condition: `type Index = int where value >= 0;`, and plain named types (`type Meters = float;`). SPEC §5.6 | Shorter contracts | Large |
 | E1 | Messages: recovery inside a statement, `csafe explain`, fixes an editor can apply | The rest of the message work | Medium |
 | K1 | A stop inside an isolated task becomes an `Err` | Programs that must keep running | Large; idea only |
 

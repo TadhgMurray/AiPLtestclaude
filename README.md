@@ -179,11 +179,24 @@ Every program in `tests/reject` and 49 more in `tests/messages` are compared wit
 
 `csafe build --explain file.csafe` prints, for each function, how many obligations it has, how many were proved, and which are still checked at run time. A proved obligation has no test in the generated code.
 
-What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. That includes using a file after `close`: `File` says so with `requires open == 1`, and after the first use of a file the later ones are proved until something may close it. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
+What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, loop `invariant`s, and the condition of a type wherever a value is converted into it. That includes using a file after `close`: `File` says so with `requires open == 1`, and after the first use of a file the later ones are proved until something may close it. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
 
 It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`. A method's `requires` may speak of the fields of its own value: at the call they are read as the fields of the value the method is called on, so `m[k]` on a type of the program's own ([SPEC 5.7](SPEC.md#57-operators-for-your-own-types)) is proved like an index into a list.
 
 Where the branches of an `if` meet it keeps what holds on both sides, so a binary search written as a loop is proved. A class `invariant` is known at the start of every method, and for a class that only changes its own fields the test there is proved away. It knows the values of `fixed` globals, the fields an object was created with, and whether an optional holds a value: after `ensures result == none || (0 <= result && result < len(xs))`, a caller that has tested the result may index with it.
+
+A condition can be put on a type, once, instead of on every function that takes the value (SPEC §5.6):
+
+```
+type Coord = int where 0 <= value && value < 8;
+type Board = int[] where len(value) == 64;
+
+int cell(Board board, Coord row, Coord col) {
+    return board[row * 8 + col];          // proved: no test, no `requires`
+}
+```
+
+Converting a value into `Coord` is proved, or tested at run time (in ordinary code), or an error (in `strict` code, or where the condition is certainly false). Wherever a `Coord` is read, its condition is known. Arithmetic gives a plain `int`, a `Coord` is an `int` wherever one is wanted, and at run time it is one. `type Meters = float;` without a condition is only another name.
 
 What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and what a function's result satisfies when it has no `ensures`.
 

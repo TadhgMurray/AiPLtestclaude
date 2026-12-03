@@ -318,6 +318,21 @@ grow.csafe:3:21: stop: ensures failed
 | The values are read only after the test has failed | A test that passes costs what it did without them |
 | With `--trace`, the note comes before the calls | It belongs to the line of source above it |
 
+A value that does not meet the condition of its type (SPEC §5.6) stops where it is
+converted. The headline names the type and shows the condition as it was written; the
+note gives the value, called `value` as in the condition, and the parts of it the
+condition reads (`` `value.m` is 13 ``):
+
+```
+shop.csafe:12:22: stop: the value does not meet the condition of `Index`: `value >= 0`
+   |
+12 |         print(at(xs, n));
+   |                      ^
+   = note: `value` is -1
+```
+
+A value given back by C is tested in the same way, and the stop names the call.
+
 **Arithmetic** says its operands in the headline, so it needs no note:
 
 ```

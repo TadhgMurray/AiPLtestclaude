@@ -2,7 +2,7 @@
 
 Proposals for CSafe after version 1, written in answer to the review logged in
 [REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
-C2 and R1, which are marked done with what was built. Each
+C2, R1 and N1, which are marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -23,7 +23,7 @@ In the order I would do them:
 | S3 | Drop `ptr[T]` from the specification | Row 1 | Negative | Do |
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
 | C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
-| N1 | Types with a range or a condition | Shorter contracts | Large | Design first |
+| N1 | Types with a range or a condition | Shorter contracts | Large | Done |
 | E1 | Longer explanations per kind of mistake; fixes an editor can apply | Row 7 (errors) | Medium | Later |
 | K1 | A stop inside an isolated task becomes an error value | Long-running programs | Large | Idea only |
 
@@ -450,6 +450,40 @@ of on twenty functions.
 `Index + 1` an `Index`, do lists of them carry the fact per element, how does it meet
 generics. It should be designed against real strict code, not from this example, and
 it is the one proposal here that makes the language larger in a way users must learn.
+
+**Done** (SPEC §5.6), with the questions above answered so:
+
+- `type Meters = float;` is another name for the same type; `type Grid[T] = ...` may have
+  placeholders. `type Index = int where value >= 0;` is a new type, on numbers, text,
+  lists, maps, sets, tuples, optionals, structs, enums or another such type. Not on
+  classes, interfaces, functions, streams, `Mutex`, `Atomic`, `Py`, foreign types or
+  `weak`, nor on a struct that holds one: they change from elsewhere, and the fact must
+  last as long as the value.
+- The condition follows the rules of a contract: no effects, no recursion, no global that
+  can change. It is compiled into a function of its own, which the prover reads as it reads
+  a `requires`.
+- Converting into the type (assignment, argument, `return`, struct field, element of a
+  literal, `Index(x)`, a C function's result) is an obligation: proved; or tested, with a
+  stop that names the type, shows the condition and gives the value in a note; or an
+  error, in `strict` code or where it is certainly false.
+- `Index + 1` is an `int`. Arithmetic works on the plain value, so overflow and every
+  other rule stay as they were, and getting back into `Index` is a conversion like any
+  other. Converting out is free, also inside lists, maps, tuples, optionals and function
+  results (`Index[]` is an `int[]`); `int[]` into `Index[]` is refused, since every
+  element would need a test, but `int?` into `Index?` is allowed.
+- A value of the type is changed only as a whole (`r.lo = 9` and `xs.push(3)` are
+  errors on it), so the fact never has to be dropped.
+- Wherever a value of the type is read (variable, parameter, field, element, pattern,
+  call result, global), the prover assumes its condition. In `examples/bank.csafe`,
+  `type Amount = int where 0 < value && value <= 1000000000;` replaced the same
+  `requires` on three functions, and proved one more obligation.
+- Generic code keeps what it is given: `first(idxs)` on an `Index[]` gives an `Index`, and
+  `Box[Index]` is a different type from `Box[int]`. At run time the conditions are erased:
+  the program is the one it would be with plain types, minus the tests that were proved.
+
+Left out: `case` completeness that uses the condition; converting a list that is not a
+literal, element by element; proofs about floats, bools, enum cases, optionals, tuple
+parts and map or set literal lengths, which are tested instead.
 
 ### E1. Messages: the next steps
 
