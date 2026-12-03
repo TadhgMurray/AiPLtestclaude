@@ -1028,7 +1028,7 @@ static bool inv_ok(ClassInv *ci, CExpr *e, CVar *self) {
     case CE_CMP: {
         FuncVec fs = {0};
         cmp_calls(e, &fs);
-        if (fs.len) return false;       // runs a `compare` method: a call
+        if (fs.len) return false;       // runs a `less` method: a call
         return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self);
     }
     case CE_INDEX: case CE_MAP_GET: case CE_BINOP: case CE_AND: case CE_OR: case CE_RANGE:
@@ -1147,7 +1147,7 @@ static void inv_scan_expr(Func *g, CExpr *e, CallInfo *ci) {
         if (e->fn) { vec_push(ci->callees, e->fn); inv_scan_func(e->fn); }
         break;
     case CE_CMP: {
-        // `a < b` on structs or classes runs their `compare` methods
+        // `a < b` on lists or tuples of a type with its own order runs its `less` method
         FuncVec fs = {0};
         cmp_calls(e, &fs);
         for (int i = 0; i < fs.len; i++) vec_push(ci->callees, fs.data[i]);
@@ -2269,8 +2269,8 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     case CE_CMP: {
         ev(st, e->a, true);
         ev(st, e->b, true);
-        // An ordering comparison of structs or classes (or of lists and tuples of them) runs
-        // their `compare` methods. Those are calls like any other: what is known about
+        // An ordering comparison of lists or tuples that hold a type with its own order runs
+        // that type's `less` method. Those are calls like any other: what is known about
         // objects is dropped when one may change an object, and a class invariant that is
         // not shown to hold here cannot be relied on by a method the call comes back into.
         FuncVec fs = {0};

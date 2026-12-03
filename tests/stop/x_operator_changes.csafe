@@ -1,0 +1,17 @@
+// An operator on a class is a call of its method, which may change the object: what was
+// known about the object's fields before the operator is not known after it.
+class Slot : Add {
+    int n;
+    Slot add(Slot other) { n = n - 5; return this; }
+}
+
+void main() {
+    fixed p = Slot{ n: 3 };
+    fixed xs = [1, 2, 3, 4];
+    if (p.n >= 0 && p.n < 4) {
+        print(xs[p.n]);
+        fixed q = p + p;
+        print(q.n);
+        print(xs[p.n]); // STOP
+    }
+}

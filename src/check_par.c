@@ -643,10 +643,10 @@ static bool call_writes_arg(CExpr *e, int i) {
     return false;
 }
 
-// `<`, `<=`, `>` and `>=` on structs or classes, or on lists and tuples that hold them, run
-// the `compare` methods of those types: calls that the core form does not show as calls.
-// (The code generators pick the method in the same way.) What such a method changes counts
-// as a change made by the comparison.
+// `<`, `<=`, `>` and `>=` on lists and tuples that hold values of a type that lists `Ordered`
+// run the `less` method of that type: calls that the core form does not show as calls. (On
+// two such values themselves the comparison is written as the call it is.) A `less` may
+// change nothing, but it is a call into its class all the same.
 static void cmp_collect(Type *t, FuncVec *out) {
     switch (t->kind) {
     case TY_TUPLE:
@@ -655,15 +655,9 @@ static void cmp_collect(Type *t, FuncVec *out) {
     case TY_LIST:
         cmp_collect(t->elem, out);
         break;
-    case TY_STRUCT: case TY_CLASS: {
-        TypeInfo *ti = type_info(t);
-        for (int i = 0; ti && i < ti->nmethods; i++) {
-            Func *f = ti->methods[i].impl;
-            if (f && strcmp(ti->methods[i].name, "compare") == 0 && f->nparams == 1 && f->ret == t_int && f->params[0]->type == t) {
-                vec_push(*out, f);
-                break;
-            }
-        }
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: {
+        Func *f = type_provides(t, BI_ORDERED) ? bi_func(t, BI_ORDERED, false) : NULL;
+        if (f) vec_push(*out, f);
         break;
     }
     default: break;

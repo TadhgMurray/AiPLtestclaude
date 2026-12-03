@@ -1,9 +1,9 @@
-// 11.3: `<` on a class runs its `compare` method. A method that compares while its
-// object's invariant is broken finds the invariant false on the way into `compare`.
-class Gauge {
+// 11.3: `<=` on a class that lists `Ordered` runs its `less` method. A method that compares
+// while its object's invariant is broken finds the invariant false on the way into `less`.
+class Gauge : Ordered {
     int n = 0;
     invariant n >= 0; // STOP
-    int compare(Gauge other) { return n - other.n; }
+    bool less(Gauge other) { return n < other.n; }
     bool dip() {
         n = n - 1;
         fixed same = this <= this;
