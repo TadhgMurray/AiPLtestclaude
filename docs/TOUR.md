@@ -162,6 +162,54 @@ dog says woof
 pear
 ```
 
+## Patterns as values
+
+`case` also gives a value, and every arm must give one of the same type. An enum can have methods, written after its cases. `x is P` tests one pattern in a condition; the names it gives can be used where the test is known to be true.
+
+```
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+
+    float area() {
+        return case (this) {
+            | Circle(r) => 3.14159 * r * r;
+            | Rect(w, h) => w * h;
+        };
+    }
+}
+
+string size(Shape s) {
+    if (s is Rect(w, h) && w == h) { return "a square of side {w}"; }
+    return case (s.area()) {
+        | a if (a > 10.0) => "big";
+        | _ => "small";
+    };
+}
+
+int main() {
+    fixed shapes = [Circle(1.0), Rect(2.0, 2.0), Rect(3.0, 4.0)];
+    for s in shapes { print("{s.area()}: {size(s)}"); }
+    int[] todo = [3, 1, 2];
+    while (todo is [first, ..rest]) {
+        print("{first} left {len(rest)}");
+        todo = rest;
+    }
+    return 0;
+}
+```
+
+Output:
+
+```
+3.14159: small
+4.0: a square of side 2.0
+12.0: big
+3 left 2
+1 left 1
+2 left 0
+```
+
 ## Errors as values
 
 There are no exceptions. A function that can fail returns a `Result`, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state.

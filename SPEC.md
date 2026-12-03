@@ -162,11 +162,11 @@ Lines that start with `///` just before a declaration, or before a field, constr
 as        assert    bool      break     byte      case      char
 check     class     continue  decreases else      ensures   enum
 exists    false     fixed     float     for       forall    if
-import    in        int       interface invariant lock      map
-none      override  parallel  private   ptr       reduce    ref
-requires  return    set       stream    strict    string    struct
-super     tail      this      true      try       var       void
-weak      while     yield
+import    in        int       interface invariant is        lock
+map       none      override  parallel  private   ptr       reduce
+ref       requires  return    set       stream    strict    string
+struct    super     tail      this      true      try       var
+void      weak      while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
@@ -441,6 +441,33 @@ Color c = Red;
 - The data in a case is only reachable through a pattern ([10](#10-patterns)), so it is impossible to read the radius of a `Rect`.
 - If two enums in scope have a case with the same name, write `Shape.Circle`.
 
+**Methods.** An enum can contain functions, written after its cases, as in a struct. Inside them `this` is the value the method was called on. A method takes it apart with `case (this)`, and calls the other methods by name.
+
+```
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+
+    float area() {
+        return case (this) {
+            | Circle(r)  => 3.14159 * r * r;
+            | Rect(w, h) => w * h;
+        };
+    }
+
+    string describe() { return "a shape of area {area()}"; }
+}
+
+print(Circle(2.0).area());
+```
+
+- The cases come first, then the methods. The last case needs no comma.
+- An enum has no fields: its data is carried by its cases.
+- `this` cannot be assigned. A method that makes a changed value returns it: `light = light.next();`.
+- A generic enum ([5.5](#55-generics)) has methods too, and its type placeholders can be used in them.
+- A method cannot have the name of a case. Cases start with a capital letter and methods with a lowercase one, so this only happens by mistake.
+- An enum may list interfaces after `:` ([5.4](#54-interfaces)).
+
 ### 5.3 Classes
 
 A class describes shared objects with fields and methods.
@@ -506,7 +533,7 @@ float total_area(HasArea[] things) {
 }
 ```
 
-A class or struct lists the interfaces it provides after `:`. A variable whose type is an interface can hold any type that provides it.
+A class, struct or enum lists the interfaces it provides after `:`, as in `enum Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. An enum lists only interfaces there: it has no parent type.
 
 Built-in interfaces: `Equal` (has `==`), `Ordered` (has `<`), `Hashable` (can be a map key), `Printable` (has a text form). Built-in value types provide all that make sense for them. Structs and enums provide `Equal`, `Hashable` and `Printable` automatically when their parts do.
 
@@ -692,6 +719,7 @@ add_twice(ref nums, 7);     // nums is now [1, 7, 7]
 - Several values are returned as a tuple ([4.6](#46-tuples)).
 - **Tail calls.** A call is a *tail call* when it is the last thing a function does: `return f(x);`. Tail calls always reuse the current function's stack space, so a function that calls itself this way runs like a loop and cannot run out of stack. This is a guarantee, not an optimization that may or may not happen.
 - **`tail return f(x);`** states that you are relying on this. It is an error if the call is not actually a tail call, for example `tail return 1 + f(x);`.
+- **`return case (x) { ... };`** returns from each arm ([8.6](#86-case)). A call that gives an arm's value is a tail call there. `tail return case` states that you rely on it: then every arm whose value is a call must make a tail call, and at least one arm must have a call.
 
 ### 7.4 Bodies by cases
 
@@ -713,7 +741,7 @@ int add_up(int[] xs, int total) {
 }
 ```
 
-The arms follow the same rules as a `case` statement ([8.6](#86-case)).
+The arms follow the same rules as a `case` statement ([8.6](#86-case)). They match the parameters, not `this`: a method that takes `this` apart uses `case (this)`.
 
 ### 7.5 Lambdas and closures
 
@@ -860,7 +888,33 @@ case (shape) {
 - After `=>` comes one statement or a `{ }` block.
 - Every possible value must be matched by some arm. A missing case is an error that lists what is missing.
 - An arm that can never be reached is an error.
-- `case` is a statement. It does not produce a value.
+
+**A `case` that gives a value.** Where an expression is expected, `case` gives the value of the arm that matched. Each arm ends with `;`; the last `;` may be left out.
+
+```
+fixed area = case (shape) {
+    | Circle(r) if (r < 0.0) => 0.0;
+    | Circle(r)              => 3.14159 * r * r;
+    | Rect(w, h)             => w * h;
+};
+
+print("{case (n) { | 0 => "none"; | 1 => "one"; | _ => "many" }}");
+
+int first_or(int[] xs) {
+    fixed v = case (xs) {
+        | []      => return -1;             // this arm leaves the function
+        | [x, ..] => x;
+    };
+    return v * 10;
+}
+```
+
+- The same rules hold as for the statement: arms are tried top to bottom, every value must be matched, and every arm must be reachable.
+- The value being matched is worked out once, first. Then the guards are worked out in order until an arm is chosen. Only the chosen arm's value is worked out.
+- Every arm gives the same type. When the place the value goes to has a type, as in `float f = case ...` or an argument, each arm is converted to it like any value assigned there. Otherwise the arms must agree, as the two sides of `c ? a : b` do ([9.7](#97-choosing-between-two-values)): an `int` arm next to a `float` arm becomes a `float`, and `none` next to an `int` makes an `int?`.
+- An arm may leave instead of giving a value. After `=>` it is then a statement: `return ...;`, or a `{ }` block whose every path returns or stops the program. Since `{` after `=>` always starts a block, a map or set given as an arm's value goes in parentheses: `| _ => ({});`.
+- `break`, `continue` and `yield` cannot leave a `case` that gives a value. They may be used for loops inside an arm's block.
+- `return case (x) { ... };` returns from each arm, so calls in arms are tail calls ([7.3](#73-returning)).
 
 ### 8.7 `assert` and `check`
 
@@ -871,7 +925,7 @@ check (age >= 0) else "age was {age}";      // with a message
 ```
 
 - `assert (c);` asks the compiler to prove `c`. If it cannot, that is an error. Nothing happens at run time.
-- `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program, and the assertion of a test ([17.6](#176-tests-in-the-language)).
+- `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program, and the assertion of a test ([17.6](#176-tests-in-the-language)). The names a pattern test in `c` gives ([10.4](#104-testing-a-pattern)) can be used after it.
 
 The condition of an `assert` must have no effects, like every contract ([11.3](#113-contracts)). The condition of a `check` may do things, and is then always run, whether or not the compiler can tell how it will come out.
 
@@ -898,7 +952,7 @@ From tightest binding to loosest. Operators on the same row bind equally and gro
 | 7 | `^` | Bitwise exclusive or |
 | 8 | `\|` | Bitwise or |
 | 9 | `..` | Range |
-| 10 | `==`  `!=`  `<`  `<=`  `>`  `>=`  `in` | Compare, membership |
+| 10 | `==`  `!=`  `<`  `<=`  `>`  `>=`  `in`  `is` | Compare, membership, pattern test |
 | 11 | `&&` | And |
 | 12 | `\|\|` | Or |
 | 13 | `??` | Value, or a fallback if `none` |
@@ -909,6 +963,7 @@ Differences from C:
 
 - Bit operators bind tighter than comparisons, so `a & mask == 0` means `(a & mask) == 0`.
 - Comparisons chain: `0 <= i < n` means `0 <= i && i < n`, with `i` worked out once. Later operands are not worked out once an earlier comparison is false.
+- `x is P` ([10.4](#104-testing-a-pattern)) does not chain: write `(x is P) == b`. `!x is P` means `(!x) is P`, so a test that the pattern does not match is written `!(x is P)`.
 - There is no comma operator and no assignment inside expressions.
 - `try` ([5.6](#56-errors-as-values)) binds like the other prefix operators on level 2.
 - `>>` on a signed number keeps the sign.
@@ -980,7 +1035,9 @@ A `string` or `char` that appears **inside** another value is shown in quotes, w
 
 ### 9.7 Choosing between two values
 
-`cond ? a : b` is `a` when `cond` is true and `b` otherwise. Both sides must have the same type.
+`cond ? a : b` is `a` when `cond` is true and `b` otherwise. Both sides must have the same type after the conversions that happen by themselves ([4.2](#42-numbers)): `b ? 1 : 2.5` is a `float`. `none` on one side makes a maybe-nothing type: `b ? none : 3` is an `int?`.
+
+To choose by the shape of a value, use a `case` that gives a value ([8.6](#86-case)).
 
 ### 9.8 `try`
 
@@ -1014,7 +1071,7 @@ In a field pattern, `y` alone is short for `y: y`: it names the field's value `y
 
 ### 10.2 Rules
 
-- **Alternatives.** Inside one arm, `|` separates patterns that share the arm: `| 0 | 1 => ...`. All alternatives must name the same variables with the same types.
+- **Alternatives.** Inside one arm, `|` separates patterns that share the arm: `| 0 | 1 => ...`. All alternatives must name the same variables with the same types. A pattern test takes alternatives the same way: `n is 0 | 1`.
 - **Conditions.** An arm may add `if (condition)` after its pattern. The names from the pattern can be used in it.
 - **Complete.** The arms of a `case` or function body must together match every possible value. An arm with an `if` condition does not count toward completeness, because the condition might be false.
 - **Reachable.** An arm that earlier arms always pre-empt is an error.
@@ -1026,6 +1083,37 @@ In a field pattern, `y` alone is short for `y: y`: it names the field's value `y
 - In `case` arms ([8.6](#86-case)).
 - In function bodies written by cases ([7.4](#74-bodies-by-cases)).
 - In `for` loops and declarations, where the pattern must be one that always matches: `for (a, b) in pairs`, `var (q, r) = div_mod(17, 5);`, `for Point{x, y} in points`.
+- After `is`, in a pattern test ([10.4](#104-testing-a-pattern)).
+
+### 10.4 Testing a pattern
+
+`x is P` is `true` when the value `x` matches the pattern `P`. Any pattern can be used, with alternatives.
+
+```
+if (shape is Circle(r) && r > 1.0) {
+    print("a big circle of radius {r}");
+}
+
+while (todo is [next, ..later]) {
+    work(next);
+    todo = later;
+}
+
+float radius(Shape s) {
+    if (!(s is Circle(r))) { return 0.0; }
+    return r;                         // known: s is a Circle
+}
+
+bool small = n is 0..10;
+```
+
+- The names in `P` are new variables, as in a `case` arm. They hold copies of the parts, taken when the test passes, and cannot be assigned.
+- A name can be used only where the test is known to be true: after `&&` in the same condition, in the body of the `if` or `while`, in a comprehension's element after `if x is P`, and after an `if` or `check` that leaves when the test fails. Using it anywhere else is an error that says so.
+- So a name is not known after `||`, or in the `else` branch, or inside `!( )`. `if (!(x is P)) { return; }` is the exception that makes it known after the `if`, just as `if (x == none) { return; }` does for `x` ([4.7](#47-maybe-nothing-types)).
+- The names must not reuse a visible name ([6.5](#65-no-reuse-of-names)). Two tests that are never true at the same place, such as two `if` statements one after the other, may use the same name.
+- With an optional variable, `x is none` and a test that needs a value narrow `x` the same way `x == none` and `x != none` do.
+- `x` is worked out once. A test with a guard is written with `&&`: `x is Circle(r) && r > 0.0`.
+- In a contract, the names can be used in the rest of the same contract.
 
 ---
 
@@ -1144,6 +1232,7 @@ The build option `--strict` applies this to the whole program.
 At each point in the program the compiler holds a set of facts known to be true there. Facts come from:
 
 - the conditions of the enclosing `if`, `while` and `case` arms, and the negation of earlier ones,
+- the pattern that matched, in a `case` arm and where `x is P` is known true: a list pattern gives the list's least length, a range its bounds, and the arm's `if` condition holds,
 - `check`, `assert`, and the function's own `requires`,
 - the `ensures` of functions that were called,
 - loop invariants, written or worked out,
@@ -1798,7 +1887,8 @@ class       = "class" Name [ generics ] [ ":" typelist ]
 field       = [ "private" ] [ "fixed" | "weak" ] type name [ "=" expr ] ";" ;
 constructor = Name "(" [ params ] ")" { contract } block ;
 interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" ";" } "}" ;
-enum        = "enum" Name [ generics ] "{" enumcase { "," enumcase } [ "," ] "}" [ ";" ] ;
+enum        = "enum" Name [ generics ] [ ":" typelist ]
+              "{" enumcase { "," enumcase } [ "," ] { function } "}" [ ";" ] ;
 enumcase    = Name [ "(" type name { "," type name } ")" ] ;
 typelist    = type { "," type } ;
 
@@ -1863,7 +1953,8 @@ conditional = fallback [ "?" expr ":" expr ] ;
 fallback    = or { "??" or } ;
 or          = and { "||" and } ;
 and         = compare { "&&" compare } ;
-compare     = range { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) range } ;
+compare     = range { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) range }
+            | range "is" pattern { "|" pattern } ;
 range       = bitor [ ".." bitor ] ;
 bitor       = bitxor { "|" bitxor } ;
 bitxor      = bitand { "^" bitand } ;
@@ -1886,7 +1977,9 @@ primary     = literal | name | "this" | "none"
             | Name [ "<" typelist ">" ] "{" [ name ":" expr { "," name ":" expr } ] "}"
             | Name [ "<" typelist ">" ] [ "(" [ args ] ")" ]
             | "parallel" "[" expr comp { comp } "]"
-            | ( "forall" | "exists" ) "(" name "in" expr ")" expr ;
+            | ( "forall" | "exists" ) "(" name "in" expr ")" expr
+            | "case" "(" expr ")" "{" valuearm { valuearm } "}" ;
+valuearm    = "|" pattern { "|" pattern } [ "if" "(" expr ")" ] "=>" ( expr ";" | block | return ) ;
 entry       = expr [ ":" expr ] ;
 comp        = "for" forvars "in" expr [ "if" expr ] ;
 
@@ -1901,11 +1994,13 @@ digits      = wholenumber ;
 
 The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals).
 
-Three rules settle what the grammar alone leaves open:
+Five rules settle what the grammar alone leaves open:
 
 1. A statement that can be read as a declaration is a declaration.
 2. A function body or `case` whose first token is `|` consists of arms.
 3. Inside an arm, a `|` before the `=>` separates alternative patterns; the first `|` after the arm's statement starts the next arm.
+4. A statement that starts with `case` is the `case` statement. A `case` that gives a value is one inside an expression, as in `fixed v = case ...;` or `return case ...;`.
+5. In a `case` that gives a value, a `{` after `=>` starts a block, and the `;` after the last arm's value may be left out.
 
 ---
 

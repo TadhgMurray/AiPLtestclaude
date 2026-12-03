@@ -1,0 +1,30 @@
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+
+    float area() {
+        return case (this) {
+            | Circle(r) => 3.14159 * r * r;
+            | Rect(w, h) => w * h;
+        };
+    }
+}
+
+string size(Shape s) {
+    if (s is Rect(w, h) && w == h) { return "a square of side {w}"; }
+    return case (s.area()) {
+        | a if (a > 10.0) => "big";
+        | _ => "small";
+    };
+}
+
+int main() {
+    fixed shapes = [Circle(1.0), Rect(2.0, 2.0), Rect(3.0, 4.0)];
+    for s in shapes { print("{s.area()}: {size(s)}"); }
+    int[] todo = [3, 1, 2];
+    while (todo is [first, ..rest]) {
+        print("{first} left {len(rest)}");
+        todo = rest;
+    }
+    return 0;
+}

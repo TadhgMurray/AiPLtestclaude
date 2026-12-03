@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 22,366 lines of C and
+and `strict` code must be proved in full. The compiler is 22,863 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 428 conformance tests pass in each of five set-ups: through C, natively, each of
+The 460 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (12 tests) cannot be built natively and are left out there.
 
@@ -48,12 +48,12 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
 | Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
 | Variables | Typed or `var`; `fixed` for what never changes (deep for values); no reuse of a visible name; assigned on every path before use | §6 |
-| Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness | §8, §10 |
-| Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`), no overloading | §7 |
+| Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness, as a statement or giving a value; `x is P` in conditions | §8, §10 |
+| Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`, also from the arms of `return case`), no overloading | §7 |
 | Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |
 | Generics | On functions, structs, enums, interfaces; bounds such as `T: Ordered`; one copy per type used | §5.5 |
-| Data types | Structs (values), enums with data (also recursive and generic), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
-| Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for` and `var` | §10 |
+| Data types | Structs (values), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
+| Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result<T, E>` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
 | Streams | `stream<T>` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
@@ -69,7 +69,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | | |
 |---|---|
 | Proves | List and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
-| Works out by itself | Loop facts, facts from branch conditions, what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
+| Works out by itself | Loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
 | Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
 
@@ -84,7 +84,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 428: 160 programs that must run and print exactly their output, 121 that must be refused with exactly their message, 84 that must stop (39 with their whole report), 45 message tests, 8 proof reports, 9 files whose `csafe test` output is compared whole, 1 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 460: 170 programs that must run and print exactly their output, 142 that must be refused with exactly their message, 84 that must stop (39 with their whole report), 45 message tests, 9 proof reports, 9 files whose `csafe test` output is compared whole, 1 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
 | Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
 
@@ -210,5 +210,6 @@ on every test. It is frozen there, by decision of 3 December 2026. What it lacks
 - `--trace` and `--leak-check` in the usage text;
 - test blocks, `csafe test`, `///` comments and `csafe doc`.
 - the values in a stop's report: the note of a failed condition, the operands of arithmetic. Its generated C still calls the arithmetic macros of `runtime/csafe_rt.h` as they were, and no longer builds with the header as it is now.
+- `case` that gives a value, `x is P`, and methods and interfaces on enums.
 
 Everything later will be added to this list rather than to `asm/`.
