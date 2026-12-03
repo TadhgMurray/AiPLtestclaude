@@ -19,7 +19,7 @@ global sb_putc, sb_puts, sb_putn, sb_printf, sb_str
 global src_add, src_path, src_text, read_file
 global error_at, warn_at, note_at, fatal, show_warnings
 global error_count, warning_count, quiet_warnings, message_color, message_json
-global near_start, near_try, near_help
+global near_start, near_try, near_word, near_help
 
 ; File-local structure layouts (the C ones are private to util.c).
 %define InternEnt_s     0          ; const char *s
@@ -231,7 +231,7 @@ f_extra:        db "%s%*s =%s ", 0
 f_extra_kind:   db "%s%s%s%.*s", 10, 0
 f_extra_plain:  db "%.*s", 10, 0
 f_summary:      db 10, "%scsafe: %d error%s%s", 10, 0
-f_toomany:      db "%scsafe: too many errors, giving up", 10, 0
+str_toomany:    db 10, "csafe: too many errors, giving up", 10, 0
 ; messages as JSON (NASM leaves a backslash between double quotes as it is)
 f_json_kind:    db '{"kind":"%s",', 0
 j_file:         db '"file":', 0
@@ -239,13 +239,14 @@ f_json_place:   db ',"line":%d,"column":%d,"width":%d,"message":', 0
 j_help:         db ',"help":[', 0
 j_notes:        db '],"notes":[', 0
 j_close:        db "]}", 10, 0
+j_stopped:      db '{"kind":"stopped","message":"too many errors, giving up"}', 10, 0
 j_fatal:        db '{"kind":"fatal",', 0
 j_fatal_end:    db ',"help":[],"notes":[', 0
 j_newline:      db "\n", 0
 j_tab:          db "\t", 0
 f_json_u:       db "\u%04x", 0
 ; the closest name
-f_near_other:   db 10, "help: in CSafe this is `%s`", 0
+f_near_other:   db 10, "help: `%s` is called `%s` in CSafe", 0
 f_near_mean:    db 10, "help: did you mean `%s`?", 0
 
 section .data
@@ -953,22 +954,41 @@ mark_width:
     lea ecx, [rax-'0']
     cmp ecx, 9
     ja .not_number
-.number:                              ; a number: word characters, and a '.' before a digit
-    cmp r13, r12
+.number:                              ; a number: word characters, a '.' before a digit, and
+    cmp r13, r12                      ; the sign of an exponent, as in 1.5e-3
     jae .count
     movzx edi, byte [r13]
     call word_char
     test al, al
     jne .number_next
-    cmp byte [r13], '.'
-    jne .count
-    lea rax, [r13+1]
+    lea rax, [r13+1]                  ; q + 1 < e && q[1] is a digit
     cmp rax, r12
     jae .count
     movzx eax, byte [r13+1]
     sub eax, '0'
     cmp eax, 9
     ja .count
+    movzx eax, byte [r13]
+    cmp al, '.'
+    je .number_next
+    cmp al, '-'
+    je .number_sign
+    cmp al, '+'
+    jne .count
+.number_sign:
+    movzx eax, byte [r13-1]           ; q[-1] == 'e' || q[-1] == 'E'
+    or al, 0x20
+    cmp al, 'e'
+    jne .count
+    cmp byte [rbx], '0'               ; but not in a number that starts 0x or 0X
+    jne .number_next
+    lea rax, [rbx+1]
+    cmp rax, r12
+    jae .number_next
+    movzx eax, byte [rbx+1]
+    or al, 0x20
+    cmp al, 'x'
+    je .count
 .number_next:
     inc r13
     jmp .number
@@ -1860,7 +1880,8 @@ vreport:
 
 ; void error_at(Loc loc, const char *fmt, ...)
 ;   rdi = loc.file | loc.line << 32, esi = loc.col, rdx = fmt, variadic.
-;   Reports the error; the 20th error ends the run with exit status 1.
+;   Reports the error; the 20th error shown ends the run with exit status 1 (a message
+;   that was not shown again does not count).
 error_at:
     VA_SAVE 3
     mov rdi, [rbp+VA_REGS]
@@ -1871,24 +1892,22 @@ error_at:
     call vreport
     test al, al                       ; last_hidden = !vreport(...)
     sete byte [last_hidden]
-    je .counted
-    inc dword [shown_errors]
-.counted:
-    mov eax, [error_count]
+    inc dword [error_count]
+    cmp byte [last_hidden], 0
+    jne .out
+    mov eax, [shown_errors]           ; ++shown_errors >= 20
     inc eax
-    mov [error_count], eax
+    mov [shown_errors], eax
     cmp eax, 20
     jl .out
-    lea rdx, [str_nl]                 ; an empty line first, except in JSON
+    lea rdi, [str_toomany]
     cmp byte [message_json], 0
     je .give_up
     call json_end
-    lea rdx, [str_empty]
+    lea rdi, [j_stopped]
 .give_up:
-    mov rdi, [rel stderr]
-    lea rsi, [f_toomany]
-    xor eax, eax
-    ccall fprintf
+    mov rsi, [rel stderr]
+    ccall fputs
     mov edi, 1
     ccall exit
 .out:
@@ -1997,51 +2016,32 @@ near_start:
     mov byte [near_other], 0
     ret
 
-; void near_try(const char *cand)                    rdi = a name allowed there
-;   Keeps cand if it is closer to the name than the best so far: another language's
-;   name for it (other_names) is closest of all, then a difference in case only, then
-;   the edit distance, where swapping two neighbouring letters counts as one change,
-;   as long as it is at most a third of the longer name.
-;   rbx = cand, r12 = near_name, r13d = n = strlen(near_name), r14d = m = strlen(cand),
-;   r15 = place in other_names; in the distance rows r8d = i, r9d = j, ecx = v
-;   The three rows of the distance table, int[42] each:
-%define NT_cur   -208                 ; row i
-%define NT_prev  -376                 ; row i - 1
-%define NT_back  -544                 ; row i - 2
-near_try:
-    push rbp
-    mov rbp, rsp
+; void near_word(const char *cand)                   rdi = a reserved word
+;   A reserved word: suggested only when the name is another language's word for it
+;   (`null` for `none`), never for being spelled alike. The first name found this way
+;   stays.
+;   rbx = cand, r12 = near_name, r13 = place in other_names, r14d = pairs left
+near_word:
     push rbx
     push r12
     push r13
     push r14
-    push r15
-    sub rsp, 520
+    sub rsp, 8
     mov rbx, rdi
     mov r12, [near_name]
     test r12, r12
     je .out
-    test rbx, rbx
-    je .out
-    movzx eax, byte [rbx]
-    test al, al
-    je .out
-    cmp al, '_'
-    je .out
-    mov rdi, rbx
-    mov rsi, r12
-    ccall strcmp
-    test eax, eax
-    je .out
-    lea r15, [other_names]
-    mov r13d, other_count
+    cmp byte [near_other], 0
+    jne .out
+    lea r13, [other_names]
+    mov r14d, other_count
 .other:
-    mov rdi, [r15]
+    mov rdi, [r13]
     mov rsi, r12
     ccall strcmp
     test eax, eax
     jne .other_step
-    mov rdi, [r15+8]
+    mov rdi, [r13+8]
     mov rsi, rbx
     ccall strcmp
     test eax, eax
@@ -2051,25 +2051,56 @@ near_try:
     mov byte [near_other], 1
     jmp .out
 .other_step:
-    add r15, 16
-    dec r13d
+    add r13, 16
+    dec r14d
     jne .other
-    mov rdi, r12
+.out:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; static int near_distance(const char *a, const char *b)     rdi = a, rsi = b
+;   How many single changes turn a into b: a letter added, dropped or replaced, or two
+;   neighbours swapped. 0 when they differ in case only; 99 when one is longer than
+;   NEAR_MAX or they are too far apart for one to be a slip of the hand (more than a
+;   third of the longer name).
+;   rbx = b, r12 = a, r13d = n = strlen(a), r14d = m = strlen(b);
+;   in the distance rows r8d = i, r9d = j, ecx = v
+;   The three rows of the distance table, int[42] each:
+%define NT_cur   -208                 ; row i
+%define NT_prev  -376                 ; row i - 1
+%define NT_back  -544                 ; row i - 2
+near_distance:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 520
+    mov r12, rdi
+    mov rbx, rsi
     ccall strlen
     mov r13d, eax
     mov rdi, rbx
     ccall strlen
     mov r14d, eax
     cmp r13d, NEAR_MAX
-    jg .out
+    jg .far
     cmp r14d, NEAR_MAX
-    jg .out
-    mov rdi, r12                      ; the same but for case: d = 0
+    jg .far
+    mov rdi, r12                      ; the same but for case: 0
     mov rsi, rbx
     ccall strcasecmp
-    xor edx, edx
     test eax, eax
-    je .have_d
+    jne .table
+    xor eax, eax
+    jmp .out
+.table:
     xor ecx, ecx                      ; for (j = 0; j <= m; j++) { prev[j] = j; back[j] = 0; }
 .first_row:
     cmp ecx, r14d
@@ -2088,9 +2119,9 @@ near_try:
 .cell:
     cmp r9d, r14d
     jg .row_done
-    movzx eax, byte [r12+r8-1]        ; al = near_name[i - 1], dl = cand[j - 1]
+    movzx eax, byte [r12+r8-1]        ; al = a[i - 1], dl = b[j - 1]
     movzx edx, byte [rbx+r9-1]
-    xor ecx, ecx                      ; v = prev[j - 1] + (near_name[i - 1] != cand[j - 1])
+    xor ecx, ecx                      ; v = prev[j - 1] + (a[i - 1] != b[j - 1])
     cmp al, dl
     setne cl
     add ecx, [rbp+NT_prev+r9*4-4]
@@ -2106,9 +2137,9 @@ near_try:
     jle .store
     cmp r9d, 1
     jle .store
-    cmp al, [rbx+r9-2]                ; near_name[i - 1] == cand[j - 2]
+    cmp al, [rbx+r9-2]                ; a[i - 1] == b[j - 2]
     jne .store
-    cmp dl, [r12+r8-2]                ; near_name[i - 2] == cand[j - 1]
+    cmp dl, [r12+r8-2]                ; a[i - 2] == b[j - 1]
     jne .store
     mov esi, [rbp+NT_back+r9*4-8]
     inc esi
@@ -2133,21 +2164,19 @@ near_try:
     inc r8d
     jmp .row
 .rows_done:
-    mov esi, [rbp+NT_prev+r14*4]      ; d = prev[m]
+    mov esi, [rbp+NT_prev+r14*4]      ; esi = prev[m]
     mov eax, r13d                     ; too far apart to be a slip of the hand:
-    cmp r14d, eax                     ; d > (n > m ? n : m) / 3
+    cmp r14d, eax                     ; prev[m] > (n > m ? n : m) / 3
     cmovg eax, r14d
     cdq
     mov ecx, 3
     idiv ecx
     cmp esi, eax
-    jg .out
-    mov edx, esi
-.have_d:
-    cmp edx, [near_best_d]            ; edx = d
-    jge .out
-    mov [near_best], rbx
-    mov [near_best_d], edx
+    jg .far
+    mov eax, esi
+    jmp .out
+.far:
+    mov eax, 99
 .out:
     lea rsp, [rbp-40]
     pop r15
@@ -2158,22 +2187,107 @@ near_try:
     pop rbp
     ret
 
+; void near_try(const char *cand)                    rdi = a name allowed there
+;   Keeps cand if it is closer to the name than the best so far: another language's
+;   name for it (other_names, through near_word) is closest of all, then a difference
+;   in case only, then the distance of near_distance. A name one slip away from
+;   another language's word of six letters or more for cand is at distance 1 (`lenght`
+;   is `length`, which is `len`). Candidates that do not start with a letter are
+;   ignored.
+;   rbx = cand, r12 = near_name, r13d = d, r14 = place in other_names, r15d = pairs left
+near_try:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, [near_name]
+    test r12, r12
+    je .out
+    test rbx, rbx
+    je .out
+    movzx eax, byte [rbx]             ; cand[0] must be a letter
+    or al, 0x20
+    sub al, 'a'
+    cmp al, 25
+    ja .out
+    mov rdi, rbx
+    mov rsi, r12
+    ccall strcmp
+    test eax, eax
+    je .out
+    mov rdi, rbx
+    call near_word
+    cmp [near_best], rbx
+    je .out
+    mov rdi, r12                      ; d = near_distance(near_name, cand)
+    mov rsi, rbx
+    call near_distance
+    mov r13d, eax
+    lea r14, [other_names]
+    mov r15d, other_count
+.other:
+    cmp r13d, 1                       ; d > 1 (once d is 1 no later pair changes it)
+    jle .decide
+    mov rdi, [r14]                    ; strlen(other_names[i][0]) >= 6
+    ccall strlen
+    cmp rax, 6
+    jb .other_step
+    mov rdi, [r14+8]                  ; strcmp(other_names[i][1], cand) == 0
+    mov rsi, rbx
+    ccall strcmp
+    test eax, eax
+    jne .other_step
+    mov rdi, r12                      ; near_distance(near_name, other_names[i][0]) <= 1
+    mov rsi, [r14]
+    call near_distance
+    cmp eax, 1
+    jg .other_step
+    mov r13d, 1
+.other_step:
+    add r14, 16
+    dec r15d
+    jne .other
+.decide:
+    cmp r13d, 99
+    jge .out
+    cmp r13d, [near_best_d]
+    jge .out
+    mov [near_best], rbx
+    mov [near_best_d], r13d
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; const char *near_help(void)
 ;   An extra line for the message ("\nhelp: ..."), or "" when no name was close. Ends
-;   the search.
+;   the search.   rsi = the name, rdx = the best match
 near_help:
+    mov rsi, [near_name]
+    mov rdx, [near_best]
     mov qword [near_name], 0
+    mov qword [near_best], 0
     lea rax, [str_empty]
-    mov rsi, [near_best]
-    test rsi, rsi
+    test rdx, rdx
     je .out
-    lea rdi, [f_near_mean]
-    lea rax, [f_near_other]
-    cmp byte [near_other], 0
-    cmovne rdi, rax
     sub rsp, 8
+    cmp byte [near_other], 0
+    je .mean
+    lea rdi, [f_near_other]           ; xfmt("\nhelp: `%s` is called `%s` in CSafe", name, best)
     xor eax, eax
     call xfmt
+    jmp .done
+.mean:
+    lea rdi, [f_near_mean]            ; xfmt("\nhelp: did you mean `%s`?", best)
+    mov rsi, rdx
+    xor eax, eax
+    call xfmt
+.done:
     add rsp, 8
 .out:
     ret
