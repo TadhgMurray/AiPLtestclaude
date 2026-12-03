@@ -47,7 +47,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Collections | Lists `T[]`, `map[K,V]`, `set[T]` (insertion order, the same every run), tuples, ranges `a..b` and, in `for`, with a step (`10..0 by -1`), slices, comprehensions | §4.4–4.8, §9.5 |
 | Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
 | Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
-| Variables | Typed or `var`; `fixed` for what never changes (deep for values); no reuse of a visible name; assigned on every path before use | §6 |
+| Variables | Typed or `var`; `fixed` for what never changes (deep for values); both take patterns (`fixed (q, r) = div_mod(17, 5);`); tuples of targets (`(a, b) = (b, a + b);`); no reuse of a visible name; assigned on every path before use | §6 |
 | Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness, as a statement or giving a value; `x is P` in conditions | §8, §10 |
 | Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`, also from the arms of `return case`), no overloading | §7 |
 | Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |

@@ -1,0 +1,8 @@
+// Breaks 8.1: a tuple of targets needs a tuple with as many parts.
+int main() {
+    int a = 0;
+    int b = 0;
+    (a, b) = (1, 2, 3); // ERROR
+    print(a + b);
+    return 0;
+}

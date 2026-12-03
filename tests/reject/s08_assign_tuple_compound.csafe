@@ -1,0 +1,8 @@
+// Breaks 8.1: only `=` assigns to a tuple of targets.
+int main() {
+    int a = 0;
+    int b = 0;
+    (a, b) += (1, 2); // ERROR
+    print(a + b);
+    return 0;
+}

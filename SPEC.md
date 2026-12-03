@@ -696,7 +696,11 @@ string name;                // no value yet: see 6.6
 var total = price * qty;    // type worked out from the value
 fixed int limit = 100;      // cannot change
 fixed ratio = 0.5;          // cannot change, type worked out
+var (lo, hi) = (0, len(xs)); // a pattern ([10](#10-patterns)) declares several at once
+fixed (q, r) = div_mod(17, 5);
 ```
+
+`var` and `fixed` take the same patterns: any pattern that always matches. The variables of one pattern are all `var` or all `fixed`; the warning that a variable never changes is given for a `var` pattern only when none of its variables changes.
 
 ### 6.2 `var`
 
@@ -905,7 +909,11 @@ x = 5;
 x += 2;                 // also -= *= /= %= &= |= ^= <<= >>=
 i++;                    // also i--
 a, b = b, a;            // right side is worked out first, then assigned
+(a, b) = (b, a + b);    // the same, written as tuples
+(q, r) = div_mod(17, 5);    // the parts of any tuple
 ```
+
+A tuple of targets in parentheses takes the parts of a tuple: the right side is worked out first, as one tuple, then its parts are stored from left to right. The targets may be variables, elements and fields, and may nest: `((xs[0], xs[1]), p.y) = ((7, 8), 9);`. Only `=` works this way.
 
 In every assignment the right side is worked out before any index or key on the left.
 
@@ -1172,7 +1180,7 @@ In a field pattern, `y` alone is short for `y: y`: it names the field's value `y
 
 - In `case` arms ([8.6](#86-case)).
 - In function bodies written by cases ([7.4](#74-bodies-by-cases)).
-- In `for` loops and declarations, where the pattern must be one that always matches: `for (a, b) in pairs`, `var (q, r) = div_mod(17, 5);`, `for Point{x, y} in points`.
+- In `for` loops and declarations, where the pattern must be one that always matches: `for (a, b) in pairs`, `var (q, r) = div_mod(17, 5);`, `fixed Point{x, y} = p;`, `for Point{x, y} in points`.
 - After `is`, in a pattern test ([10.4](#104-testing-a-pattern)).
 
 ### 10.4 Testing a pattern
@@ -2015,7 +2023,8 @@ assignment  = target { "," target } assignop expr { "," expr } ";"
             | target ( "++" | "--" ) ";" ;
 assignop    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%="
             | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-target      = name { "." name | "[" expr "]" } ;
+target      = name { "." name | "[" expr "]" }
+            | "(" target "," target { "," target } ")" ;      (only with "=")
 
 if          = "if" "(" expr ")" block [ "else" ( if | block ) ] ;
 while       = "while" "(" expr ")" { loopclause } block ;

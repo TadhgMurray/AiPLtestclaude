@@ -1735,6 +1735,10 @@ static Stmt *mk_stmt(SKind k, Loc loc) {
 static bool is_assign_op(Tok k) { return k >= T_ASSIGN && k <= T_SHREQ; }
 
 static bool is_target(Expr *e) {
+    if (e->kind == E_TUPLE) {                  // `(a, b) = ...`: each part is a target
+        for (int i = 0; i < e->nitems; i++) if (!is_target(e->items[i])) return false;
+        return true;
+    }
     return e->kind == E_IDENT || e->kind == E_FIELD || e->kind == E_INDEX || e->kind == E_TUPLE_FIELD;
 }
 
@@ -1817,6 +1821,9 @@ static Stmt *parse_simple(Parser *p, bool need_semi) {
         if (targets.len != values.len)
             perr(p, s->loc, "%d target%s on the left but %d value%s on the right", targets.len, targets.len == 1 ? "" : "s", values.len, values.len == 1 ? "" : "s");
         if (targets.len > 1 && s->op != T_ASSIGN) perr(p, s->loc, "only `=` can assign several targets at once");
+        for (int i = 0; i < targets.len; i++)
+            if (targets.data[i]->kind == E_TUPLE && (s->op != T_ASSIGN || targets.len > 1))
+                perr(p, targets.data[i]->loc, s->op != T_ASSIGN ? "only `=` can assign to a tuple of targets" : "a tuple of targets is assigned on its own: `(a, b) = (b, a + b);`");
         s->targets = targets.data;
         s->ntargets = targets.len;
         s->values = values.data;

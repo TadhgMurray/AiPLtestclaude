@@ -1,0 +1,6 @@
+s08_assign_tuple_compound.csafe:5:5: error: only `=` can assign to a tuple of targets
+  |
+5 |     (a, b) += (1, 2); // ERROR
+  |     ^~~~~~
+
+csafe: 1 error

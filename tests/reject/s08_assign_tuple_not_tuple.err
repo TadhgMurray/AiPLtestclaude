@@ -1,0 +1,6 @@
+s08_assign_tuple_not_tuple.csafe:5:14: error: a tuple of targets needs a tuple, but this is `int`
+  |
+5 |     (a, b) = 5; // ERROR
+  |              ^
+
+csafe: 1 error

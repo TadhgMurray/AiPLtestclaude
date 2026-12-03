@@ -1,0 +1,4 @@
+pattern_declarations.csafe:4:10: warning: no variable of this pattern ever changes; write `fixed` instead of `var`
+  |
+4 |     var (a, b) = (1, 2);
+  |          ^

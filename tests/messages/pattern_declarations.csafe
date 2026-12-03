@@ -1,0 +1,12 @@
+// Declaring by a pattern: the warning about variables that never change is about the
+// pattern as a whole, since a pattern is either `var` or `fixed`.
+int main() {
+    var (a, b) = (1, 2);
+    print(a + b);
+    var (lo, hi) = (0, 10);
+    lo += 1;
+    print(lo + hi);
+    fixed (q, r) = (17 / 5, 17 % 5);
+    print(q + r);
+    return 0;
+}

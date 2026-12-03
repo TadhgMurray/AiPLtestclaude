@@ -98,6 +98,7 @@ struct CVar {
     bool par_written;         // parallel task: its copy of an outer variable that the task changes
     bool fresh_stream;        // holds a stream made right here, which nothing else can reach
     bool hidden;              // named by `x is P`, where that test is not known to be true: cannot be used
+    int pat_group;            // declared by the same `var` pattern as the others with this number, or 0
     int da;                   // assigned-before-use slot, or -1
     int loop_depth;           // how many loops enclose its declaration
     Type *narrowed;           // T when a T? is known not to be none

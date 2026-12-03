@@ -24,8 +24,21 @@ void pop_scope(FnCtx *ctx) {
         for (int i = 0; i < s->vars.len; i++) {
             CVar *v = s->vars.data[i];
             if (!v->is_fixed && !v->mutated && v->has_init && !v->is_tmp && !v->is_param && !v->alias &&
-                strcmp(v->name, "_") != 0)
+                strcmp(v->name, "_") != 0) {
+                if (v->pat_group) {
+                    // `var (a, b) = ...`: only when none of them changes can the pattern be `fixed`
+                    bool first = true, changes = false;
+                    for (int k = 0; k < s->vars.len; k++) {
+                        CVar *w = s->vars.data[k];
+                        if (w->pat_group != v->pat_group) continue;
+                        if (w->mutated) changes = true;
+                        if (k < i) first = false;
+                    }
+                    if (first && !changes) warn_at(v->loc, "no variable of this pattern ever changes; write `fixed` instead of `var`");
+                    continue;
+                }
                 warn_at(v->loc, "`%s` never changes; declare it `fixed`", v->name);
+            }
         }
     }
     pop_narrows(ctx, s->narrow_mark);
@@ -651,8 +664,66 @@ static void note_assigned(FnCtx *ctx, CExpr *place, Loc loc) {
     }
 }
 
+// `(a, b) = e;`: the places to store into, left to right, and the tuple type they make up.
+typedef VEC(CExpr *) PlaceVec;
+static Type *tuple_places(FnCtx *ctx, Expr *t, PlaceVec *out) {
+    if (t->kind != E_TUPLE) {
+        CExpr *p = check_place(ctx, t, true, "assign to");
+        vec_push(*out, p);
+        return p->type;
+    }
+    Type **parts = xalloc(sizeof(Type *) * (size_t)(t->nitems + 1));
+    bool bad = false;
+    for (int i = 0; i < t->nitems; i++) {
+        parts[i] = tuple_places(ctx, t->items[i], out);
+        if (parts[i]->kind == TY_ERROR) bad = true;
+    }
+    return bad ? t_error : type_tuple(parts, t->nitems);
+}
+
+static void store_parts(FnCtx *ctx, Expr *t, CExpr *src, CExpr **places, int *k, Loc loc) {
+    if (t->kind != E_TUPLE) {
+        CExpr *p = places[(*k)++];
+        emit(ctx, cs_assign(p, src, loc));
+        note_assigned(ctx, p, loc);
+        return;
+    }
+    for (int i = 0; i < t->nitems; i++) {
+        CExpr *g = ce_new(CE_TUPLE_GET, src->type->args[i], loc);
+        g->a = ce_copy(src);
+        g->index = i;
+        store_parts(ctx, t->items[i], g, places, k, loc);
+    }
+}
+
+// `(a, b) = (b, a + b);` and `(q, r) = div_mod(17, 5);`: the right side is worked out
+// first, as one tuple, and then its parts are stored, left to right.
+static void assign_tuple(FnCtx *ctx, Stmt *s) {
+    Loc loc = s->loc;
+    PlaceVec places = {0};
+    Type *t = tuple_places(ctx, s->targets[0], &places);
+    if (t->kind == TY_ERROR) { check_expr(ctx, s->values[0], NULL); return; }
+    CExpr *v = check_expr(ctx, s->values[0], t);
+    if (v->type->kind == TY_ERROR) return;
+    if (v->type->kind == TY_TUPLE && v->type->nargs != t->nargs) {
+        error_at(s->values[0]->loc, "%d targets on the left but a tuple of %d on the right", t->nargs, v->type->nargs);
+        return;
+    }
+    if (v->type->kind != TY_TUPLE) {
+        error_at(s->values[0]->loc, "a tuple of targets needs a tuple, but this is `%s`", type_str(v->type));
+        return;
+    }
+    v = coerce(ctx, v, t, s->values[0]->loc, "the assignment");
+    if (v->type->kind == TY_ERROR) return;
+    CVar *tmp = new_tmp(ctx, t);
+    emit(ctx, cs_let(tmp, v, loc));
+    int k = 0;
+    store_parts(ctx, s->targets[0], ce_var(tmp, loc), places.data, &k, loc);
+}
+
 static void check_assign(FnCtx *ctx, Stmt *s) {
     Loc loc = s->loc;
+    if (s->kind == S_ASSIGN && s->ntargets == 1 && s->targets[0]->kind == E_TUPLE) { assign_tuple(ctx, s); return; }
     if (s->ntargets > 1) {
         // work out every right side first, then store
         CVar **tmps = xalloc(sizeof(CVar *) * (size_t)s->ntargets);
@@ -948,7 +1019,14 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             if (v->type->kind == TY_ERROR) return;
             CVar *tmp = new_tmp(ctx, v->type);
             emit(ctx, cs_let(tmp, v, loc));
+            int before = ctx->scope->vars.len;
             bind_pattern(ctx, s->pat, ce_var(tmp, loc), s->is_fixed);
+            // the variables of one `var` pattern: the warning that they never change is about them all
+            static int groups;
+            if (!s->is_fixed && ctx->scope->vars.len - before > 1) {
+                groups++;
+                for (int i = before; i < ctx->scope->vars.len; i++) ctx->scope->vars.data[i]->pat_group = groups;
+            }
             return;
         }
         Type *t = s->texpr ? resolve_type(ctx->mod, ctx->tbinds, s->texpr) : NULL;

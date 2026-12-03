@@ -1,0 +1,8 @@
+// Breaks 8.1: a tuple of targets is assigned from a tuple.
+int main() {
+    int a = 0;
+    int b = 0;
+    (a, b) = 5; // ERROR
+    print(a + b);
+    return 0;
+}

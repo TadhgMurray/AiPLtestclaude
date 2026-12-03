@@ -1,0 +1,6 @@
+s08_assign_tuple_count.csafe:5:14: error: 2 targets on the left but a tuple of 3 on the right
+  |
+5 |     (a, b) = (1, 2, 3); // ERROR
+  |              ^~~~~~~~~
+
+csafe: 1 error
