@@ -1,0 +1,21 @@
+/// A shape with an area.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+
+    /// The area of the shape.
+    float area() {
+        return case (this) {
+            | Circle(r) => 3.0 * r * r;
+            | Rect(w, h) => w * h;
+        };
+    }
+}
+
+/// A colour.
+enum Colour { Red, Green }
+
+void main() {
+    fixed s = Shape.Rect(2.0, 3.0);
+    if (s is Rect(w, h) && w > 1.0) { print("wide {w} by {h}: {s.area()}"); }
+}

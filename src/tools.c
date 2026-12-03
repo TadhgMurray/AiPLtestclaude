@@ -262,7 +262,12 @@ int print_doc(const char *path) {
         } else if (d && BEFORE(d, g)) {
             nt++;
             if (d->is_private) continue;
-            doc_item("##", d->start, d->sig_end, d->doc);
+            if (d->kind == D_ENUM && d->nmethods) {     // the cases end where the methods start: close the list for the reader
+                printf("## `%s }`\n\n", source_between(d->start, d->sig_end));
+                if (d->doc) printf("%s\n", d->doc);
+            } else {
+                doc_item("##", d->start, d->sig_end, d->doc);
+            }
             // its members, in the order written
             int a = 0, b = 0, c = 0;
             for (;;) {
