@@ -236,12 +236,12 @@ str_toomany:    db 10, "csafe: too many errors, giving up", 10, 0
 f_json_kind:    db '{"kind":"%s",', 0
 j_file:         db '"file":', 0
 f_json_place:   db ',"line":%d,"column":%d,"width":%d,"message":', 0
-j_help:         db ',"help":[', 0
+j_help:         db ',"lines":[', 0
 j_notes:        db '],"notes":[', 0
 j_close:        db "]}", 10, 0
 j_stopped:      db '{"kind":"stopped","message":"too many errors, giving up"}', 10, 0
 j_fatal:        db '{"kind":"fatal",', 0
-j_fatal_end:    db ',"help":[],"notes":[', 0
+j_fatal_end:    db ',"lines":[],"notes":[', 0
 j_newline:      db "\n", 0
 j_tab:          db "\t", 0
 f_json_u:       db "\u%04x", 0
@@ -1683,7 +1683,7 @@ vreport:
     cmp byte [message_json], 0
     je .text
 
-    ; as JSON: {"kind":K, place, "message":M, "help":[...], "notes":[{place, "message":M}, ...]}
+    ; as JSON: {"kind":K, place, "message":M, "lines":[...], "notes":[{place, "message":M}, ...]}
     cmp byte [rbp+VR_is_note], 0
     jne .json_note
     call json_end                     ; the message before this one is complete
@@ -2225,6 +2225,14 @@ near_try:
     mov rsi, rbx
     call near_distance
     mov r13d, eax
+    cmp r13d, 1                       ; more than one slip is believed only when the first
+    jle .first_ok                     ; letter is right: (near_name[0] ^ cand[0]) & ~0x20
+    movzx eax, byte [r12]
+    xor al, [rbx]
+    and al, 0xDF
+    je .first_ok
+    mov r13d, 99
+.first_ok:
     lea r14, [other_names]
     mov r15d, other_count
 .other:

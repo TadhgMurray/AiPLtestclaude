@@ -2944,10 +2944,13 @@ builtin_method:
     mov rdi, V(t)
     mov rsi, V(name)
     call member_help
-    mov r9, rax
-    mov rcx, V(kind)
+    mov V(pf), rax                    ; (pf is not needed any more: the slot keeps the help over type_str)
+    mov rdi, V(t)
+    call type_str
+    mov rcx, rax
     mov r8, V(name)
-    ERR_AT VA(loc), "a %s has no method named `%s`%s"
+    mov r9, V(pf)
+    ERR_AT VA(loc), "`%s` has no method named `%s`%s"
     jmp .items_error
 
 .no_kind:
@@ -2959,7 +2962,7 @@ builtin_method:
     cmp dword [rax+Type.kind], TY_OPT
     je .optional
     mov r8, V(name)
-    ERR_AT VA(loc), "a `%s` has no method named `%s`"
+    ERR_AT VA(loc), "`%s` has no method named `%s`"
     jmp .items_error
 .optional:
     mov r8, V(name)
@@ -4004,6 +4007,10 @@ check_struct_lit:
     mov rax, V(T)
     cmp [rcx+rdx*8], rax
     jne .filling
+    mov rax, V(f)                     ; (a struct that contains itself has been reported already,
+    mov rax, [rax+Field.type]         ;  and its field has no type)
+    cmp dword [rax+Type.kind], TY_ERROR
+    je .again_done
     mov rdi, V(T)
     call type_str
     mov V(tmp), rax
@@ -4022,6 +4029,7 @@ check_struct_lit:
     mov rcx, [rax+Field.name]
     mov rax, [rax+Field.decl]
     ERR_AT rax+FieldDecl.loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end", 10, "help: make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made"
+.again_done:
     mov rdi, [VA(loc)]                ; c->args[i] = ce_error(loc); bad = true
     mov esi, [VA(loc)+8]
     call ce_error
