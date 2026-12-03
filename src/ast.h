@@ -92,7 +92,7 @@ struct Pat {
 
 typedef enum {
     S_VARDECL, S_ASSIGN, S_INCDEC, S_IF, S_WHILE, S_FORIN, S_FORC, S_CASE, S_RETURN, S_BREAK,
-    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR, S_PARALLEL, S_LOCK
+    S_CONTINUE, S_ASSERT, S_CHECK, S_YIELD, S_BLOCK, S_EXPR, S_PARALLEL, S_LOCK, S_FUNC
 } SKind;
 // `reduce (name: op)`: op is T_PLUS, T_STAR, T_ANDAND, T_OROR, RD_MIN or RD_MAX
 enum { RD_MIN = -1, RD_MAX = -2 };
@@ -116,6 +116,7 @@ struct Stmt {
     Stmt **stmts; int nstmts;                                                        // S_BLOCK
     Loc end_loc;                                                                     // S_BLOCK closing brace
     bool is_parallel; ReduceVar *reduces; int nreduces;                              // S_FORIN written `parallel for`
+    FuncDecl *fn;                                                                    // S_FUNC: a function declared in a block
 };
 
 typedef struct { const char *name; const char *constraint; Loc loc; Loc bound_loc; } TParam;

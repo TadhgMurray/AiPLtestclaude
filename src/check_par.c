@@ -691,7 +691,7 @@ static bool eff_flow(Func *from, Func *to, Loc loc) {
     if (!add || to == from) return false;
     if (!from->effects) {
         from->eff_loc = loc;
-        const char *nm = to->is_task ? "a parallel task" : to->is_lambda ? "a lambda" : xfmt("`%s`", to->name);
+        const char *nm = to->is_task ? "a parallel task" : to->is_lambda && !to->decl ? "a lambda" : xfmt("`%s`", to->name);
         from->eff_what = strncmp(to->eff_what, "calls ", 6) == 0 ? xfmt("calls %s, which %s", nm, to->eff_what)
                                                                   : xfmt("calls %s, which %s", nm, to->eff_what);
     }

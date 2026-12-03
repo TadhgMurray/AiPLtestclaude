@@ -227,7 +227,7 @@ struct Func {
     const char *name;
     const char *cname;
     int id;
-    FuncDecl *decl;           // NULL for a lambda
+    FuncDecl *decl;           // NULL for a lambda; set for a nested function, which is a lambda with a name
     Expr *lambda;
     Module *module;
     Type *owner;              // type a method belongs to

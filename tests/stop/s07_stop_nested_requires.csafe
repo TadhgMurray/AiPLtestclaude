@@ -1,0 +1,14 @@
+// 7.9 and 11.3: a function declared in a block is called through its value, as a lambda is,
+// so its `requires` is tested where it starts.
+int main() {
+    fixed xs = [10, 20, 30];
+    int at(int i)
+        requires i >= 0 && i < len(xs) // STOP
+    {
+        return xs[i];
+    }
+    for i in [0, 2, 3] {
+        print(at(i));
+    }
+    return 0;
+}

@@ -1,5 +1,6 @@
-// A function or a type written inside a function on purpose: it is indented further than
-// the function it is in. The rest of `main` is read as usual.
+// A type written inside a function on purpose: it is indented further than the function it
+// is in. A function can be declared there (7.9); a type cannot. The rest of `main` is read
+// as usual.
 void main() {
     int helper(int x) {
         return x * 2;

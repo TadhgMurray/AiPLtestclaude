@@ -1,0 +1,6 @@
+nested_functions.csafe
+  main                       1 obligation    0 proved    1 checked  line 12: overflow
+  at in main                 1 obligation    1 proved
+  total in main              6 obligations   5 proved    1 checked  line 10: overflow
+foreign code: none
+total: 8 obligations, 6 proved, 2 checked at run time

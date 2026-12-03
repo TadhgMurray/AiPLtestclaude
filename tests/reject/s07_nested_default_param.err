@@ -1,0 +1,8 @@
+s07_nested_default_param.csafe:3:41: error: a parameter of a function declared in a block cannot have a default value
+  |
+3 |     string wrap(string s, string mark = "*") { // ERROR
+  |                                         ^^^
+  = note: it is called through its value, as a lambda is, and every argument is written
+  = help: declare `wrap` outside the function if it needs defaults
+
+csafe: 1 error

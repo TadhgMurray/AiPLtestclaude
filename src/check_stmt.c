@@ -955,6 +955,15 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE;
     nens += ninv;           // either kind of test runs after the call comes back
     bool self = e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
+    if (e->kind == CE_CALL_CLOSURE && ctx->self_fn && e->a->kind == CE_VAR && e->a->var == ctx->self_fn && e->type == ctx->ret_type && nens == 0) {
+        // a function declared in a block calling itself by its name: it starts again
+        CExpr *c = ce_new(CE_CALL, e->type, e->loc);
+        c->fn = f;
+        c->nargs = e->nargs;
+        c->args = e->args;
+        e = c;
+        self = true;
+    }
     if (self && f->is_method) self = e->nargs > 0 && e->args[0]->kind == CE_VAR && e->args[0]->var == f->this_var;
     if (self) for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) {
         // a ref argument must pass the same ref parameter straight through
@@ -1246,6 +1255,9 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
     case S_LOCK:
         check_lock(ctx, s);
         return;
+    case S_FUNC:
+        check_nested_func(ctx, s);
+        return;
     case S_BLOCK: {
         StmtVec body = {0};
         check_body_stmts(ctx, s, &body);
@@ -1376,12 +1388,86 @@ static void trust_ensures(CStmt **ss, int n) {
     }
 }
 
+static void check_func_in(Func *f, FnCtx *outer, FnCtx *done);
+
+static FuncDecl *find_nested(Stmt *s, const char *name) {
+    if (!s) return NULL;
+    if (s->kind == S_FUNC) {
+        if (s->fn->name == name) return s->fn;
+        return find_nested(s->fn->body, name);
+    }
+    FuncDecl *r = NULL;
+    if (s->kind == S_BLOCK) for (int i = 0; i < s->nstmts && !r; i++) r = find_nested(s->stmts[i], name);
+    for (int i = 0; i < s->narms && !r; i++) r = find_nested(s->arms[i].body, name);
+    if (!r) r = find_nested(s->then_s, name);
+    if (!r) r = find_nested(s->else_s, name);
+    if (!r) r = find_nested(s->body, name);
+    if (!r) r = find_nested(s->init_s, name);
+    return r;
+}
+
+// A name that was not found: when a function of that name is declared in a block of this
+// function, where it cannot be seen from here, a note says where it is.
+void note_nested_elsewhere(FnCtx *ctx, const char *name) {
+    Func *f = ctx->fn;
+    while (f && f->is_lambda && f->outer) f = f->outer;
+    if (!f || !f->decl) return;
+    FuncDecl *d = find_nested(f->decl->body, name);
+    for (int i = 0; !d && i < f->decl->narms; i++) d = find_nested(f->decl->arms[i].body, name);
+    if (d) note_at(d->loc, "`%s` is declared here; a function declared in a block can be used only from its declaration to the end of that block", name);
+}
+
 void check_func(Func *f) {
     if (f->state != 0) return;
+    check_func_in(f, NULL, NULL);
+}
+
+// A function declared in a block. It is checked as a lambda is: what it uses from around
+// it becomes its own copies, taken where it is declared. Its name is a fixed local from
+// there to the end of the block, holding the function as a value.
+void check_nested_func(FnCtx *ctx, Stmt *s) {
+    FuncDecl *d = s->fn;
+    bool bad = false;
+    for (int i = 0; i < d->nparams; i++) {
+        Param *p = &d->params[i];
+        if (p->is_ref) {
+            error_at(p->loc, "a function declared in a block cannot take a `ref` parameter\nnote: it is called through its value, as a lambda is\nhelp: give back the new value instead, or declare `%s` outside the function", d->name);
+            bad = true;
+        } else if (p->def) {
+            error_at(p->def->loc, "a parameter of a function declared in a block cannot have a default value\nnote: it is called through its value, as a lambda is, and every argument is written\nhelp: declare `%s` outside the function if it needs defaults", d->name);
+            bad = true;
+        }
+    }
+    Func *f = bad ? NULL : new_nested_func(ctx, d);
+    if (f && f->ret->kind == TY_STREAM) {
+        error_at(d->loc, "a function declared in a block cannot be a generator\nhelp: declare `%s` outside the function", d->name);
+        bad = true;
+    }
+    if (bad) {
+        declare_local(ctx, d->name, t_error, d->loc, true, true);
+        return;
+    }
+    FnCtx nc;
+    check_func_in(f, ctx, &nc);
+    f->captures = nc.cap_inner.data;
+    f->ncaptures = nc.cap_inner.len;
+    vec_push(all_funcs, f);
+    CVar *v = declare_local(ctx, d->name, f->ftype, d->loc, true, true);
+    v->used = true;
+    CExpr *c = ce_new(CE_CLOSURE, f->ftype, d->loc);
+    c->fn = f;
+    c->nargs = nc.cap_init.len;
+    c->args = nc.cap_init.data;
+    emit(ctx, cs_let(v, c, d->loc));
+}
+
+// The body of f. With an outer function, f is declared in a block of it (see above), and
+// done is left with what f captured.
+static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
     f->state = 1;
     FuncDecl *d = f->decl;
     FnCtx ctx;
-    ctx_init(&ctx, f, d->module, NULL);
+    ctx_init(&ctx, f, d->module, outer);
     ctx.ret_type = f->is_ctor ? t_void : f->ret;
     if (!f->is_ctor && f->ret->kind == TY_STREAM) {
         f->is_generator = true;
@@ -1402,6 +1488,25 @@ void check_func(Func *f) {
         vec_push(ctx.scope->vars, f->params[i]);
     }
     if (d->foreign) check_foreign_signature(f);
+    CStmt *self_let = NULL;
+    if (outer) {
+        // the function's own name, for calling itself: the same function with the same copies
+        CVar *sv = xalloc(sizeof *sv);
+        sv->name = d->name;
+        sv->type = f->ftype;
+        sv->id = next_id();
+        sv->loc = d->loc;
+        sv->fn = f;
+        sv->is_fixed = sv->has_init = true;
+        sv->da = -1;
+        sv->cname = xfmt("v_%s", d->name);
+        vec_push(ctx.scope->vars, sv);
+        ctx.self_fn = sv;
+        CExpr *c = ce_new(CE_CLOSURE, f->ftype, d->loc);
+        c->fn = f;
+        self_let = cs_let(sv, c, d->loc);
+        emit(&ctx, self_let);
+    }
     if (f->is_method && f->owner->kind == TY_CLASS) {
         // the invariants of the class and of every class it extends
         VEC(Expr *) inv = {0};
@@ -1491,10 +1596,23 @@ void check_func(Func *f) {
         emit_class_invariants(&ctx);
     }
     pop_scope(&ctx);
+    if (self_let) {
+        if (!ctx.self_fn->used) {
+            // never calls itself: the value is not made
+            for (int i = 0; i + 1 < body.len; i++) body.data[i] = body.data[i + 1];
+            body.len--;
+        } else {
+            CExpr *c = self_let->e;
+            c->nargs = ctx.cap_inner.len;
+            c->args = xalloc(sizeof(CExpr *) * (size_t)(c->nargs + 1));
+            for (int i = 0; i < c->nargs; i++) c->args[i] = ce_var(ctx.cap_inner.data[i], d->loc);
+        }
+    }
     f->body = body.data;
     f->nbody = body.len;
     f->state = 2;
     if (d->foreign) trust_ensures(f->body, f->nbody);
+    if (done) *done = ctx;
 }
 
 extern Func *init_func;

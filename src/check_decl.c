@@ -547,6 +547,23 @@ Func *new_lambda_func(FnCtx *ctx, Expr *lam) {
     return f;
 }
 
+// A function declared in a block. It is a lambda with a name: it gets copies of the
+// variables it uses from around it, and is called through its value.
+Func *new_nested_func(FnCtx *ctx, FuncDecl *d) {
+    Func *f = xalloc(sizeof *f);
+    f->decl = d;
+    f->name = d->name;
+    f->module = ctx->mod;
+    f->id = next_id();
+    f->slot = -1;
+    f->is_lambda = true;
+    f->outer = ctx->fn;
+    f->cname = xfmt("nest_%s_%d", d->name, f->id);
+    f->unknown_callers = true;      // it is called through its value, where the prover does not follow
+    fill_signature(f);
+    return f;
+}
+
 void ensure_checked(Func *f) {
     if (f->state == 0) check_func(f);
 }

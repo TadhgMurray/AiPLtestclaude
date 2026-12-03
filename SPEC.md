@@ -898,6 +898,33 @@ void main() { ... }
 
 The `int` returned is the program's exit status. `void main` exits with 0.
 
+### 7.9 Functions declared in a block
+
+A function can be declared inside a block, among the statements.
+
+```
+int main() {
+    int base = 10;
+    int add_base(int x) {
+        return x + base;
+    }
+    int fact(int n) requires n >= 0 {
+        if (n <= 1) { return 1; }
+        return n * fact(n - 1);
+    }
+    print(add_base(fact(3)));       // 16
+    print([1, 2].map(add_base));    // [11, 12]
+    return 0;
+}
+```
+
+- It is written as at the top level ([7.1](#71-declaring)), with contracts and a body by cases if wanted.
+- Its name is a fixed local holding the function as a value. It is visible from the declaration to the end of the block ([6.4](#64-scope)), and it cannot reuse a visible name ([6.5](#65-no-reuse-of-names)).
+- It can call itself. A call of itself in tail position starts it again, as at the top level ([7.3](#73-returning)). With `decreases`, each call of itself is tested.
+- It is a lambda with a name, and the rules for lambdas ([7.5](#75-lambdas-and-closures)) are the same: it gets its own copy of each variable it uses from around it, taken at the declaration, and cannot assign to them. Class instances are shared as always. Above, changing `base` after the declaration does not change what `add_base` adds.
+- Since it is called through its value, it cannot have type parameters, `ref` parameters or default values, and it cannot be a generator. Its `requires` are tested each time it starts ([11.3](#113-contracts)).
+- A type cannot be declared in a block.
+
 ---
 
 ## 8. Statements
@@ -2008,6 +2035,7 @@ simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
 
 block       = "{" { statement } "}" ;
 statement   = vardecl | assignment | if | while | for | case | return
+            | type name "(" [ params ] ")" { contract } body       (7.9: no "ref", no defaults)
             | "break" ";" | "continue" ";"
             | "assert" "(" expr ")" ";"
             | "check" "(" expr ")" [ "else" expr ] ";"

@@ -615,6 +615,7 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
         near_locals(ctx);
         near_syms(ctx->mod, 13, false);
         error_at(loc, "there is no variable or function named `%s` here%s", name, near_help());
+        note_nested_elsewhere(ctx, name);
     }
     return ce_error(loc);
 }
@@ -628,7 +629,10 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         if (v->type && v->type->kind == TY_ERROR) return false;
         if (v->is_this) {
             if (!v->is_ref) { error_at(loc, "cannot %s `this`", what); return false; }
-            if (v->fn != ctx->fn) { error_at(loc, "a lambda cannot change the struct it was created in; it has its own copy"); return false; }
+            if (v->fn != ctx->fn) {
+                error_at(loc, "%s cannot change the struct it was created in; it has its own copy", ctx->fn->decl ? xfmt("`%s`", ctx->fn->name) : "a lambda");
+                return false;
+            }
             if (v->is_fixed) { error_at(loc, "cannot %s `this` here", what); return false; }
             ctx->fn->mutates_this = true;
             v->mutated = true;
@@ -638,6 +642,9 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         for (int i = 0; i < ctx->cap_inner.len; i++)
             if (ctx->cap_inner.data[i] == v && !v->is_ref) {
                 if (ctx->is_task) error_at(loc, "cannot %s `%s` in a parallel task: it was narrowed or copied in from outside", what, v->name);
+                else if (ctx->fn->decl)
+                    error_at(loc, "cannot %s `%s` inside `%s`\nnote: a function declared in a block gets its own copy of the variables around it, as a lambda does, and cannot change them\nhelp: give back the new value, and assign it where `%s` is called",
+                             what, v->name, ctx->fn->name, ctx->fn->name);
                 else error_at(loc, "cannot %s `%s` inside a lambda\nnote: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
                 return false;
             }

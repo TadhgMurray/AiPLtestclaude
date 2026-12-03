@@ -1,0 +1,10 @@
+// Breaks 7.9: a function declared in a block gets its own copy of what it uses, as a lambda does.
+int main() {
+    int total = 0;
+    void add(int x) {
+        total += x; // ERROR
+    }
+    add(3);
+    print(total);
+    return 0;
+}

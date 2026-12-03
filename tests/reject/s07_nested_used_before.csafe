@@ -1,0 +1,8 @@
+// Breaks 7.9: a function declared in a block is visible from its declaration on.
+int main() {
+    print(twice(4)); // ERROR
+    int twice(int x) {
+        return 2 * x;
+    }
+    return 0;
+}

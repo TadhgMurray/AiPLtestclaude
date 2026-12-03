@@ -1,0 +1,12 @@
+s07_nested_name_taken.csafe:4:9: error: `step` is already declared
+  |
+4 |     int step(int x) { // ERROR
+  |         ^^^^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s07_nested_name_taken.csafe:3:9: note: `step` is declared here
+  |
+3 |     int step = 2;
+  |         ^^^^
+
+csafe: 1 error

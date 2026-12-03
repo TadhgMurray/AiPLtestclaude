@@ -1,0 +1,10 @@
+s07_nested_used_before.csafe:3:11: error: there is no function named `twice`
+  |
+3 |     print(twice(4)); // ERROR
+  |           ^^^^^~~~
+s07_nested_used_before.csafe:4:9: note: `twice` is declared here; a function declared in a block can be used only from its declaration to the end of that block
+  |
+4 |     int twice(int x) {
+  |         ^^^^^
+
+csafe: 1 error

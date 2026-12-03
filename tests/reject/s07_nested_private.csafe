@@ -1,0 +1,8 @@
+// Breaks 7.9: a function declared in a block is only seen by the block, so it is not `private`.
+int main() {
+    private int twice(int x) { // ERROR
+        return 2 * x;
+    }
+    print(twice(4));
+    return 0;
+}

@@ -1097,7 +1097,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             return ce_error(loc);
         }
         CVar *v = lookup_local(ctx, name, &owner);
-        if (v) return call_closure(ctx, read_var(ctx, v, owner, callee->loc), e);
+        if (v) {
+            CExpr *c = call_closure(ctx, read_var(ctx, v, owner, callee->loc), e);
+            // a function declared in a block calling itself, when it has `decreases`
+            if (v == ctx->self_fn && ctx->dec0 && !ctx->in_contract && c->kind == CE_CALL_CLOSURE) return wrap_decreases(ctx, c, loc);
+            return c;
+        }
         for (FnCtx *c = ctx; c; c = c->outer) {
             if (!c->this_type) continue;
             Method *m = find_method(c->this_type, name);
@@ -1131,6 +1136,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             near_locals(ctx);
             near_syms(ctx->mod, 9, false);
             error_at(loc, "there is no function named `%s`%s", name, near_help());
+            note_nested_elsewhere(ctx, name);
         }
         check_refused_args(ctx, e->items, e->nitems);
         return ce_error(loc);

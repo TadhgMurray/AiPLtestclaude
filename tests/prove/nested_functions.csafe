@@ -1,0 +1,14 @@
+// A function declared in a block is checked like a lambda: it is called through its value,
+// so its `requires` stay tested at run time, and inside it they are known to hold.
+int main() {
+    fixed xs = [3, 1, 4, 1, 5];
+    int at(int i) requires i >= 0 && i < len(xs) {
+        return xs[i];
+    }
+    int total(int i) requires i >= 0 decreases len(xs) - i {
+        if (i >= len(xs)) { return 0; }
+        return xs[i] + total(i + 1);
+    }
+    print(at(2) + total(0));
+    return 0;
+}

@@ -1,0 +1,8 @@
+// Breaks 7.9: the parameters of a function declared in a block have no default values.
+int main() {
+    string wrap(string s, string mark = "*") { // ERROR
+        return mark + s + mark;
+    }
+    print(wrap("a", "-"));
+    return 0;
+}

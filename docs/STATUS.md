@@ -51,6 +51,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Control flow | `if`, `while`, `for` in seven forms (list, index and item, map, range, characters, stream, C style), `case` with patterns and guards, checked for completeness, as a statement or giving a value; `x is P` in conditions | §8, §10 |
 | Functions | Default values, `ref` parameters (written at the call too), bodies by cases, guaranteed tail calls (`tail return`, also from the arms of `return case`), no overloading | §7 |
 | Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |
+| Functions in a block | Declared among the statements, visible to the end of the block; call themselves; contracts; capture as lambdas do | §7.9 |
 | Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
 | Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |

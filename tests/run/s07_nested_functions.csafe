@@ -1,0 +1,114 @@
+// 7.9: functions declared in a block. They capture as lambdas do, call themselves, take
+// contracts, and are values.
+class Tally {
+    int count = 0;
+    int[] seen = [];
+
+    void add_all(int[] xs) {
+        void one(int x) {
+            count += x;         // a class instance is shared, as in a lambda
+            seen.push(x);
+        }
+        for x in xs { one(x); }
+    }
+}
+
+struct Box {
+    int w;
+    int h;
+
+    int area_plus(int extra) {
+        int area() {
+            return w * h;       // reads this struct's fields
+        }
+        return area() + extra;
+    }
+}
+
+int apply_twice((int => int) f, int x) {
+    return f(f(x));
+}
+
+int main() {
+    // a copy of each variable it uses, taken where it is declared
+    int base = 10;
+    int add_base(int x) {
+        return x + base;
+    }
+    base = 100;
+    print(add_base(1));
+    print(base);
+
+    // calling itself
+    int fact(int n) requires n >= 0 {
+        if (n <= 1) { return 1; }
+        return n * fact(n - 1);
+    }
+    print(fact(10));
+
+    // calling itself last starts it again, so deep recursion uses no stack
+    int count_down(int n, int acc) {
+        if (n == 0) { return acc; }
+        return count_down(n - 1, acc + 1);
+    }
+    print(count_down(1000000, 0));
+
+    // contracts, and a `decreases` that is tested on each call by itself
+    fixed xs = [3, 1, 4, 1, 5];
+    int sum_from(int i) requires i >= 0 decreases len(xs) - i {
+        if (i >= len(xs)) { return 0; }
+        return xs[i] + sum_from(i + 1);
+    }
+    print(sum_from(0));
+
+    int scaled(int x) ensures result >= x {
+        return x * len(xs);
+    }
+
+    // used as a value
+    print(xs.map(scaled));
+    print(apply_twice(add_base, 5));
+
+    // in a nested block, and inside another nested function
+    if (base > 0) {
+        string greet(string who) {
+            string mark(string s) {
+                return s + "!";
+            }
+            return mark("hello " + who);
+        }
+        print(greet("there"));
+    }
+
+    // inside a lambda
+    fixed f = (int n) => {
+        int sq(int k) {
+            return k * k;
+        }
+        return sq(n) + 1;
+    };
+    print(f(6));
+
+    // bodies by cases
+    int size(int[] ys) {
+        | []          => return 0;
+        | [_, ..rest] => return 1 + size(rest);
+    }
+    print(size([7, 8, 9]));
+
+    // a tuple as its result
+    (int, int) div_mod(int a, int b) requires b != 0 {
+        return (a / b, a % b);
+    }
+    fixed (q, r) = div_mod(17, 5);
+    print(q);
+    print(r);
+
+    fixed t = Tally{};
+    t.add_all([1, 2, 3]);
+    print(t.count);
+    print(t.seen);
+    fixed b = Box{w: 3, h: 4};
+    print(b.area_plus(1));
+    return 0;
+}

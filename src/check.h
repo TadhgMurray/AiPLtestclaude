@@ -61,6 +61,7 @@ typedef struct FnCtx {
     CVar **old_vars;           // ... and the variables holding what e was on entry
     int nold;
     CVar *dec0;                // the `decreases` measure as it was on entry
+    CVar *self_fn;             // a nested function: the name it calls itself by
     Expr **class_inv;          // method of a class: the class's invariants, tested on the way in and out
     int nclass_inv;
     int case_loops;            // in an arm of a `case` that gives a value: 1 + the loop depth outside it, else 0
@@ -84,6 +85,9 @@ TBind *func_tbinds(Func *f);
 Func *func_instance(FuncDecl *d, Type **targs, int n);
 Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n);
 Func *new_lambda_func(FnCtx *ctx, Expr *lam);
+Func *new_nested_func(FnCtx *ctx, FuncDecl *d);
+void check_nested_func(FnCtx *ctx, Stmt *s);
+void note_nested_elsewhere(FnCtx *ctx, const char *name);
 void ensure_checked(Func *f);
 Method *find_method(Type *t, const char *name);
 Field *find_field(Type *t, const char *name, int *index);

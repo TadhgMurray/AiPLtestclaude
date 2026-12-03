@@ -1937,15 +1937,16 @@ static Arm *parse_arms(Parser *p, int *n) {
 }
 
 // A function or a type where a statement should be. If it is indented further than the
-// function it is in, it was meant to be there, which cannot be. Otherwise the `}` of what is
-// before it is missing: the parser says so and goes on from here with the members of the
-// type or the declarations of the file, so that the rest is read as what it is.
-static void misplaced_decl(Parser *p) {
+// function it is in, it was meant to be there: a function is a nested function (true is
+// returned), a type cannot be there. Otherwise the `}` of what is before it is missing: the
+// parser says so and goes on from here with the members of the type or the declarations of
+// the file, so that the rest is read as what it is.
+static bool misplaced_decl(Parser *p) {
     FuncDecl *f = p->cur_fn;
-    if (p->spec > 0 || !f || !p->top_rec) return;
+    if (p->spec > 0 || !f || !p->top_rec) return false;
     int save = p->pos;
     Token *name = NULL;
-    bool is_type = false, is_test = false;
+    bool is_type = false, is_test = false, generic = false;
     while (at(p, K_PRIVATE) || at(p, K_STRICT) || at(p, K_OVERRIDE)) p->pos++;
     if (is_ident(p, "test") && peekn(p, 1)->kind == T_STRING) {
         is_test = true;
@@ -1953,7 +1954,16 @@ static void misplaced_decl(Parser *p) {
     } else if (is_type_keyword(cur(p)->kind) && peekn(p, 1)->kind == T_TYPENAME) {
         is_type = true;
         name = peekn(p, 1);
-    } else if ((at(p, T_TYPENAME) || is_basic_type_tok(cur(p)->kind)) && try_type(p) && at(p, T_IDENT) && peekn(p, 1)->kind == T_LPAREN) {
+    } else if ((at(p, T_TYPENAME) || is_basic_type_tok(cur(p)->kind) || at(p, K_MAP) || at(p, K_SET) || at(p, K_STREAM) || at(p, T_LPAREN)) &&
+               try_type(p) && at(p, T_IDENT) && (peekn(p, 1)->kind == T_LPAREN ||
+                   (peekn(p, 1)->kind == T_LBRACKET && peekn(p, 2)->kind == T_TYPENAME && (peekn(p, 3)->kind == T_RBRACKET || peekn(p, 3)->kind == T_COMMA || peekn(p, 3)->kind == T_COLON)))) {
+        Token *fn_name = cur(p);
+        // `type name[T](`: a function with type parameters
+        if (peekn(p, 1)->kind == T_LBRACKET) {
+            generic = true;
+            p->pos++;
+            while (!at(p, T_RBRACKET) && !at(p, T_EOF)) p->pos++;
+        }
         // `type name (...)` and then a body or a contract: a function
         int depth = 0, i = p->pos + 1;
         for (; i < p->ntoks; i++) {
@@ -1963,10 +1973,10 @@ static void misplaced_decl(Parser *p) {
             else if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_EOF) break;
         }
         Tok after = i + 1 < p->ntoks && p->toks[i].kind == T_RPAREN ? p->toks[i + 1].kind : T_EOF;
-        if (after == T_LBRACE || after == K_WHERE || after == K_REQUIRES || after == K_ENSURES || after == K_DECREASES) name = cur(p);
+        if (after == T_LBRACE || after == K_WHERE || after == K_REQUIRES || after == K_ENSURES || after == K_DECREASES) name = fn_name;
     }
     p->pos = save;
-    if (!name) return;
+    if (!name) return false;
     const char *what = is_type ? "type" : f->owner ? "method" : "function";
     const char *in = f->is_ctor ? "constructor of" : f->owner ? "method" : "function";
     const char *fname = f->is_test ? xfmt("\"%s\"", f->test_name) : xfmt("`%s`", f->name);
@@ -1983,9 +1993,12 @@ static void misplaced_decl(Parser *p) {
         p->resume = save;
         longjmp(*p->top_rec, 2);
     }
-    if (cur(p)->loc.col > p->toks[p->item_start].loc.col)
-        perr(p, name->loc, "the %s `%s` is declared inside the %s %s\nhelp: declare it outside %s: a function cannot hold a type or another function",
-             what, name->text, in, fname, fname);
+    if (cur(p)->loc.col > p->toks[p->item_start].loc.col) {
+        if (generic) perr(p, name->loc, "a function declared in a block cannot have type parameters\nhelp: declare `%s` outside %s", name->text, fname);
+        if (!is_type) return true;
+        perr(p, name->loc, "the type `%s` is declared inside the %s %s\nhelp: declare it outside %s: a function cannot hold a type",
+             name->text, in, fname, fname);
+    }
     psoft(p, name->loc, "the %s `%s` starts inside the %s %s\nhelp: a `}` is missing above this line: %s is not closed yet",
           what, name->text, in, fname, fname);
     note_at(f->loc, "%s starts here", fname);
@@ -1995,10 +2008,32 @@ static void misplaced_decl(Parser *p) {
 
 typedef VEC(Stmt *) StmtVec;
 
+static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only);
+static FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner);
+
+// A function declared in a block: `int twice(int x) { return 2 * x; }`.
+static Stmt *parse_nested_func(Parser *p) {
+    Loc start = loc_here(p);
+    if (at(p, K_PRIVATE) || at(p, K_STRICT) || at(p, K_OVERRIDE))
+        perr(p, start, "a function declared in a block cannot be `%s`\nhelp: leave it out: only the block can call this function", tok_name(cur(p)->kind));
+    TypeExpr *t = parse_type(p);
+    Token *name = cur(p);
+    p->pos++;
+    FuncDecl *f = new_func(p, name->text, name->loc, t, NULL);
+    f->start = start;
+    FuncDecl *outer = p->cur_fn;
+    int quiet = p->quiet;
+    parse_func_tail(p, f, false);
+    p->cur_fn = outer;
+    p->quiet = quiet;
+    Stmt *s = mk_stmt(S_FUNC, name->loc);
+    s->fn = f;
+    return s;
+}
+
 static void block_item(Parser *p, void *arg) {
     StmtVec *v = arg;
-    misplaced_decl(p);
-    Stmt *s = parse_stmt(p);
+    Stmt *s = misplaced_decl(p) ? parse_nested_func(p) : parse_stmt(p);
     vec_push(*v, s);
 }
 

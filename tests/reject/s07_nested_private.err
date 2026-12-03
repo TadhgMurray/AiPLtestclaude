@@ -1,0 +1,7 @@
+s07_nested_private.csafe:3:5: error: a function declared in a block cannot be `private`
+  |
+3 |     private int twice(int x) { // ERROR
+  |     ^^^^^^^
+  = help: leave it out: only the block can call this function
+
+csafe: 1 error

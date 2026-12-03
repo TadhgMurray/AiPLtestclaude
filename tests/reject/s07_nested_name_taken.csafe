@@ -1,0 +1,9 @@
+// Breaks 7.9: the name of a function declared in a block is a local, so it cannot hide another.
+int main() {
+    int step = 2;
+    int step(int x) { // ERROR
+        return x + 1;
+    }
+    print(step(1));
+    return 0;
+}

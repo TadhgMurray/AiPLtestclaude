@@ -1,0 +1,8 @@
+s07_nested_assigns_captured.csafe:5:9: error: cannot assign to `total` inside `add`
+  |
+5 |         total += x; // ERROR
+  |         ^^^^^
+  = note: a function declared in a block gets its own copy of the variables around it, as a lambda does, and cannot change them
+  = help: give back the new value, and assign it where `add` is called
+
+csafe: 1 error

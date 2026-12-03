@@ -1,0 +1,8 @@
+s07_nested_ref_param.csafe:4:30: error: a function declared in a block cannot take a `ref` parameter
+  |
+4 |     void add_twice(ref int[] ys, int v) { // ERROR
+  |                              ^^
+  = note: it is called through its value, as a lambda is
+  = help: give back the new value instead, or declare `add_twice` outside the function
+
+csafe: 1 error
