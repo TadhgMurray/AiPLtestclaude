@@ -48,8 +48,6 @@ int next(int x) {
     return x + 1;
 }
 
-map[Color, (int => int)] rules = {Red: twice, Green: next};
-
 int main() {
     // lists of generic values, and generic values of lists
     fixed Tree[int][] trees = [Leaf, Node(Leaf, 1, Leaf)];
@@ -87,11 +85,11 @@ int main() {
     print(xs[0][first[int]([1])]);
 
     // an element that is called: the name before `[` is a variable, so `[Red]` is an index
-    fixed local = rules;
+    fixed map[Color, (int => int)] local = {Red: twice, Green: next};
     fixed steps = [twice, next];
-    fixed held = Rules{by_color: rules, in_turn: steps};
+    fixed held = Rules{by_color: local, in_turn: steps};
     print(local[Red](10));
-    print(rules[Green](10));
+    print(local[Green](10));
     print(steps[1](10));
     print(held.by_color[Red](4));
     print(held.in_turn[0](4));
