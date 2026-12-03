@@ -565,7 +565,18 @@ static CExpr *field_of_this(FnCtx *ctx, const char *name, Loc loc, bool reading)
 static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
     const char *name = e->name;
     Loc loc = e->loc;
-    if (ctx->in_contract && ctx->result_var && strcmp(name, "result") == 0) return ce_var(ctx->result_var, loc);
+    if (ctx->in_contract && ctx->result_var && strcmp(name, "result") == 0) {
+        // `result == none || result > 0`: the test on the left makes the result a plain value on the right,
+        // as for a variable. Nothing can change the result between the two, so this needs no further care.
+        CVar *r = ctx->result_var;
+        CExpr *x = ce_var(r, loc);
+        for (Type *t = r->type; r->narrowed && t != r->narrowed && t->kind == TY_OPT; t = t->elem) {
+            CExpr *g = ce_new(CE_OPT_GET, t->elem, loc);
+            g->a = x;
+            x = g;
+        }
+        return x;
+    }
     FnCtx *owner = NULL;
     CVar *v = lookup_local(ctx, name, &owner);
     if (v) return read_var(ctx, v, owner, loc);

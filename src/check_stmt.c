@@ -189,6 +189,8 @@ static CVar *narrowable(FnCtx *ctx, Expr *e) {
     if (e->kind != E_IDENT) return NULL;
     FnCtx *owner = NULL;
     CVar *v = lookup_local(ctx, e->name, &owner);
+    // in an `ensures`, `result` names the value being returned
+    if (ctx->in_contract && ctx->result_var && strcmp(e->name, "result") == 0) { v = ctx->result_var; owner = ctx; }
     if (!v || owner != ctx || v->alias) return NULL;
     Type *cur = v->narrowed ? v->narrowed : v->type;
     if (!cur || cur->kind != TY_OPT) return NULL;

@@ -458,6 +458,7 @@ static FactNode *common_tail(FactNode *a, FactNode *b) {
     return (a == b) ? a : NULL;
 }
 
+#define JOIN_PAIRS 8        // values that differ are compared pairwise only among the first few (the cost grows with the square)
 static void join(State *out, State *a, State *b) {
     if (a->dead) { *out = st_copy(b); return; }
     if (b->dead) { *out = st_copy(a); return; }
@@ -512,6 +513,27 @@ static void join(State *out, State *a, State *b) {
                 if (ent_ge(a, &diffs[k].va, &u, 1) && ent_ge(b, &diffs[k].vb, &u, 1)) add_ge(&r, &s, &u, 1);
                 if (ent_ge(a, &u, &diffs[k].va, 1) && ent_ge(b, &u, &diffs[k].vb, 1)) add_ge(&r, &u, &s, 1);
             }
+        }
+    }
+    // Two values that both differ are compared with each other as well: `lo <= hi` holds after
+    // `if (c) { lo = mid + 1; } else { hi = mid; }` because it holds at the end of each branch, although
+    // neither value is the same on both sides. Sound: the new symbols stand for "the value on whichever
+    // path was taken", and a relation is kept only when each path, with its own values, guarantees it.
+    int npair = ndiff < JOIN_PAIRS ? ndiff : JOIN_PAIRS;
+    for (int k = 0; k < npair; k++) {
+        for (int j = k + 1; j < npair; j++) {
+            Lin sk = lin_sym(diffs[k].sym), sj = lin_sym(diffs[j].sym), da, db;
+            if (!lin_addmul(&da, &diffs[k].va, &diffs[j].va, -1) || !lin_addmul(&db, &diffs[k].vb, &diffs[j].vb, -1)) continue;
+            if (da.n == 0 && db.n == 0) {
+                // a known distance on each side: the distance afterwards lies between the two
+                add_ge(&r, &sk, &sj, da.c < db.c ? da.c : db.c);
+                add_ge(&r, &sj, &sk, da.c < db.c ? -db.c : -da.c);
+                continue;
+            }
+            if (ent_ge(a, &diffs[k].va, &diffs[j].va, 1) && ent_ge(b, &diffs[k].vb, &diffs[j].vb, 1)) add_ge(&r, &sk, &sj, 1);
+            else if (ent_ge(a, &diffs[k].va, &diffs[j].va, 0) && ent_ge(b, &diffs[k].vb, &diffs[j].vb, 0)) add_ge(&r, &sk, &sj, 0);
+            if (ent_ge(a, &diffs[j].va, &diffs[k].va, 1) && ent_ge(b, &diffs[j].vb, &diffs[k].vb, 1)) add_ge(&r, &sj, &sk, 1);
+            else if (ent_ge(a, &diffs[j].va, &diffs[k].va, 0) && ent_ge(b, &diffs[j].vb, &diffs[k].vb, 0)) add_ge(&r, &sj, &sk, 0);
         }
     }
     *out = r;

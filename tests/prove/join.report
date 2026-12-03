@@ -1,0 +1,10 @@
+join.csafe
+  lower_bound                7 obligations   7 proved
+  lower_bound_continue       7 obligations   7 proved
+  window                     5 obligations   5 proved
+  in_step                    9 obligations   8 proved    1 checked  line 42: overflow
+  broken                     3 obligations   2 proved    1 checked  line 50: slice
+  wrong_search               8 obligations   7 proved    1 checked  line 57: invariant
+  main                       3 obligations   3 proved
+foreign code: none
+total: 42 obligations, 39 proved, 3 checked at run time
