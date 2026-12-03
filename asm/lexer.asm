@@ -14,9 +14,9 @@ default rel
 bits 64
 
 extern xgrow, intern_n, error_at
-extern strcmp, strlen, strtod, snprintf, exit
+extern strcmp, strlen, strtod, snprintf
 
-global lex, tok_name, decode_char
+global lex, tok_name, decode_char, lex_errors
 
 ; The lexer state, local to this file.
 %define Lexer_file  0              ; int file
@@ -350,17 +350,23 @@ adv:
 .done:
     ret
 
-; static _Noreturn void lex_error(Loc loc, const char *msg)
+; int lex_errors: the number of mistakes in the characters reported so far.
+section .data
+lex_errors: dd 0
+section .text
+
+; static void lex_error(Loc loc, const char *msg)
 ;   rdi = loc.file | loc.line << 32, esi = loc.col, rdx = msg
-;   Reports the error and ends the run with status 1.
+;   Reports the error and counts it in lex_errors; the lexer goes on after it.
 lex_error:
     sub rsp, 8
     mov rcx, rdx
     lea rdx, [str_pct_s]
     xor eax, eax
     call error_at
-    mov edi, 1
-    ccall exit
+    inc dword [lex_errors]
+    add rsp, 8
+    ret
 
 ; static Token *push(Lexer *lx, Tok kind, Loc loc, const char *text, int len)
 ;   rdi = lx, esi = kind, rdx = loc.file | loc.line << 32, ecx = loc.col, r8 = text,
@@ -582,11 +588,13 @@ decode_char:
 ; ---------------------------------------------------------------------------
 ; static const char *skip_interp(Lexer *lx, const char *s, Loc start)
 ;   rdi = lx, rsi = s (just after the '{'), rdx = start.file | start.line << 32,
-;   ecx = start.col. Returns the address just after the matching '}'.
+;   ecx = start.col. Returns the address just after the matching '}', or NULL if the
+;   text is not closed (that has been reported then).
 ;   rbx = lx, r12 = s, r13 = start (file, line), r14d = start.col, r15d = depth
 ; static const char *skip_string(Lexer *lx, const char *s, Loc start)
 ;   the same arguments, s at the opening quote; returns the address after the closing
-;   quote. Interpolations may contain text again, so the two call each other.
+;   quote, or NULL as above. Interpolations may contain text again, so the two call
+;   each other.
 ; ---------------------------------------------------------------------------
 skip_interp:
     push rbx
@@ -628,6 +636,8 @@ skip_interp:
     mov rdx, r13
     mov ecx, r14d
     call skip_string
+    test rax, rax                     ; not closed: NULL goes up
+    je .out
     mov r12, rax
     jmp .loop
 .char:                                ; a character literal inside the braces
@@ -656,11 +666,14 @@ skip_interp:
     mov esi, r14d
     lea rdx, [msg_eol_text]
     call lex_error
+    xor eax, eax
+    jmp .out
 .unclosed:
     mov rdi, r13
     mov esi, r14d
     lea rdx, [msg_text_open]
     call lex_error
+    xor eax, eax
 .out:
     pop r15
     pop r14
@@ -697,6 +710,8 @@ skip_string:
     mov rdx, r13
     mov ecx, r14d
     call skip_interp
+    test rax, rax                     ; not closed: NULL goes up
+    je .out
     mov r12, rax
     jmp .loop
 .not_open:
@@ -712,6 +727,7 @@ skip_string:
     mov esi, r14d
     lea rdx, [msg_eol_text]
     call lex_error
+    xor eax, eax
 .out:
     pop r15
     pop r14
@@ -719,6 +735,28 @@ skip_string:
     pop r12
     pop rbx
     ret
+
+; static void skip_word(Lexer *lx, const char *s, const char *q)
+;   rdi = lx, rsi = s, rdx = q. After a mistake in a number, the rest of the word goes
+;   with it: q moves past the name characters, then adv(lx, q - s).
+;   r8 = lx while the word is scanned
+skip_word:
+    mov r8, rdi
+.loop:
+    cmp rdx, [r8+Lexer_end]
+    jae .done
+    movzx edi, byte [rdx]
+    call is_ident_char
+    test eax, eax
+    je .done
+    inc rdx
+    jmp .loop
+.done:
+    mov rdi, r8
+    mov rax, rdx
+    sub rax, rsi
+    mov esi, eax
+    jmp adv
 
 ; ---------------------------------------------------------------------------
 ; static void lex_number(Lexer *lx)   rdi = lx; lx->p is at the first digit.
@@ -789,6 +827,7 @@ lex_number:
     mov esi, [rbp+LN_LOC+Loc.col]
     lea rdx, [msg_digit]
     call lex_error
+    jmp .skip_word
 .pok:
     mov esi, eax                      ; d
     mov rax, -1                       ; overflow if v > (UINT64_MAX - d) / base
@@ -813,6 +852,7 @@ lex_number:
     mov esi, [rbp+LN_LOC+Loc.col]
     lea rdx, [msg_prefix]
     call lex_error
+    jmp .skip_word
 .have_digits:
     test r15d, r15d
     je .int_token
@@ -820,6 +860,7 @@ lex_number:
     mov esi, [rbp+LN_LOC+Loc.col]
     lea rdx, [msg_too_large]
     call lex_error
+    jmp .int_token
 .decimal:
     mov r14, r12                      ; q = s; digits and underscores
 .int_part:
@@ -907,6 +948,7 @@ lex_number:
     mov esi, [rbp+LN_LOC+Loc.col]
     lea rdx, [msg_name_digit]
     call lex_error
+    jmp .skip_word
 .ends_clean:
     xor ecx, ecx                      ; buf = the text without underscores, n bytes
     mov rsi, r12
@@ -986,6 +1028,13 @@ lex_number:
     mov esi, r14d
     sub esi, r12d
     call adv
+    jmp .out
+.skip_word:                           ; after a mistake: skip_word(lx, s, q); return
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r14
+    call skip_word
+.out:
     add rsp, 552
     pop r15
     pop r14
@@ -1088,6 +1137,9 @@ lex:
     mov esi, [rbp+LX_LOC+Loc.col]
     lea rdx, [msg_comment]
     call lex_error
+    mov rax, [rbx+Lexer_end]          ; lx->p = lx->end
+    mov [rbx+Lexer_p], rax
+    jmp .blanks
 .comment_in:
     movzx edx, byte [rax]
     movzx ecx, byte [rax+1]
@@ -1221,6 +1273,8 @@ lex:
     mov rdx, [rbp+LX_LOC]
     mov ecx, [rbp+LX_LOC+Loc.col]
     call skip_string
+    test rax, rax                     ; not closed: the rest of the line goes with it
+    je .skip_line
     mov r14, rax
     sub r14, r12                      ; e - s
     mov rdi, rbx                      ; push(lx, T_STRING, loc, s + 1, e - s - 2)
@@ -1255,10 +1309,8 @@ lex:
     mov r14, rax                      ; v
     test rax, rax
     jns .char_decoded
-    mov rdi, [rbp+LX_LOC]
-    mov esi, [rbp+LX_LOC+Loc.col]
     lea rdx, [msg_bad_char]
-    call lex_error
+    jmp .bad_char
 .char_decoded:
     movsxd rcx, dword [rbp+LX_A]
     lea rdx, [r12+rcx+1]              ; s + 1 + a: where the closing quote must be
@@ -1267,10 +1319,8 @@ lex:
     cmp byte [rdx], "'"
     je .one_char
 .not_one:
-    mov rdi, [rbp+LX_LOC]
-    mov esi, [rbp+LX_LOC+Loc.col]
     lea rdx, [msg_one_char]
-    call lex_error
+    jmp .bad_char
 .one_char:
     mov rdi, rbx                      ; push(lx, T_CHAR, loc, s, a + 2), ival = v
     mov esi, T_CHAR
@@ -1287,10 +1337,21 @@ lex:
     call adv
     jmp .token
 .empty_char:
-    mov rdi, [rbp+LX_LOC]
-    mov esi, [rbp+LX_LOC+Loc.col]
     lea rdx, [msg_empty_char]
+.bad_char:                            ; rdx = the message. The quotes after it on this
+    mov rdi, [rbp+LX_LOC]             ; line cannot be paired: the rest of the line
+    mov esi, [rbp+LX_LOC+Loc.col]     ; goes with it
     call lex_error
+.skip_line:                           ; while (p < end && *p != '\n') adv(lx, 1)
+    mov rax, [rbx+Lexer_p]
+    cmp rax, [rbx+Lexer_end]
+    jae .token
+    cmp byte [rax], 10
+    je .token
+    mov rdi, rbx
+    mov esi, 1
+    call adv
+    jmp .skip_line
 
 .punctuation:                         ; the longest punctuation text that matches
     xor r15d, r15d                    ; bestlen
@@ -1355,6 +1416,30 @@ lex:
     mov esi, [rbp+LX_LOC+Loc.col]
     lea rdx, [rbp+LX_MSG]
     call lex_error
+    mov esi, 1                        ; n: one message for a run of the same character,
+    mov rax, [rbx+Lexer_end]          ; or of characters outside ASCII
+    cmp r13d, 0x80
+    jae .run_high
+.run_same:
+    lea rcx, [r12+rsi]
+    cmp rcx, rax
+    jae .run_done
+    cmp [rcx], r13b
+    jne .run_done
+    inc esi
+    jmp .run_same
+.run_high:
+    lea rcx, [r12+rsi]
+    cmp rcx, rax
+    jae .run_done
+    cmp byte [rcx], 0x80
+    jb .run_done
+    inc esi
+    jmp .run_high
+.run_done:
+    mov rdi, rbx                      ; adv(lx, n)
+    call adv
+    jmp .token
 .punct_push:
     mov rdi, rbx                      ; push(lx, best, loc, s, bestlen)
     mov esi, [rbp+LX_BEST]
