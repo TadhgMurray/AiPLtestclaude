@@ -30,7 +30,7 @@ Rules for the assembly sources:
 
 | Part | What it is | Lines of C | Lines of assembly |
 |---|---|---|---|
-| `util` | Messages, memory, text buffers, reading files | 180 | 771 |
+| `util` | Messages, memory, text buffers, reading files | 489 | 2,181 |
 | `lexer` | Source text to tokens | 318 | 1,371 |
 | `parser` | Tokens to the syntax tree | 1,862 | 5,486 |
 | `types` | The type table | 254 | 1,174 |
@@ -47,9 +47,9 @@ Rules for the assembly sources:
 | `x64_types` | Native generator: per-type helpers | 547 | 2,377 |
 | `x64_gen` | Native generator: functions and expressions | 3,857 | 13,027 |
 | `x64_elf` | Native generator: writing the executable | 124 | 513 |
-| `main` | The command line | 251 | 1,039 |
+| `main` | The command line | 267 | 1,106 |
 
-All 20,096 lines of C have a counterpart: 78,917 lines of assembly, plus 3,022 lines of shared
+All 20,421 lines of C have a counterpart: 80,394 lines of assembly, plus 3,022 lines of shared
 definitions and macros. `build/csafe-asm` is linked from the assembly parts and the C library only.
 
 ## Checking
