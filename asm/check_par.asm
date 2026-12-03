@@ -29,6 +29,7 @@ extern memcpy, strcmp
 extern next_id, ce_new, ce_var, ce_int, ce_bool, ce_intr, ce_bin, ce_cmp, ce_and, ce_index
 extern ce_block, ce_copy, check_expr, coerce, read_var, require_writable
 extern cs_new, cs_let, cs_expr, cs_assign, emit, new_tmp, push_scope, pop_scope
+extern note_at, near_start, near_help, near_locals
 extern declare_local, lookup_local, check_stmt, ctx_init, da_assign, bind_pattern
 extern new_lambda_func, mod_lookup_own, capture_by_ref, comp_body
 extern type_list, type_opt, type_func, type_nominal, type_info, type_str
@@ -1132,9 +1133,19 @@ FUNC par_loop
     mov r15, rax                    ; v
     test rax, rax
     jnz .have_v
+    mov rdi, [r13 + ReduceVar.name] ; the closest local is offered, or the general advice
+    call near_start
+    mov rdi, rbx
+    call near_locals
+    call near_help
+    mov r8, rax
+    cmp byte [rax], 0
+    jne .near_v
+    STR r8, {10, "help: declare it before the loop"}
+.near_v:
     LOCLD rdi, esi, r13 + ReduceVar.loc
     mov rcx, [r13 + ReduceVar.name]
-    STR rdx, "there is no variable named `%s` to combine into; declare it before the loop"
+    STR rdx, "there is no variable named `%s` to combine into%s"
     xor eax, eax
     call error_at
     jmp .ret_null
@@ -1864,7 +1875,7 @@ FUNC check_parallel_for
     cmp byte [r12 + Stmt.is_ref], 0
     je .go
     LOCLD rdi, esi, r12 + Stmt.loc
-    STR rdx, "`parallel for` cannot be `for ref`; change the list by position instead: `for i, x in xs { xs[i] = ...; }`"
+    STR rdx, {"`parallel for` cannot be `for ref`", 10, "help: change the list by position instead: `for i, x in xs { xs[i] = ...; }`"}
     xor eax, eax
     call error_at
     jmp .done
@@ -3634,8 +3645,16 @@ FUNC analyze_region
     LOCLD rdi, esi, r13 + Access.loc
     cmp dword [r13 + Access.nsteps], 0
     jne .own_part
-    STR rdx, "every pass of this parallel loop would change `%s`; give each pass its own variable inside the loop, or combine results with `reduce (%s: ...)`"
-    jmp .report
+    STR rdx, {"every pass of this parallel loop would change `%s`", 10, "note: the passes run at the same time, so they cannot share a variable that changes", 10, "help: give each pass its own variable inside the loop, or combine results with `reduce (%s: ...)`"}
+    xor eax, eax
+    call error_at
+    mov rax, [r13 + Access.outer]   ; note_at(w->outer->loc, "... declared outside the loop, here", name)
+    mov rcx, [rax + CVar.name]
+    LOCLD rdi, esi, rax + CVar.loc
+    STR rdx, "`%s` is declared outside the loop, here"
+    xor eax, eax
+    call note_at
+    jmp .return
 .own_part:
     mov eax, [r13 + Access.nstatic]
     cmp eax, [r13 + Access.nsteps]
@@ -3643,10 +3662,10 @@ FUNC analyze_region
     mov rax, [r13 + Access.steps + rax*8]
     cmp dword [rax + CExpr.kind], CE_MAP_GET
     jne .own_same_part
-    STR rdx, "two passes of this parallel loop could change the map `%s` at the same time; build a list by position instead, or keep the map in a `Mutex`"
+    STR rdx, {"two passes of this parallel loop could change the map `%s` at the same time", 10, "help: build a list by position instead, or keep the map in a `Mutex`"}
     jmp .report
 .own_same_part:
-    STR rdx, "two passes of this parallel loop could change the same part of `%s`; a pass may change only the element at its own position, as in `%s[i]` with `for i, x in ...`"
+    STR rdx, {"two passes of this parallel loop could change the same part of `%s`", 10, "note: a pass may change only the element at its own position, as in `%s[i]` with `for i, x in ...`"}
 .report:
     xor eax, eax
     call error_at
@@ -3696,17 +3715,22 @@ FUNC analyze_region
     jnz .a_next
     mov rax, [r15 + Access.outer]
     mov rcx, [rax + CVar.name]
-    mov r8d, [r13 + Access.loc + Loc.line]
     LOCLD rdi, esi, r15 + Access.loc
     cmp dword [r15 + Access.kind], 1
     jne .a_use
-    STR rdx, "two passes of this parallel loop could change the same part of `%s`: it is reached here by a different index than on line %d"
+    STR rdx, {"two passes of this parallel loop could change the same part of `%s`", 10, "note: it is reached here by a different index than in the other place"}
     jmp .a_report
 .a_use:
-    STR rdx, "this uses `%s` while other passes of the parallel loop are changing it (line %d); a pass may only use the element at its own position"
+    STR rdx, {"this uses `%s` while other passes of the parallel loop are changing it", 10, "note: a pass may only use the element at its own position"}
 .a_report:
     xor eax, eax
     call error_at
+    mov rax, [r15 + Access.outer]   ; note_at(w->loc, "`%s` is changed here", a->outer->name)
+    mov rcx, [rax + CVar.name]
+    LOCLD rdi, esi, r13 + Access.loc
+    STR rdx, "`%s` is changed here"
+    xor eax, eax
+    call note_at
     jmp .return
 .a_next:
     inc r14d
@@ -3753,16 +3777,21 @@ FUNC analyze_region
 .b_report:
     mov rax, [r15 + Access.outer]
     mov rcx, [rax + CVar.name]
-    mov r8d, [r13 + Access.loc + Loc.line]
-    STR r9, "used"
+    STR r8, "used"
     cmp dword [r15 + Access.kind], 1
     jne .b_say
-    STR r9, "changed"
+    STR r8, "changed"
 .b_say:
     LOCLD rdi, esi, r15 + Access.loc
-    STR rdx, "`%s` is changed by one statement of this `parallel` block (line %d) and %s by another; the statements run at the same time, so they must use different variables"
+    STR rdx, {"`%s` is changed by one statement of this `parallel` block and %s by another", 10, "note: the statements run at the same time, so they must use different variables"}
     xor eax, eax
     call error_at
+    mov rax, [r15 + Access.outer]   ; note_at(w->loc, "`%s` is changed here", a->outer->name)
+    mov rcx, [rax + CVar.name]
+    LOCLD rdi, esi, r13 + Access.loc
+    STR rdx, "`%s` is changed here"
+    xor eax, eax
+    call note_at
     jmp .return
 .b_a_next:
     inc r14d
@@ -3938,7 +3967,7 @@ FUNC cond_fail
     mov byte [cond_bad], 1
     mov rcx, rdx
     mov r8, [cond_kind]
-    STR rdx, "a contract must not change anything, but this %s. The compiler leaves a proved `%s` out of the program, so its condition must have no effect"
+    STR rdx, {"a contract must not change anything, but this %s", 10, "note: the compiler leaves a proved `%s` out of the program, so its condition must have no effect"}
     xor eax, eax
     sub rsp, 8
     call error_at
@@ -4677,7 +4706,7 @@ FUNC check_parallel_regions
     jz .task_next
     LOCLD rdi, esi, rax + Func.eff_loc
     mov rcx, [rax + Func.eff_what]
-    STR rdx, "in parallel code, this %s; two tasks could do that at the same moment"
+    STR rdx, {"in parallel code, this %s", 10, "note: two tasks could do that at the same moment"}
     xor eax, eax
     call error_at
     mov r14d, 1

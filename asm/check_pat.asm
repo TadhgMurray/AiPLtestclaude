@@ -4,9 +4,8 @@
 ; a set of arms covers every value and whether each arm can be reached (the pattern
 ; matrix: useful, witness).
 ;
-; The C version also has a bind_names (and an empty loop over earlier alternatives) in
-; check_arms; both only collect names into a vector nobody reads and change nothing that
-; can be observed, so they are not written here.
+; The C version also has an empty loop over earlier alternatives in check_arms; it
+; changes nothing that can be observed, so it is not written here.
 ;
 ; Everything but check_arms and bind_pattern is local to this file. Local helpers use the
 ; System V convention unless their comment says otherwise. "rbx = ctx" in a comment
@@ -22,12 +21,13 @@ default rel
 bits 64
 
 extern xalloc, xgrow, xstrndup
-extern error_at, sb_putc, sb_puts, sb_printf, sb_str
+extern error_at, note_at, near_start, near_try, near_help, near_syms, near_members
+extern sb_putc, sb_puts, sb_printf, sb_str
 extern type_info, type_str, type_is_int, type_is_float, type_nominal, class_is_subclass
 extern mod_lookup, mod_lookup_own, find_field
 extern ce_new, ce_var, ce_int, ce_bool, ce_str, ce_intr, ce_bin, ce_cmp, ce_not, ce_and
 extern ce_copy, ce_index, field_read, check_expr, check_cond
-extern emit, cs_new, cs_let, cs_assign, declare_local, new_tmp, push_scope, pop_scope
+extern emit, cs_new, cs_let, cs_assign, declare_local, lookup_local, new_tmp, push_scope, pop_scope
 extern check_body_stmts, flow_merge, narrow_from_cond, pop_narrows
 extern strcmp, strncmp, memcmp, memcpy, qsort
 extern t_error, t_bool, t_int, t_char, t_byte, t_string
@@ -37,7 +37,7 @@ global check_arms, bind_pattern
 section .rodata
 ; messages of lower_pat
 m_none_plain:   db "`none` can only match a value that may be none, but this is a plain `%s`", 0
-m_float_exact:  db "a `float` cannot be matched against exact numbers; use a condition, as in `| x if (x < 1.0) => ...`", 0
+m_float_exact:  db "a `float` cannot be matched against exact numbers", 10, "help: use a condition, as in `| x if (x < 1.0) => ...`", 0
 m_pat_is_a:     db "this pattern is a %s, but the value being matched is `%s`", 0
 m_range_empty:  db "this range is empty: its end must be greater than its start", 0
 m_outside:      db "this pattern is outside what a `%s` can hold", 0
@@ -46,14 +46,15 @@ m_is_truth:     db "this pattern is a truth value, but the value being matched i
 m_match_class:  db "to match a class, name a variable for it, as in `%s x`, or its fields, as in `%s{...}`", 0
 m_not_enum:     db "`%s` is an enum case, but the value being matched is `%s`", 0
 m_value_not:    db "the value being matched is `%s`, not `%s`", 0
-m_no_case:      db "the enum `%s` has no case `%s`", 0
+m_no_case:      db "the enum `%s` has no case `%s`%s", 0
+m_declared_here: db "`%s` is declared here", 0
 m_carries_wr:   db "the case `%s` carries %d value%s; write `%s(%s)` to match it", 0
 m_carries_but:  db "the case `%s` carries %d value%s, but the pattern has %d", 0
 m_struct_pat:   db "`%s` is a struct or class pattern, but the value being matched is `%s`", 0
-m_no_type:      db "there is no type named `%s`", 0
+m_no_type:      db "there is no type named `%s`%s", 0
 m_never:        db "a `%s` can never be a `%s`", 0
 m_never_because: db "a `%s` can never be a `%s`, because `%s` is not derived from it", 0
-m_no_field:     db "`%s` has no field named `%s`", 0
+m_no_field:     db "`%s` has no field named `%s`%s", 0
 m_private:      db "the field `%s` is private to `%s`", 0
 m_twice:        db "the field `%s` appears twice in the pattern", 0
 m_is_tuple:     db "this pattern is a tuple, but the value being matched is `%s`", 0
@@ -61,11 +62,12 @@ m_tuple_parts:  db "this pattern has %d parts, but the value being matched has %
 m_is_list:      db "this pattern is a list, but the value being matched is `%s`", 0
 m_cannot_use:   db "this pattern cannot be used here", 0
 ; messages of check_arms and bind_pattern
-m_unreachable:  db "this arm can never be reached: the arms above it already match everything it would", 0
+m_unreachable:  db "this arm can never be reached", 10, "note: the arms above it already match everything it would", 0
 m_arm_cond:     db "the arm's condition", 0
 m_same_vars:    db "every alternative of an arm must name the same variables, with the same types", 0
-m_not_cover:    db "%s do%s not cover every value; missing: %s", 0
-m_irrefutable:  db "this pattern does not match every value (for example `%s`), so it cannot be used here; use `case`", 0
+m_not_cover:    db "%s do%s not cover every value", 10, "note: nothing matches: %s", 10, "help: add an arm for each, or end with `| _ => ...` to take everything else", 0
+m_not_cover_any: db "%s do%s not cover every value", 10, "note: some values match none of the arms (an arm with an `if` covers only what its condition accepts)", 10, "help: end with `| _ => ...` to take everything else", 0
+m_irrefutable:  db "this pattern does not match every value, so it cannot be used here", 10, "note: for example, it does not match `%s`", 10, "help: use `case`, which can say what to do with the rest", 0
 ; pieces of text
 s_character:    db "character", 0
 s_whole:        db "whole number", 0
@@ -690,9 +692,31 @@ lower_case:
 .searched:
     test r15d, r15d
     jns .have_case
+    mov rdi, [r12+Pat.name]           ; no such case: the closest of the enum's cases is offered
+    call near_start
+    xor r15d, r15d
+.near_loop:
+    cmp r15d, [r14+TypeDecl.ncases]
+    jge .near_done
+    movsxd rax, r15d
+    imul rax, rax, CaseDecl_size
+    add rax, [r14+TypeDecl.cases]
+    mov rdi, [rax+CaseDecl.name]
+    call near_try
+    inc r15d
+    jmp .near_loop
+.near_done:
+    call near_help
+    mov r9, rax
     mov rcx, [r14+TypeDecl.name]
     mov r8, [r12+Pat.name]
     ERROR_AT r12+Pat.loc, m_no_case
+    mov rdi, [r14+TypeDecl.loc]       ; note_at(d->loc, "`%s` is declared here", d->name)
+    mov esi, [r14+TypeDecl.loc+8]
+    lea rdx, [m_declared_here]
+    mov rcx, [r14+TypeDecl.name]
+    xor eax, eax
+    call note_at
     jmp .fail
 .have_case:
     mov [rbp-56], r15d
@@ -884,6 +908,14 @@ lower_struct:
     ERROR_AT r12+Pat.loc, m_never
     jmp .fail
 .no_such_type:
+    mov rdi, [r12+Pat.name]           ; the closest type of the module is offered
+    call near_start
+    mov rdi, [rbx+FnCtx.mod]
+    mov esi, 2
+    xor edx, edx
+    call near_syms
+    call near_help
+    mov r8, rax
     mov rcx, [r12+Pat.name]
     ERROR_AT r12+Pat.loc, m_no_type
     jmp .fail
@@ -956,9 +988,19 @@ lower_struct:
     mov [rbp-72], rax
     test rax, rax
     jne .have_field
-    mov rdi, r14                      ; no such field
+    movsxd rax, dword [rbp-56]        ; no such field: the closest field is offered
+    mov rdx, [r12+Pat.fields]
+    mov rdi, [rdx+rax*8]
+    call near_start
+    mov rdi, r14
+    mov esi, 1
+    call near_members
+    call near_help
+    mov [rbp-72], rax                 ; (f is null here; its slot holds the help text)
+    mov rdi, r14
     call type_str
     mov rcx, rax
+    mov r9, [rbp-72]
     movsxd rax, dword [rbp-56]
     mov rdx, [r12+Pat.fields]
     mov r8, [rdx+rax*8]
@@ -3438,6 +3480,83 @@ stmt_push:
     pop rbx
     ret
 
+; static void declare_loosely(FnCtx *ctx, Pat *p)      rdi = ctx, rsi = p
+;   The names of a pattern that was refused are still declared, with no known type, so
+;   that the body of its arm is not filled with "there is no variable" errors it caused:
+;   the pattern's own name (P_BIND, P_AS), then its rest name, then the patterns inside.
+;   rbx = ctx, r12 = p, r13d = i, r14 = names[i]
+declare_loosely:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 24
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.name_loop:
+    mov r14, [r12+Pat.rest_name]      ; names[1] = p->rest_name
+    cmp r13d, 1
+    je .have_name
+    xor r14d, r14d                    ; names[0] = p->name for P_BIND and P_AS
+    mov eax, [r12+Pat.kind]
+    cmp eax, P_BIND
+    je .own_name
+    cmp eax, P_AS
+    jne .have_name
+.own_name:
+    mov r14, [r12+Pat.name]
+.have_name:
+    test r14, r14
+    je .name_next
+    mov rdi, r14
+    lea rsi, [s_underscore]
+    ccall strcmp
+    test eax, eax
+    je .name_next
+    mov rdi, rbx
+    mov rsi, r14
+    xor edx, edx
+    call lookup_local
+    test rax, rax
+    jne .name_next
+    mov rdi, rbx                      ; declare_local(ctx, name, t_error, p->loc, true, true)->used = true
+    mov rsi, r14
+    mov rdx, [t_error]
+    mov rcx, [r12+Pat.loc]
+    mov r8d, [r12+Pat.loc+8]
+    mov r9d, 1
+    mov qword [rsp], 1
+    call declare_local
+    mov byte [rax+CVar.used], 1
+.name_next:
+    inc r13d
+    cmp r13d, 2
+    jl .name_loop
+    mov rsi, [r12+Pat.inner]
+    test rsi, rsi
+    je .subs
+    mov rdi, rbx
+    call declare_loosely
+.subs:
+    xor r13d, r13d
+.sub_loop:
+    cmp r13d, [r12+Pat.nsubs]
+    jge .done
+    mov rax, [r12+Pat.subs]
+    mov rdi, rbx
+    mov rsi, [rax+r13*8]
+    call declare_loosely
+    inc r13d
+    jmp .sub_loop
+.done:
+    add rsp, 24
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; static void arm_one(ArmState *as, Arm *arm)      rdi = as, rsi = arm
 ;   Checks one arm: lowers its patterns, reports an unreachable arm, and emits
 ;   `if (!done && <tests>) { <bindings>; [if (guard)] { done = true; <body> } }`.
@@ -3586,7 +3705,16 @@ arm_one:
 .failed_arm:                          ; still check the body, so its own mistakes are reported
     lea rax, [rbp-64]
     mov [r13+FnCtx.out], rax
-    jmp .guard_and_body
+    xor r15d, r15d                    ; with the names of its patterns declared loosely
+.loose_loop:
+    cmp r15d, [r12+Arm.npats]
+    jge .guard_and_body
+    mov rax, [r12+Arm.pats]
+    mov rdi, r13
+    mov rsi, [rax+r15*8]
+    call declare_loosely
+    inc r15d
+    jmp .loose_loop
 
 .several:                             ; alternatives sharing one body
     mov rdi, rbx
@@ -4236,6 +4364,13 @@ missing_report:
     mov edx, 9
     ccall strncmp
     mov r15d, eax
+    lea rdi, [rbp-88]                 ; the only missing example is `_`: nothing can be named
+    call sb_str
+    mov rdi, rax
+    lea rsi, [s_underscore]
+    ccall strcmp
+    test eax, eax
+    je .cover_any
     lea rdi, [rbp-88]
     call sb_str
     mov r9, rax
@@ -4246,7 +4381,15 @@ missing_report:
 .plural:
     mov rcx, r14
     ERROR_AT r13, m_not_cover
-    mov byte [rbx+FnCtx.flow+Flow.dead], 0
+    jmp .out
+.cover_any:
+    lea r8, [s_es]
+    test r15d, r15d
+    jne .plural_any
+    lea r8, [s_empty]
+.plural_any:
+    mov rcx, r14
+    ERROR_AT r13, m_not_cover_any
 .out:
     lea rsp, [rbp-40]
     pop r15
@@ -4444,8 +4587,7 @@ bind_pattern:
     test rax, rax
     je .names
     mov rcx, [rax]
-    ERROR_AT r12+Pat.loc, m_irrefutable
-    jmp .out
+    ERROR_AT r12+Pat.loc, m_irrefutable   ; the names are declared all the same
 .names:
     mov rdi, r15
     call has_names

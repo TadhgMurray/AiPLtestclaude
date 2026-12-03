@@ -42,14 +42,14 @@ str_lang_c:         db "C", 0
 str_lang_cpp:       db "C++", 0
 str_ref_word:       db "`ref` ", 0
 str_empty:          db 0
-str_bad_param:      db "a %s%s parameter cannot be handed to %s; numbers, `bool`, `string`, lists of numbers and the import's own types can", 0
-str_bad_ret:        db "a foreign function cannot give back a `%s` from %s; numbers, `bool`, `string` and the import's own types can", 0
+str_bad_param:      db "a %s%s parameter cannot be handed to %s", 10, "note: numbers, `bool`, `string`, lists of numbers and the import's own types can", 0
+str_bad_ret:        db "a foreign function cannot give back a `%s` from %s", 10, "note: numbers, `bool`, `string` and the import's own types can", 0
 str_dollar_digit:   db "in the foreign expression, `$` must be followed by a parameter's number", 0
 str_dollar_range:   db "the foreign expression uses `$%d`, but the parameters are numbered %d to %d", 0
-str_py_arg:         db "a `%s` cannot be handed to Python; numbers, `bool`, text, lists, maps, tuples and `none` can", 0
+str_py_arg:         db "a `%s` cannot be handed to Python", 10, "note: numbers, `bool`, text, lists, maps, tuples and `none` can", 0
 str_py_ref:         db "`ref` cannot be used when calling Python", 0
 str_py_between:     db "`%s` cannot be used between a `%s` and a `%s`", 0
-str_py_binop:       db "`%s` cannot be used on Python values; convert them first, as in `int(x)`", 0
+str_py_binop:       db "`%s` cannot be used on Python values", 10, "help: convert them first, as in `int(x)`", 0
 str_py_full:        db "write this out in full for a Python value: `x[k] = x[k] + ...`", 0
 str_py_into:        db "cannot assign into this", 0
 
