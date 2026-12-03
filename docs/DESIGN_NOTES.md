@@ -1,8 +1,8 @@
 # Design notes
 
 Proposals for CSafe after version 1, written in answer to the review logged in
-[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1
-and C2, which are marked done with what was built. Each
+[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
+C2 and R1, which are marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -15,7 +15,7 @@ In the order I would do them:
 |---|---|---|---|---|
 | D1 | Prove the standard library once; give the prover a step budget | Review row 7 (build time) | Medium | Do first |
 | G1 | A proof ratchet: fail the build when a proved obligation becomes a checked one | Row 2 (keeps it true over time) | Small | Do |
-| R1 | `using` blocks and a `Closable` interface | Row 6 (cleanup) | Medium | Do |
+| R1 | `using` blocks and a `Closable` interface | Row 6 (cleanup) | Medium | Done |
 | T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Done |
 | Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
 | C2 | Threads in natively built programs | Row 5 | Medium | **Done** |
@@ -313,6 +313,37 @@ learned.
 
 **Cost.** One statement, one interface, one warning. The block's exits are already
 known to the compiler, since `lock` needs them.
+
+**Done** (SPEC §8.9, §5.4, §16), as proposed, with these choices:
+
+- The checker writes the `close()` calls into the program where the block is left, so
+  neither code generator nor the prover has anything new to learn. `return e` works out
+  `e` first, then closes. `break` and `continue` close only the blocks inside the loop
+  they leave. A later resource whose `try` fails closes the earlier ones.
+- `return` inside `using` is never a tail call, and `tail return` there is an error:
+  the closes come after the call.
+- `yield` inside `using` is an error. Whoever reads the stream may stop asking, and the
+  value would never be closed. The message says to collect the values and `yield` them
+  after the block.
+- The name is fixed inside the block. The value may be a class, a struct or an enum
+  that provides `Closable`, or a variable of the interface itself.
+- The warning is given for a local whose value is made in the function and is never
+  closed, returned, stored or passed on. Calling its methods does not count as passing
+  it on.
+- Use after close: the prover tracks whole numbers, not truth values, so `File` and
+  `Process` keep `int open` and say `requires open == 1`. To make later uses proved,
+  the prover learned two things. A method's `requires` about its own object's fields
+  holds for the object it was called on after the call. And the compiler now works
+  out which fields of which classes each function may write, so a call drops only the
+  facts about those. The first use of a file that came from elsewhere is tested; later
+  ones are proved until something may change `open`. Uses inside a generator are
+  tested each time.
+- The library came with it: `fs.open` and `File` (lines, text, bytes, `seek`,
+  `flush`), `fs.read_bytes` and `write_bytes`, `fs.make_dir`, and the module `process`
+  (`run`, and `start` for a `Process` to talk to). A failure gives the system's reason.
+  Programs are started with no shell. Both code generators reach the same few
+  built-ins on file descriptors.
+- `Mutex` is unchanged: `lock (m) as x { }` already ends on every way out.
 
 ### L1. What could be cut
 

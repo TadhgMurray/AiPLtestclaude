@@ -1430,6 +1430,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         return;
     case S_FUNC:
         check_nested_func(ctx, s);
+        return;
     case S_USING:
         check_using(ctx, s);
         return;

@@ -56,6 +56,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `Name()` when every field has a default, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
+| Closing | `using (File f = …) { }` closes what it declares on every way out of the block (end, `return`, `break`, `continue`, `try`), in reverse order, by calls written where the block is left; types that must be closed provide `Closable`, and a local of such a type that nothing closes is warned about | §8.9, §5.4 |
 | Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
 | Contracts | `requires`, `ensures` (with `result` and `old(e)`), loop `invariant`, `decreases`, class `invariant`, `assert` (must be proved), `check` (tested at run time), `forall`/`exists` | §11.3, §8.7 |
@@ -95,12 +96,13 @@ Written in CSafe (`lib/`, 1,270 lines), except for a few built-ins of the compil
 
 | | |
 |---|---|
-| Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Mutex`, `Atomic`, `Py` |
+| Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Closable`, `Mutex`, `Atomic`, `Py` |
 | Lists | `push`, `pop`, `insert`, `remove_at`, `clear`, `sort`, `reverse`, `contains`, `index_of`, `first`, `last`, `min`, `max`, `map`, `filter`, `reduce`, `sum`, `join` |
 | Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes`, `char_at`, `repeat` (and `s * n`), `pad_left`, `pad_right`, `lines`, `is_empty` |
 | Maps and sets | `get`, `remove`, `contains`, `clear`, `keys`, `values`; `add`, `items` |
 | `math` | `pi`, `e`, roots, powers, trigonometry, logarithms, rounding |
-| `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `list_dir`, `file_exists`, `remove`, each giving a `Result` |
+| `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `read_bytes`, `write_bytes`, `list_dir`, `make_dir`, `file_exists`, `remove`, each giving a `Result`; `open` gives a `File` (`read_line`, `lines`, `read`, `read_all`, `read_bytes`, `read_all_bytes`, `write`, `write_bytes`, `flush`, `seek`, `position`, `close`); errors give the system's reason |
+| `process` | `run` (status, output and error output, with no shell); `start` gives a `Process` to talk to, closed by `using` |
 | `os`, `time`, `random` | `args`, `env`, `exit`; `now`, `clock`, `sleep`; `random`, `rand_int`, `seed`, `choice`, `shuffled` |
 | `json` | The enum `Json`; `parse` (all of RFC 8259, errors with line and column, at most 256 levels of nesting), `to_text`, `pretty`; `field`, `item`, `lookup`, `kind`, `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` |
 | `path` | POSIX paths as text: `is_absolute`, `join`, `join_all`, `dir`, `base`, `stem`, `ext`, `split`, `names`, `normalize`, `relative` |
@@ -129,7 +131,7 @@ allocation for every short string (`words`).
 |---|---|---|
 | The prover learning about one element from a known `forall`; proving `exists`; facts about map keys; what a result satisfies without `ensures`; `decreases` across functions that call each other; a hand-off to Z3 | Not built (the rest of stage 6) | SPEC §11.7, §21 |
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
-| Cleanup that runs by itself (files, locks) | Not in the language; proposal R1 | SPEC §21 |
+| Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
 | Overloading, named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
@@ -151,13 +153,14 @@ unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
 
 These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
 document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6,
-and so is C2 (threads in natively built programs); none of the others is started or decided.
+and so are C2 (threads in natively built programs) and R1 (`using`, SPEC §8.9); none of
+the others is started or decided.
 
 | # | Plan | Why | Size |
 |---|---|---|---|
 | D1 | Prove the standard library once and store the result; a step budget for each obligation | Build time: almost all of it is the library proved again | Medium |
 | G1 | A proof ratchet: the build fails when something that was proved becomes checked | Keeps "proved" true as the code changes | Small |
-| R1 | `using (File f = …) { }` and a `Closable` interface | Files and locks that close themselves, with no hidden code | Medium |
+| R1 | **Done.** `using (File f = …) { }` and a `Closable` interface. SPEC §8.9 | Files and programs that close themselves, with no hidden code | Medium |
 | Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
 | C2 | Threads in natively built programs | **Done.** Natively built programs run parallel code on the pool of worker threads. The two generators differ only in speed, and in foreign code | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
@@ -179,7 +182,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 | A3 | **Done.** **The values in a failed contract**: `` = note: `b` is 0 `` under `requires failed`; the operands of an overflow in its headline. Both code generators; a test that passes costs what it did. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) | The stop report now shows where and how the program got there; this is the what | Small |
 | A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
-| A6 | **Library, written in CSafe: binary files, `process`** (`json` and `path` are done) | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
+| A6 | **Done.** **Library, written in CSafe: binary files, `process`** (`json` and `path` came first). `fs.open` and `File`, `fs.read_bytes` and `write_bytes`, `process.run` and `start`; SPEC §16 | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
 | A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |
 | A8 | **Repository basics**: a licence, `csafe --version`, `make install`, a grammar file for editor colouring | Needed before anyone else uses it; each is an hour | Small |
 | A9 | **Examples**: ten real programs in `examples/` (a word count, a JSON printer, a ray tracer with `parallel for`, a script that uses a pip package) | Tests show that features work; examples show what the language is for, and find what is awkward | Small |

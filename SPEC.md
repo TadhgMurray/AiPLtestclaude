@@ -165,8 +165,8 @@ exists    false     fixed     float     for       forall    if
 import    in        int       interface invariant is        lock
 map       none      override  parallel  private   ptr       reduce
 ref       requires  return    set       stream    strict    string
-struct    super     tail      this      true      try       var
-void      weak      where     while     yield
+struct    super     tail      this      true      try       using
+var       void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
@@ -586,6 +586,16 @@ A class, struct or enum lists the interfaces it provides after `:`, as in `enum 
 
 Built-in interfaces: `Equal` (has `==`), `Ordered` (has `<`), `Hashable` (can be a map key), `Printable` (has a text form). Built-in value types provide all that make sense for them. Structs and enums provide `Equal`, `Hashable` and `Printable` automatically when their parts do.
 
+`Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or enum that lists it is what `using` takes ([8.9](#89-using)).
+
+```
+interface Closable {
+    void close();
+}
+```
+
+A local variable whose type provides `Closable` should be closed by something. When its value is made in the function and is never closed, returned, stored or passed on, the compiler warns: `` `f` is never closed; declare it in `using` ``.
+
 ### 5.5 Generics
 
 A function or type can be written once for any type, using a placeholder that stands for the type.
@@ -813,7 +823,7 @@ add_twice(ref nums, 7);     // nums is now [1, 7, 7]
 - `return value;` ends the function and gives back the value. Every path through a non-`void` function must end in a `return`.
 - Several values are returned as a tuple ([4.6](#46-tuples)).
 - **Tail calls.** A call is a *tail call* when it is the last thing a function does: `return f(x);`. Tail calls always reuse the current function's stack space, so a function that calls itself this way runs like a loop and cannot run out of stack. This is a guarantee, not an optimization that may or may not happen.
-- **`tail return f(x);`** states that you are relying on this. It is an error if the call is not actually a tail call, for example `tail return 1 + f(x);`.
+- **`tail return f(x);`** states that you are relying on this. It is an error if the call is not actually a tail call, for example `tail return 1 + f(x);`, or a `return` inside `using`, where values are closed after the call ([8.9](#89-using)).
 - **`return case (x) { ... };`** returns from each arm ([8.6](#86-case)). A call that gives an arm's value is a tail call there. `tail return case` states that you rely on it: then every arm whose value is a call must make a tail call, and at least one arm must have a call.
 
 ### 7.4 Bodies by cases
@@ -1059,6 +1069,39 @@ The condition of an `assert` must have no effects, like every contract ([11.3](#
 ### 8.8 Blocks
 
 `{ ... }` groups statements and opens a scope ([6.4](#64-scope)).
+
+### 8.9 `using`
+
+`using` declares values that must be closed, and closes them when its block is left.
+
+```
+using (fs.File f = try fs.open("data.txt")) {
+    for line in f.lines() { print(line); }
+}
+
+using (fs.File src = try fs.open(a), fs.File dst = try fs.open(b, "w")) {
+    try dst.write(src.read_all());
+}
+```
+
+- Each declaration is written as a variable is ([6.1](#61-declaring)) and must have a value. Its type must provide `Closable` ([5.4](#54-interfaces)): a class, a struct or an enum. Patterns are not allowed.
+- The body is a `{ }` block. The names are visible only inside it.
+- A declared name is fixed inside the block: it cannot be assigned or passed as `ref`. So the value closed is the value that was given.
+- `close()` is called once for each value, on every way out of the block: its end, `return`, `break` and `continue` that leave it, and a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes.
+- Several values are closed in the reverse of the order they were declared. If a later declaration fails, through a `try` that passes its error up, the ones before it are closed.
+- `return e;` works out `e` first, then closes. So `return f.read_all();` reads before the file is closed.
+- `break` and `continue` close only the values of `using` blocks inside the loop they leave.
+- A stop ([11.8](#118-stops)) does not close anything: the program ends at once.
+- A `return` inside `using` is never a tail call: the closes come after the call. `tail return` there is an error ([7.3](#73-returning)).
+- `yield` cannot be used inside `using`. Whoever reads the stream may never ask for the next value, and the value would then never be closed. Collect the values inside the block, and `yield` them after it.
+- `using` does not stop the block from calling `close()` itself. Whether a second `close()` does harm is up to the type: the library's `File` and `Process` do nothing the second time.
+
+**Using a value after it is closed.** The language has no rule for it; a type states it with contracts, as the library does. `fs.File` and `process.Process` keep a private field `open`, every method but `close` has `requires open == 1`, and `close` has `ensures open == 0`. Using a file after `close` is then an ordinary obligation ([11.1](#111-obligations)):
+
+- The first use of a value that came from elsewhere is tested when running: nothing is known about it yet.
+- After that call the requirement is known. Later uses are proved, for as long as nothing runs that may change `open`. A method that changes only other fields keeps it known; so does a call that changes only objects of other classes.
+- A call that may change the `open` of some object of that class, or calls through something unknown, drops the fact, and the next use is tested again.
+- In `strict` code each of these must be proved.
 
 ---
 
@@ -1364,7 +1407,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the conditions of the enclosing `if`, `while` and `case` arms, and the negation of earlier ones,
 - the pattern that matched, in a `case` arm and where `x is P` is known true: a list pattern gives the list's least length, a range its bounds, and the arm's `if` condition holds,
 - `check`, `assert`, and the function's own `requires`,
-- the `ensures` of functions that were called,
+- the `ensures` of functions that were called, and the `requires` of a method about the fields of its own object, which holds for the object it was called on once the call is made,
 - loop invariants, written or worked out,
 - the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
 - the values of `fixed` variables and literals,
@@ -1377,7 +1420,7 @@ A fact about a variable is dropped when the variable, or any part of it, is assi
 
 Because lists, maps, structs and the other values can change only through their own name ([4.10](#410-values-and-shared-objects)), nothing else can invalidate a fact about them.
 
-Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what.
+Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything.
 
 ### 11.7 Reach of the prover
 
@@ -1784,7 +1827,8 @@ The standard library is written in CSafe. This list is the planned starting poin
 | Module | Holds |
 |---|---|
 | `math` | `sqrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc` (all take and give `float`), and the constants `pi` and `e`. |
-| `fs` | `read_file(path)`, `read_lines(path)`, `write_file(path, text)`, `append_file(path, text)`, `list_dir(path)`, `remove(path)`: each gives a `Result` whose failure is a message. `file_exists(path)` gives a `bool`. |
+| `fs` | `read_file(path)`, `read_lines(path)`, `write_file(path, text)`, `append_file(path, text)`, `list_dir(path)`, `remove(path)`, `make_dir(path)`: each gives a `Result` whose failure is a message. `read_bytes(path)` and `write_bytes(path, data)` are the same for a whole file of bytes. `file_exists(path)` gives a `bool`. `open(path, mode = "r")` gives a `Result[File, string]`; see below. |
+| `process` | `run(program, args = [], input = "")` gives a `Result[Output, string]`. `start(program, args = [])` gives a `Result[Process, string]`. See below. |
 | `os` | `args()`: the program's arguments. `env(name)`: an environment variable as a `string?`. `exit(status)`. |
 | `time` | `now()`: seconds since 1970. `clock()`: a clock that only moves forward, for measuring. `sleep(seconds)`. |
 | `random` | `random()`: a `float` from 0 up to 1. `rand_int(lo, hi)`. `choice(xs)`. `shuffled(xs)`. `seed(n)` makes the sequence repeat. |
@@ -1792,6 +1836,35 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `path` | POSIX paths as text; none of them touches the disk. `is_absolute(p)`, `join(a, b)`, `join_all(parts)`, `dir(p)`, `base(p)`, `stem(p)`, `ext(p)`, `split(p)` (the pair `(dir, base)`), `names(p)`, `normalize(p)` (removes `.`, `//` and `x/..`; `..` at the root goes), `relative(target, from)` (a `string?`). |
 
 `Mutex` and `Atomic` ([13.4](#134-locks)) and `Py` ([15.2](#152-python)) are always available, without an import.
+
+**Files**
+
+`fs.open(path, mode)` opens a file. The mode is `"r"` (read), `"w"` (write; the file is emptied first, and made if it is missing), `"a"` (write at the end; made if missing), or one of these with `+` to both read and write. Any other mode is an `Err`. A failure gives the system's reason: `` cannot open `data.txt`: No such file or directory ``. A directory cannot be opened.
+
+A `File` provides `Closable` and is meant to be declared in `using` ([8.9](#89-using)). Every method but `close` requires the file to be open.
+
+| Method | Gives | Notes |
+|---|---|---|
+| `read_line()` | `string?` | The next line without its `"\n"`; `none` at the end |
+| `lines()` | `stream[string]` | The lines that are left |
+| `read(n)` | `string` | Up to `n` bytes of text; never ends inside a character unless the file does |
+| `read_all()` | `string` | Everything that is left |
+| `read_bytes(n)` | `byte[]` | Up to `n` bytes; fewer only at the end |
+| `read_all_bytes()` | `byte[]` | Everything that is left |
+| `write(text)`, `write_bytes(data)` | `Result[int, string]` | How many bytes were written |
+| `flush()` | `Result[bool, string]` | Asks the system to put what was written on the disk |
+| `seek(pos)` | `Result[int, string]` | Moves to a byte position counted from the start |
+| `position()` | `int` | Where the next read or write starts; -1 for a pipe |
+| `failure()` | `string?` | Why the last read failed. A failed read ends the reading as the end of the file does |
+| `close()` | nothing | Closing again does nothing |
+
+Reading goes through a buffer of the `File`'s own. Writing goes to the system at once, so nothing waits in the program to be written.
+
+**Programs**
+
+`process.run(program, args, input)` starts a program, gives it `input`, waits for it to end, and gives an `Output`: its exit status `status` (128 and the signal's number if a signal ended it), and the text it wrote, `out` and `err`. There is no shell between: each argument reaches the program as it was given, and a name without `/` is looked for in `PATH`. A program that cannot be started is an `Err`; one that ends with a status other than 0 is `Ok`. Input and output go on at the same time, so neither side waits on a full pipe.
+
+`process.start(program, args)` gives a `Process` that runs while this program talks to it. It provides `Closable`. `write(text)` gives it input, `close_input()` ends its input, and `read_line()`, `lines()` and `read_all()` read its output. Its error output is this program's own. `wait()` ends its input, closes its output, waits for it to end and gives its exit status. `close()` does what `wait()` does, if that has not happened yet. Every method but `close` requires that neither has happened.
 
 ---
 
@@ -2055,11 +2128,13 @@ statement   = vardecl | assignment | if | while | for | case | return
             | "yield" expr ";"
             | "parallel" ( for | block )
             | "lock" "(" expr ")" "as" name block
+            | "using" "(" resource { "," resource } ")" block
             | block
             | expr ";" ;
 
 vardecl     = [ "fixed" ] type name [ "=" expr ] ";"
             | ( "var" | "fixed" ) ( name | pattern ) "=" expr ";" ;
+resource    = ( [ "fixed" ] type | "var" | "fixed" ) name "=" expr ;
 assignment  = target { "," target } assignop expr { "," expr } ";"
             | target ( "++" | "--" ) ";" ;
 assignop    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%="
@@ -2203,7 +2278,7 @@ Writing this document required choices that had not been discussed. Each can be 
 - `callcc` and other first-class continuations. Decided against.
 - Function overloading and operator overloading.
 - `do ... while`, `goto`, and labelled `break`.
-- User-written code that runs when an object is released.
+- User-written code that runs when an object is released. What must be closed is closed by `using`, where the call can be seen ([8.9](#89-using)).
 - Catching a stop.
 - Named arguments at calls.
 - Building a CSafe library as a package that Python can import.

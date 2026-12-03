@@ -105,7 +105,7 @@ The specification describes eight build stages. This table says where the implem
 | Stage | Content | State |
 |---|---|---|
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
-| 2 | Memory management as specified, standard library, generators | Done: reference counting, copy-on-change, a fast small-block allocator, generators, `weak` fields, `--leak-check`, the `fs`/`os`/`time`/`random` modules, and later the `json` and `path` modules |
+| 2 | Memory management as specified, standard library, generators | Done: reference counting, copy-on-change, a fast small-block allocator, generators, `weak` fields, `--leak-check`, the `fs`/`os`/`time`/`random` modules, and later the `json` and `path` modules, files kept open (`fs.open`, closed by `using`) and the `process` module |
 | 3 | The prover | First version done: see below |
 | 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
@@ -156,7 +156,7 @@ Every program in `tests/reject` and 48 more in `tests/messages` are compared wit
 
 `csafe build --explain file.csafe` prints, for each function, how many obligations it has, how many were proved, and which are still checked at run time. A proved obligation has no test in the generated code.
 
-What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
+What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. That includes using a file after `close`: `File` says so with `requires open == 1`, and after the first use of a file the later ones are proved until something may close it. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
 
 It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`.
 
