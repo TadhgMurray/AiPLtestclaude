@@ -16,10 +16,11 @@
 default rel
 bits 64
 
-extern xalloc, xgrow, xstrndup, xfmt, fatal
+extern xalloc, xgrow, xstrndup, xfmt, fatal, show_warnings
 extern check_program, prove_program, prove_report, emit_c_program
 extern rt_load_image, x64_build
 extern lib_dir, quiet_warnings, opt_strict, opt_checked, opt_leak_check, opt_no_prove
+extern message_color, message_json
 extern program_uses_python, program_uses_threads, foreign_imports, foreign_cpp_source
 extern strcmp, strlen, strrchr, strtok, atoi, getenv, readlink, dirname
 extern fork, execvp, waitpid, _exit, exit, unlink, close, prctl, signal
@@ -40,6 +41,8 @@ s_usage:
     db "  --emit-c PATH   also keep the generated C at PATH", 10
     db "  --opt N         C optimization level 0-3 (default 2)", 10
     db "  --quiet         do not print warnings", 10
+    db "  --color WHEN    colour in messages: `auto` (the default: only on a terminal), `always`, `never`", 10
+    db "  --messages HOW  `text` (the default), or `json`: one JSON object per message, for editors", 10
     db "  --explain       print what was proved and what is still checked at run time", 10
     db "  --strict        every obligation must be proved", 10
     db "  --checked       test proved obligations at run time anyway (to check the prover)", 10
@@ -56,6 +59,13 @@ s_native:       db "native", 0
 s_c:            db "c", 0
 s_opt:          db "--opt", 0
 s_quiet:        db "--quiet", 0
+s_color:        db "--color", 0
+s_always:       db "always", 0
+s_never:        db "never", 0
+s_auto:         db "auto", 0
+s_messages:     db "--messages", 0
+s_json:         db "json", 0
+s_text:         db "text", 0
 s_explain:      db "--explain", 0
 s_strict:       db "--strict", 0
 s_checked:      db "--checked", 0
@@ -99,6 +109,8 @@ s_blanks:       db " ", 9, 10, 0
 ; messages
 m_cannot_start: db "cannot start `%s`", 0
 m_cannot_run:   db "csafe: cannot run `%s`", 10, 0
+m_color:        db "unknown `--color` setting `%s` (use `auto`, `always` or `never`)", 0
+m_messages:     db "unknown `--messages` setting `%s` (use `text` or `json`)", 0
 m_no_install:   db "cannot find where the compiler is installed", 0
 m_leak_native:  db "`--leak-check` needs `--backend c`: the native code generator does not count objects", 0
 m_no_tmp:       db "cannot create a temporary file", 0
@@ -933,6 +945,60 @@ main:
     jmp .next
 .not_opt:
     OPT_FLAG s_quiet, [quiet_warnings]
+    OPT_VALUE s_color, .not_color     ; --color always | never | auto
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [s_always]
+    ccall strcmp
+    test eax, eax
+    jne .not_always
+    mov dword [message_color], 1
+    jmp .next
+.not_always:
+    mov rdi, r15
+    lea rsi, [s_never]
+    ccall strcmp
+    test eax, eax
+    jne .not_never
+    mov dword [message_color], 2
+    jmp .next
+.not_never:
+    mov rdi, r15
+    lea rsi, [s_auto]
+    ccall strcmp
+    test eax, eax
+    jne .bad_color
+    mov dword [message_color], 0
+    jmp .next
+.bad_color:
+    lea rdi, [m_color]
+    mov rsi, r15
+    xor eax, eax
+    call fatal
+.not_color:
+    OPT_VALUE s_messages, .not_messages ; --messages json | text
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [s_json]
+    ccall strcmp
+    test eax, eax
+    jne .not_json
+    mov byte [message_json], 1
+    jmp .next
+.not_json:
+    mov rdi, r15
+    lea rsi, [s_text]
+    ccall strcmp
+    test eax, eax
+    jne .bad_messages
+    mov byte [message_json], 0
+    jmp .next
+.bad_messages:
+    lea rdi, [m_messages]
+    mov rsi, r15
+    xor eax, eax
+    call fatal
+.not_messages:
     OPT_FLAG s_explain, [r14+O_explain]
     OPT_FLAG s_strict, [opt_strict]
     OPT_FLAG s_checked, [opt_checked]
@@ -1007,6 +1073,7 @@ main:
     mov rdi, [r14+O_file]
     call check_program
     call prove_program
+    call show_warnings
     cmp byte [r14+O_explain], 0
     je .checked_only
     call prove_report
