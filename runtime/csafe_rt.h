@@ -45,7 +45,12 @@
 CS_PAR_STORAGE int cs_par_active;       // not zero while tasks are running
 // (The read is an acquire: a task that sees a count of one, and so changes storage in place,
 // is then ordered after the other tasks' last uses of that storage, which ended with their release.)
+// On x86 the acquire is the same instruction as a plain read, so the flag is not looked at there.
+#if defined(__x86_64__) || defined(__i386__)
+#define CS_RC(p) __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE)
+#else
 #define CS_RC(p) (__builtin_expect(cs_par_active, 0) ? __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE) : (p)->rc)
+#endif
 #define CS_RC_INC(p) (__builtin_expect(cs_par_active, 0) ? (void)__atomic_fetch_add(&(p)->rc, 1, __ATOMIC_RELAXED) : (void)(p)->rc++)
 #define CS_RC_DEC0(p) (__builtin_expect(cs_par_active, 0) ? __atomic_sub_fetch(&(p)->rc, 1, __ATOMIC_ACQ_REL) == 0 : --(p)->rc == 0)
 #else
