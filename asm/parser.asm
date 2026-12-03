@@ -24,7 +24,7 @@ extern lex, tok_name, decode_char
 extern xalloc, xgrow, xstrndup, xfmt, intern
 extern sb_putc, sb_puts, sb_printf, sb_str
 extern src_text, src_path, error_at, near_start, near_try, near_help
-extern _setjmp, longjmp, snprintf, exit, strcmp, strchr, strlen, memchr, memcpy, strtoull
+extern _setjmp, longjmp, snprintf, exit, strcmp, strncmp, strstr, strchr, strlen, memchr, memcpy, strtoull
 
 global parse_file
 
@@ -155,16 +155,22 @@ paren_back:
 .done:
     ret
 
-; const char *habit_help(Parser *p)
+; const char *habit_help(Parser *p, bool lost)
 ;   rbx = p, r12 = t (the token the parser stopped at), r13 = prev (the token before
 ;   it, or NULL), r14 = word, r15 = loop index.
 ; A mistake that is a habit from another language gets an extra line saying what to
 ; write here. Returns "" or a text that starts with a line break and "help: ".
+; lost: the message is that something else was expected here, or that a word is not a
+; type; only then can the word have been meant as a reserved word.
+%define HH_LOST  0        ; bool lost
+%define HH_AT    8        ; &p->toks[at_word]: the token `word` was taken from
 habit_help:
-    FENTER 0
+    FENTER 16
     mov rbx, rdi
+    mov [rsp + HH_LOST], sil
     CUR rbx
     mov r12, rax
+    mov [rsp + HH_AT], rax
     xor r13d, r13d
     mov eax, [rbx + P.pos]
     test eax, eax
@@ -200,6 +206,7 @@ habit_help:
     cmp eax, T_IDENT
     jne .not_name_before
     mov r14, [r13 + Token.text]
+    mov [rsp + HH_AT], r13
     jmp .lookup
 .not_name_before:
     cmp eax, T_RPAREN
@@ -216,9 +223,10 @@ habit_help:
     cmp dword [rax + Token.kind], T_IDENT
     jne .lookup
     mov r14, [rax + Token.text]
+    mov [rsp + HH_AT], rax
 .lookup:
     test r14, r14
-    jz .incdec
+    jz .slip
     xor r15d, r15d
 .lookup_loop:
     mov rax, r15
@@ -238,6 +246,60 @@ habit_help:
     inc r15
     cmp r15, HABIT_WORDS
     jb .lookup_loop
+.slip:
+    test r14, r14
+    jnz .have_word
+    cmp dword [r12 + Token.kind], T_IDENT
+    jne .incdec
+    mov r14, [r12 + Token.text]
+.have_word:
+    cmp byte [rsp + HH_LOST], 0
+    je .incdec
+    ; a reserved word with a slip in it, where a statement or declaration starts:
+    ; `retunr 7;`, `clas C {`
+    mov rax, [rsp + HH_AT]
+    cmp rax, [rbx + P.toks]
+    jbe .starts                         ; no token before it
+    mov ecx, [rax - Token_size + Token.kind]
+    cmp ecx, T_SEMI
+    je .starts
+    cmp ecx, T_LBRACE
+    je .starts
+    cmp ecx, T_RBRACE
+    je .starts
+    mov ecx, [rax - Token_size + Token.loc + 4]
+    cmp ecx, [rax + Token.loc + 4]      ; before->loc.line < its own line
+    jge .incdec
+.starts:
+    ; a type first: `itn x` is `int x`, not `in x`
+    mov rdi, r14
+    call near_start
+    xor r15d, r15d
+.slip_types:
+    mov rdi, [habit_types + r15*8]
+    test rdi, rdi
+    jz .slip_types_done
+    call near_try
+    inc r15
+    jmp .slip_types
+.slip_types_done:
+    call near_help
+    cmp byte [rax], 0
+    jne .done
+    mov rdi, r14
+    call near_start
+    mov r15d, K_AS
+.slip_words:
+    mov edi, r15d
+    call tok_name
+    mov rdi, rax
+    call near_try
+    inc r15d
+    cmp r15d, K_F64
+    jle .slip_words
+    call near_help
+    cmp byte [rax], 0
+    jne .done
 .incdec:
     mov eax, [r12 + Token.kind]
     cmp eax, T_INC
@@ -316,7 +378,8 @@ habit_help:
 ; While speculating it longjmps to p->spec_jmp; otherwise it formats the message
 ; into a 512-byte buffer (as vsnprintf does in the C), reports it with
 ; error_at(loc, "%s%s", buf, help) and exits with status 1. help is "" when the
-; message has a second line of its own, otherwise habit_help(p).
+; message has a second line of its own, otherwise habit_help(p, lost), where lost
+; (r14d) says that the message starts "expected " or holds " is not a type".
 perr:
     cmp dword [rdi + P.spec], 0
     jle .report
@@ -341,6 +404,20 @@ perr:
     mov esi, 512
     xor eax, eax
     call snprintf
+    mov r14d, 1
+    lea rdi, [rsp + 16]
+    STRLIT rsi, "expected "
+    mov edx, 9
+    call strncmp
+    test eax, eax
+    jz .have_lost
+    lea rdi, [rsp + 16]
+    STRLIT rsi, " is not a type"
+    call strstr
+    test rax, rax
+    jnz .have_lost
+    xor r14d, r14d
+.have_lost:
     lea rdi, [rsp + 16]
     mov esi, 10
     call strchr
@@ -348,6 +425,7 @@ perr:
     test rax, rax
     jnz .have_help
     mov rdi, rbx
+    mov esi, r14d
     call habit_help
     mov r8, rax
 .have_help:
