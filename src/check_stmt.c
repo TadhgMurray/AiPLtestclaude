@@ -785,6 +785,20 @@ static void emit_class_invariants(FnCtx *ctx) {
     if (ctx->nclass_inv) emit_contract_checks(ctx, ctx->class_inv, ctx->nclass_inv, STOP_INVARIANT);
 }
 
+// What a function owes on the way out, for a `return` that is not written as one (`try`
+// handing a failure back): its `ensures`, with `result` standing for the value handed back,
+// and its class's invariants.
+void emit_exit_checks(FnCtx *ctx, CVar *result) {
+    FuncDecl *d = ctx->fn->decl;
+    if (d && d->nensures && !ctx->fn->is_ctor && !ctx->fn->is_lambda) {
+        CVar *save = ctx->result_var;
+        ctx->result_var = result;
+        emit_contract_checks(ctx, d->ensures, d->nensures, STOP_ENSURES);
+        ctx->result_var = save;
+    }
+    emit_class_invariants(ctx);
+}
+
 // A call of a function by itself, when the function has `decreases`: the measure worked
 // out for the new arguments must be smaller than it was on entry, and that one not negative.
 CExpr *wrap_decreases(FnCtx *ctx, CExpr *c, Loc loc) {

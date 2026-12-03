@@ -116,6 +116,7 @@ CVar *new_tmp(FnCtx *ctx, Type *type);
 CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner);
 void check_name_free(FnCtx *ctx, const char *name, Loc loc);
 void emit(FnCtx *ctx, CStmt *s);
+void emit_exit_checks(FnCtx *ctx, CVar *result);
 CStmt *cs_new(CSKind k, Loc loc);
 CStmt *cs_let(CVar *v, CExpr *e, Loc loc);
 CStmt *cs_expr(CExpr *e);

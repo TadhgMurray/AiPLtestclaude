@@ -1619,15 +1619,23 @@ CExpr *check_try(FnCtx *ctx, Expr *e) {
     mk->args[0] = errv;
     CStmt *r = cs_new(CS_RETURN, loc);
     r->e = mk;
-    // what the `using` blocks around this point close is closed before the failure is passed up
-    StmtVec leave = {0};
+    // this way out of the function owes what every `return` owes: what the `using` blocks
+    // around this point close is closed, and then the function's `ensures` and its class's
+    // invariants are tested (callers rely on both, whichever way the function returned)
+    StmtVec fail = {0};
     StmtVec *save = ctx->out;
-    ctx->out = &leave;
-    emit_using_closes(ctx, 0);
+    ctx->out = &fail;
+    if ((ctx->fn->decl && ctx->fn->decl->nensures) || ctx->nclass_inv) {
+        CVar *rv = new_tmp(ctx, rt);
+        emit(ctx, cs_let(rv, mk, loc));
+        emit_using_closes(ctx, 0);
+        emit_exit_checks(ctx, rv);
+        r->e = ce_var(rv, loc);
+    } else emit_using_closes(ctx, 0);
     ctx->out = save;
-    vec_push(leave, r);
-    c->body = leave.data;
-    c->nbody = leave.len;
+    vec_push(fail, r);
+    c->body = fail.data;
+    c->nbody = fail.len;
     vec_push(sv, c);
     CExpr *okv = ce_new(CE_ENUM_GET, v->type->args[0], loc);
     okv->a = ce_var(t, loc);

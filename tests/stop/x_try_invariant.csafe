@@ -1,0 +1,27 @@
+// 11.3: a class invariant is tested when a method finishes, also when it finishes
+// by `try` handing a failure back.
+Result<int, string> fail() { return Err("no"); }
+
+class Account {
+    int balance;
+    invariant balance >= 0; // STOP
+
+    Account(int start) requires start >= 0 { balance = start; }
+
+    Result<int, string> withdraw(int n) {
+        balance -= n;
+        fixed fee = try fail();
+        balance += n - fee;
+        return Ok(balance);
+    }
+}
+
+void main() {
+    fixed a = Account(10);
+    print(a.balance);
+    case (a.withdraw(40)) {
+        | Ok(v) => print(v);
+        | Err(why) => print(why);
+    }
+    print(a.balance);
+}
