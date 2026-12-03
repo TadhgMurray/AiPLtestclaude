@@ -660,7 +660,7 @@ static const char *sym_text(State *st, int sym) {
     for (int i = 0; i < b->key.nf; i++) {
         int f = b->key.f[i];
         if (!t) return NULL;
-        if (f == -3) continue;      // "holds a value": not a field
+        if (f == -3) return NULL;   // "holds a value": a number the source has no name for
         if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
         while (t->kind == TY_OPT) t = t->elem;
         if (f >= 1000) {

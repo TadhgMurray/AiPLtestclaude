@@ -88,7 +88,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
 | Tests | 553: 190 programs that must run and print exactly their output, 201 that must be refused with exactly their message, 90 that must stop (41 with their whole report), 49 message tests, 12 proof reports, 9 files whose `csafe test` output is compared whole, 2 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
-| Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
+| Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
 | Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
 
 ### 2.4 The standard library
@@ -179,7 +179,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 | # | Proposal | Why | Size |
 |---|---|---|---|
 | A1 | **`make test-all`, run on every push.** One target for the five set-ups of [1](#1-in-short), and a workflow that runs it | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
-| A2 | **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug. `tools/random_programs.py` and `tests/fuzz_compare.sh` are most of it | The same reason: the second compiler used to catch these | Small |
+| A2 | **Done.** **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug: `tests/fuzz_checked.sh` | The same reason: the second compiler used to catch these | Small |
 | A3 | **Done.** **The values in a failed contract**: `` = note: `b` is 0 `` under `requires failed`; the operands of an overflow in its headline. Both code generators; a test that passes costs what it did. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) | The stop report now shows where and how the program got there; this is the what | Small |
 | A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |

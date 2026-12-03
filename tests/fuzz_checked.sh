@@ -32,9 +32,9 @@ for ((s = FIRST; s < FIRST + COUNT; s++)); do
             # where the program stopped is said with the file's own name, the same in both builds
             stop=$(grep -m1 'stop:' "$DIR/$be.$mode.err")
             if [ "$rc" = 124 ] || [ "$rc" = 141 ] || [[ "$stop" == *"out of stack"* ]]; then
-                # cut off, or out of stack: how far the program got depends on the build, so only
-                # the start of what it printed is compared
-                { echo "no end: $([ -n "$stop" ] && echo "out of stack" || echo "cut off")"; head -n 40 "$DIR/$be.$mode.out"; } >"$DIR/$be.$mode.res"
+                # cut off, or out of stack: how far the program got (and which of the two ends it)
+                # depends on the build, so only the start of what it printed is compared
+                { echo "no end"; head -n 40 "$DIR/$be.$mode.out"; } >"$DIR/$be.$mode.res"
             else
                 { echo "exit $rc"; cat "$DIR/$be.$mode.out"; echo "$stop"; } >"$DIR/$be.$mode.res"
             fi
@@ -44,7 +44,7 @@ for ((s = FIRST; s < FIRST + COUNT; s++)); do
             same=$((same + 1))
             rc=$(head -1 "$DIR/$be.plain.res")
             [ "$rc" = "exit 70" ] && stopped=$((stopped + 1))
-            [[ "$rc" == "no end:"* ]] && slow=$((slow + 1))
+            [ "$rc" = "no end" ] && slow=$((slow + 1))
         else
             diff=$((diff + 1)); bad="$bad $be"
         fi

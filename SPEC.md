@@ -1419,7 +1419,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the `invariant` of a class, at the start of its methods and after a call before which it was shown to hold ([11.3](#113-contracts)),
 - optionals: whether a variable or field holds a value, and which, after `x = v`, `x = none`, or a test against `none`. An `ensures` of the form `result == none || c` gives `c` to a caller once the caller has found that the result is not `none`.
 
-Where the branches of an `if` meet again, the compiler keeps what holds on both sides: the bounds of each variable that changed, and how two changed variables stand to each other. After `if (c) { lo = mid + 1; } else { hi = mid; }` it still knows `lo <= hi` if that held at the end of each branch.
+Where the branches of an `if` meet again, the compiler keeps what holds on both sides: the bounds of each variable that changed, and how two changed variables stand to each other. After `if (c) { lo = mid + 1; } else { hi = mid; }` it still knows `lo <= hi` if that held at the end of each branch, and that `hi - lo` is smaller than it was before, which proves `decreases hi - lo` for a binary search.
 
 `a || b` is shown by showing `a`, or `b`, or `b` where `a` is false.
 
