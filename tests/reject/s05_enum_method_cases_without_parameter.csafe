@@ -1,0 +1,14 @@
+// Breaks 5.2: the cases of a method match its parameters, not `this`.
+enum Light {
+    Red, Green
+
+    int seconds() { // ERROR
+        | Red => return 30;
+        | Green => return 25;
+    }
+}
+
+int main() {
+    print(Light.Red.seconds());
+    return 0;
+}

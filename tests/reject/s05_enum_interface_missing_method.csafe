@@ -1,0 +1,13 @@
+// Breaks 5.4: an enum that lists an interface must have its methods.
+interface Named {
+    string name();
+}
+
+enum Light : Named { // ERROR
+    Red, Green
+}
+
+int main() {
+    print(Red);
+    return 0;
+}

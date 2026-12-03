@@ -1,0 +1,12 @@
+// Breaks 5.2: an enum has no fields; its cases carry its data.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+
+    string label; // ERROR
+}
+
+int main() {
+    print(Circle(1.0));
+    return 0;
+}

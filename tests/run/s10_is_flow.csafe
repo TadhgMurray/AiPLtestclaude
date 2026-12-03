@@ -1,0 +1,79 @@
+// Where the names a pattern test gives can be used: after `&&`, in the body of the `if` or
+// `while`, and after an `if` that leaves when the test fails. Optionals are narrowed the same way.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+float radius(Shape s) {
+    if (!(s is Circle(r))) { return -1.0; }
+    return r;
+}
+
+float width(Shape s) {
+    check (s is Rect(w, _)) else "not a rect";
+    return w;
+}
+
+// names from a `requires` can be used in the rest of the contract
+float diameter(Shape s) requires s is Circle(r) && r >= 0.0 {
+    return case (s) { | Circle(r) => 2.0 * r; | _ => 0.0; };
+}
+
+Result<int, string> half(int n) ensures result is Ok(v) && v * 2 == n || result is Err(_) {
+    if (n % 2 != 0) { return Err("{n} is odd"); }
+    return Ok(n / 2);
+}
+
+Result<int, string> quarter(int n) {
+    fixed h = try half(n);
+    return half(h);
+}
+
+int main() {
+    print(radius(Circle(3.0)));
+    print(radius(Rect(1.0, 1.0)));
+    print(width(Rect(2.5, 1.0)));
+    print(diameter(Circle(1.25)));
+
+    // a test may sit next to other tests that use the same names
+    for s in [Circle(1.0), Rect(2.0, 3.0)] {
+        if (s is Circle(r)) { print("circle {r}"); }
+        if (s is Rect(r, _)) { print("rect {r}"); }
+    }
+
+    // a `while` takes a list apart
+    int[] stack = [1, 2, 3];
+    int sum = 0;
+    while (stack is [top, ..below]) {
+        sum += top;
+        stack = below;
+    }
+    print(sum);
+
+    // optionals: after `x is none` fails, x is the value
+    int? maybe = 4;
+    if (maybe is 1..5) { print(maybe + 1); }
+    int? nothing = none;
+    if (nothing is none) { print("nothing"); }
+    if (!(maybe is none)) { print(maybe * 10); }
+
+    // Result values
+    for n in [8, 6, 3] {
+        fixed q = quarter(n);
+        if (q is Ok(v)) { print("quarter of {n} is {v}"); }
+        else if (q is Err(why)) { print("no quarter: {why}"); }
+    }
+
+    // a lambda inside the `if` may use the names
+    fixed s = Circle(1.5);
+    if (s is Circle(r)) {
+        fixed scale = (float k) => r * k;
+        print(scale(2.0));
+    }
+    // the test's value is a `bool` like any other
+    bool round = s is Circle(_);
+    print(round);
+    print([x is 1..3 for x in [0, 1, 2, 3]]);
+    return 0;
+}

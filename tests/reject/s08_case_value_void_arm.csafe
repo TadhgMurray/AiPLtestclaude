@@ -1,0 +1,12 @@
+// Breaks 8.7: every arm of a `case` that gives a value must give one.
+void greet() { print("hi"); }
+
+int main() {
+    fixed n = 1;
+    fixed v = case (n) {
+        | 1 => greet(); // ERROR
+        | _ => 0;
+    };
+    print(v);
+    return 0;
+}

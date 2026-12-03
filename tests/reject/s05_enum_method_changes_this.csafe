@@ -1,0 +1,15 @@
+// Breaks 5.2: a method of an enum cannot change the value it is called on.
+enum Light {
+    Red, Green
+
+    void next() {
+        this = Green; // ERROR
+    }
+}
+
+int main() {
+    var l = Red;
+    l.next();
+    print(l);
+    return 0;
+}

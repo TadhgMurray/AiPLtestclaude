@@ -1,0 +1,12 @@
+// Breaks 8.7: every arm of a `case` that gives a value gives the same type.
+enum Answer { Yes, No }
+
+int main() {
+    fixed a = Yes;
+    fixed word = case (a) {
+        | Yes => "yes";
+        | No => 0; // ERROR
+    };
+    print(word);
+    return 0;
+}

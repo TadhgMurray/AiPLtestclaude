@@ -1,0 +1,12 @@
+// Breaks 10.4: a name from `is` is known only where the test is known to be true.
+enum Shape { Circle(float r), Rect(float w, float h) }
+
+int main() {
+    fixed s = Circle(1.0);
+    if (s is Circle(r)) {
+        print(r);
+    } else {
+        print(r); // ERROR
+    }
+    return 0;
+}

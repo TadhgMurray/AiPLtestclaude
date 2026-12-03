@@ -1,0 +1,21 @@
+circle: 3.0
+rect 2.0x3.0: 6.0
+rect 4.0x4.0: 16.0
+25.0
+none
+few
+some
+many
+2.0
+origin
+on y
+on x
+off
+1.0
+30
+2
+big 7
+1
+5
+five odd
+{"odd": 5}

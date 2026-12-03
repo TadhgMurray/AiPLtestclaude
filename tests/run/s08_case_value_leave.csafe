@@ -1,0 +1,77 @@
+// An arm of a `case` that gives a value may leave instead: by `return`, or by a block that leaves.
+// `return case` returns from each arm, so a call that gives an arm's value is a tail call.
+class Box {
+    string label;
+}
+
+int first_or(int[] xs) {
+    fixed v = case (xs) {
+        | [] => return -1;
+        | [x, ..] => x * 10;
+    };
+    return v + 1;
+}
+
+string label_of(Box? b) {
+    string s = case (b) {
+        | none => {
+            print("no box");
+            return "?";
+        }
+        | Box{label} => label + "!";
+    };
+    return s + s;
+}
+
+int count(int[] xs, int acc) {
+    return case (xs) {
+        | [] => acc;
+        | [_, ..rest] => count(rest, acc + 1);
+    };
+}
+
+// deep enough to need the tail calls
+int down(int n, int acc) requires n >= 0 {
+    return case (n) {
+        | 0 => acc;
+        | _ => down(n - 1, acc + 1);
+    };
+}
+
+int down2(int n, int acc) requires n >= 0 {
+    tail return case (n) {
+        | 0 => acc;
+        | k if (k % 2 == 0) => down2(n - 1, acc + 2);
+        | _ => down2(n - 1, acc);
+    };
+}
+
+// `break` and `continue` may be used inside an arm's block, for loops inside it
+int big_in_pair(int[] row) {
+    fixed n = case (len(row)) {
+        | 2 => {
+            int best = 0;
+            for x in row {
+                if (x < 10) { continue; }
+                best = x;
+                break;
+            }
+            return best;
+        }
+        | k => k;
+    };
+    return -n;
+}
+
+int main() {
+    print(first_or([]));
+    print(first_or([4, 5]));
+    print(label_of(none));
+    print(label_of(Box{label: "tea"}));
+    print(count([1, 2, 3, 4], 0));
+    print(down(3000000, 0));
+    print(down2(3000000, 0));
+
+    for row in [[1, 2], [3, 40], [5]] { print(big_in_pair(row)); }
+    return 0;
+}

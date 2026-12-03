@@ -1,0 +1,9 @@
+s08_case_value_arm_does_not_leave.csafe:6:16: error: this arm neither gives a value nor leaves
+  |
+6 |         | _ => { // ERROR
+  |                ^
+  = note: an arm of a `case` that gives a value is a value and `;`, or a statement that leaves with `return` or stops the program
+  = note: a `{` after `=>` starts a block of statements; a map or set given as the value goes in parentheses
+  = help: write the value after `=>`, as in `| _ => 0;`
+
+csafe: 1 error

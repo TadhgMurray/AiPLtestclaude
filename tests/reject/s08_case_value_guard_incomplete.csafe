@@ -1,0 +1,10 @@
+// Breaks 8.7: an arm with a condition does not count toward covering every value.
+int main() {
+    fixed n = 5;
+    fixed sign = case (n) { // ERROR
+        | k if (k < 0) => -1;
+        | k if (k >= 0) => 1;
+    };
+    print(sign);
+    return 0;
+}

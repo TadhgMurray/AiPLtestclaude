@@ -1,0 +1,75 @@
+// `x is P` with every kind of pattern. The names in P can be used where the test is known true.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+class Pet { string name; }
+class Dog : Pet { int barks = 3; }
+class Cat : Pet { }
+
+struct Point { int x; int y; }
+
+int main() {
+    // a case with data, and a guard after `&&`
+    for s in [Circle(2.0), Circle(0.5), Rect(1.0, 2.0)] {
+        if (s is Circle(r) && r > 1.0) {
+            print("big circle {r}");
+        } else if (s is Rect(w, h)) {
+            print("rect {w} by {h}");
+        } else {
+            print("small circle");
+        }
+    }
+
+    // alternatives must name the same things; the first that matches gives them
+    for s in [Circle(2.0), Rect(4.0, 1.0)] {
+        if (s is Circle(size) | Rect(size, _)) { print("size {size}"); }
+    }
+
+    // a class type with a name
+    Pet[] pets = [Dog{name: "rex"}, Cat{name: "tom"}];
+    for p in pets {
+        if (p is Dog d) { print("{d.name} barks {d.barks} times"); }
+        else { print("{p.name} does not bark"); }
+    }
+
+    // literals and ranges
+    int n = 7;
+    if (n is 1..10) { print("one digit"); }
+    if (n is 7) { print("seven"); }
+    if (n is 1 | 3 | 5 | 7 | 9) { print("odd digit"); }
+    if ('x' is 'a'..'{') { print("lowercase"); }
+    if ("yes" is "yes") { print("yes!"); }
+    if (true is false) { print("never"); }
+
+    // a struct, a tuple, and `as`
+    fixed pt = Point{x: 0, y: 5};
+    if (pt is Point{x: 0, y}) { print("on the y axis at {y}"); }
+    if (pt is Point{x, y: 5} && x == 0) { print("x is {x}"); }
+    fixed pair = (3, "three");
+    if (pair is (3, word)) { print("three is {word}"); }
+    if (pair is (k, _) as whole) { print("{k} in {whole}"); }
+
+    // lists
+    int[] xs = [4, 5, 6];
+    if (xs is [first, ..rest]) { print("{first} then {rest}"); }
+    if (xs is [.., last] && last > 5) { print("ends with {last}"); }
+    if (xs is [_, 5, _]) { print("5 in the middle"); }
+    if (!(xs is [])) { print("not empty"); }
+
+    // nested patterns
+    fixed nested = [Circle(1.0), Rect(3.0, 3.0)];
+    if (nested is [Circle(a), Rect(b, c)] && b == c) { print("{a} then a square of {b}"); }
+
+    // the test is a `bool` value of its own
+    bool b = pt is Point{x: 0};
+    print(b);
+    print(xs is [_, _]);
+
+    // inside comprehensions: the names reach the element
+    fixed bigs = [s for s in [Circle(1.0), Circle(3.0), Rect(1.0, 1.0)] if s is Circle(r) && r > 2.0];
+    print(bigs);
+    print([w for s in [Rect(1.0, 2.0), Circle(1.0), Rect(5.0, 0.0)] if s is Rect(w, _)]);
+    return 0;
+}

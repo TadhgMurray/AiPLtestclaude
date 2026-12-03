@@ -1,0 +1,8 @@
+s08_case_value_break.csafe:5:22: error: `break` cannot leave a `case` that gives a value
+  |
+5 |             | 3 => { break; } // ERROR
+  |                      ^^^^^
+  = note: an arm of such a `case` gives a value, or leaves the function with `return`, or stops the program
+  = help: use a `case` statement, which can `break`
+
+csafe: 1 error

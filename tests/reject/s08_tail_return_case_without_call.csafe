@@ -1,0 +1,12 @@
+// Breaks 8.7: `tail return case` promises that an arm's value is a call.
+int pick(int n) {
+    tail return case (n) { // ERROR
+        | 0 => 1;
+        | _ => 2;
+    };
+}
+
+int main() {
+    print(pick(0));
+    return 0;
+}

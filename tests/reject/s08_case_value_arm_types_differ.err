@@ -1,0 +1,11 @@
+s08_case_value_arm_types_differ.csafe:8:17: error: this arm gives `int`, but an earlier arm gives `string`
+  |
+8 |         | No => 0; // ERROR
+  |                 ^
+  = note: every arm of a `case` that gives a value must give the same type
+s08_case_value_arm_types_differ.csafe:7:18: note: that arm is here
+  |
+7 |         | Yes => "yes";
+  |                  ^^^^^
+
+csafe: 1 error

@@ -1,0 +1,45 @@
+// Facts from patterns and guards prove indexes: inside a `case` arm that gives a value,
+// after `x is P &&`, inside `if (x is P)`, and after an `if` that leaves when the test fails.
+int first_or_zero(int[] xs) {
+    return case (xs) {
+        | [] => 0;
+        | [_, ..] => xs[0];
+    };
+}
+
+int pick(int[] xs, int i) {
+    return case (i) {
+        | k if (k >= 0 && k < len(xs)) => xs[k];
+        | _ => -1;
+    };
+}
+
+int second(int[] xs) {
+    if (xs is [_, _, ..]) { return xs[1]; }
+    return -1;
+}
+
+int third(int[] xs) {
+    if (xs is [_, _, ..rest] && len(rest) > 0) { return rest[0]; }
+    return -1;
+}
+
+int last(int[] xs) {
+    if (!(xs is [_, ..])) { return -1; }
+    return xs[len(xs) - 1];
+}
+
+int digit(int[] ten, int n) requires len(ten) == 10 {
+    if (n is 0..10) { return ten[n]; }
+    return -1;
+}
+
+int main() {
+    print(first_or_zero([7, 8]));
+    print(pick([1, 2, 3], 2));
+    print(second([5, 6]));
+    print(third([5, 6, 7]));
+    print(last([5, 6, 9]));
+    print(digit([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 4));
+    return 0;
+}

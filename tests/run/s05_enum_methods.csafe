@@ -1,0 +1,75 @@
+// Methods declared inside an enum, after its cases. `this` is the value the method was called on.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h),
+    Empty
+
+    float area() {
+        case (this) {
+            | Circle(r) => return 3.0 * r * r;
+            | Rect(w, h) => return w * h;
+            | Empty => return 0.0;
+        }
+    }
+
+    string name() {
+        return case (this) {
+            | Circle(_) => "circle";
+            | Rect(w, h) if (w == h) => "square";
+            | Rect(_, _) => "rect";
+            | Empty => "empty";
+        };
+    }
+
+    // a method may call the others without `this.`
+    string describe() { return "{name()} of area {area()}"; }
+
+    Shape scaled(float k) {
+        return case (this) {
+            | Circle(r) => Circle(r * k);
+            | Rect(w, h) => Rect(w * k, h * k);
+            | Empty => this;
+        };
+    }
+
+    bool bigger(Shape other) { return area() > other.area(); }
+}
+
+// a plain enum has methods too
+enum Light {
+    Red, Yellow, Green
+
+    Light next() {
+        return case (this) { | Red => Green; | Green => Yellow; | Yellow => Red; };
+    }
+
+    int seconds() {
+        case (this) {
+            | Red => return 30;
+            | Yellow => return 5;
+            | Green => return 25;
+        }
+    }
+}
+
+int main() {
+    Shape[] shapes = [Circle(1.0), Rect(2.0, 3.0), Rect(2.0, 2.0), Empty];
+    for s in shapes {
+        print(s.describe());
+        print(s.scaled(2.0).area());
+    }
+    print(Circle(1.0).bigger(Rect(1.0, 1.0)));
+    print(Shape.Empty.bigger(Circle(0.5)));
+
+    Light l = Red;
+    int total = 0;
+    for i in 0..4 {
+        print("{l} for {l.seconds()}");
+        total += l.seconds();
+        l = l.next();
+    }
+    print(total);
+    // the method of a value worked out in the call
+    print(Light.Red.next().next());
+    return 0;
+}

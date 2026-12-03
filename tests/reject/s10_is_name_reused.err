@@ -1,0 +1,12 @@
+s10_is_name_reused.csafe:7:21: error: `r` is already declared
+  |
+7 |     if (s is Circle(r)) { // ERROR
+  |                     ^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s10_is_name_reused.csafe:5:11: note: `r` is declared here
+  |
+5 |     fixed r = 2.0;
+  |           ^
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+s08_case_value_void_arm.csafe:7:16: error: this arm gives no value, but the `case` must give one
+  |
+7 |         | 1 => greet(); // ERROR
+  |                ^^^^^~~
+
+csafe: 1 error

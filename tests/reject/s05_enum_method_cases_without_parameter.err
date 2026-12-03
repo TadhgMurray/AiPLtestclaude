@@ -1,0 +1,8 @@
+s05_enum_method_cases_without_parameter.csafe:5:9: error: `seconds` is written by cases but has no parameter to match
+  |
+5 |     int seconds() { // ERROR
+  |         ^^^^^^^
+  = note: the cases of a method match its parameters, not `this`
+  = help: match `this` with `case (this) { ... }`
+
+csafe: 1 error

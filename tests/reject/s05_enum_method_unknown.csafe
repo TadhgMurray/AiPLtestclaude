@@ -1,0 +1,14 @@
+// Breaks 5.2: calling a method an enum does not have.
+enum Light {
+    Red, Green
+
+    Light next() {
+        return case (this) { | Red => Green; | Green => Red; };
+    }
+}
+
+int main() {
+    fixed l = Red;
+    print(l.nxt()); // ERROR
+    return 0;
+}

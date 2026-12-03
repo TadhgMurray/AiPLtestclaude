@@ -1,0 +1,7 @@
+s10_is_not_binds_tighter.csafe:6:9: error: `!` applies only to the value after it, and that is a `Shape`, not a `bool`
+  |
+6 |     if (!s is Circle(_)) { // ERROR
+  |         ^~
+  = help: to test that the pattern does not match, write `!(x is ...)`
+
+csafe: 1 error

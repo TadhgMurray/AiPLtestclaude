@@ -1,0 +1,8 @@
+s05_enum_method_named_like_case.csafe:6:11: error: the method `Circle` has the name of a case of `Shape`
+  |
+6 |     float Circle() { // ERROR
+  |           ^^^^^^
+  = note: a case is written with a capital letter and a method with a lowercase one, so the two never share a name
+  = help: give the method a lowercase name
+
+csafe: 1 error

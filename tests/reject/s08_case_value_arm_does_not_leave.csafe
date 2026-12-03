@@ -1,0 +1,12 @@
+// Breaks 8.7: an arm that is a block must leave; it cannot give a value.
+int main() {
+    fixed n = 2;
+    fixed half = case (n % 2) {
+        | 0 => n / 2;
+        | _ => { // ERROR
+            print("odd");
+        }
+    };
+    print(half);
+    return 0;
+}

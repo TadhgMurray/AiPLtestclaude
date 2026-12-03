@@ -1,0 +1,13 @@
+// Breaks 10.4: every alternative of a pattern test must name the same variables.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+int main() {
+    fixed s = Circle(1.0);
+    if (s is Circle(r) | Rect(w, _)) { // ERROR
+        print("a shape");
+    }
+    return 0;
+}

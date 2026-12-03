@@ -1,0 +1,14 @@
+// Breaks 8.7: a `case` that gives a value must cover every value, as the statement must.
+enum Shape { Circle(float r), Rect(float w, float h), Empty }
+
+float area(Shape s) {
+    return case (s) { // ERROR
+        | Circle(r) => 3.0 * r * r;
+        | Rect(w, h) => w * h;
+    };
+}
+
+int main() {
+    print(area(Empty));
+    return 0;
+}

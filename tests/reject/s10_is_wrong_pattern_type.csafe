@@ -1,0 +1,8 @@
+// Breaks 10.4: the pattern of a test must suit the type of the value.
+int main() {
+    fixed name = "ada";
+    if (name is 1..5) { // ERROR
+        print("short");
+    }
+    return 0;
+}

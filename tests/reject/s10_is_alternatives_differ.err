@@ -1,0 +1,6 @@
+s10_is_alternatives_differ.csafe:9:26: error: every alternative of a pattern test must name the same variables, with the same types
+  |
+9 |     if (s is Circle(r) | Rect(w, _)) { // ERROR
+  |                          ^^^^
+
+csafe: 1 error

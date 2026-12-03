@@ -1,0 +1,77 @@
+// `case` gives a value: in a declaration, as an argument, inside text, in a loop, nested.
+enum Shape {
+    Circle(float r),
+    Rect(float w, float h)
+}
+
+string size_word(int n) {
+    return case (n) {
+        | 0 => "none";
+        | 1 | 2 => "few";
+        | k if (k < 10) => "some";
+        | _ => "many";
+    };
+}
+
+int calls = 0;
+int next_value(int n) {
+    calls += 1;
+    return n;
+}
+
+int main() {
+    Shape[] shapes = [Circle(1.0), Rect(2.0, 3.0), Rect(4.0, 4.0)];
+    float total = 0.0;
+    for s in shapes {
+        fixed area = case (s) {
+            | Circle(r) => 3.0 * r * r;
+            | Rect(w, h) => w * h;
+        };
+        total += area;
+        // inside text, the last `;` may be left out
+        print("{case (s) { | Circle(_) => "circle"; | Rect(w, h) => "rect {w}x{h}" }}: {area}");
+    }
+    print(total);
+
+    for n in [0, 2, 5, 50] { print(size_word(n)); }
+
+    // as an argument, and nested in an arm
+    print(max(case (shapes[1]) { | Rect(w, _) => w; | _ => 0.0; }, 1.5));
+    for p in [(0, 0), (0, 3), (2, 0), (1, 1)] {
+        print(case (p) {
+            | (0, y) => case (y) { | 0 => "origin"; | _ => "on y" };
+            | (_, 0) => "on x";
+            | _ => "off";
+        });
+    }
+
+    // an int arm widens to `float` like the branches of `?:`
+    float f = case (3) { | 3 => 1; | _ => 2.5; };
+    print(f);
+    // the declared type is given to every arm
+    int? m = case (len(shapes)) { | 0 => none; | k => k * 10; };
+    print(m);
+    print(len(case (m) { | none => "empty"; | k => "{k}" }));
+
+    // the value is worked out once, first; only the chosen arm is worked out
+    fixed word = case (next_value(7)) {
+        | 1 => "one {next_value(1)}";
+        | k if (k > 5) => "big {k}";
+        | _ => "other {next_value(0)}";
+    };
+    print(word);
+    print(calls);
+
+    // used in a condition and in arithmetic
+    int odd = 0;
+    for i in 0..10 {
+        odd += case (i % 2) { | 1 => 1; | _ => 0; };
+    }
+    print(odd);
+    if (case (odd) { | 5 => true; | _ => false; }) { print("five odd"); }
+
+    // a map or set value goes in parentheses, since `{` after `=>` starts a block
+    map<string, int> counts = case (odd) { | 0 => ({}); | n => ({"odd": n}); };
+    print(counts);
+    return 0;
+}

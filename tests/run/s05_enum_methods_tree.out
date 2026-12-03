@@ -1,0 +1,7 @@
+((1=v1 2=v2 3=v3) 5=v5 (. 8=eight 9=v9))
+6
+3
+[1, 2, 3, 5, 8, 9]
+8 is eight
+3 is v3
+4 is missing

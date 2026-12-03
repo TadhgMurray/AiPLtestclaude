@@ -1,0 +1,62 @@
+// A search tree whose operations are methods of the enum, each one recursing on the branches.
+enum Tree {
+    Leaf,
+    Node(Tree left, int key, string value, Tree right)
+
+    Tree insert(int k, string v) {
+        return case (this) {
+            | Leaf => Node(Leaf, k, v, Leaf);
+            | Node(l, key, old, r) if (k < key) => Node(l.insert(k, v), key, old, r);
+            | Node(l, key, old, r) if (k > key) => Node(l, key, old, r.insert(k, v));
+            | Node(l, key, _, r) => Node(l, key, v, r);
+        };
+    }
+
+    string? find(int k) {
+        return case (this) {
+            | Leaf => none;
+            | Node(l, key, _, _) if (k < key) => l.find(k);
+            | Node(_, key, _, r) if (k > key) => r.find(k);
+            | Node(_, _, value, _) => value;
+        };
+    }
+
+    int size() {
+        return case (this) { | Leaf => 0; | Node(l, _, _, r) => l.size() + 1 + r.size(); };
+    }
+
+    int depth() {
+        return case (this) {
+            | Leaf => 0;
+            | Node(l, _, _, r) => 1 + max(l.depth(), r.depth());
+        };
+    }
+
+    int[] keys() {
+        return case (this) { | Leaf => []; | Node(l, k, _, r) => l.keys() + [k] + r.keys(); };
+    }
+
+    string show() {
+        return case (this) {
+            | Leaf => ".";
+            | Node(Leaf, k, v, Leaf) => "{k}={v}";
+            | Node(l, k, v, r) => "({l.show()} {k}={v} {r.show()})";
+        };
+    }
+}
+
+int main() {
+    Tree t = Leaf;
+    for k in [5, 2, 8, 1, 9, 3] {
+        t = t.insert(k, "v{k}");
+    }
+    t = t.insert(8, "eight");
+    print(t.show());
+    print(t.size());
+    print(t.depth());
+    print(t.keys());
+    for k in [8, 3, 4] {
+        print(case (t.find(k)) { | none => "{k} is missing"; | v => "{k} is {v}"; });
+    }
+    return 0;
+}

@@ -1,0 +1,10 @@
+// Breaks 8.7: each arm of a `case` that gives a value ends with `;`.
+int main() {
+    fixed n = 1;
+    fixed v = case (n) {
+        | 1 => 10 // ERROR
+        | _ => 20;
+    };
+    print(v);
+    return 0;
+}

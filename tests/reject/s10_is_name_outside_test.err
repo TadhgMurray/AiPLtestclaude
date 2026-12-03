@@ -1,0 +1,12 @@
+s10_is_name_outside_test.csafe:9:15: error: `r` is named by a pattern test that is not known to be true here
+  |
+9 |         print(r); // ERROR
+  |               ^
+  = note: a name from `x is P` can be used where the test has passed: after `&&`, in the body of the `if` or `while`, and after an `if` or `check` that leaves when the test fails; not after `||` or under `!`
+  = help: test it first, as in `if (x is P) { ... }`
+s10_is_name_outside_test.csafe:6:21: note: `r` is named here
+  |
+6 |     if (s is Circle(r)) {
+  |                     ^
+
+csafe: 1 error

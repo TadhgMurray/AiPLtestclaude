@@ -1,0 +1,11 @@
+// Breaks 6.5: a name in a pattern test cannot be one that is already visible.
+enum Shape { Circle(float r), Rect(float w, float h) }
+
+int main() {
+    fixed r = 2.0;
+    fixed s = Circle(1.0);
+    if (s is Circle(r)) { // ERROR
+        print(r);
+    }
+    return 0;
+}

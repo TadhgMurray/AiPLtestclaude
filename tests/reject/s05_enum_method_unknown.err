@@ -1,0 +1,11 @@
+s05_enum_method_unknown.csafe:12:13: error: `Light` has no method named `nxt`
+   |
+12 |     print(l.nxt()); // ERROR
+   |           ~~^^^~~
+   = help: did you mean `next`?
+s05_enum_method_unknown.csafe:2:6: note: `Light` is declared here
+  |
+2 | enum Light {
+  |      ^^^^^
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+s08_tail_return_case_without_call.csafe:3:5: error: `tail return case` needs an arm whose value is a call
+  |
+3 |     tail return case (n) { // ERROR
+  |     ^^^^
+  = help: write `return case`; a call that gives an arm's value is a tail call there
+
+csafe: 1 error

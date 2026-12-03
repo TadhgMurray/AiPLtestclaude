@@ -1,0 +1,13 @@
+// Breaks 5.2: the cases of an enum come before its methods.
+enum Shape {
+    Circle(float r)
+
+    bool round() { return true; }
+
+    Rect(float w, float h) // ERROR
+}
+
+int main() {
+    print(Circle(1.0));
+    return 0;
+}

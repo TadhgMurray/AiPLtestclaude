@@ -1,0 +1,8 @@
+s08_case_value_incomplete.csafe:5:12: error: this `case` does not cover every value
+  |
+5 |     return case (s) { // ERROR
+  |            ^^^^~~~~~~
+  = note: nothing matches: Empty
+  = help: add an arm for each, or end with `| _ => ...` to take everything else
+
+csafe: 1 error

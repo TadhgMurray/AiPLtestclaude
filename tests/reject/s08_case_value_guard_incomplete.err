@@ -1,0 +1,8 @@
+s08_case_value_guard_incomplete.csafe:4:18: error: this `case` does not cover every value
+  |
+4 |     fixed sign = case (n) { // ERROR
+  |                  ^^^^~~~~~~
+  = note: some values match none of the arms (an arm with an `if` covers only what its condition accepts)
+  = help: end with `| _ => ...` to take everything else
+
+csafe: 1 error

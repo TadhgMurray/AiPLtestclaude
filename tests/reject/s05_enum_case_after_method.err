@@ -1,0 +1,7 @@
+s05_enum_case_after_method.csafe:7:5: error: the cases of an enum come before its methods
+  |
+7 |     Rect(float w, float h) // ERROR
+  |     ^^^^
+  = help: move `Rect` up to the other cases
+
+csafe: 1 error

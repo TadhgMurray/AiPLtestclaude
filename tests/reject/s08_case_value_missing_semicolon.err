@@ -1,0 +1,6 @@
+s08_case_value_missing_semicolon.csafe:5:18: error: expected `;` after the arm's value
+  |
+5 |         | 1 => 10 // ERROR
+  |                  ^
+
+csafe: 1 error

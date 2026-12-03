@@ -1,0 +1,10 @@
+patterns.csafe
+  first_or_zero              1 obligation    1 proved
+  pick                       1 obligation    1 proved
+  second                     1 obligation    1 proved
+  third                      1 obligation    1 proved
+  last                       2 obligations   2 proved
+  digit                      1 obligation    1 proved
+  main                       1 obligation    1 proved
+foreign code: none
+total: 8 obligations, 8 proved, 0 checked at run time

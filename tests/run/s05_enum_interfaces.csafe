@@ -1,0 +1,50 @@
+// An enum can list interfaces after `:` and then works wherever they are expected.
+interface HasArea {
+    float area();
+    string label(string prefix);
+}
+
+struct Square : HasArea {
+    float side;
+    float area() { return side * side; }
+    string label(string prefix) { return "{prefix} square"; }
+}
+
+enum Shape : HasArea {
+    Circle(float r),
+    Rect(float w, float h)
+
+    float area() {
+        return case (this) {
+            | Circle(r) => 3.0 * r * r;
+            | Rect(w, h) => w * h;
+        };
+    }
+    string label(string prefix) {
+        return case (this) { | Circle(_) => "{prefix} circle"; | Rect(_, _) => "{prefix} rect"; };
+    }
+}
+
+enum Light : HasArea {
+    Red, Green
+
+    float area() { return 0.0; }
+    string label(string prefix) { return "{prefix} {this}"; }
+}
+
+float total(HasArea[] things) {
+    float t = 0.0;
+    for x in things { t += x.area(); }
+    return t;
+}
+
+int main() {
+    HasArea[] things = [Circle(1.0), Square{side: 2.0}, Rect(2.0, 5.0), Red];
+    print(total(things));
+    for x in things { print(x.label("a")); }
+    HasArea one = Green;
+    print(one.label("the"));
+    print(one);
+    print(things);
+    return 0;
+}

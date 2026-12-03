@@ -1,0 +1,6 @@
+s10_is_wrong_pattern_type.csafe:4:17: error: this pattern is a whole number, but the value being matched is `string`
+  |
+4 |     if (name is 1..5) { // ERROR
+  |                 ^
+
+csafe: 1 error
