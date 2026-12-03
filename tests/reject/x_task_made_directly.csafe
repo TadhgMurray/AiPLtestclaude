@@ -1,0 +1,5 @@
+// 13.6: a Task comes from `spawn` only.
+int main() {
+    Task[int] t = Task(4); // ERROR
+    return t.join();
+}

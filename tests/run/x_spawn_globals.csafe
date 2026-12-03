@@ -1,0 +1,47 @@
+// 13.6: a spawned task may use the globals that are `fixed`: values that never change, and the
+// Mutex, Atomic and Channel values made to be shared. The first thread still has its other globals.
+struct Limit {
+    string name;
+    int most;
+}
+
+fixed int workers = 4;
+fixed string[] suits = ["clubs", "hearts", "spades", "diamonds"];
+fixed Limit limit = Limit { name: "cards", most: 13 };
+fixed Mutex[map[string, int]] dealt = Mutex({});
+fixed Atomic[int] calls = Atomic(0);
+fixed Channel[string] notes = Channel(16);
+int rounds = 0;
+
+string card(int n) {
+    calls.add(1);
+    return "{n % limit.most + 1} of {suits[n % len(suits)]}";
+}
+
+void deal(int from, int count) {
+    for n in from..from + count {
+        fixed c = card(n);
+        lock (dealt) as d { d[c] = n; }
+    }
+    notes.send("{limit.name} from {from}");
+}
+
+int main() {
+    Task[void][] ts = [spawn deal(w * 13, 13) for w in 0..workers];
+    for t in ts {
+        t.join();
+        rounds += 1;
+    }
+    notes.close();
+    string[] seen = [n for n in notes];
+    seen.sort();
+    print(seen);
+    lock (dealt) as d {
+        print(len(d));
+        print(d["1 of clubs"]);
+        print(d["13 of clubs"]);
+    }
+    print(calls.get());
+    print(rounds);
+    return 0;
+}

@@ -1,0 +1,6 @@
+x_spawn_not_a_call.csafe:4:21: error: `spawn` is followed by a call, as in `spawn work(x)`
+  |
+4 |     fixed t = spawn x + 1; // ERROR
+  |                     ^
+
+csafe: 1 error

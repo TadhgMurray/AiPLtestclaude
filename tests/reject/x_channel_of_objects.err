@@ -1,0 +1,7 @@
+x_channel_of_objects.csafe:8:13: error: a `Channel` cannot carry `Account`
+  |
+8 |     Channel[Account] ch = Channel(4); // ERROR
+  |             ^^^^^^^
+  = note: `Account` is a class: an object stays with the thread that made it
+
+csafe: 1 error

@@ -1,0 +1,13 @@
+x_spawn_global_read.csafe:7:15: error: the spawned code would use the global variable `limit`, which is not `fixed`
+  |
+7 |     fixed t = spawn clamp(50); // ERROR
+  |               ^^^^^~~~~~~~~~~
+  = note: `clamp` uses `limit`
+  = note: a global that can change belongs to the first thread: two threads could use it at the same moment
+  = help: give the value as an argument, or share it through a `Mutex`, an `Atomic` or a `Channel`
+x_spawn_global_read.csafe:4:31: note: `limit` is used here
+  |
+4 | int clamp(int n) { return n > limit ? limit : n; }
+  |                               ^^^^^
+
+csafe: 1 error

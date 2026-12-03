@@ -1,0 +1,10 @@
+// 13.7: sending on a channel that was closed is a stop: the value has nowhere to go.
+void main() {
+    Channel[string] ch = Channel(2);
+    ch.send("first");
+    ch.close();
+    print(ch.receive());
+    print(ch.receive());
+    ch.send("second"); // STOP
+    print("not reached");
+}

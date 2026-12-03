@@ -1,0 +1,6 @@
+// 13.6: a global's starting value cannot start a thread.
+int one() { return 1; }
+
+fixed Task[int] first = spawn one(); // ERROR
+
+int main() { return first.join(); }

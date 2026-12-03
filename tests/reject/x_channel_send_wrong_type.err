@@ -1,0 +1,6 @@
+x_channel_send_wrong_type.csafe:4:13: error: the value to send needs `int`, but this is `string`
+  |
+4 |     ch.send("four"); // ERROR
+  |             ^^^^^^
+
+csafe: 1 error

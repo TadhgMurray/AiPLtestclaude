@@ -1,0 +1,5 @@
+x_channel_close_twice.csafe:3:8: stop: this channel is closed already
+  |
+3 |     ch.close(); // STOP
+  |     ~~~^^^^^~~
+  = help: build with `--trace` to see the calls that led here

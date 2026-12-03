@@ -1,0 +1,8 @@
+x_spawn_stream.csafe:14:25: error: the argument for `s` cannot be given to the new thread
+   |
+14 |     fixed t = spawn sum(s); // ERROR
+   |                         ^
+   = note: `stream[int]` is a stream: a stream runs in the thread that made it
+   = help: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`
+
+csafe: 1 error

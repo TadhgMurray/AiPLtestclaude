@@ -1,0 +1,5 @@
+x_spawn_stop.csafe:3:18: stop: division of 120 by zero
+  |
+3 |     return total / people; // STOP
+  |            ~~~~~~^~~~~~~~
+  = help: build with `--trace` to see the calls that led here

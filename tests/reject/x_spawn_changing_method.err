@@ -1,0 +1,7 @@
+x_spawn_changing_method.csafe:9:18: error: `spawn` cannot call `add`, which changes the struct it is called on: the new thread has a copy of the struct
+  |
+9 |     fixed done = spawn t.add(3); // ERROR
+  |                  ^^^^^~~~~~~~~~
+  = help: let the method give the new value back, and take it with `join()`
+
+csafe: 1 error

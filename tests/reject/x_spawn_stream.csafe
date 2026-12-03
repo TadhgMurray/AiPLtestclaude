@@ -1,0 +1,16 @@
+// 13.6: a stream runs in the thread that made it: it cannot be given to a spawned call.
+stream[int] count(int n) {
+    for i in 0..n { yield i; }
+}
+
+int sum(stream[int] s) {
+    int t = 0;
+    for v in s { t += v; }
+    return t;
+}
+
+int main() {
+    fixed s = count(5);
+    fixed t = spawn sum(s); // ERROR
+    return t.join();
+}

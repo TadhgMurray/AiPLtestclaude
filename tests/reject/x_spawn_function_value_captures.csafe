@@ -1,0 +1,20 @@
+// 13.6: a function value held in a variable may be any lambda of its type: none of them may use an object.
+class Counter {
+    int n;
+    Counter() { n = 0; }
+    void bump() { n += 1; }
+}
+
+void twice((() => void) f) {
+    f();
+    f();
+}
+
+int main() {
+    fixed c = Counter();
+    fixed f = () => c.bump();
+    fixed t = spawn twice(f); // ERROR
+    c.bump();
+    t.join();
+    return c.n;
+}

@@ -1,0 +1,13 @@
+x_spawn_global_through_calls.csafe:16:15: error: the spawned code would use the global variable `total`, which is not `fixed`
+   |
+16 |     fixed t = spawn worker(10); // ERROR
+   |               ^^^^^~~~~~~~~~~~
+   = note: `worker` calls `step`, which calls `add`, which uses `total`
+   = note: a global that can change belongs to the first thread: two threads could use it at the same moment
+   = help: give the value as an argument, or share it through a `Mutex`, an `Atomic` or a `Channel`
+x_spawn_global_through_calls.csafe:5:19: note: `total` is used here
+  |
+5 | void add(int n) { total += n; }
+  |                   ^^^^^
+
+csafe: 1 error

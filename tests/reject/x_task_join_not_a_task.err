@@ -1,0 +1,7 @@
+x_task_join_not_a_task.csafe:6:14: error: `int` has no method named `join`
+  |
+6 |     return r.join(); // ERROR
+  |            ~~^^^^~~
+  = note: `join` waits for a `Task`, the value that `spawn` gives
+
+csafe: 1 error

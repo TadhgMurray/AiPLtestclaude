@@ -1,0 +1,22 @@
+// 13.6: the same for an object inside a list, a struct or any other value: the message names the part.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+}
+
+struct Bank {
+    string name;
+    map[string, Account] accounts;
+}
+
+int total(Bank b) {
+    int s = 0;
+    for k, a in b.accounts { s += a.balance; }
+    return s;
+}
+
+int main() {
+    fixed b = Bank { name: "first", accounts: { "ann": Account(5) } };
+    fixed t = spawn total(b); // ERROR
+    return t.join();
+}

@@ -1,0 +1,11 @@
+// 13.7: nor a function value, which may carry an object with it; this holds inside any type.
+struct Job {
+    int n;
+    (int => int) run;
+}
+
+void feed(Channel[Job[]] ch) { // ERROR
+    ch.close();
+}
+
+int main() { return 0; }

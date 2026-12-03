@@ -1,0 +1,11 @@
+// 13.6: a Task's result crosses to another thread.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+}
+
+int wait_for(Task[Account] t) { // ERROR
+    return t.join().balance;
+}
+
+int main() { return 0; }

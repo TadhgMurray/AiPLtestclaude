@@ -1,0 +1,6 @@
+x_channel_no_room.csafe:3:31: error: a channel needs room for at least one value
+  |
+3 |     Channel[int] ch = Channel(0); // ERROR
+  |                               ^
+
+csafe: 1 error

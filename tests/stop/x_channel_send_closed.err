@@ -1,0 +1,5 @@
+x_channel_send_closed.csafe:8:8: stop: send on a closed channel
+  |
+8 |     ch.send("second"); // STOP
+  |     ~~~^^^^~~~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

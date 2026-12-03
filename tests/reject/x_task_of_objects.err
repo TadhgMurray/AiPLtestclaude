@@ -1,0 +1,7 @@
+x_task_of_objects.csafe:7:19: error: a `Task` cannot bring back `Account`
+  |
+7 | int wait_for(Task[Account] t) { // ERROR
+  |                   ^^^^^^^
+  = note: `Account` is a class: an object stays with the thread that made it
+
+csafe: 1 error

@@ -1,0 +1,8 @@
+x_spawn_class_in_list.csafe:20:27: error: the argument for `b` cannot be given to the new thread
+   |
+20 |     fixed t = spawn total(b); // ERROR
+   |                           ^
+   = note: `Bank` holds `Account`, a class: an object stays with the thread that made it
+   = help: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`
+
+csafe: 1 error

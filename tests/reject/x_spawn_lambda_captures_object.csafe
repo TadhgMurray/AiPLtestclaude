@@ -1,0 +1,14 @@
+// 13.6: a lambda takes what it uses with it: one that uses an object cannot be spawned.
+class Counter {
+    int n;
+    Counter() { n = 0; }
+    void bump() { n += 1; }
+}
+
+int main() {
+    fixed c = Counter();
+    fixed t = spawn (() => c.bump())(); // ERROR
+    c.bump();
+    t.join();
+    return c.n;
+}

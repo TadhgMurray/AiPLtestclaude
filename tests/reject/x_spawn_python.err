@@ -1,0 +1,12 @@
+x_spawn_python.csafe:9:15: error: the spawned code would run Python code
+  |
+9 |     fixed t = spawn show([1, 2, 3]); // ERROR
+  |               ^^^^^~~~~~~~~~~~~~~~~
+  = note: `show` runs Python code
+  = note: Python runs on the first thread only
+x_spawn_python.csafe:5:24: note: Python code is run here
+  |
+5 |     return string(json.dumps(xs));
+  |                   ~~~~~^^^^^~~~~
+
+csafe: 1 error

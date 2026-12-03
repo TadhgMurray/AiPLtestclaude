@@ -1,0 +1,17 @@
+a: 400
+b: 400
+c: 600
+clubs: 200
+d: 400
+e: 200
+hearts: 200
+spades: 200
+[3, 3, 3, 4]
+4
+[50000, 50307, 50001]
+[50000, 49797, 50001]
+75009
+50001
+Tally{name: "first", seen: [1, 2, 3, 5], counts: {"main": 3, "first": 4}}
+Tally{name: "second", seen: [1, 2, 3, 6], counts: {"main": 3, "second": 4}}
+Tally{name: "main", seen: [1, 2, 3, 99], counts: {"main": 4}}

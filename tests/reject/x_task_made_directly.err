@@ -1,0 +1,6 @@
+x_task_made_directly.csafe:3:19: error: a `Task` is not made directly: `spawn f(...)` gives one
+  |
+3 |     Task[int] t = Task(4); // ERROR
+  |                   ^^^^~~~
+
+csafe: 1 error

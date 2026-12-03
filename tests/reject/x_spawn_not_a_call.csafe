@@ -1,0 +1,6 @@
+// 13.6: `spawn` takes a call.
+int main() {
+    fixed x = 4;
+    fixed t = spawn x + 1; // ERROR
+    return 0;
+}

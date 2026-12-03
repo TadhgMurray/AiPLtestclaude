@@ -1,0 +1,10 @@
+// 13.6: reading a global that can change is refused too: the first thread may be changing it.
+int limit = 10;
+
+int clamp(int n) { return n > limit ? limit : n; }
+
+int main() {
+    fixed t = spawn clamp(50); // ERROR
+    limit = 20;
+    return t.join();
+}

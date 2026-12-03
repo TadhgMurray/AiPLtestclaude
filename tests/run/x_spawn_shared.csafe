@@ -1,0 +1,82 @@
+// 13.6, 13.4: what spawned tasks share. A Mutex and an Atomic are one value seen by all; every
+// other value is a copy: a big list given to a task and then changed on both sides stays two lists.
+struct Tally {
+    string name;
+    int[] seen;
+    map[string, int] counts;
+}
+
+// tasks sharing one map
+void count_words(Mutex[map[string, int]] counts, string[] words, int times, Mutex[int[]] shared_log, Atomic[int] started) {
+    started.add(1);
+    for t in 0..times {
+        for w in words {
+            lock (counts) as c {
+                c[w] = (c.contains(w) ? c[w] : 0) + 1;
+            }
+        }
+    }
+    lock (shared_log) as log { log.push(len(words)); }
+}
+
+// changes its copy of the list, and says what it saw
+int[] rework(int[] given, int mark) {
+    int[] xs = given;
+    int before = xs.sum();
+    for i in 0..len(xs) {
+        if (i % 1000 == 0) { xs[i] = mark; }
+    }
+    xs.push(mark);
+    return [before, xs.sum(), len(xs)];
+}
+
+Tally retally(Tally given, string who) {
+    Tally t = given;
+    t.name = who;
+    t.seen.push(len(who));
+    t.counts[who] = len(t.seen);
+    return t;
+}
+
+int main() {
+    Mutex[map[string, int]] counts = Mutex({});
+    fixed Mutex[int[]] shared_log = Mutex([]);
+    fixed started = Atomic(0);
+    fixed lists = [["a", "b", "c"], ["b", "c", "d"], ["c", "d", "e", "a"], ["clubs", "hearts", "spades"]];
+    Task[void][] ts = [spawn count_words(counts, ws, 200, shared_log, started) for ws in lists];
+    for t in ts { t.join(); }
+    lock (counts) as c {
+        string[] keys = c.keys();
+        keys.sort();
+        for k in keys { print("{k}: {c[k]}"); }
+    }
+    lock (shared_log) as log {
+        log.sort();
+        print(log);
+    }
+    print(started.get());
+
+    // a big list, given to two tasks and changed here too: three lists from then on
+    int[] big = [1] * 50000;
+    fixed a = spawn rework(big, 7);
+    fixed b = spawn rework(big, -3);
+    for i in 0..len(big) {
+        if (i % 2 == 0) { big[i] = 2; }
+    }
+    big.push(9);
+    print(a.join());
+    print(b.join());
+    print(big.sum());
+    print(len(big));
+
+    // the same for a struct with a list and a map inside
+    Tally mine = Tally { name: "main", seen: [1, 2, 3], counts: { "main": 3 } };
+    fixed t1 = spawn retally(mine, "first");
+    fixed t2 = spawn retally(mine, "second");
+    mine.seen.push(99);
+    mine.counts["main"] = 4;
+    print(t1.join());
+    print(t2.join());
+    print(mine);
+    return 0;
+}

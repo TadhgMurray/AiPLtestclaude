@@ -1,0 +1,16 @@
+// 13.6: a class instance stays with the thread that made it: it cannot be an argument of `spawn`.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+    void add(int n) { balance += n; }
+}
+
+void pay(Account a, int n) { a.add(n); }
+
+int main() {
+    fixed a = Account(5);
+    fixed t = spawn pay(a, 10); // ERROR
+    a.add(1);
+    t.join();
+    return a.balance;
+}

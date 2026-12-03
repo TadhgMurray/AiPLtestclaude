@@ -1,0 +1,7 @@
+x_channel_type_unknown.csafe:3:16: error: cannot work out what this `Channel` carries
+  |
+3 |     fixed ch = Channel(4); // ERROR
+  |                ^^^^^^^~~~
+  = help: write the variable's type, as in `Channel[string] ch = Channel(8);`
+
+csafe: 1 error

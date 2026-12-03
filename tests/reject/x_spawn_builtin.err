@@ -1,0 +1,7 @@
+x_spawn_builtin.csafe:3:11: error: `spawn` needs a call of a function, a method or a lambda
+  |
+3 |     spawn print("on another thread"); // ERROR
+  |           ^^^^^~~~~~~~~~~~~~~~~~~~~~
+  = help: put this in a function of its own, and spawn that
+
+csafe: 1 error

@@ -1,0 +1,20 @@
+// 11.8, 13.6: a stop inside a spawned task stops the whole program, with the usual report.
+int share(int total, int people) {
+    return total / people; // STOP
+}
+
+int split(int[] counts) {
+    int s = 0;
+    for c in counts { s += share(120, c); }
+    return s;
+}
+
+int main() {
+    print("start");
+    fixed ok = spawn split([1, 2, 3]);
+    print(ok.join());
+    fixed bad = spawn split([4, 0, 5]);
+    print(bad.join());
+    print("not reached");
+    return 0;
+}

@@ -1,0 +1,15 @@
+// 13.7: a channel is closed once, by whoever knows that nothing more will be sent.
+void finish(Channel[int] ch) {
+    ch.close(); // STOP
+}
+
+void main() {
+    Channel[int] ch = Channel(1);
+    ch.send(7);
+    fixed t = spawn finish(ch);
+    t.join();
+    print(ch.receive());
+    print(ch.receive());
+    finish(ch);
+    print("not reached");
+}

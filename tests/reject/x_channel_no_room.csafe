@@ -1,0 +1,5 @@
+// 13.7: a channel has room for at least one value.
+int main() {
+    Channel[int] ch = Channel(0); // ERROR
+    return 0;
+}

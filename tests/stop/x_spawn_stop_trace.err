@@ -1,0 +1,9 @@
+x_spawn_stop_trace.csafe:5:18: stop: division of 120 by zero
+  |
+5 |     return total / people; // STOP
+  |            ~~~~~~^~~~~~~~
+x_spawn_stop_trace.csafe:10:28: note: called from `split`
+   |
+10 |     for c in counts { s += share(120, c); }
+   |                            ^^^^^~~~~~~~~
+x_spawn_stop_trace.csafe:15:21: note: spawned from `start`

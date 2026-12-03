@@ -1,0 +1,5 @@
+// 3.4: `spawn` is a reserved word.
+int main() {
+    int spawn = 3; // ERROR
+    return spawn;
+}

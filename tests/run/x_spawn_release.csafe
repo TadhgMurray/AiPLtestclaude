@@ -1,0 +1,108 @@
+// 13.6, 13.7, 12: values made in one thread and released in another. Text, lists, maps, structs
+// and enums go through channels and tasks; some are never received, some never joined, some
+// received and dropped at once. The leak check counts every one of them.
+struct Parcel {
+    string label;
+    int[] nums;
+    map[string, string[]] notes;
+}
+
+enum Tree {
+    Leaf(string name),
+    Node(Tree left, Tree right)
+}
+
+Parcel parcel(int n) {
+    return Parcel { label: "parcel {n}", nums: [k * n for k in 0..6], notes: { "n{n}": ["x{n * n}", "y"] } };
+}
+
+Tree tree(int depth, string name) {
+    if (depth == 0) { return Leaf(name); }
+    return Node(tree(depth - 1, name + "l"), tree(depth - 1, name + "r"));
+}
+
+int leaves(Tree t) {
+    | Leaf(nm)   => return len(nm) > 0 ? 1 : 0;
+    | Node(l, r) => return leaves(l) + leaves(r);
+}
+
+// makes values and sends them: the receiver releases them
+void make_parcels(Channel[Parcel] out, int n) {
+    for i in 0..n { out.send(parcel(i)); }
+    out.close();
+}
+
+// receives values made by the first thread and drops them here
+int drop_all(Channel[Tree] incoming) {
+    int n = 0;
+    for t in incoming { n += leaves(t); }
+    return n;
+}
+
+// the result is made here and released by whoever joins, or by nobody
+string[] labels(Parcel[] ps) { return [p.label + "!" for p in ps]; }
+
+void fill_and_leave(Channel[string[]] out) {
+    for i in 0..3 { out.send(["left {i}", "behind"]); }
+}
+
+// holds a copy of what it was given until it is told to finish
+int hold(Parcel p, Tree t, Channel[int] go) {
+    go.receive();
+    return len(p.nums) + leaves(t);
+}
+
+int main() {
+    // made there, released here
+    Channel[Parcel] in_parcels = Channel(3);
+    spawn make_parcels(in_parcels, 20);
+    int sum = 0;
+    Parcel[] kept = [];
+    for p in in_parcels {
+        sum += p.nums.sum() + len(p.notes);
+        if (len(kept) < 4) { kept.push(p); }
+    }
+    print(sum);
+
+    // made here, released there
+    Channel[Tree] out_trees = Channel(2);
+    fixed dropper = spawn drop_all(out_trees);
+    for i in 0..10 { out_trees.send(tree(i % 5, "t")); }
+    out_trees.close();
+    print(dropper.join());
+
+    // a result joined twice, a result never joined, a task nobody keeps
+    fixed joined = spawn labels(kept);
+    print(joined.join());
+    print(len(joined.join()));
+    fixed unjoined = spawn labels(kept);
+    spawn labels(kept);
+    spawn tree(6, "unseen");
+
+    // values left in a channel when its last holder lets go
+    Channel[string[]] abandoned = Channel(4);
+    fixed filler = spawn fill_and_leave(abandoned);
+    filler.join();
+    print(abandoned.receive());
+
+    // a value whose last holder is another thread: this one drops its own first
+    Channel[int] go = Channel(1);
+    Parcel big = parcel(50);
+    Tree deep = tree(7, "d");
+    fixed holder = spawn hold(big, deep, go);
+    big = parcel(1);
+    deep = Leaf("gone");
+    go.send(1);
+    print(holder.join());
+    print(big.label);
+    print(leaves(deep));
+
+    // lambdas carry their values to the thread that runs them
+    fixed prefix = "item";
+    fixed table = { "a": [1, 2], "b": [3] };
+    Task[string[]][] ts = [spawn ((int n) => [prefix + string(n) + "/" + string(len(table))])(k) for k in 0..5];
+    string[] all = [];
+    for t in ts { all += t.join(); }
+    print(all);
+    return 0;
+}

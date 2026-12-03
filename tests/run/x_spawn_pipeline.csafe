@@ -1,0 +1,100 @@
+// 13.6, 13.7: threads joined by channels. A pipeline of three stages, each on its own thread;
+// a pool of workers that take jobs from one channel and put results on another.
+struct Job {
+    int id;
+    string text;
+}
+
+struct Result {
+    int id;
+    int vowels;
+    string shown;
+}
+
+// a stream belongs to the thread that runs it: this one never leaves its stage
+stream[string] lines_of(string text) {
+    for part in text.split(";") { yield part.trim(); }
+}
+
+// stage 1: cut the text into lines
+void reader(string text, Channel[string] out) {
+    for line in lines_of(text) {
+        if (len(line) > 0) { out.send(line); }
+    }
+    out.close();
+}
+
+// stage 2: count the words of each line
+void counter(Channel[string] in_lines, Channel[(string, int)] out) {
+    for line in in_lines {
+        out.send((line, len(line.split(" "))));
+    }
+    out.close();
+}
+
+// stage 3: gather a report
+string[] reporter(Channel[(string, int)] counted) {
+    string[] report = [];
+    int total = 0;
+    for c in counted {
+        report.push("{c.1} words: {c.0}");
+        total += c.1;
+    }
+    report.push("{total} words in all");
+    return report;
+}
+
+int vowels(string s) {
+    int n = 0;
+    for ch in s { if ("aeiou".contains(string(ch))) { n += 1; } }
+    return n;
+}
+
+void worker(int me, Channel[Job] jobs, Channel[Result] results, Atomic[int] done) {
+    for j in jobs {
+        results.send(Result { id: j.id, vowels: vowels(j.text), shown: j.text.upper() });
+        done.add(1);
+    }
+}
+
+int main() {
+    // every stage has little room, so each waits for the next
+    fixed text = "the quick brown fox; jumps over;  ; the lazy dog; and runs away again";
+    Channel[string] lines = Channel(1);
+    Channel[(string, int)] counted = Channel(2);
+    spawn reader(text, lines);
+    spawn counter(lines, counted);
+    fixed report = spawn reporter(counted);
+    for line in report.join() { print(line); }
+
+    // a pool: four workers, forty jobs; results come in any order, their ids put them back
+    Channel[Job] jobs = Channel(8);
+    Channel[Result] results = Channel(8);
+    fixed done = Atomic(0);
+    Task[void][] pool = [spawn worker(w, jobs, results, done) for w in 0..4];
+    fixed words = ["apple", "kiwi", "banana", "fig", "cherimoya"];
+    fixed njobs = 40;
+    fixed feeder = spawn ((Channel[Job] to, string[] ws, int n) => {
+        for i in 0..n { to.send(Job { id: i, text: ws[i % len(ws)] + string(i) }); }
+        to.close();
+    })(jobs, words, njobs);
+    map[int, Result] by_id = {};
+    for k in 0..njobs {
+        fixed r = results.receive();
+        if (r != none) { by_id[r.id] = r; }
+    }
+    feeder.join();
+    for p in pool { p.join(); }
+    print(done.get());
+    int total = 0;
+    string[] shown = [];
+    for id in 0..njobs {
+        fixed r = by_id[id];
+        total += r.vowels;
+        if (r.id % 9 == 0) { shown.push("{r.id}={r.shown}"); }
+    }
+    print(total);
+    print(shown);
+    print(results.try_receive() == none);
+    return 0;
+}

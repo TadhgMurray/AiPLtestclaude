@@ -1,0 +1,7 @@
+// 13.6: `join` is for a Task.
+int work(int n) { return n * 2; }
+
+int main() {
+    fixed r = work(4);
+    return r.join(); // ERROR
+}

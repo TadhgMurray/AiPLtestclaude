@@ -1,0 +1,13 @@
+x_spawn_global_in_lambda.csafe:9:15: error: the spawned code would use the global variable `hits`, which is not `fixed`
+  |
+9 |     fixed t = spawn apply((int x) => x * 2, 4); // ERROR
+  |               ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `apply` calls a lambda in `main`, which uses `hits`
+  = note: a global that can change belongs to the first thread: two threads could use it at the same moment
+  = help: give the value as an argument, or share it through a `Mutex`, an `Atomic` or a `Channel`
+x_spawn_global_in_lambda.csafe:7:32: note: `hits` is used here
+  |
+7 |     fixed count = (int x) => { hits += 1; return x; };
+  |                                ^^^^
+
+csafe: 1 error

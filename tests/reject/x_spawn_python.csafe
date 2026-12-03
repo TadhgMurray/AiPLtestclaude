@@ -1,0 +1,12 @@
+// 13.6, 15: Python runs on the first thread only, so spawned code cannot use it.
+import python json;
+
+string show(int[] xs) {
+    return string(json.dumps(xs));
+}
+
+int main() {
+    fixed t = spawn show([1, 2, 3]); // ERROR
+    print(t.join());
+    return 0;
+}

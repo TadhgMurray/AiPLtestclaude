@@ -1,0 +1,25 @@
+// FLAGS: --trace
+// 11.8, 13.6: with `--trace`, a stop in a spawned task lists the calls of its own thread: they
+// start at the function that was spawned, and the last line says where it was spawned from.
+int share(int total, int people) {
+    return total / people; // STOP
+}
+
+int split(int[] counts) {
+    int s = 0;
+    for c in counts { s += share(120, c); }
+    return s;
+}
+
+int start(int[] counts) {
+    fixed t = spawn split(counts);
+    return t.join();
+}
+
+int main() {
+    print("start");
+    print(start([1, 2, 3]));
+    print(start([4, 0, 5]));
+    print("not reached");
+    return 0;
+}

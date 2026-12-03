@@ -1423,6 +1423,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             // Channel(n): room for n values; what it carries comes from `Channel[T](n)` or from where it is used
             if (e->nitems != 1) { error_at(loc, "`Channel(...)` takes how many values the channel has room for, as in `Channel(8)`"); check_refused_args(ctx, e->items, e->nitems); return ce_error(loc); }
             Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
+            if (exp && exp->kind == TY_ERROR) { check_refused_args(ctx, e->items, e->nitems); return ce_error(loc); }      // its type was refused already
             Type *want = NULL;
             if (callee->ntargs == 1) want = resolve_type(ctx->mod, ctx->tbinds, callee->targs[0]);
             else if (exp && exp->kind == TY_CHANNEL) want = exp->elem;

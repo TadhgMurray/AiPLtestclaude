@@ -1,0 +1,8 @@
+x_spawn_method_of_object.csafe:10:21: error: the value the method is called on cannot be given to the new thread
+   |
+10 |     fixed t = spawn c.bump(); // ERROR
+   |                     ^
+   = note: `Counter` is a class: an object stays with the thread that made it
+   = help: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`
+
+csafe: 1 error

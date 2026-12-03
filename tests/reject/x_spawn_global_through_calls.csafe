@@ -1,0 +1,20 @@
+// 13.6: spawned code, through every call it makes, may use only the globals that are `fixed`.
+// The message says which global, and how the spawned call gets to it.
+int total = 0;
+
+void add(int n) { total += n; }
+
+void step(int n) {
+    if (n % 2 == 0) { add(n); }
+}
+
+void worker(int n) {
+    for i in 0..n { step(i); }
+}
+
+int main() {
+    fixed t = spawn worker(10); // ERROR
+    total += 1;
+    t.join();
+    return total;
+}

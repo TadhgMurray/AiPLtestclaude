@@ -1,0 +1,7 @@
+x_spawn_lambda_captures_object.csafe:10:22: error: this lambda cannot be given to the new thread: it uses `c` from the code around it
+   |
+10 |     fixed t = spawn (() => c.bump())(); // ERROR
+   |                     ~^~~~~~~~~~~~~~~~~
+   = note: `Counter` is a class: an object stays with the thread that made it
+
+csafe: 1 error

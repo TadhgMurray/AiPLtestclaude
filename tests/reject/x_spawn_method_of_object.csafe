@@ -1,0 +1,14 @@
+// 13.6: a method of an object cannot be spawned: the object would be used by two threads.
+class Counter {
+    int n;
+    Counter() { n = 0; }
+    void bump() { n += 1; }
+}
+
+int main() {
+    fixed c = Counter();
+    fixed t = spawn c.bump(); // ERROR
+    c.bump();
+    t.join();
+    return c.n;
+}

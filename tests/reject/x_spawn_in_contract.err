@@ -1,0 +1,7 @@
+x_spawn_in_contract.csafe:5:20: error: a contract must not change anything, but this starts a thread
+  |
+5 |     requires spawn one() != none // ERROR
+  |                    ^^^~~
+  = note: the compiler leaves a proved `requires` out of the program, so its condition must have no effect
+
+csafe: 1 error

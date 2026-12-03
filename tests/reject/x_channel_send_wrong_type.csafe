@@ -1,0 +1,6 @@
+// 13.7: a channel carries values of one type.
+int main() {
+    Channel[int] ch = Channel(4);
+    ch.send("four"); // ERROR
+    return 0;
+}

@@ -1,0 +1,7 @@
+x_spawn_result_object.csafe:10:15: error: a `Task` cannot bring back `Account`
+   |
+10 |     fixed t = spawn open(4); // ERROR
+   |               ^^^^^~~~~~~~~
+   = note: `Account` is a class: an object stays with the thread that made it
+
+csafe: 1 error

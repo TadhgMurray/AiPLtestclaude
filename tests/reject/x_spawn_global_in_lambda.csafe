@@ -1,0 +1,11 @@
+// 13.6: the same through a function value: any function of that type may be the one called.
+int hits = 0;
+
+int apply((int => int) f, int x) { return f(x); }
+
+int main() {
+    fixed count = (int x) => { hits += 1; return x; };
+    print(count(1));
+    fixed t = spawn apply((int x) => x * 2, 4); // ERROR
+    return t.join();
+}

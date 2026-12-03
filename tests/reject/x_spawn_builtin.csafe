@@ -1,0 +1,5 @@
+// 13.6: the call must be of a function, a method or a lambda of the program.
+int main() {
+    spawn print("on another thread"); // ERROR
+    return 0;
+}

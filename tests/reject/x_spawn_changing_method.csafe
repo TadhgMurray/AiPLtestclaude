@@ -1,0 +1,12 @@
+// 13.6: a method that changes its struct would change the new thread's copy, and nothing here.
+struct Tally {
+    int n;
+    void add(int k) { n += k; }
+}
+
+int main() {
+    Tally t = Tally { n: 0 };
+    fixed done = spawn t.add(3); // ERROR
+    done.join();
+    return t.n;
+}

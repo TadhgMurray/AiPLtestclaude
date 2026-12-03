@@ -1,0 +1,145 @@
+// 13.7: a Channel carries values between threads. Several producers and one consumer, one
+// channel per producer, a channel with room for one value, try_receive, channels of channels.
+struct Reading {
+    string from;
+    int n;
+    int[] samples;
+}
+
+enum Msg {
+    Text(string s),
+    Count(int n),
+    Done
+}
+
+void produce(Channel[Reading] out, string name, int count) {
+    for i in 0..count {
+        out.send(Reading { from: name, n: i, samples: [i] * (i % 4) });
+    }
+}
+
+void numbers(Channel[int] out, int lo, int hi) {
+    for i in lo..hi { out.send(i); }
+    out.close();
+}
+
+void talk(Channel[Msg] out) {
+    out.send(Text("one"));
+    out.send(Count(2));
+    out.send(Text("three"));
+    out.send(Done);
+    out.close();
+}
+
+struct Request {
+    int n;
+    Channel[string] reply;
+}
+
+// answers each request on the channel that came with it
+void server(Channel[Request] requests) {
+    for r in requests {
+        r.reply.send("{r.n} squared is {r.n * r.n}");
+    }
+}
+
+// the same with a tuple, and a channel that carries channels
+void echo(Channel[(string, Channel[string])] calls, Channel[Channel[string]] used) {
+    for c in calls {
+        c.1.send(c.0 + c.0);
+        used.send(c.1);
+    }
+    used.close();
+}
+
+void maybe(Channel[int?] out) {
+    out.send(1);
+    out.send(none);
+    out.send(3);
+    out.close();
+}
+
+int main() {
+    // several producers, one consumer: the order they arrive in is not fixed, so sort
+    Channel[Reading] ch = Channel(4);
+    fixed names = ["north", "south", "east", "west"];
+    Task[void][] producers = [spawn produce(ch, nm, 25) for nm in names];
+    string[] got = [];
+    int samples = 0;
+    for k in 0..100 {
+        fixed r = ch.receive();
+        if (r == none) { break; }
+        got.push("{r.from}:{r.n}");
+        samples += len(r.samples);
+    }
+    for p in producers { p.join(); }
+    ch.close();
+    print(ch.receive() == none);
+    got.sort();
+    print(len(got));
+    print(got[0..5]);
+    print(samples);
+
+    // one channel per producer: read in a fixed order
+    Channel[int][] chans = [Channel[int](2) for k in 0..3];
+    for k, c in chans { spawn numbers(c, k * 10, k * 10 + 5); }
+    for c in chans {
+        int[] line = [];
+        for v in c { line.push(v); }
+        print(line);
+    }
+
+    // `for` with a count, and a comprehension over a channel
+    Channel[int] nums = Channel(1);
+    spawn numbers(nums, 100, 104);
+    for i, v in nums { print("{i}: {v}"); }
+    Channel[int] more = Channel(3);
+    spawn numbers(more, 0, 10);
+    print([v * v for v in more if v % 3 == 0]);
+
+    // enums and optionals as what a channel carries
+    Channel[Msg] msgs = Channel(2);
+    spawn talk(msgs);
+    for m in msgs {
+        case (m) {
+            | Text(s)  => print("text {s}");
+            | Count(n) => print("count {n}");
+            | Done     => print("done");
+        }
+    }
+    Channel[int?] opts = Channel(2);
+    spawn maybe(opts);
+    for o in opts { print(o); }
+
+    // channels of channels: every request brings the channel for its answer
+    Channel[Request] requests = Channel(2);
+    fixed srv = spawn server(requests);
+    for n in 1..4 {
+        Channel[string] reply = Channel(1);
+        requests.send(Request { n: n, reply: reply });
+        print(reply.receive());
+    }
+    requests.close();
+    srv.join();
+    Channel[(string, Channel[string])] calls = Channel(1);
+    Channel[Channel[string]] used = Channel(4);
+    spawn echo(calls, used);
+    Channel[string] back = Channel(4);
+    for w in ["ab", "cd", "ef"] { calls.send((w, back)); }
+    calls.close();
+    for u in used { print(u == back); }
+    back.close();
+    print([b for b in back]);
+
+    // try_receive never waits; what was sent before `close` can still be received
+    Channel[string] box = Channel(3);
+    print(box.try_receive());
+    box.send("a");
+    box.send("b");
+    print(box.try_receive());
+    box.close();
+    print(box.receive());
+    print(box.receive());
+    print(box.try_receive());
+    return 0;
+}

@@ -1,0 +1,11 @@
+// 13.7: what a channel carries goes to other threads, so it cannot be an object.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+}
+
+int main() {
+    Channel[Account] ch = Channel(4); // ERROR
+    ch.send(Account(1));
+    return 0;
+}

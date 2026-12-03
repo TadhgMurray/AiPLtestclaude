@@ -1,0 +1,5 @@
+// 13.7: what a channel carries must be known where it is made.
+int main() {
+    fixed ch = Channel(4); // ERROR
+    return 0;
+}

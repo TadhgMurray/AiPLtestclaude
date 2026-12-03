@@ -1,0 +1,12 @@
+// 13.6: the result comes back to another thread, so it cannot be an object either.
+class Account {
+    int balance;
+    Account(int b) { balance = b; }
+}
+
+Account open(int n) { return Account(n); }
+
+int main() {
+    fixed t = spawn open(4); // ERROR
+    return t.join().balance;
+}

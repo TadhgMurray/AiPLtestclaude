@@ -1,0 +1,10 @@
+// 13.6, 9: a contract must not do anything, and starting a thread is doing something.
+int one() { return 1; }
+
+int f(int x)
+    requires spawn one() != none // ERROR
+{
+    return x;
+}
+
+int main() { return f(1); }

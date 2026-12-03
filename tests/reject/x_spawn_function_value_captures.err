@@ -1,0 +1,11 @@
+x_spawn_function_value_captures.csafe:16:27: error: the argument for `f` cannot be given to the new thread: it may be a lambda that uses `c` from the code around it
+   |
+16 |     fixed t = spawn twice(f); // ERROR
+   |                           ^
+   = note: `Counter` is a class: an object stays with the thread that made it
+x_spawn_function_value_captures.csafe:15:15: note: a lambda of this type that uses `c` is here
+   |
+15 |     fixed f = () => c.bump();
+   |               ^
+
+csafe: 1 error

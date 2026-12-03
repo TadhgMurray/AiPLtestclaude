@@ -1,0 +1,6 @@
+x_spawn_in_global.csafe:4:25: error: `spawn` cannot be used in the starting value of a global
+  |
+4 | fixed Task[int] first = spawn one(); // ERROR
+  |                         ^^^^^~~~~~~
+
+csafe: 1 error

@@ -1,0 +1,102 @@
+// 13.6, 13.2: spawn and the parallel forms together. A pass of a parallel loop may spawn and may
+// join; a spawned task may spawn, and may run parallel forms of its own; when `main` returns,
+// the program waits for the tasks that are still running.
+int work(int n) {
+    int s = 0;
+    for i in 0..n * 100 { s += i % 7; }
+    return s;
+}
+
+// a parallel loop inside a spawned task
+int[] table(int n) {
+    int[] out = [0] * n;
+    parallel for i in 0..n { out[i] = work(i); }
+    return out;
+}
+
+// a parallel sum inside a spawned task
+int total(int n) {
+    int sum = 0;
+    parallel for i in 0..n reduce (sum: +) { sum += work(i % 10); }
+    return sum;
+}
+
+// a task that starts tasks, and waits for them
+int tree(int depth) {
+    if (depth == 0) { return 1; }
+    fixed l = spawn tree(depth - 1);
+    fixed r = spawn tree(depth - 1);
+    return l.join() + r.join() + 1;
+}
+
+// a task that starts a task and does not wait: the one it started goes on by itself
+void relay(Channel[string] out, int hops) {
+    if (hops == 0) {
+        out.send("arrived");
+        return;
+    }
+    spawn relay(out, hops - 1);
+}
+
+void late(Channel[int] go, string what) {
+    go.receive();
+    print("{what} finished after main returned");
+}
+
+int main() {
+    // parallel forms inside spawned tasks, two at once
+    fixed t1 = spawn table(40);
+    fixed t2 = spawn total(200);
+    fixed t3 = spawn table(12);
+    print(t1.join().sum());
+    print(t2.join());
+    print(t3.join());
+
+    // spawn inside a parallel form: each pass gives its task
+    Task[int][] started = parallel [spawn work(i) for i in 0..16];
+    print([t.join() for t in started]);
+    Task[int][] again = [started[0]] * 8;
+    parallel for i in 0..8 { again[i] = spawn work(i * 2); }
+    print([t.join() for t in again]);
+
+    // join inside a parallel loop: every pass waits for a task started outside
+    Task[int][] ts = [spawn work(k + 3) for k in 0..12];
+    int[] joined = [0] * 12;
+    parallel for i in 0..12 { joined[i] = ts[i].join() + ts[(i + 1) % 12].join(); }
+    print(joined);
+
+    // spawn and join inside a pass, and a channel shared by the passes
+    Channel[int] ch = Channel(64);
+    parallel for i in 0..32 {
+        fixed t = spawn work(i % 5);
+        ch.send(t.join());
+    }
+    ch.close();
+    int[] sent = [v for v in ch];
+    sent.sort();
+    print(sent.sum());
+    print(sent[0..6]);
+
+    // a parallel block whose statements spawn
+    int a = 0;
+    int b = 0;
+    parallel {
+        { fixed t = spawn tree(3); a = t.join(); }
+        { fixed t = spawn total(50); b = t.join(); }
+    }
+    print(a);
+    print(b);
+
+    // tasks that start tasks
+    print(tree(5));
+    Channel[string] hop = Channel(1);
+    spawn relay(hop, 6);
+    print(hop.receive());
+
+    // nothing joins this one: the program waits for it when `main` returns
+    Channel[int] go = Channel(1);
+    spawn late(go, "the last task");
+    print("main returns");
+    go.send(1);
+    return 0;
+}

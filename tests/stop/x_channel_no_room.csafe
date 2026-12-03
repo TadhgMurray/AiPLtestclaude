@@ -1,0 +1,13 @@
+// 13.7: a channel has room for at least one value.
+Channel[int] make(int room) {
+    return Channel(room); // STOP
+}
+
+void main() {
+    fixed a = make(3);
+    a.send(1);
+    print(a.receive());
+    fixed b = make(len([1]) - 1);
+    b.send(2);
+    print("not reached");
+}

@@ -1,0 +1,7 @@
+x_spawn_ref_argument.csafe:8:30: error: a `ref` argument cannot be given to `spawn`: the new thread would change the variable while this one goes on
+  |
+8 |     fixed t = spawn fill(ref xs, 10); // ERROR
+  |                              ^^
+  = help: let the function give the new value back, and take it with `join()`
+
+csafe: 1 error
