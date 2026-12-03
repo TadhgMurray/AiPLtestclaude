@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 22,161 lines of C and
+and `strict` code must be proved in full. The compiler is 22,366 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 398 conformance tests pass in each of five set-ups: through C, natively, each of
+The 428 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (12 tests) cannot be built natively and are left out there.
 
@@ -82,9 +82,9 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Commands | `csafe build FILE [-o OUT]`, `csafe run FILE [ARGS]`, `csafe check FILE`, `csafe test FILE [FILTER]` (each test in a process of its own, with a time limit; `--imports` for the tests of imported modules), `csafe doc FILE` (Markdown) |
 | Code generators | `--backend c` (the default: one C file, built by clang) and `--backend native` (the compiler writes the executable itself, no other tool). They must give the same output, the same stops and the same reports; the tests run under both |
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
-| Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
+| Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 398: 160 programs that must run and print exactly their output, 121 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports, 9 files whose `csafe test` output is compared whole, 1 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 428: 160 programs that must run and print exactly their output, 121 that must be refused with exactly their message, 84 that must stop (39 with their whole report), 45 message tests, 8 proof reports, 9 files whose `csafe test` output is compared whole, 1 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
 | Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
 
@@ -140,7 +140,7 @@ allocation for every short string (`words`).
 | Made-up inputs that meet a `requires` by construction, smaller failing inputs (shrinking), inputs of structs and enums | Not built: inputs are made at random and those that do not meet a `requires` are left out | SPEC §17.6 |
 | Fast builds: the standard library is proved again in every build (13.2 s against 0.7 s without the prover, over 168 programs) | Known; proposal D1 | DESIGN_NOTES D1 |
 | In messages: recovery inside a statement, parsing a file that has a mistake in its characters, markers over several lines, error numbers, fixes an editor can apply | Open | ERRORS §13 |
-| In stop reports: the values that failed a contract, the operands of an overflow; the calls without `--trace` | Open | ERRORS §13 |
+| In stop reports: the calls without `--trace`; in the note of a failed condition, what a call or an index would give, and lists and objects | Open | ERRORS §13 |
 | A licence, a version number, an install step, tests run automatically on every push | Not in the repository | [5](#5-proposed-additions) |
 
 Limits that are part of the design (no race detection at run time because races are
@@ -176,7 +176,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 |---|---|---|---|
 | A1 | **`make test-all`, run on every push.** One target for the five set-ups of [1](#1-in-short), and a workflow that runs it | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
 | A2 | **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug. `tools/random_programs.py` and `tests/fuzz_compare.sh` are most of it | The same reason: the second compiler used to catch these | Small |
-| A3 | **The values in a failed contract**: `` requires failed: `b != 0`, with `b` = 0 ``; the operands of an overflow | The stop report now shows where and how the program got there; this is the what | Small |
+| A3 | **Done.** **The values in a failed contract**: `` = note: `b` is 0 `` under `requires failed`; the operands of an overflow in its headline. Both code generators; a test that passes costs what it did. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) | The stop report now shows where and how the program got there; this is the what | Small |
 | A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
 | A6 | **Library, written in CSafe: binary files, `process`** (`json` and `path` are done) | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
@@ -209,5 +209,6 @@ on every test. It is frozen there, by decision of 3 December 2026. What it lacks
 - the marker of a `check` or an `assert` reaching to the end of its condition;
 - `--trace` and `--leak-check` in the usage text;
 - test blocks, `csafe test`, `///` comments and `csafe doc`.
+- the values in a stop's report: the note of a failed condition, the operands of arithmetic. Its generated C still calls the arithmetic macros of `runtime/csafe_rt.h` as they were, and no longer builds with the header as it is now.
 
 Everything later will be added to this list rather than to `asm/`.

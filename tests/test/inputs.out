@@ -7,6 +7,7 @@ FAILED  careless insert keeps the length
        |
     56 |     check (len(careless_insert(xs, x)) == len(xs) + 1);
        |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       = note: `x` is 8, `len(xs)` is 1
 FAILED  second of a list
     it failed on its input number 1 (the inputs come from `--seed 1`)
     input: xs = [-2]
@@ -14,6 +15,7 @@ FAILED  second of a list
        |
     43 | int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }
        |                                 ~~~~~~~~^~~
+       = note: `len(xs)` is 0
     inputs.csafe:40:12: note: called from `second`
        |
     40 |     return first_of(xs[1..]);

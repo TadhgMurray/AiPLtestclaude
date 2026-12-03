@@ -7,7 +7,7 @@ FAILED  average is rounded up
        |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~
        = help: build with `--trace` to see the calls that led here
 FAILED  average of nothing
-    failures.csafe:9:14: stop: division by zero
+    failures.csafe:9:14: stop: division of 0 by zero
       |
     9 |     return s / len(xs);
       |            ~~^~~~~~~~~
@@ -17,7 +17,7 @@ FAILED  must stop, but does not
     5
 FAILED  stops, but not as expected
     it stopped, but its message does not contain "the list is empty"
-    failures.csafe:9:14: stop: division by zero
+    failures.csafe:9:14: stop: division of 0 by zero
       |
     9 |     return s / len(xs);
       |            ~~^~~~~~~~~

@@ -272,9 +272,59 @@ Before, a stop was the first line alone.
 
 | Part | Where it comes from |
 |---|---|
-| Headline | The place of the check, and the values that failed it: the index and the length, the number that does not fit and the type, the key that is missing. A `check (c) else "text"` prints its own text. |
+| Headline | The place of the check, and the values that failed it: the index and the length, the operands of an overflow and the type, the number that does not fit, the key that is missing. A `check (c) else "text"` prints its own text. |
 | Source line and marker | The compiler writes them into the program, once for every place that can stop. The program does not look for its source file, so the report is the same wherever it runs. A `check` or an `assert` is marked from its word to the end of its condition. |
+| The values | For a condition that failed: a note with the values in it. |
 | The calls | Only in a program built with `--trace`. |
+
+**The values.** A `requires`, `ensures`, `check`, `assert`, `invariant` or `decreases`
+that fails says what the values in its condition were, on one line:
+
+```
+range.csafe:3:17: stop: requires failed
+  |
+3 |     requires lo <= hi
+  |              ~~~^^~~~
+  = note: `lo` is 9, `hi` is 4
+  = help: build with `--trace` to see the calls that led here
+```
+
+```
+grow.csafe:3:21: stop: ensures failed
+  |
+3 |     ensures len(xs) == old(len(xs)) + n
+  |             ~~~~~~~~^^~~~~~~~~~~~~~~~~~
+  = note: `len(xs)` is 6, `old(len(xs))` is 3, `n` is 5
+```
+
+| Rule | Why |
+|---|---|
+| Only plain reads are shown: variables, parameters, globals, fields, `len` of those, `result`, `old(e)` | They cannot stop and change nothing, so reading them again on the way to the stop is safe. A call is never made again and a list is never indexed again; a variable inside them is shown (`` `i` is 2 `` for `xs[i]`) |
+| Numbers, `bool`, `char`, `string`, an enum whose cases carry no data, and `T?` of those (`none`) | They have a short text form. A list or an object does not |
+| Text is quoted, as in a program. Past about 40 bytes it is cut, and `...` after the quote says so | The note stays one line |
+| In the order they are written, each once, four at most | The first values are the ones the reader looks at first |
+| In a class, a field is named without `this` | As it is written in the invariant |
+| A `decreases` adds the measure it had before: `` `n` is 10, the measure was 3 `` | The new value alone does not say why it failed |
+| The values are read only after the test has failed | A test that passes costs what it did without them |
+| With `--trace`, the note comes before the calls | It belongs to the line of source above it |
+
+**Arithmetic** says its operands in the headline, so it needs no note:
+
+```
+area.csafe:2:14: stop: whole-number overflow: 3037000500 * 3037000500 does not fit in int
+  |
+2 |     return a * b;
+  |            ~~^~~
+```
+
+`x += y` says the value of `x` before. A negative right operand is in brackets:
+`300 * (-300) does not fit in i16`. Negation and `abs` say the one value that overflows:
+`-(-128) does not fit in i8`. A division by zero says what was to be divided:
+`division of 10 by zero`, `remainder of 7 by zero`. A conversion and a shift already said
+their value (`300 does not fit in byte`, `shift by 70 is out of range`). The operands are
+read where the machine left them when the test failed: a sum gives back the other operand
+from its result, and a product by an odd number can be undone the same way. Any other
+product keeps a copy of its left operand: one register move.
 
 **`--trace`.** Each call writes down the place it is made from and takes the note away
 when it returns; a stop prints the notes, the newest first:
@@ -390,6 +440,12 @@ are worked out before its note is made, so a call among the arguments is not lis
 made from inside it. The report is written with `write`, piece by piece, without
 locks or memory: the handler for running out of stack uses the same code.
 
+The values of a failed condition are chosen once, for both generators, by
+`stop_values` (`src/stop_values.c`). Each generator writes their reads after the failed
+test, each followed by a call to `cs_note_val` (`csn_note_val` natively) with the label
+and the type's text form; the run-time library keeps the note until the stop prints it.
+Arithmetic calls `cs_stop_arith` with a code for the type and the operation (`arith_code`).
+
 ## 12. Tests
 
 Messages are tested on their own:
@@ -407,11 +463,14 @@ Messages are tested on their own:
 - Recovery is also tested by breaking programs at random and counting the messages
   (§7).
 - Every program in `tests/stop` must stop on the line marked `// STOP` with the stored
-  first line. Nine of them also have a `NAME.err` holding the whole report: five
-  ordinary stops, and four built with `--trace` (a line `// FLAGS: --trace` in the
+  first line. 39 of them also have a `NAME.err` holding the whole report: 34 ordinary
+  stops, and five built with `--trace` (a line `// FLAGS: --trace` in the
   program): calls through a method, an interface and a function value, a function that
-  calls itself, a chain longer than the list shows, and a stream read inside a parallel
-  loop. The tests are run with both code generators, which must print the same report.
+  calls itself, a chain longer than the list shows, a stream read inside a parallel
+  loop, and a note of values before the calls. The `x_note_*` programs cover the values
+  of §8: each kind of condition, each type a note shows, long and escaped text, `old(e)`,
+  `result`, more than four values, and the operands of each arithmetic stop. The tests
+  are run with both code generators, which must print the same report.
 - Every file in `tests/test` with a `NAME.out` is run by `csafe test`, and everything it
   prints, the reports of failed tests included, must be exactly that file.
 - After changing a message: `tests/update_messages.sh` rewrites the expected files,
@@ -440,9 +499,9 @@ Messages are tested on their own:
 - **Examples for failed proofs** cover goals that are comparisons between sums of
   variables, lengths and fields. For a goal inside a `forall`, or one that depends on
   more than five variables, the message says what could not be shown without an example.
-- **A stop does not say which values failed a contract.** `requires failed` shows the
-  clause and, with `--trace`, the call that broke it, but not the values of the
-  variables in it. `whole-number overflow` shows the operation but not the operands.
+- **A stop shows plain values only.** The note of a failed condition leaves out what a
+  call or an index would give (`first(xs)`, `xs[i]`), and lists, maps and objects. Showing
+  them would mean running code again on the way to the stop.
 - **The calls are listed only with `--trace`.** A program built without it says how to
   get them; it cannot say them. Listing them at no cost would need the generated code
   to carry a table from return addresses to places, which the native generator could

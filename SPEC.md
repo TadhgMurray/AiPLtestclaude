@@ -1184,6 +1184,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 ```
 
 - The report goes to the error output. Its first line has the file, line and column and says what happened; under it come the line of source and a marker, drawn as in the compiler's own messages ([17.2](#172-messages)). The program carries these lines with it: it does not read the source file when it stops.
+- A condition that fails (`requires`, `ensures`, `check`, `assert`, `invariant`, `decreases`) adds a note with the values in it: `` = note: `lo` is 9, `hi` is 4 ``. Shown are variables, fields, `len` of those, `result` and `old(e)`, when their type is a number, `bool`, `char`, `string`, an enum without data, or `T?` of those. Nothing is called or indexed again to show a value. Text longer than about 40 bytes is cut and ends in `...`; at most four values are shown, each once, in the order they are written. A `decreases` also says the measure it had before. The values are read only once the condition has failed.
 - Output already printed is flushed. The exit status is 70.
 - A stop cannot be caught or resumed. In parallel code it stops the whole program.
 - The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
@@ -1202,6 +1203,7 @@ shop.csafe:30:17: note: called from `total`
 shop.csafe:44:11: note: called from `main`
 ```
 
+- A note with the values of a failed condition comes before the calls, under its line of source.
 - Each line names the function the call is written in: `name`, `Type.name` for a method, `Type` for a constructor. A function value is named by the function it is written in.
 - A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form.
 - A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
@@ -1215,14 +1217,14 @@ shop.csafe:44:11: note: called from `main`
 | Slice inside a character | `slice 1..2 splits a character` |
 | `pop`, `xs[-k]` | `the list is empty`; `index -3 is out of range for a list of length 2` |
 | Map key | `key "x" is not in the map` (the key in its quoted text form) |
-| Divide, remainder | `division by zero` |
-| Overflow | `whole-number overflow` |
+| Divide, remainder | `division of 10 by zero`, `remainder of 7 by zero` (the number that was to be divided) |
+| Overflow | `whole-number overflow: 3037000500 * 3037000500 does not fit in int` (the operands, then the type); `whole-number overflow: -(-128) does not fit in i8`; `x += y` gives the value of `x` before |
 | Shift | `shift by 70 is out of range` |
 | Conversion | `300 does not fit in byte` (value, then target type) |
 | `xs * n` | `cannot repeat a list -1 times` |
 | `check` | `check failed`, or the message given after `else` |
 | Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
-| `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end` |
+| `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end`; the values follow in a note |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
 | Stack, memory | `out of stack`, `out of memory` (these two are printed without a location; with `--trace`, the calls are listed all the same) |

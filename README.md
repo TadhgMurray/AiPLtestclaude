@@ -150,7 +150,7 @@ shop.csafe:30:17: note: called from `total`
 shop.csafe:44:11: note: called from `main`
 ```
 
-Every program in `tests/reject` and 45 more in `tests/messages` are compared with the full text they should produce, and nine programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+Every program in `tests/reject` and 45 more in `tests/messages` are compared with the full text they should produce, and 39 programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 
@@ -196,7 +196,7 @@ The native generator is there for independence and for comparison, not for speed
 
 ### The compiler in assembly
 
-`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file in `src/`, 84,804 lines in all. It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way.
+`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file `src/` had at commit `130f0fe`, 84,804 lines in all. It was written one file at a time, each a drop-in replacement for its C file, so that every mixture of C and assembly parts could be built and compared with the reference along the way.
 
 **It is frozen.** Its last common point with the C compiler is commit `130f0fe`. There, for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, the two gave the same messages, exit status, proof report, generated C and native executable, byte for byte (374 programs), and the 367 conformance tests of that commit passed with either. The same held over 1,400 more programs written while the parts were translated, over random programs, and over 1,500 programs broken on purpose; valgrind reported nothing; the two took the same time to compile the test suite, and the assembly one was about two thirds the size.
 
