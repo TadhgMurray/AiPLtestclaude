@@ -162,6 +162,84 @@ dog says woof
 pear
 ```
 
+## Operators for your own types
+
+A type takes part in the operators and built-in functions by listing a built-in interface and having its method. `a + b` is then the call `a.add(b)`, `m[k]` is `m.get(k)`, and `for x in m` goes through `m.items()`. There is no overloading: the left side decides, and a `requires` on the method is checked or proved at each use.
+
+```
+struct Money : Ordered, Add, Mul, Printable {
+    int cents;
+
+    bool less(Money other) { return cents < other.cents; }
+    Money add(Money other) { return Money{cents: cents + other.cents}; }
+    Money mul(int times) { return Money{cents: cents * times}; }
+    string to_text() {
+        string part = cents % 100 < 10 ? "0{cents % 100}" : "{cents % 100}";
+        return "{cents / 100}.{part} EUR";
+    }
+}
+
+// a price list that is read and written with [ ], measured with len, and gone through with for
+struct Menu : Indexed, Sized, Iterable {
+    string[] dishes;
+    Money[] prices;
+
+    Money get(int i) requires 0 <= i && i < len(prices) {
+        return prices[i];
+    }
+    void set(int i, Money price) requires 0 <= i && i < len(prices) {
+        prices[i] = price;
+    }
+    int len() {
+        return len(prices);
+    }
+    stream[(string, Money)] items() requires len(dishes) == len(prices) {
+        for i in 0..len(dishes) {
+            yield (dishes[i], prices[i]);
+        }
+    }
+}
+
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs {
+        if (x > best) { best = x; }
+    }
+    return best;
+}
+
+int main() {
+    Money tea = Money{cents: 250};
+    Money cake = Money{cents: 399};
+
+    print(tea < cake);                      // tea.less(cake)
+    print(tea + cake * 2);                  // tea.add(cake.mul(2)), printed with to_text
+    print(sorted([cake, tea, tea + tea]));  // sort, min and max come with Ordered
+    print(largest([tea, cake]));            // and so does `where T: Ordered`
+
+    Menu menu = Menu{dishes: ["tea", "cake"], prices: [tea, cake]};
+    menu[1] = Money{cents: 420};            // menu.set(1, ...)
+    menu[0] += Money{cents: 5};             // menu.set(0, menu.get(0) + ...)
+    for (dish, price) in menu {
+        print("{dish}: {price}");
+    }
+    print(len(menu));
+    return 0;
+}
+```
+
+Output:
+
+```
+true
+10.48 EUR
+[2.50 EUR, 3.99 EUR, 5.00 EUR]
+3.99 EUR
+tea: 2.55 EUR
+cake: 4.20 EUR
+2
+```
+
 ## Patterns as values
 
 `case` also gives a value, and every arm must give one of the same type. An enum can have methods, written after its cases. `x is P` tests one pattern in a condition; the names it gives can be used where the test is known to be true.

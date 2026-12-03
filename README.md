@@ -158,7 +158,7 @@ Every program in `tests/reject` and 49 more in `tests/messages` are compared wit
 
 What it proves today: list and string indexes, list slices, division by zero, overflow where the values are bounded, shift amounts, conversions, `pop` on a non-empty list, `assert`, `requires` at each call, `ensures`, and loop `invariant`s. That includes using a file after `close`: `File` says so with `requires open == 1`, and after the first use of a file the later ones are proved until something may close it. It works out loop facts by itself, follows branch conditions, uses callee contracts at call sites, and can compare products that share a factor (so `row * width + column` indexing is proved).
 
-It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`.
+It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`. A method's `requires` may speak of the fields of its own value: at the call they are read as the fields of the value the method is called on, so `m[k]` on a type of the program's own ([SPEC 5.7](SPEC.md#57-operators-for-your-own-types)) is proved like an index into a list.
 
 Where the branches of an `if` meet it keeps what holds on both sides, so a binary search written as a loop is proved. A class `invariant` is known at the start of every method, and for a class that only changes its own fields the test there is proved away. It knows the values of `fixed` globals, the fields an object was created with, and whether an optional holds a value: after `ensures result == none || (0 <= result && result < len(xs))`, a caller that has tested the result may index with it.
 

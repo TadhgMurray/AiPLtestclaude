@@ -54,6 +54,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Functions in a block | Declared among the statements, visible to the end of the block; call themselves; contracts; capture as lambdas do | §7.9 |
 | Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
 | Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `Name()` when every field has a default, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
+| Operators for your own types | A struct, class or enum lists a built-in interface and has its method; the operator is a call of that method. `Ordered` (`less`: `<` `>` `<=` `>=`, `min`, `max`, `sort`, `sorted`), `Add` `Sub` `Mul` `Div` `Rem` `Neg`, `Indexed` (`get`, `set`: `m[k]`, `m[k] = v`, `m[k] += v`), `Iterable` (`items`: `for x in m`), `Sized` (`len`), `Container` (`contains`: `in`), `Printable` (`to_text`: `print`, `{x}`, `string(x)`). No overloading: the left side decides. A `requires` on the method is proved or tested at each use, and a stop names the place of the use | §5.7 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
 | Closing | `using (File f = …) { }` closes what it declares on every way out of the block (end, `return`, `break`, `continue`, `try`), in reverse order, by calls written where the block is left; types that must be closed provide `Closable`, and a local of such a type that nothing closes is warned about | §8.9, §5.4 |
@@ -134,7 +135,7 @@ allocation for every short string (`words`).
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
-| Overloading, named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
+| Overloading (also of operators by the type of the right side, and operators other than those of §5.7), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
