@@ -1,0 +1,152 @@
+// POSIX file names, as text. Every function here is pure: it never looks at the disk.
+// A path is `/`-separated; one that starts with `/` is absolute. Runs of `/` count as one.
+
+bool is_absolute(string p) {
+    return len(p) > 0 && p[0] == 47;
+}
+
+// The end of the last name: the length of `p` without its trailing slashes.
+private int name_end(string p)
+    ensures 0 <= result <= len(p)
+{
+    int end = len(p);
+    while (end > 0 && p[end - 1] == 47) {
+        end--;
+    }
+    return end;
+}
+
+// Where the name that ends at `end` starts.
+private int name_start(string p, int end)
+    requires 0 <= end <= len(p)
+    ensures 0 <= result <= end
+{
+    int start = end;
+    while (start > 0 && p[start - 1] != 47) {
+        start--;
+    }
+    return start;
+}
+
+// The last name in the path: `base("/a/b.txt")` is `b.txt`. Trailing slashes are ignored.
+// It is empty for `""` and for a path of slashes only.
+string base(string p)
+    ensures len(result) <= len(p)
+{
+    fixed end = name_end(p);
+    return p[name_start(p, end)..end];
+}
+
+// Everything before the last name, without the slash that joins them.
+// `dir("/a/b")` is `/a`, `dir("a")` is `.`, `dir("/a")` and `dir("/")` are `/`.
+string dir(string p)
+    ensures len(result) > 0
+{
+    int end = name_start(p, name_end(p));
+    while (end > 0 && p[end - 1] == 47) {
+        end--;
+    }
+    if (end == 0) {
+        return is_absolute(p) ? "/" : ".";
+    }
+    return p[0..end];
+}
+
+// `(dir(p), base(p))`.
+(string, string) split(string p) {
+    return (dir(p), base(p));
+}
+
+// The extension of the last name, with its dot: `ext("a/b.tar.gz")` is `.gz`.
+// A name that only starts with a dot (`.bashrc`) has none; neither do `.` and `..`.
+// A name that ends in a dot has `.` as its extension, as in Python.
+string ext(string p) {
+    fixed name = base(p);
+    int i = len(name) - 1;
+    while (i > 0) {
+        if (name[i] == 46) {
+            if (name == "..") { return ""; }
+            return name[i..len(name)];
+        }
+        i--;
+    }
+    return "";
+}
+
+// The last name without its extension: `stem("a/b.tar.gz")` is `b.tar`.
+string stem(string p) {
+    fixed name = base(p);
+    return name[0..len(name) - len(ext(p))];
+}
+
+// Puts `b` after `a`. An absolute `b` replaces `a`; an empty side gives the other.
+// `join("a", "b")` is `a/b`, `join("a/", "b")` is `a/b`, `join("a", "/b")` is `/b`.
+string join(string a, string b) {
+    if (len(b) == 0) { return a; }
+    if (len(a) == 0 || is_absolute(b)) { return b; }
+    if (a[len(a) - 1] == 47) { return a + b; }
+    return a + "/" + b;
+}
+
+// `join` over a whole list; an empty list gives `""`.
+string join_all(string[] parts) {
+    string out = "";
+    for part in parts {
+        out = join(out, part);
+    }
+    return out;
+}
+
+// The names in the path, without empty ones and without `.`.
+string[] names(string p) {
+    string[] out = [];
+    for part in p.split("/") {
+        if (len(part) > 0 && part != ".") { out.push(part); }
+    }
+    return out;
+}
+
+// Removes `.`, empty names and the `x/..` pairs, and the trailing slash.
+// `..` at the start of a relative path stays; at the root it goes. The result is never empty:
+// it is `.` or `/` where nothing else is left. A leading `//` becomes `/`.
+string normalize(string p)
+    ensures len(result) > 0
+    ensures is_absolute(result) == is_absolute(p)
+{
+    fixed absolute = is_absolute(p);
+    string[] kept = [];
+    for part in names(p) {
+        if (part != "..") {
+            kept.push(part);
+        } else if (len(kept) > 0 && kept[len(kept) - 1] != "..") {
+            kept.pop();
+        } else if (!absolute) {
+            kept.push(part);
+        }
+    }
+    fixed body = kept.join("/");
+    if (absolute) { return "/" + body; }
+    return len(body) == 0 ? "." : body;
+}
+
+// The path that leads from the directory `from` to `target`: `relative("/a/b/c", "/a/d")` is `../b/c`.
+// Both are normalized first. It is none when one is absolute and the other not, or when `from`
+// still has a `..` that `target` does not share (the way back cannot be known without the disk).
+string? relative(string target, string from) {
+    if (is_absolute(target) != is_absolute(from)) { return none; }
+    fixed t = names(normalize(target));
+    fixed f = names(normalize(from));
+    int common = 0;
+    while (common < len(t) && common < len(f) && t[common] == f[common]) {
+        common++;
+    }
+    string[] out = [];
+    for i in common..len(f) {
+        if (f[i] == "..") { return none; }
+        out.push("..");
+    }
+    for i in common..len(t) {
+        out.push(t[i]);
+    }
+    return len(out) == 0 ? "." : out.join("/");
+}

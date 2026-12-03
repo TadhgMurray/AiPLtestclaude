@@ -1,0 +1,566 @@
+// JSON (RFC 8259): reading, writing and looking things up.
+//
+//     import json;
+//     case (json.parse("{\"a\": [1, 2.5]}")) {
+//         | Ok(v)    => print(json.to_text(v));
+//         | Err(why) => print(why);
+//     }
+//
+// Whole numbers that fit in an `int` are `Int`; every other number is `Num`. A number that is too
+// large for a `float` is an error. `-0` is `Num(-0.0)`. An object keeps its keys in the order they
+// were written; a key that appears twice keeps its first place and its last value.
+// `to_text` writes a `Num` that is infinite or not a number as `null`, since JSON has no such number.
+
+enum Json {
+    Null,
+    Bool(bool value),
+    Int(int value),
+    Num(float value),
+    Str(string value),
+    Arr(Json[] items),
+    Obj(map<string, Json> fields)
+}
+
+// Arrays and objects may be nested this deep when reading; deeper text is an `Err`, so that
+// reading untrusted text can never run out of stack. (`to_text` and `pretty` are not limited:
+// a value that was built by hand and is much deeper than this can stop them with `out of stack`.)
+fixed int max_depth = 256;
+
+fixed string hex_digits = "0123456789abcdef";
+
+// ---------------------------------------------------------------- reading
+
+// The byte at `pos`, or -1 at the end of the text.
+private int peek(string text, int pos)
+    requires pos >= 0
+    ensures -1 <= result <= 255
+    ensures result < 0 || pos < len(text)
+{
+    if (pos >= len(text)) { return -1; }
+    return int(text[pos]);
+}
+
+// `line L, column C: message`, for the place `pos` in `text`. Columns count characters.
+private string fail(string text, int pos, string message)
+    requires 0 <= pos <= len(text)
+{
+    int line = 1;
+    int col = 1;
+    fixed stop = min(pos, len(text));
+    for i in 0..stop {
+        fixed b = int(text[i]);
+        if (b == 10) {
+            line++;
+            col = 1;
+        } else if (b & 192 != 128) {
+            col++;
+        }
+    }
+    return "line {line}, column {col}: {message}";
+}
+
+// What stands at `pos`, for a message: the character in quotes, or the end of the text.
+private string found(string text, int pos)
+    requires 0 <= pos <= len(text)
+{
+    if (pos >= len(text)) { return "the end of the text"; }
+    fixed b = int(text[pos]);
+    if (b < 32) { return "a control character"; }
+    int end = pos + 1;
+    while (end < len(text) && int(text[end]) & 192 == 128) {
+        end++;
+    }
+    return "`" + text[pos..end] + "`";
+}
+
+private int skip_space(string text, int pos)
+    requires 0 <= pos <= len(text)
+    ensures pos <= result <= len(text)
+{
+    int i = pos;
+    while (i < len(text)) {
+        fixed c = int(text[i]);
+        if (c != 32 && c != 9 && c != 10 && c != 13) { return i; }
+        i++;
+    }
+    return i;
+}
+
+private bool has_word(string text, int pos, string word)
+    requires 0 <= pos <= len(text)
+    ensures !result || pos + len(word) <= len(text)
+{
+    if (len(word) > len(text) - pos) { return false; }
+    for i in 0..len(word) {
+        if (text[pos + i] != word[i]) { return false; }
+    }
+    return true;
+}
+
+private int hex_value(int c)
+    ensures -1 <= result <= 15
+{
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return -1;
+}
+
+// The four hex digits at `pos`, as a number from 0 to 65535, or -1.
+private int hex4(string text, int pos)
+    requires 0 <= pos <= len(text)
+    ensures -1 <= result <= 65535
+    ensures result < 0 || pos + 4 <= len(text)
+{
+    if (len(text) - pos < 4) { return -1; }
+    fixed a = hex_value(peek(text, pos));
+    fixed b = hex_value(peek(text, pos + 1));
+    fixed c = hex_value(peek(text, pos + 2));
+    fixed d = hex_value(peek(text, pos + 3));
+    if (a < 0 || b < 0 || c < 0 || d < 0) { return -1; }
+    return a * 4096 + b * 256 + c * 16 + d;
+}
+
+private bool is_digit(int c) {
+    return c >= 48 && c <= 57;
+}
+
+// The string that starts at the opening quote at `pos`. On success `pos` is after the closing quote.
+private Result<string, string> read_string(string text, ref int pos)
+    requires 0 <= pos <= len(text)
+    ensures 0 <= pos <= len(text)
+{
+    int i = pos + 1;
+    int run = i;
+    string out = "";
+    while (true) {
+        fixed c = peek(text, i);
+        if (c < 0) {
+            return Err(fail(text, i, "the string is not closed: expected `\"` before the end of the text"));
+        }
+        if (c == 34) {
+            pos = i + 1;
+            return Ok(out + text[run..i]);
+        }
+        if (c < 32) {
+            return Err(fail(text, i, "a control character in a string: write it as `\\u00XX`"));
+        }
+        if (c != 92) {
+            i++;
+        } else {
+            out = out + text[run..i];
+            fixed e = peek(text, i + 1);
+            if (e < 0) {
+                return Err(fail(text, len(text), "the string is not closed: expected `\"` before the end of the text"));
+            }
+            i += 2;
+            if (e == 34) { out = out + "\""; }
+            else if (e == 92) { out = out + "\\"; }
+            else if (e == 47) { out = out + "/"; }
+            else if (e == 98) { out = out + "\u{8}"; }
+            else if (e == 102) { out = out + "\u{c}"; }
+            else if (e == 110) { out = out + "\n"; }
+            else if (e == 114) { out = out + "\r"; }
+            else if (e == 116) { out = out + "\t"; }
+            else if (e == 117) {
+                int code = hex4(text, i);
+                if (code < 0) {
+                    return Err(fail(text, i, "expected four hex digits after `\\u`, found " + found(text, i)));
+                }
+                i += 4;
+                if (code >= 55296 && code <= 56319) {
+                    // a high surrogate: a low one must follow, and the two make one character
+                    if (peek(text, i) != 92 || peek(text, i + 1) != 117) {
+                        return Err(fail(text, i, "expected `\\u` and a low surrogate after a high surrogate, found " + found(text, i)));
+                    }
+                    fixed low = hex4(text, i + 2);
+                    if (low < 56320 || low > 57343) {
+                        return Err(fail(text, i + 2, "expected a low surrogate (`DC00` to `DFFF`) after a high surrogate"));
+                    }
+                    i += 6;
+                    code = 65536 + (code - 55296) * 1024 + (low - 56320);
+                } else if (code >= 56320 && code <= 57343) {
+                    return Err(fail(text, i - 6, "a low surrogate without a high surrogate before it"));
+                }
+                out = out + string(char(code));
+            } else {
+                return Err(fail(text, i - 1, "expected one of `\"\\/bfnrtu` after `\\`, found " + found(text, i - 1)));
+            }
+            run = i;
+        }
+    }
+}
+
+// The number that starts at `pos` (a `-` or a digit).
+private Result<Json, string> read_number(string text, ref int pos)
+    requires 0 <= pos <= len(text)
+    ensures 0 <= pos <= len(text)
+{
+    int i = pos;
+    bool plain = true;
+    if (peek(text, i) == 45) { i++; }
+    fixed first = peek(text, i);
+    if (!is_digit(first)) {
+        return Err(fail(text, i, "expected a digit in the number, found " + found(text, i)));
+    }
+    if (first == 48) {
+        i++;
+        if (is_digit(peek(text, i))) {
+            return Err(fail(text, i, "a number cannot have a leading zero"));
+        }
+    } else {
+        while (is_digit(peek(text, i))) { i++; }
+    }
+    if (peek(text, i) == 46) {
+        plain = false;
+        i++;
+        if (!is_digit(peek(text, i))) {
+            return Err(fail(text, i, "expected a digit after `.`, found " + found(text, i)));
+        }
+        while (is_digit(peek(text, i))) { i++; }
+    }
+    fixed mark = peek(text, i);
+    if (mark == 101 || mark == 69) {
+        plain = false;
+        i++;
+        if (peek(text, i) == 43 || peek(text, i) == 45) { i++; }
+        if (!is_digit(peek(text, i))) {
+            return Err(fail(text, i, "expected a digit in the exponent, found " + found(text, i)));
+        }
+        while (is_digit(peek(text, i))) { i++; }
+    }
+    fixed word = text[pos..i];
+    fixed start = pos;
+    pos = i;
+    if (plain) {
+        if (word == "-0") { return Ok(Num(-0.0)); }
+        fixed n = parse_int(word);
+        if (n != none) { return Ok(Int(n)); }
+    }
+    fixed x = parse_float(word) ?? 0.0;
+    if (x - x != 0.0) {
+        return Err(fail(text, start, "the number `" + word + "` is too large"));
+    }
+    return Ok(Num(x));
+}
+
+private Result<Json, string> read_array(string text, ref int pos, int depth)
+    requires 0 <= pos <= len(text)
+    ensures 0 <= pos <= len(text)
+{
+    Json[] items = [];
+    pos = skip_space(text, pos + 1);
+    if (peek(text, pos) == 93) {
+        pos++;
+        return Ok(Arr(items));
+    }
+    while (true) {
+        items.push(try read_value(text, ref pos, depth + 1));
+        pos = skip_space(text, pos);
+        fixed c = peek(text, pos);
+        if (c == 93) {
+            pos++;
+            return Ok(Arr(items));
+        }
+        if (c != 44) {
+            return Err(fail(text, pos, "expected `,` or `]` in the array, found " + found(text, pos)));
+        }
+        pos = skip_space(text, pos + 1);
+    }
+}
+
+private Result<Json, string> read_object(string text, ref int pos, int depth)
+    requires 0 <= pos <= len(text)
+    ensures 0 <= pos <= len(text)
+{
+    map<string, Json> fields = {};
+    pos = skip_space(text, pos + 1);
+    if (peek(text, pos) == 125) {
+        pos++;
+        return Ok(Obj(fields));
+    }
+    while (true) {
+        if (peek(text, pos) != 34) {
+            return Err(fail(text, pos, "expected a string as the key of the object, found " + found(text, pos)));
+        }
+        fixed key = try read_string(text, ref pos);
+        pos = skip_space(text, pos);
+        if (peek(text, pos) != 58) {
+            return Err(fail(text, pos, "expected `:` after the key, found " + found(text, pos)));
+        }
+        pos = skip_space(text, pos + 1);
+        fields[key] = try read_value(text, ref pos, depth + 1);
+        pos = skip_space(text, pos);
+        fixed c = peek(text, pos);
+        if (c == 125) {
+            pos++;
+            return Ok(Obj(fields));
+        }
+        if (c != 44) {
+            return Err(fail(text, pos, "expected `,` or `}` in the object, found " + found(text, pos)));
+        }
+        pos = skip_space(text, pos + 1);
+    }
+}
+
+private Result<Json, string> read_value(string text, ref int pos, int depth)
+    requires 0 <= pos <= len(text)
+    ensures 0 <= pos <= len(text)
+{
+    fixed c = peek(text, pos);
+    if (c == 123 || c == 91) {
+        if (depth >= max_depth) {
+            return Err(fail(text, pos, "the text is nested more than {max_depth} levels deep"));
+        }
+        if (c == 91) { return read_array(text, ref pos, depth); }
+        return read_object(text, ref pos, depth);
+    }
+    if (c == 34) {
+        return Ok(Str(try read_string(text, ref pos)));
+    }
+    if (c == 45 || is_digit(c)) {
+        return read_number(text, ref pos);
+    }
+    if (c == 116 && has_word(text, pos, "true")) {
+        pos += 4;
+        return Ok(Bool(true));
+    }
+    if (c == 102 && has_word(text, pos, "false")) {
+        pos += 5;
+        return Ok(Bool(false));
+    }
+    if (c == 110 && has_word(text, pos, "null")) {
+        pos += 4;
+        return Ok(Null);
+    }
+    if (c == 116) { return Err(fail(text, pos, "expected a value: `t` must start `true`")); }
+    if (c == 102) { return Err(fail(text, pos, "expected a value: `f` must start `false`")); }
+    if (c == 110) { return Err(fail(text, pos, "expected a value: `n` must start `null`")); }
+    return Err(fail(text, pos, "expected a value, found " + found(text, pos)));
+}
+
+// Reads one JSON value; nothing but white space may follow it.
+// An error says where (line and column, counted from 1) and what was expected.
+Result<Json, string> parse(string text) {
+    int pos = skip_space(text, 0);
+    fixed v = try read_value(text, ref pos, 0);
+    pos = skip_space(text, pos);
+    if (pos < len(text)) {
+        return Err(fail(text, pos, "expected the end of the text after the value, found " + found(text, pos)));
+    }
+    return Ok(v);
+}
+
+// ---------------------------------------------------------------- writing
+
+// Text is put together in a list of bytes: `out = out + part` would copy all of `out` every time.
+private void emit(string part, ref byte[] out) {
+    for b in __str_bytes(part) {
+        out.push(b);
+    }
+}
+
+private void write_string(string s, ref byte[] out) {
+    emit("\"", ref out);
+    int run = 0;
+    for i in 0..len(s) {
+        fixed b = int(s[i]);
+        if (b >= 32 && b != 34 && b != 92) { continue; }
+        emit(s[run..i], ref out);
+        run = i + 1;
+        if (b == 34) { emit("\\\"", ref out); }
+        else if (b == 92) { emit("\\\\", ref out); }
+        else if (b == 10) { emit("\\n", ref out); }
+        else if (b == 13) { emit("\\r", ref out); }
+        else if (b == 9) { emit("\\t", ref out); }
+        else if (b == 8) { emit("\\b", ref out); }
+        else if (b == 12) { emit("\\f", ref out); }
+        else { emit("\\u00" + hex_digits[b / 16..b / 16 + 1] + hex_digits[b % 16..b % 16 + 1], ref out); }
+    }
+    emit(s[run..len(s)] + "\"", ref out);
+}
+
+private string number_text(float x) {
+    if (x - x != 0.0) { return "null"; }
+    return string(x);
+}
+
+private void write_compact(Json v, ref byte[] out) {
+    case (v) {
+        | Null => emit("null", ref out);
+        | Bool(b) => emit((b ? "true" : "false"), ref out);
+        | Int(n) => emit(string(n), ref out);
+        | Num(x) => emit(number_text(x), ref out);
+        | Str(s) => write_string(s, ref out);
+        | Arr(items) => {
+            emit("[", ref out);
+            for i, elem in items {
+                if (i > 0) { emit(",", ref out); }
+                write_compact(elem, ref out);
+            }
+            emit("]", ref out);
+        }
+        | Obj(fields) => {
+            emit("\{", ref out);
+            int n = 0;
+            for key, elem in fields {
+                if (n > 0) { emit(",", ref out); }
+                n++;
+                write_string(key, ref out);
+                emit(":", ref out);
+                write_compact(elem, ref out);
+            }
+            emit("}", ref out);
+        }
+    }
+}
+
+private void write_pretty(Json v, string step, string pad, ref byte[] out) {
+    case (v) {
+        | Arr(items) if (len(items) > 0) => {
+            fixed inner = pad + step;
+            emit("[", ref out);
+            for i, elem in items {
+                emit((i > 0 ? ",\n" : "\n") + inner, ref out);
+                write_pretty(elem, step, inner, ref out);
+            }
+            emit("\n" + pad + "]", ref out);
+        }
+        | Obj(fields) if (len(fields) > 0) => {
+            fixed inner = pad + step;
+            emit("\{", ref out);
+            int n = 0;
+            for key, elem in fields {
+                emit((n > 0 ? ",\n" : "\n") + inner, ref out);
+                n++;
+                write_string(key, ref out);
+                emit(": ", ref out);
+                write_pretty(elem, step, inner, ref out);
+            }
+            emit("\n" + pad + "}", ref out);
+        }
+        | _ => write_compact(v, ref out);
+    }
+}
+
+// The value as JSON text on one line, with no white space between the parts.
+// `parse(to_text(v))` gives back `v`, except that a `Num` that is infinite or not a number is `Null`.
+string to_text(Json v) {
+    byte[] out = [];
+    write_compact(v, ref out);
+    return __str_from_bytes(out);
+}
+
+// The value as JSON text on several lines, each level indented `indent` spaces more.
+// Empty arrays and objects stay on one line.
+string pretty(Json v, int indent = 2)
+    requires indent >= 0
+{
+    string step = "";
+    for _ in 0..indent {
+        step = step + " ";
+    }
+    byte[] out = [];
+    write_pretty(v, step, "", ref out);
+    return __str_from_bytes(out);
+}
+
+// ---------------------------------------------------------------- looking things up
+
+// The kind of value: `null`, `bool`, `int`, `number`, `string`, `array` or `object`.
+string kind(Json v) {
+    | Null => return "null";
+    | Bool(_) => return "bool";
+    | Int(_) => return "int";
+    | Num(_) => return "number";
+    | Str(_) => return "string";
+    | Arr(_) => return "array";
+    | Obj(_) => return "object";
+}
+
+// The value of a key of an object; none if `v` is not an object or has no such key.
+Json? field(Json v, string key) {
+    case (v) {
+        | Obj(fields) => return fields.get(key);
+        | _ => return none;
+    }
+}
+
+// The element of an array; none if `v` is not an array or `i` is out of range.
+Json? item(Json v, int i) {
+    case (v) {
+        | Arr(items) => {
+            if (i < 0 || i >= len(items)) { return none; }
+            return items[i];
+        }
+        | _ => return none;
+    }
+}
+
+bool? as_bool(Json v) {
+    | Bool(b) => return b;
+    | _ => return none;
+}
+
+// Only an `Int`: `as_int(Num(1.0))` is none.
+int? as_int(Json v) {
+    | Int(n) => return n;
+    | _ => return none;
+}
+
+// A `Num`, or an `Int` as a float.
+float? as_float(Json v) {
+    | Num(x) => return x;
+    | Int(n) => return float(n);
+    | _ => return none;
+}
+
+string? as_string(Json v) {
+    | Str(s) => return s;
+    | _ => return none;
+}
+
+Json[]? as_list(Json v) {
+    | Arr(items) => return items;
+    | _ => return none;
+}
+
+map<string, Json>? as_map(Json v) {
+    | Obj(fields) => return fields;
+    | _ => return none;
+}
+
+// Follows a path of names and positions: `lookup(v, "users[0].name")`, `lookup(v, "a.b")`, `lookup(v, "[2][1]")`.
+// A name is read up to the next `.` or `[`, so keys that contain those cannot be reached this way:
+// use `field` for them. An empty path gives `v`. None if any step is missing or the path is malformed.
+Json? lookup(Json v, string path) {
+    Json cur = v;
+    int i = 0;
+    while (i < len(path)) {
+        if (path[i] == 46) {
+            i++;
+            if (i == len(path)) { return none; }
+        }
+        Json? next = none;
+        if (path[i] == 91) {
+            int n = 0;
+            i++;
+            int digits = 0;
+            while (i < len(path) && is_digit(int(path[i])) && n < 1000000000) {
+                n = n * 10 + int(path[i]) - 48;
+                digits++;
+                i++;
+            }
+            if (digits == 0 || i >= len(path) || path[i] != 93) { return none; }
+            i++;
+            next = item(cur, n);
+        } else {
+            int start = i;
+            while (i < len(path) && path[i] != 46 && path[i] != 91) { i++; }
+            next = field(cur, path[start..i]);
+        }
+        if (next == none) { return none; }
+        cur = next;
+    }
+    return cur;
+}

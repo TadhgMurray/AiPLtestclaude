@@ -1,0 +1,170 @@
+-- compact text
+null
+true
+false
+-42
+9223372036854775807
+2.5
+3.0
+-0.0
+1e+20
+1e-07
+0.1
+5e-324
+1.7976931348623157e+308
+""
+[]
+{}
+[1,[],{},[null]]
+{"a":1,"b":[true,null],"c":{"d":"e"}}
+-- not a number
+null
+null
+null
+[null,1]
+-- escapes
+"quote \" backslash \\ slash /"
+"line\nreturn\rtab\t"
+"\b\f"
+"\u0000\u0001\u001f"
+"café 😀 中"
+{"k\"ey\n":"v"}
+8
+-- pretty
+{
+  "name": "csafe",
+  "tags": [
+    "a",
+    "b"
+  ],
+  "empty": [],
+  "none": {},
+  "n": {
+    "x": [
+      1,
+      {
+        "y": null
+      }
+    ]
+  },
+  "f": 1.5
+}
+{
+    "name": "csafe",
+    "tags": [
+        "a",
+        "b"
+    ],
+    "empty": [],
+    "none": {},
+    "n": {
+        "x": [
+            1,
+            {
+                "y": null
+            }
+        ]
+    },
+    "f": 1.5
+}
+{
+"name": "csafe",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"n": {
+"x": [
+1,
+{
+"y": null
+}
+]
+},
+"f": 1.5
+}
+1
+[]
+[
+ []
+]
+"x\ny"
+-- round trips
+null  same: true
+true  same: true
+0  same: true
+-9223372036854775808  same: true
+0.1  same: true
+-0.0  same: true
+3.0  same: true
+1e+100  same: true
+123.456789  same: true
+"a\"b\\c\n\u0000\u001f😀é"  same: true
+[]  same: true
+{}  same: true
+[1,2.0,"3",null,false,[[]],{"k":[]}]  same: true
+{"z":1,"a":2,"m":{"z":null,"b":null}}  same: true
+[1,1.0,1.0,1.0,-0.0,0.0,100.0]  same: true
+{"a\u0000b":"😀"}  same: true
+-- key order is kept
+{"z":1,"a":4,"m":3}
+-- reading values
+null
+bool
+int
+number
+string
+array
+object
+true
+none
+5
+none
+none
+2.5
+2.0
+none
+x
+none
+[Int(1), Null]
+none
+{"a": Null}
+none
+5
+none
+-- field and item
+Arr([Int(10), Int(20), Obj({"b": Str("deep")})])
+Null
+none
+Int(1)
+none
+none
+Int(10)
+Obj({"b": Str("deep")})
+none
+none
+none
+Str("deep")
+deep
+-- lookup
+Obj({"a": Arr([Int(10), Int(20), Obj({"b": Str("deep")})]), "n": Null, "": Int(1)})
+Int(20)
+Str("deep")
+none
+none
+none
+none
+none
+none
+Null
+none
+none
+none
+Int(10)
+Int(4)
+Arr([Int(1), Int(2)])
+none
+Bool(true)
+none

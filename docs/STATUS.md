@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 371 conformance tests pass in each of five set-ups: through C, natively, each of
+The 374 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (12 tests) cannot be built natively and are left out there.
 
@@ -82,13 +82,13 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 371: 156 programs that must run and print exactly their output, 108 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 374: 159 programs that must run and print exactly their output, 108 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
 | Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
 
 ### 2.4 The standard library
 
-Written in CSafe (`lib/`, 448 lines), except for a few built-ins of the compiler.
+Written in CSafe (`lib/`, 1,166 lines), except for a few built-ins of the compiler.
 
 | | |
 |---|---|
@@ -99,6 +99,8 @@ Written in CSafe (`lib/`, 448 lines), except for a few built-ins of the compiler
 | `math` | `pi`, `e`, roots, powers, trigonometry, logarithms, rounding |
 | `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `list_dir`, `file_exists`, `remove`, each giving a `Result` |
 | `os`, `time`, `random` | `args`, `env`, `exit`; `now`, `clock`, `sleep`; `random`, `rand_int`, `seed`, `choice`, `shuffled` |
+| `json` | The enum `Json`; `parse` (all of RFC 8259, errors with line and column, at most 256 levels of nesting), `to_text`, `pretty`; `field`, `item`, `lookup`, `kind`, `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` |
+| `path` | POSIX paths as text: `is_absolute`, `join`, `join_all`, `dir`, `base`, `stem`, `ext`, `split`, `names`, `normalize`, `relative` |
 
 ### 2.5 Speed
 
@@ -174,7 +176,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 | A3 | **The values in a failed contract**: `` requires failed: `b != 0`, with `b` = 0 ``; the operands of an overflow | The stop report now shows where and how the program got there; this is the what | Small |
 | A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
-| A6 | **Library, written in CSafe: `json`, `path`, binary files, `process`** | The first programs people write need them, and 448 lines of library is too little to have tested the language on itself | Medium |
+| A6 | **Library, written in CSafe: binary files, `process`** (`json` and `path` are done) | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
 | A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |
 | A8 | **Repository basics**: a licence, `csafe --version`, `make install`, a grammar file for editor colouring | Needed before anyone else uses it; each is an hour | Small |
 | A9 | **Examples**: ten real programs in `examples/` (a word count, a JSON printer, a ray tracer with `parallel for`, a script that uses a pip package) | Tests show that features work; examples show what the language is for, and find what is awkward | Small |

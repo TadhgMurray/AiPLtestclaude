@@ -1,0 +1,75 @@
+[] abs=false dir=[.] base=[] stem=[] ext=[]
+[/] abs=true dir=[/] base=[] stem=[] ext=[]
+[//] abs=true dir=[/] base=[] stem=[] ext=[]
+[a] abs=false dir=[.] base=[a] stem=[a] ext=[]
+[/a] abs=true dir=[/] base=[a] stem=[a] ext=[]
+[a/] abs=false dir=[.] base=[a] stem=[a] ext=[]
+[a/b] abs=false dir=[a] base=[b] stem=[b] ext=[]
+[/a/b] abs=true dir=[/a] base=[b] stem=[b] ext=[]
+[/a/b/] abs=true dir=[/a] base=[b] stem=[b] ext=[]
+[a//b] abs=false dir=[a] base=[b] stem=[b] ext=[]
+[//a//b//] abs=true dir=[//a] base=[b] stem=[b] ext=[]
+[a/b.txt] abs=false dir=[a] base=[b.txt] stem=[b] ext=[.txt]
+[/x/y.tar.gz] abs=true dir=[/x] base=[y.tar.gz] stem=[y.tar] ext=[.gz]
+[.bashrc] abs=false dir=[.] base=[.bashrc] stem=[.bashrc] ext=[]
+[a/.bashrc] abs=false dir=[a] base=[.bashrc] stem=[.bashrc] ext=[]
+[a.] abs=false dir=[.] base=[a.] stem=[a] ext=[.]
+[.] abs=false dir=[.] base=[.] stem=[.] ext=[]
+[..] abs=false dir=[.] base=[..] stem=[..] ext=[]
+[a/..] abs=false dir=[a] base=[..] stem=[..] ext=[]
+[./a] abs=false dir=[.] base=[a] stem=[a] ext=[]
+[../a] abs=false dir=[..] base=[a] stem=[a] ext=[]
+[a/b/../c] abs=false dir=[a/b/..] base=[c] stem=[c] ext=[]
+("/usr/lib", "x.so")
+(".", "x")
+("/", "")
+(".", "")
+-- join
+a/b
+a/b
+/b
+b
+a
+
+/a
+a//b
+a/b/c
+/b/c
+
+x
+-- normalize
+[] -> [.]
+[.] -> [.]
+[..] -> [..]
+[/] -> [/]
+[//] -> [/]
+[///a] -> [/a]
+[a/./b] -> [a/b]
+[a//b/] -> [a/b]
+[a/b/..] -> [a]
+[a/..] -> [.]
+[a/../..] -> [..]
+[../a] -> [../a]
+[../../a/b/..] -> [../../a]
+[/..] -> [/]
+[/../a] -> [/a]
+[/a/../..] -> [/]
+[/a/b/../../c] -> [/c]
+[./] -> [.]
+[././a/.] -> [a]
+[a/b/../../../c] -> [../c]
+[/a/./b/../c/] -> [/a/c]
+-- relative
+../b/c
+.
+b
+../..
+b
+../a
+none
+none
+none
+../a
+..
+.
+..

@@ -1,0 +1,195 @@
+// 16: the json module: reading. Every path of the grammar, and every error message.
+import json;
+
+void show(string text) {
+    case (json.parse(text)) {
+        | Ok(v) => print("ok    {v}");
+        | Err(why) => print("error {why}");
+    }
+}
+
+string nest(int n, string inner) {
+    string out = inner;
+    for _ in 0..n {
+        out = "[" + out + "]";
+    }
+    return out;
+}
+
+void main() {
+    print("-- literals");
+    show("null");
+    show("true");
+    show("false");
+    show("  \n\t\r null \n");
+    show("\"\"");
+    show("\"hello\"");
+
+    print("-- numbers");
+    show("0");
+    show("-0");
+    show("7");
+    show("-7");
+    show("123456789");
+    show("9223372036854775807");
+    show("-9223372036854775808");
+    show("9223372036854775808");
+    show("-9223372036854775809");
+    show("123456789012345678901234567890");
+    show("1.5");
+    show("-0.25");
+    show("0.1");
+    show("1e2");
+    show("1E2");
+    show("1e+2");
+    show("1e-2");
+    show("2.5e3");
+    show("-2.5E-3");
+    show("0e0");
+    show("1e300");
+    show("1e-400");
+    show("5e-324");
+
+    print("-- strings and escapes");
+    show("\"a b\"");
+    show("\"quote \\\" slash \\\\ solidus \\/\"");
+    show("\"\\n\\r\\t\"");
+    show("\"\\u0041\\u00e9\\u00E9\\u20ac\"");
+    show("\"\\ud83d\\ude00\"");
+    show("\"\\uD834\\uDD1E\"");
+    show("\"caf\u{e9} \u{1F600} \u{4e2d}\u{6587}\"");
+    show("\"tab\\there\"");
+
+    print("-- arrays");
+    show("[]");
+    show("[ ]");
+    show("[1]");
+    show("[1,2,3]");
+    show(" [ 1 , 2 , 3 ] ");
+    show("[null,true,\"x\",[],\{}]");
+    show("[[[]]]");
+    show("[[1,[2,[3]]],4]");
+
+    print("-- objects");
+    show("\{}");
+    show("\{ }");
+    show("\{\"a\":1}");
+    show("\{\"b\": 2, \"a\": 1, \"c\": [true]}");
+    show("\{\"a\": \{\"b\": \{\"c\": null}}}");
+    show("\{\"a\":1,\"a\":2}");
+    show("\{\"a\":1,\"b\":2,\"a\":3}");
+    show("\{\"\": 0}");
+    show("\{\"k\\u00e9y\": \"v\"}");
+
+    print("-- errors: values");
+    show("");
+    show("   ");
+    show("tru");
+    show("nul");
+    show("fals");
+    show("True");
+    show("falsy");
+    show("nullx");
+    show("?");
+    show("'a'");
+    show("\u{e9}");
+    show("NaN");
+    show("Infinity");
+
+    print("-- errors: after the value");
+    show("1 2");
+    show("[] []");
+    show("\{} x");
+    show("true false");
+    show("1,");
+    show("]");
+    show("}");
+
+    print("-- errors: numbers");
+    show("-");
+    show("-a");
+    show("--1");
+    show("+1");
+    show(".5");
+    show("01");
+    show("-01");
+    show("00");
+    show("1.");
+    show("1.e5");
+    show("1e");
+    show("1e+");
+    show("1e-x");
+    show("0x10");
+    show("1.5.2");
+    show("1e999");
+    show("-1e999");
+    show("[1, 2e]");
+
+    print("-- errors: strings");
+    show("\"abc");
+    show("\"");
+    show("\"abc\\");
+    show("\"a\nb\"");
+    show("\"a\tb\"");
+    show("\"\\x\"");
+    show("\"\\'\"");
+    show("\"\\u12\"");
+    show("\"\\u12G4\"");
+    show("\"\\u\"");
+    show("\"\\ud800\"");
+    show("\"\\ud800x\"");
+    show("\"\\ud800\\n\"");
+    show("\"\\ud800\\u0041\"");
+    show("\"\\ud800\\ud800\"");
+    show("\"\\udc00\"");
+    show("\"\\udfff\\ud83d\\ude00\"");
+
+    print("-- errors: arrays");
+    show("[");
+    show("[1");
+    show("[1,");
+    show("[1,]");
+    show("[,1]");
+    show("[1 2]");
+    show("[1;2]");
+    show("[1,,2]");
+    show("[1}");
+
+    print("-- errors: objects");
+    show("\{");
+    show("\{\"a\"");
+    show("\{\"a\":");
+    show("\{\"a\":}");
+    show("\{\"a\" 1}");
+    show("\{\"a\":1");
+    show("\{\"a\":1,}");
+    show("\{\"a\":1 \"b\":2}");
+    show("\{a:1}");
+    show("\{1:2}");
+    show("\{'a':1}");
+    show("\{,}");
+    show("\{\"a\":1]");
+    show("\{\"a\"::1}");
+
+    print("-- errors: where");
+    show("[1,\n 2,\n x]");
+    show("\{\n  \"a\": 1,\n  \"b\": tru\n}");
+    show("\"caf\u{e9}\" x");
+    show("[\"\u{1F600}\u{1F600}\", ?]");
+    show("\n\n\n  ]");
+    show("[1,\r\n2,\r\n?]");
+
+    print("-- depth");
+    for n in [1, 100, 255, 256, 257, 300] {
+        case (json.parse(nest(n, "0"))) {
+            | Ok(v) => print("{n} levels: ok, {len(json.to_text(v))} bytes of text");
+            | Err(why) => print("{n} levels: {why}");
+        }
+    }
+    string objs = "0";
+    for _ in 0..257 {
+        objs = "\{\"k\":" + objs + "}";
+    }
+    show(objs);
+    print(json.max_depth);
+}

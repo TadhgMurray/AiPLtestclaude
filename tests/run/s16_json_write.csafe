@@ -1,0 +1,156 @@
+// 16: the json module: writing, round trips, and the lookups.
+import json;
+import Json from json;
+
+Json parsed(string text) {
+    case (json.parse(text)) {
+        | Ok(v) => return v;
+        | Err(why) => {
+            print("cannot read: {why}");
+            return json.Null;
+        }
+    }
+}
+
+// Writes the value, reads the text back (compact and pretty), and says whether it is the same value.
+void round(Json v) {
+    fixed compact = json.to_text(v);
+    fixed spread = json.pretty(v);
+    fixed again = parsed(compact);
+    fixed again2 = parsed(spread);
+    fixed again3 = parsed(json.pretty(v, 0));
+    fixed again4 = parsed(json.pretty(v, 7));
+    print("{compact}  same: {again == v && again2 == v && again3 == v && again4 == v}");
+}
+
+void main() {
+    print("-- compact text");
+    print(json.to_text(json.Null));
+    print(json.to_text(json.Bool(true)));
+    print(json.to_text(json.Bool(false)));
+    print(json.to_text(json.Int(-42)));
+    print(json.to_text(json.Int(9223372036854775807)));
+    print(json.to_text(json.Num(2.5)));
+    print(json.to_text(json.Num(3.0)));
+    print(json.to_text(json.Num(-0.0)));
+    print(json.to_text(json.Num(1e20)));
+    print(json.to_text(json.Num(1e-7)));
+    print(json.to_text(json.Num(0.1)));
+    print(json.to_text(json.Num(5e-324)));
+    print(json.to_text(json.Num(1.7976931348623157e308)));
+    print(json.to_text(json.Str("")));
+    print(json.to_text(json.Arr([])));
+    print(json.to_text(json.Obj({})));
+    print(json.to_text(json.Arr([json.Int(1), json.Arr([]), json.Obj({}), json.Arr([json.Null])])));
+    print(json.to_text(json.Obj({"a": json.Int(1), "b": json.Arr([json.Bool(true), json.Null]), "c": json.Obj({"d": json.Str("e")})})));
+
+    print("-- not a number");
+    print(json.to_text(json.Num(1.0 / 0.0)));
+    print(json.to_text(json.Num(-1.0 / 0.0)));
+    print(json.to_text(json.Num(0.0 / 0.0)));
+    print(json.to_text(json.Arr([json.Num(1.0 / 0.0), json.Int(1)])));
+
+    print("-- escapes");
+    print(json.to_text(json.Str("quote \" backslash \\ slash /")));
+    print(json.to_text(json.Str("line\nreturn\rtab\t")));
+    print(json.to_text(json.Str("\u{8}\u{c}")));
+    print(json.to_text(json.Str("\u{0}\u{1}\u{1f}\u{7f}")));
+    print(json.to_text(json.Str("caf\u{e9} \u{1F600} \u{4e2d}")));
+    print(json.to_text(json.Obj({"k\"ey\n": json.Str("v")})));
+    print(len(json.to_text(json.Str("\u{0}"))));
+
+    print("-- pretty");
+    fixed doc = parsed("\{\"name\": \"csafe\", \"tags\": [\"a\", \"b\"], \"empty\": [], \"none\": \{}, \"n\": \{\"x\": [1, \{\"y\": null}]}, \"f\": 1.5}");
+    print(json.pretty(doc));
+    print(json.pretty(doc, 4));
+    print(json.pretty(doc, 0));
+    print(json.pretty(json.Int(1)));
+    print(json.pretty(json.Arr([])));
+    print(json.pretty(json.Arr([json.Arr([])]), 1));
+    print(json.pretty(json.Str("x\ny")));
+
+    print("-- round trips");
+    round(json.Null);
+    round(json.Bool(true));
+    round(json.Int(0));
+    round(json.Int(-9223372036854775808));
+    round(json.Num(0.1));
+    round(json.Num(-0.0));
+    round(json.Num(3.0));
+    round(json.Num(1e100));
+    round(json.Num(123456.789e-3));
+    round(json.Str("a\"b\\c\n\u{0}\u{1f}\u{1F600}\u{e9}"));
+    round(json.Arr([]));
+    round(json.Obj({}));
+    round(json.Arr([json.Int(1), json.Num(2.0), json.Str("3"), json.Null, json.Bool(false), json.Arr([json.Arr([])]), json.Obj({"k": json.Arr([])})]));
+    round(json.Obj({"z": json.Int(1), "a": json.Int(2), "m": json.Obj({"z": json.Null, "b": json.Null})}));
+    round(parsed("[1, 1.0, 1e0, 100e-2, -0, 0.0, 1E+2]"));
+    round(parsed("\{\"a\\u0000b\": \"\\ud83d\\ude00\"}"));
+
+    print("-- key order is kept");
+    print(json.to_text(parsed("\{\"z\":1,\"a\":2,\"m\":3,\"a\":4}")));
+
+    print("-- reading values");
+    print(json.kind(json.Null));
+    print(json.kind(json.Bool(true)));
+    print(json.kind(json.Int(1)));
+    print(json.kind(json.Num(1.0)));
+    print(json.kind(json.Str("")));
+    print(json.kind(json.Arr([])));
+    print(json.kind(json.Obj({})));
+    print(json.as_bool(json.Bool(true)));
+    print(json.as_bool(json.Int(1)));
+    print(json.as_int(json.Int(5)));
+    print(json.as_int(json.Num(5.0)));
+    print(json.as_int(json.Str("5")));
+    print(json.as_float(json.Num(2.5)));
+    print(json.as_float(json.Int(2)));
+    print(json.as_float(json.Null));
+    print(json.as_string(json.Str("x")));
+    print(json.as_string(json.Null));
+    print(json.as_list(json.Arr([json.Int(1), json.Null])));
+    print(json.as_list(json.Obj({})));
+    print(json.as_map(json.Obj({"a": json.Null})));
+    print(json.as_map(json.Arr([])));
+    print(json.as_int(json.Int(5)) ?? -1);
+    print(json.as_string(json.Int(5)) ?? "none");
+
+    print("-- field and item");
+    fixed d = parsed("\{\"a\": [10, 20, \{\"b\": \"deep\"}], \"n\": null, \"\": 1}");
+    print(json.field(d, "a"));
+    print(json.field(d, "n"));
+    print(json.field(d, "missing"));
+    print(json.field(d, ""));
+    print(json.field(json.Arr([]), "a"));
+    print(json.field(json.Null, "a"));
+    fixed list = json.field(d, "a") ?? json.Null;
+    print(json.item(list, 0));
+    print(json.item(list, 2));
+    print(json.item(list, 3));
+    print(json.item(list, -1));
+    print(json.item(d, 0));
+    fixed name = json.field(json.item(list, 2) ?? json.Null, "b");
+    print(name);
+    print(json.as_string(name ?? json.Null));
+
+    print("-- lookup");
+    print(json.lookup(d, ""));
+    print(json.lookup(d, "a[1]"));
+    print(json.lookup(d, "a[2].b"));
+    print(json.lookup(d, "a.b"));
+    print(json.lookup(d, "a[3]"));
+    print(json.lookup(d, "a[x]"));
+    print(json.lookup(d, "a[1"));
+    print(json.lookup(d, "a[]"));
+    print(json.lookup(d, "a[-1]"));
+    print(json.lookup(d, "n"));
+    print(json.lookup(d, "n.x"));
+    print(json.lookup(d, "missing.x"));
+    print(json.lookup(d, "a."));
+    print(json.lookup(d, ".a[0]"));
+    print(json.lookup(parsed("[[1, 2], [3, [4, 5]]]"), "[1][1][0]"));
+    print(json.lookup(parsed("[[1, 2], [3, [4, 5]]]"), "[0]"));
+    print(json.lookup(parsed("[]"), "[0]"));
+    print(json.lookup(parsed("\{\"x\": \{\"y\": \{\"z\": true}}}"), "x.y.z"));
+    print(json.lookup(parsed("[1]"), "[99999999999999999999]"));
+}

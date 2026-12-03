@@ -1,0 +1,50 @@
+// 16: the path module. Pure functions on POSIX paths.
+import path;
+
+void main() {
+    string[] samples = ["", "/", "//", "a", "/a", "a/", "a/b", "/a/b", "/a/b/", "a//b", "//a//b//",
+                        "a/b.txt", "/x/y.tar.gz", ".bashrc", "a/.bashrc", "a.", ".", "..", "a/..", "./a", "../a", "a/b/../c"];
+    for p in samples {
+        print("[{p}] abs={path.is_absolute(p)} dir=[{path.dir(p)}] base=[{path.base(p)}] stem=[{path.stem(p)}] ext=[{path.ext(p)}]");
+    }
+    print(path.split("/usr/lib/x.so"));
+    print(path.split("x"));
+    print(path.split("/"));
+    print(path.split(""));
+
+    print("-- join");
+    print(path.join("a", "b"));
+    print(path.join("a/", "b"));
+    print(path.join("a", "/b"));
+    print(path.join("", "b"));
+    print(path.join("a", ""));
+    print(path.join("", ""));
+    print(path.join("/", "a"));
+    print(path.join("a//", "b"));
+    print(path.join_all(["a", "b", "c"]));
+    print(path.join_all(["a", "/b", "c"]));
+    print(path.join_all([]));
+    print(path.join_all(["", "x"]));
+
+    print("-- normalize");
+    string[] norm = ["", ".", "..", "/", "//", "///a", "a/./b", "a//b/", "a/b/..", "a/..", "a/../..", "../a", "../../a/b/..",
+                     "/..", "/../a", "/a/../..", "/a/b/../../c", "./", "././a/.", "a/b/../../../c", "/a/./b/../c/"];
+    for p in norm {
+        print("[{p}] -> [{path.normalize(p)}]");
+    }
+
+    print("-- relative");
+    print(path.relative("/a/b/c", "/a/d"));
+    print(path.relative("/a/b", "/a/b"));
+    print(path.relative("/a/b", "/a"));
+    print(path.relative("/a", "/a/b/c"));
+    print(path.relative("a/b", "a"));
+    print(path.relative("a", "b"));
+    print(path.relative("/a", "b"));
+    print(path.relative("a", "/b"));
+    print(path.relative("a", "../b"));
+    print(path.relative("../a", "../b"));
+    print(path.relative("/", "/a"));
+    print(path.relative("/a/", "/a/./b/.."));
+    print(path.relative("", "a"));
+}

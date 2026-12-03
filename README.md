@@ -79,7 +79,7 @@ The specification describes eight build stages. This table says where the implem
 | Stage | Content | State |
 |---|---|---|
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
-| 2 | Memory management as specified, standard library, generators | Done: reference counting, copy-on-change, a fast small-block allocator, generators, `weak` fields, `--leak-check`, and the `fs`/`os`/`time`/`random` modules |
+| 2 | Memory management as specified, standard library, generators | Done: reference counting, copy-on-change, a fast small-block allocator, generators, `weak` fields, `--leak-check`, the `fs`/`os`/`time`/`random` modules, and later the `json` and `path` modules |
 | 3 | The prover | First version done: see below |
 | 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |

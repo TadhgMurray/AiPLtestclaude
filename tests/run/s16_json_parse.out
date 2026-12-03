@@ -1,0 +1,159 @@
+-- literals
+ok    Null
+ok    Bool(true)
+ok    Bool(false)
+ok    Null
+ok    Str("")
+ok    Str("hello")
+-- numbers
+ok    Int(0)
+ok    Num(-0.0)
+ok    Int(7)
+ok    Int(-7)
+ok    Int(123456789)
+ok    Int(9223372036854775807)
+ok    Int(-9223372036854775808)
+ok    Num(9.223372036854776e+18)
+ok    Num(-9.223372036854776e+18)
+ok    Num(1.2345678901234568e+29)
+ok    Num(1.5)
+ok    Num(-0.25)
+ok    Num(0.1)
+ok    Num(100.0)
+ok    Num(100.0)
+ok    Num(100.0)
+ok    Num(0.01)
+ok    Num(2500.0)
+ok    Num(-0.0025)
+ok    Num(0.0)
+ok    Num(1e+300)
+ok    Num(0.0)
+ok    Num(5e-324)
+-- strings and escapes
+ok    Str("a b")
+ok    Str("quote \" slash \\ solidus /")
+ok    Str("\n\r\t")
+ok    Str("Aéé€")
+ok    Str("😀")
+ok    Str("𝄞")
+ok    Str("café 😀 中文")
+ok    Str("tab\there")
+-- arrays
+ok    Arr([])
+ok    Arr([])
+ok    Arr([Int(1)])
+ok    Arr([Int(1), Int(2), Int(3)])
+ok    Arr([Int(1), Int(2), Int(3)])
+ok    Arr([Null, Bool(true), Str("x"), Arr([]), Obj({})])
+ok    Arr([Arr([Arr([])])])
+ok    Arr([Arr([Int(1), Arr([Int(2), Arr([Int(3)])])]), Int(4)])
+-- objects
+ok    Obj({})
+ok    Obj({})
+ok    Obj({"a": Int(1)})
+ok    Obj({"b": Int(2), "a": Int(1), "c": Arr([Bool(true)])})
+ok    Obj({"a": Obj({"b": Obj({"c": Null})})})
+ok    Obj({"a": Int(2)})
+ok    Obj({"a": Int(3), "b": Int(2)})
+ok    Obj({"": Int(0)})
+ok    Obj({"kéy": Str("v")})
+-- errors: values
+error line 1, column 1: expected a value, found the end of the text
+error line 1, column 4: expected a value, found the end of the text
+error line 1, column 1: expected a value: `t` must start `true`
+error line 1, column 1: expected a value: `n` must start `null`
+error line 1, column 1: expected a value: `f` must start `false`
+error line 1, column 1: expected a value, found `T`
+error line 1, column 1: expected a value: `f` must start `false`
+error line 1, column 5: expected the end of the text after the value, found `x`
+error line 1, column 1: expected a value, found `?`
+error line 1, column 1: expected a value, found `'`
+error line 1, column 1: expected a value, found `é`
+error line 1, column 1: expected a value, found `N`
+error line 1, column 1: expected a value, found `I`
+-- errors: after the value
+error line 1, column 3: expected the end of the text after the value, found `2`
+error line 1, column 4: expected the end of the text after the value, found `[`
+error line 1, column 4: expected the end of the text after the value, found `x`
+error line 1, column 6: expected the end of the text after the value, found `f`
+error line 1, column 2: expected the end of the text after the value, found `,`
+error line 1, column 1: expected a value, found `]`
+error line 1, column 1: expected a value, found `}`
+-- errors: numbers
+error line 1, column 2: expected a digit in the number, found the end of the text
+error line 1, column 2: expected a digit in the number, found `a`
+error line 1, column 2: expected a digit in the number, found `-`
+error line 1, column 1: expected a value, found `+`
+error line 1, column 1: expected a value, found `.`
+error line 1, column 2: a number cannot have a leading zero
+error line 1, column 3: a number cannot have a leading zero
+error line 1, column 2: a number cannot have a leading zero
+error line 1, column 3: expected a digit after `.`, found the end of the text
+error line 1, column 3: expected a digit after `.`, found `e`
+error line 1, column 3: expected a digit in the exponent, found the end of the text
+error line 1, column 4: expected a digit in the exponent, found the end of the text
+error line 1, column 4: expected a digit in the exponent, found `x`
+error line 1, column 2: expected the end of the text after the value, found `x`
+error line 1, column 4: expected the end of the text after the value, found `.`
+error line 1, column 1: the number `1e999` is too large
+error line 1, column 1: the number `-1e999` is too large
+error line 1, column 7: expected a digit in the exponent, found `]`
+-- errors: strings
+error line 1, column 5: the string is not closed: expected `"` before the end of the text
+error line 1, column 2: the string is not closed: expected `"` before the end of the text
+error line 1, column 6: the string is not closed: expected `"` before the end of the text
+error line 1, column 3: a control character in a string: write it as `\u00XX`
+error line 1, column 3: a control character in a string: write it as `\u00XX`
+error line 1, column 3: expected one of `"\/bfnrtu` after `\`, found `x`
+error line 1, column 3: expected one of `"\/bfnrtu` after `\`, found `'`
+error line 1, column 4: expected four hex digits after `\u`, found `1`
+error line 1, column 4: expected four hex digits after `\u`, found `1`
+error line 1, column 4: expected four hex digits after `\u`, found `"`
+error line 1, column 8: expected `\u` and a low surrogate after a high surrogate, found `"`
+error line 1, column 8: expected `\u` and a low surrogate after a high surrogate, found `x`
+error line 1, column 8: expected `\u` and a low surrogate after a high surrogate, found `\`
+error line 1, column 10: expected a low surrogate (`DC00` to `DFFF`) after a high surrogate
+error line 1, column 10: expected a low surrogate (`DC00` to `DFFF`) after a high surrogate
+error line 1, column 2: a low surrogate without a high surrogate before it
+error line 1, column 2: a low surrogate without a high surrogate before it
+-- errors: arrays
+error line 1, column 2: expected a value, found the end of the text
+error line 1, column 3: expected `,` or `]` in the array, found the end of the text
+error line 1, column 4: expected a value, found the end of the text
+error line 1, column 4: expected a value, found `]`
+error line 1, column 2: expected a value, found `,`
+error line 1, column 4: expected `,` or `]` in the array, found `2`
+error line 1, column 3: expected `,` or `]` in the array, found `;`
+error line 1, column 4: expected a value, found `,`
+error line 1, column 3: expected `,` or `]` in the array, found `}`
+-- errors: objects
+error line 1, column 2: expected a string as the key of the object, found the end of the text
+error line 1, column 5: expected `:` after the key, found the end of the text
+error line 1, column 6: expected a value, found the end of the text
+error line 1, column 6: expected a value, found `}`
+error line 1, column 6: expected `:` after the key, found `1`
+error line 1, column 7: expected `,` or `}` in the object, found the end of the text
+error line 1, column 8: expected a string as the key of the object, found `}`
+error line 1, column 8: expected `,` or `}` in the object, found `"`
+error line 1, column 2: expected a string as the key of the object, found `a`
+error line 1, column 2: expected a string as the key of the object, found `1`
+error line 1, column 2: expected a string as the key of the object, found `'`
+error line 1, column 2: expected a string as the key of the object, found `,`
+error line 1, column 7: expected `,` or `}` in the object, found `]`
+error line 1, column 6: expected a value, found `:`
+-- errors: where
+error line 3, column 2: expected a value, found `x`
+error line 3, column 8: expected a value: `t` must start `true`
+error line 1, column 8: expected the end of the text after the value, found `x`
+error line 1, column 8: expected a value, found `?`
+error line 4, column 3: expected a value, found `]`
+error line 3, column 1: expected a value, found `?`
+-- depth
+1 levels: ok, 3 bytes of text
+100 levels: ok, 201 bytes of text
+255 levels: ok, 511 bytes of text
+256 levels: ok, 513 bytes of text
+257 levels: line 1, column 257: the text is nested more than 256 levels deep
+300 levels: line 1, column 257: the text is nested more than 256 levels deep
+error line 1, column 1281: the text is nested more than 256 levels deep
+256
