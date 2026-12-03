@@ -134,6 +134,8 @@ typedef enum {
     I_SET_ADD,
     I_RANGE_HAS,
     I_PRINT, I_WRITE, I_READ_LINE, I_PARSE_INT, I_PARSE_FLOAT, I_ABS,
+    I_EPRINT,              // (text): print it and a line end to standard error
+    I_READ_ALL,            // (): the rest of standard input, as text
     I_CMATH,               // sval names a C function taking and giving doubles
     I_EXIT, I_ARGS, I_CLOCK, I_ENV, I_READ_FILE, I_WRITE_FILE, I_RANDOM,
     I_STREAM_NEXT,         // the next value of a stream as a T?, none when it is finished
@@ -163,7 +165,9 @@ typedef enum {
 
 typedef enum {
     STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE, STOP_DECREASES,
-    STOP_STEP              // the step of `a..b by s` is 0
+    STOP_STEP,             // the step of `a..b by s` is 0
+    STOP_REPEAT,           // `s * n`, `s.repeat(n)` with n negative
+    STOP_CHAR_START        // `s.char_at(i)` with i inside a character
 } StopKind;
 // A CE_BLOCK that works out `forall (var in args[0]..args[1]) args[2]` (QUANT_ALL) or `exists` (QUANT_ANY)
 // carries the parts in `index`, `var` and `args`, for the prover; the statements run the loop.

@@ -298,7 +298,8 @@ static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(l
 
 static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error",
                                              "decreases failed: this loop or recursion is not getting closer to its end",
-                                             "the step of the range is 0" };
+                                             "the step of the range is 0", "cannot repeat text a negative number of times",
+                                             "the position is inside a character, not at its start" };
 static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
 
 static inline __attribute__((malloc)) void *cs_alloc(size_t n) {
@@ -1241,6 +1242,32 @@ static inline int64_t cs_range_len(cs_range r) { return r.hi > r.lo ? r.hi - r.l
 static void cs_print(cs_str *s, bool newline) {
     fwrite(s->d, 1, (size_t)s->len, stdout);
     if (newline) fputc('\n', stdout);
+}
+// What goes to standard error comes after what was printed before it.
+static void cs_eprint(cs_str *s) {
+    fflush(stdout);
+    fwrite(s->d, 1, (size_t)s->len, stderr);
+    fputc('\n', stderr);
+}
+static cs_str *cs_read_all(void) {
+    fflush(stdout);
+    size_t cap = 4096, n = 0;
+    char *buf = malloc(cap);
+    if (!buf) cs_stopf(-1, "out of memory");
+    for (;;) {
+        if (n == cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap);
+            if (!nb) { free(buf); cs_stopf(-1, "out of memory"); }
+            buf = nb;
+        }
+        size_t got = fread(buf + n, 1, cap - n, stdin);
+        if (got == 0) break;
+        n += got;
+    }
+    cs_str *s = cs_str_new(buf, (int64_t)n);
+    free(buf);
+    return s;
 }
 static cs_str *cs_read_line(void) {
     char *line = NULL;

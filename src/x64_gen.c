@@ -1202,6 +1202,8 @@ static const struct { Intr op; const char *fn; int flags; } simple_intrs[] = {
     { I_PRINT, "csn_print", XF_ONE },
     { I_WRITE, "csn_print", XF_ZERO },
     { I_READ_LINE, "csn_read_line", 0 },
+    { I_EPRINT, "csn_eprint", 0 },
+    { I_READ_ALL, "csn_read_all", 0 },
     { I_EXIT, "csn_exit", 0 },
     { I_ARGS, "csn_args", XF_TD_STRING },
     { I_CLOCK, "csn_clock", 0 },

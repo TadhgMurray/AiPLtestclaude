@@ -1565,7 +1565,11 @@ static char *intr_x(CExpr *e) {
     case I_PRINT: case I_WRITE:
         borrow_all(a, 1, c, &q);
         return wrap(t_void, &q, xfmt("cs_print(%s, %s)", c[0], e->op == I_PRINT ? "true" : "false"));
+    case I_EPRINT:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_eprint(%s)", c[0]));
     case I_READ_LINE: return "cs_read_line()";
+    case I_READ_ALL: return "cs_read_all()";
     case I_PARSE_INT: case I_PARSE_FLOAT: {
         borrow_all(a, 1, c, &q);
         char *v = tmpn(), *ok = tmpn();
@@ -2577,7 +2581,7 @@ static void uq_expr(CExpr *e, bool borrowed) {
         case I_LEN: case I_LIST_POP: case I_LIST_CLEAR: case I_LIST_CONCAT: case I_LIST_REPEAT: case I_LIST_CONTAINS:
         case I_STR_CONCAT: case I_STR_CONTAINS: case I_STR_DECODE: case I_STR_CHARLEN: case I_STR_FROM_BYTES: case I_STR_BYTES:
         case I_MAP_HAS: case I_MAP_GETOPT: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_MAP_CAP: case I_MAP_LIVE:
-        case I_MAP_KEY_AT: case I_MAP_VAL_AT: case I_RANGE_HAS: case I_PRINT: case I_WRITE: case I_LIST_REMOVE_AT:
+        case I_MAP_KEY_AT: case I_MAP_VAL_AT: case I_RANGE_HAS: case I_PRINT: case I_WRITE: case I_EPRINT: case I_LIST_REMOVE_AT:
             for (int i = 0; i < e->nargs; i++) uq_expr(e->args[i], true);
             return;
         case I_LIST_PUSH: case I_LIST_INSERT: case I_MAP_SET: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:

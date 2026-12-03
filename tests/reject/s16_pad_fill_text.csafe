@@ -1,0 +1,5 @@
+// Breaks 16: the fill of `pad_left` and `pad_right` is one character, a `char`.
+int main() {
+    print("42".pad_left(5, "0")); // ERROR
+    return 0;
+}

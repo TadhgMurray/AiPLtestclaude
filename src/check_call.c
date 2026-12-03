@@ -158,7 +158,7 @@ static void check_ref_exclusive(FnCtx *ctx, Expr *call, CExpr **args, bool *refs
 static CExpr *arg_fit(FnCtx *ctx, FuncDecl *d, int i, CExpr *v, Type *pt, Loc loc, const char *pname) {
     int nerr = error_count;
     CExpr *r = coerce(ctx, v, pt, loc, xfmt("the argument for `%s`", pname));
-    if (error_count != nerr && d) note_at(d->params[i].loc, "the parameter `%s` is declared here", pname);
+    if (error_count != nerr && d && !d->is_lib) note_at(d->params[i].loc, "the parameter `%s` is declared here", pname);
     return r;
 }
 
@@ -363,10 +363,14 @@ static bool arity(Expr *call, int n, const char *name) {
 // Returns NULL when `name` is not a built-in function.
 static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     Loc loc = call->loc;
-    if (strcmp(name, "print") == 0 || strcmp(name, "write") == 0) {
-        int op = name[0] == 'p' ? I_PRINT : I_WRITE;
+    if (strcmp(name, "print") == 0 || strcmp(name, "write") == 0 || strcmp(name, "eprint") == 0) {
+        int op = name[0] == 'p' ? I_PRINT : name[0] == 'e' ? I_EPRINT : I_WRITE;
         if (call->nitems == 0) return ce_intr(op, t_void, loc, 1, ce_str("", 0, loc));
-        if (!arity(call, 1, name)) return ce_error(loc);
+        if (call->nitems > 1) {
+            error_at(loc, "`%s` takes one value, but %d were given\nhelp: put them in one text, as in `%s(\"{a} {b}\")`", name, call->nitems, name);
+            check_refused_args(ctx, call->items, call->nitems);
+            return ce_error(loc);
+        }
         CExpr *a = check_expr(ctx, call->items[0], NULL);
         if (a->type->kind == TY_ERROR) return a;
         if (a->type == t_void) { error_at(call->items[0]->loc, "this gives no value, so there is nothing to print"); return ce_error(loc); }
@@ -404,6 +408,10 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     if (strcmp(name, "read_line") == 0) {
         if (!arity(call, 0, name)) return ce_error(loc);
         return ce_intr(I_READ_LINE, type_opt(t_string), loc, 0);
+    }
+    if (strcmp(name, "read_all") == 0) {
+        if (!arity(call, 0, name)) return ce_error(loc);
+        return ce_intr(I_READ_ALL, t_string, loc, 0);
     }
     if (strcmp(name, "__py_import") == 0 && ctx->in_global_init && call->nitems == 1 && call->items[0]->kind == E_STR) {
         CExpr *e = ce_new(CE_INTR, t_py, loc);
@@ -444,6 +452,7 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         { "__str_from_bytes", I_STR_FROM_BYTES, 1, list_byte, NULL, t_string },
         { "__str_bytes", I_STR_BYTES, 1, t_string, NULL, list_byte },
         { "__str_from_char", I_STR_FROM_CHAR, 1, t_char, NULL, t_string },
+        { "__str_decode", I_STR_DECODE, 2, t_string, t_int, t_char },
         { "__exit", I_EXIT, 1, t_int, NULL, t_void },
         { "__args", I_ARGS, 0, NULL, NULL, list_string },
         { "__clock", I_CLOCK, 0, NULL, NULL, t_float },
@@ -471,6 +480,52 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         return e;
     }
     return NULL;
+}
+
+// A call of the library function `name` (a method of text) with these arguments.
+static CExpr *prelude_call(const char *name, Type *ret, CExpr *a, CExpr *b, Loc loc) {
+    CExpr *c = ce_new(CE_CALL, ret, loc);
+    c->fn = func_instance(prelude_func(name), NULL, 0);
+    c->nargs = 2;
+    c->args = xalloc(sizeof(CExpr *) * 3);
+    c->refs = xalloc(sizeof(bool) * 3);
+    c->args[0] = a;
+    c->args[1] = b;
+    return c;
+}
+
+// `s.repeat(n)` and `s * n`: n is tested not to be negative, then the library repeats s.
+CExpr *text_repeat(FnCtx *ctx, CExpr *s, CExpr *n, Loc loc) {
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    CVar *st = new_tmp(ctx, t_string), *nt = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(st, s, loc));
+    emit(ctx, cs_let(nt, n, loc));
+    CExpr *msg = ce_intr(I_STR_CONCAT, t_string, loc, 2, ce_str("cannot repeat text ", 19, loc),
+                         ce_intr(I_STR_CONCAT, t_string, loc, 2, show_expr(ctx, ce_var(nt, loc), loc), ce_str(" times", 6, loc)));
+    emit(ctx, cs_check(ce_cmp(OP_GE, ce_var(nt, loc), ce_int(0, t_int, loc), loc), STOP_REPEAT, msg, loc));
+    ctx->out = save;
+    return ce_block(sv, prelude_call("string_repeat", t_string, ce_var(st, loc), ce_var(nt, loc), loc), t_string, loc);
+}
+
+// `s.char_at(i)`: i must be a position in s (as for `s[i]`) where a character starts.
+static CExpr *text_char_at(FnCtx *ctx, CExpr *s, CExpr *i, Loc loc) {
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    CVar *st = new_tmp(ctx, t_string), *it = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(st, s, loc));
+    emit(ctx, cs_let(it, i, loc));
+    CVar *bt = new_tmp(ctx, t_byte);
+    emit(ctx, cs_let(bt, ce_index(ce_var(st, loc), ce_var(it, loc), t_byte, true, loc), loc));
+    // a byte from 128 to 191 continues a character
+    CExpr *starts = ce_not(ce_and(ce_cmp(OP_GE, ce_var(bt, loc), ce_int(128, t_byte, loc), loc), ce_cmp(OP_LT, ce_var(bt, loc), ce_int(192, t_byte, loc), loc)));
+    CExpr *msg = ce_intr(I_STR_CONCAT, t_string, loc, 2, ce_str("byte ", 5, loc),
+                         ce_intr(I_STR_CONCAT, t_string, loc, 2, show_expr(ctx, ce_var(it, loc), loc), ce_str(" is inside a character, not at its start", 40, loc)));
+    emit(ctx, cs_check(starts, STOP_CHAR_START, msg, loc));
+    ctx->out = save;
+    return ce_block(sv, prelude_call("string_char_at", t_char, ce_var(st, loc), ce_var(it, loc), loc), t_char, loc);
 }
 
 // Methods of the built-in types.
@@ -553,6 +608,13 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         break;
     case TY_STRING:
         kind = "string";
+        if (IS("char_at") || IS("repeat")) {
+            // tested here, where it is called, so that a stop names this line
+            if (!arity(call, 1, name)) return ce_error(loc);
+            CExpr *n = check_expr_to(ctx, call->items[0], t_int, IS("repeat") ? "the repeat count" : "the position");
+            if (n->type->kind == TY_ERROR) return n;
+            return IS("repeat") ? text_repeat(ctx, recv, n, loc) : text_char_at(ctx, recv, n, loc);
+        }
         if (IS("contains")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             return ce_intr(I_STR_CONTAINS, t_bool, loc, 2, recv, check_expr_to(ctx, call->items[0], t_string, "the text to look for"));

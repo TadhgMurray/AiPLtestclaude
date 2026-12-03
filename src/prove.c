@@ -1985,6 +1985,8 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             } else {
                 const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : s->stop == STOP_DECREASES ? "decreases" : "check";
                 if (s->stop == STOP_STEP) { missing = why; oblige_at(s->loc, ok, "step", "cannot show that the step of this range is not 0"); assume(st, s->e, true); return; }
+                if (s->stop == STOP_REPEAT) { missing = why; oblige_at(s->loc, ok, "repeat count", "cannot show that the repeat count is not negative"); assume(st, s->e, true); return; }
+                if (s->stop == STOP_CHAR_START) { missing = why; oblige_at(s->loc, ok, "character", "cannot show that a character starts at this position"); assume(st, s->e, true); return; }
                 if (!ok && s->stop != STOP_CHECK && s->e->kind == CE_BLOCK && (s->e->index == QUANT_ALL || s->e->index == QUANT_ANY))
                     warn_at(s->loc, "this `%s` could not be proved, so the program tests it with a loop every time it gets here", s->e->index == QUANT_ALL ? "forall" : "exists");
                 if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }

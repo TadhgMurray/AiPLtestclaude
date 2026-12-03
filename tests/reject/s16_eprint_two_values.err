@@ -1,0 +1,7 @@
+s16_eprint_two_values.csafe:4:5: error: `eprint` takes one value, but 2 were given
+  |
+4 |     eprint("count:", n); // ERROR
+  |     ^^^^^^~~~~~~~~~~~~~
+  = help: put them in one text, as in `eprint("{a} {b}")`
+
+csafe: 1 error

@@ -1007,6 +1007,12 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     }
     if (tok == T_STAR && lt->kind == TY_LIST && type_is_int(rt))
         return ce_intr(I_LIST_REPEAT, lt, loc, 2, l, coerce(ctx, r, t_int, loc, "the repeat count"));
+    if (tok == T_STAR && lt == t_string && type_is_int(rt) && prelude_func("string_repeat"))
+        return text_repeat(ctx, l, coerce(ctx, r, t_int, loc, "the repeat count"), loc);     // the same as l.repeat(r)
+    if (tok == T_STAR && rt == t_string && type_is_int(lt)) {
+        error_at(loc, "text is repeated by writing it first, then the count\nhelp: write it the other way round, as in `\"ab\" * 3`");
+        return ce_error(loc);
+    }
     if (tok == T_SHL || tok == T_SHR) {
         if (!type_is_int(lt) || !type_is_int(rt)) {
             error_at(loc, "`%s` works on whole numbers, not `%s` and `%s`", op_text(tok), type_str(lt), type_str(rt));

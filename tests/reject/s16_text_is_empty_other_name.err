@@ -1,0 +1,7 @@
+s16_text_is_empty_other_name.csafe:4:13: error: `string` has no method named `isEmpty`
+  |
+4 |     print(s.isEmpty()); // ERROR
+  |           ~~^^^^^^^~~
+  = help: `isEmpty` is called `is_empty` in CSafe
+
+csafe: 1 error

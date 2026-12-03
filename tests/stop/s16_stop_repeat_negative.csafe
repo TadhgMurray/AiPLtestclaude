@@ -1,0 +1,11 @@
+// 16: text cannot be repeated a negative number of times.
+string rule(int n) {
+    return "-" * n; // STOP
+}
+
+int main() {
+    for n in [3, 0, -1] {
+        print("[" + rule(n) + "]");
+    }
+    return 0;
+}

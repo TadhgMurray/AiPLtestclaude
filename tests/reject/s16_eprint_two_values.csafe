@@ -1,0 +1,6 @@
+// Breaks 16: `eprint` takes one value, as `print` does.
+int main() {
+    fixed n = 3;
+    eprint("count:", n); // ERROR
+    return 0;
+}

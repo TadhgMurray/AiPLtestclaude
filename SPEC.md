@@ -286,6 +286,8 @@ A `string` is text stored as UTF-8. A string cannot be modified in place; operat
 - `s[a..b]` is the part from byte `a` up to but not including byte `b`. Obligation: both ends are in range and fall between characters, never inside one.
 - `for c in s` goes through the **characters**, each a `char`.
 - `a + b` joins two strings. `==` and `<` compare them.
+- `s * n` is `s` repeated `n` times, the same as `s.repeat(n)`: `"-" * 3` is `"---"`. A negative `n` is a stop.
+- `s.char_at(i)` is the `char` that starts at byte `i`. Obligation: `0 <= i < len(s)`. A byte inside a character is a stop.
 - `"ab" in s` tests whether `s` contains `"ab"`.
 
 ### 4.4 Lists
@@ -1259,6 +1261,8 @@ Each operation in this table carries an obligation: a condition that must hold f
 | `a << n`, `a >> n` | `0 <= n` and `n` is less than the number of bits |
 | `int(f)`, `i32(n)`, `byte(n)`, `char(n)` | The value fits the target type |
 | `xs * n` | `n >= 0` |
+| `s * n`, `s.repeat(n)` on text | `n >= 0` |
+| `s.char_at(i)` | `0 <= i < len(s)`, and a character starts at byte `i` |
 | `for i in a..b by s` | `s != 0` |
 | Calling `f(...)` | `f`'s `requires` |
 | `return` | The function's `ensures` |
@@ -1437,6 +1441,8 @@ shop.csafe:44:11: note: called from `main`
 | Shift | `shift by 70 is out of range` |
 | Conversion | `300 does not fit in byte` (value, then target type) |
 | `xs * n` | `cannot repeat a list -1 times` |
+| `s * n` on text, `s.repeat(n)` | `cannot repeat text -1 times` |
+| `s.char_at(i)` | `byte 2 is inside a character, not at its start` |
 | `check` | `check failed`, or the message given after `else` |
 | Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end`; the values follow in a note |
@@ -1733,6 +1739,8 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `reversed(xs)`, `sorted(xs)` | New list |
 | `parse_int(s)`, `parse_float(s)` | [4.2](#42-numbers) |
 | `read_line()` | One line of input as a `string?` |
+| `read_all()` | The rest of the input as a `string`; empty at the end |
+| `eprint(x)` | Print the text form of `x` and a line end to standard error |
 
 **List methods**
 
@@ -1761,6 +1769,11 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `upper()`, `lower()` | `string` | Change the letters a to z only |
 | `chars()` | `char[]` | |
 | `bytes()` | `byte[]` | |
+| `char_at(i)` | `char` | The character that starts at byte `i` ([4.3](#43-text)) |
+| `repeat(n)` | `string` | The same as `s * n` |
+| `pad_left(width, fill = ' ')`, `pad_right(width, fill = ' ')` | `string` | Adds `fill` on that side until there are `width` characters. Longer text stays as it is. |
+| `lines()` | `string[]` | Splits at `\n` and `\r\n`. A line end at the very end does not start another line. |
+| `is_empty()` | `bool` | |
 
 **Map and set methods**
 

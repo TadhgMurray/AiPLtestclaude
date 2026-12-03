@@ -1,0 +1,42 @@
+// 16: text helpers: repeat and `*`, pad_left, pad_right, lines, is_empty, char_at, eprint,
+// read_all (standard input is empty when the tests run).
+int main() {
+    print("ab".repeat(3));
+    print("-" * 10);
+    print("[" + "x" * 0 + "]");
+    fixed n = 4;
+    print("=" * n);
+
+    print("[" + "42".pad_left(5) + "]");
+    print("[" + "42".pad_left(5, '0') + "]");
+    print("[" + "abc".pad_right(6, '.') + "]");
+    print("[" + "toolong".pad_left(3) + "]");
+    print("[" + "é".pad_right(3, '*') + "]");     // counts characters, not bytes
+
+    print("one\ntwo\r\nthree\n".lines());
+    print("no line end".lines());
+    print("".lines());
+    print("a\n\nb".lines());
+    for i, line in "x = 1\ny = 2".lines() {
+        print("{i}: {line}");
+    }
+
+    print("".is_empty());
+    print(" ".is_empty());
+
+    fixed s = "añb";
+    print(s.char_at(0));
+    print(s.char_at(1));
+    print(s.char_at(3));
+    for i, c in s {
+        print("{i} {c} {s.char_at(i) == c}");
+    }
+
+    eprint("to standard error");
+    eprint(42);
+    eprint();
+    fixed rest = read_all();
+    print(len(rest));
+    print(rest.is_empty());
+    return 0;
+}

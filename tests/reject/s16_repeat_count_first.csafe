@@ -1,0 +1,5 @@
+// Breaks 16: text is repeated with the text first, `"ab" * 3`.
+int main() {
+    print(3 * "ab"); // ERROR
+    return 0;
+}

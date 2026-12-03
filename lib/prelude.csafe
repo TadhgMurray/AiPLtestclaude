@@ -302,6 +302,61 @@ byte[] string_bytes(string s) {
     return __str_bytes(s);
 }
 
+// `n` is not negative: the checker tests that where it is called, as `s.repeat(n)` or `s * n`.
+string string_repeat(string s, int n) {
+    return __str_from_bytes(__str_bytes(s) * n);
+}
+
+bool string_is_empty(string s) {
+    return len(s) == 0;
+}
+
+// The character that starts at byte i. The checker tests, where it is called as
+// `s.char_at(i)`, that i is a position in s and not inside a character.
+char string_char_at(string s, int i) {
+    return __str_decode(s, i);
+}
+
+private int char_count(string s) {
+    int n = 0;
+    for _ in s {
+        n++;
+    }
+    return n;
+}
+
+// Filled on the left up to `width` characters.
+string string_pad_left(string s, int width, char fill = ' ') {
+    fixed n = char_count(s);
+    if (n >= width) { return s; }
+    return string_repeat(string(fill), width - n) + s;
+}
+
+// Filled on the right up to `width` characters.
+string string_pad_right(string s, int width, char fill = ' ') {
+    fixed n = char_count(s);
+    if (n >= width) { return s; }
+    return s + string_repeat(string(fill), width - n);
+}
+
+// The lines, without their line ends: "\n", or "\r\n". A line end at the very end does not
+// start another line.
+string[] string_lines(string s) {
+    string[] out = [];
+    fixed n = len(s);
+    int start = 0;
+    for i in 0..n {
+        if (s[i] == 10) {
+            int end = i;
+            if (end > start && s[end - 1] == 13) { end--; }
+            out.push(s[start..end]);
+            start = i + 1;
+        }
+    }
+    if (start < n) { out.push(s[start..n]); }
+    return out;
+}
+
 // ---------------------------------------------------------------- map and set methods
 
 K[] map_keys(map[K, V] m) {

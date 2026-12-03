@@ -92,6 +92,7 @@ void ensure_checked(Func *f);
 Method *find_method(Type *t, const char *name);
 Field *find_field(Type *t, const char *name, int *index);
 FuncDecl *prelude_func(const char *name);
+CExpr *text_repeat(FnCtx *ctx, CExpr *s, CExpr *n, Loc loc);
 bool find_case(Module *m, const char *name, const char *qual, Type *expected, TypeDecl **decl, int *idx, Loc loc, bool quiet);
 Type *nominal_template(TypeDecl *d, Type ***params);
 void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Type **ret);

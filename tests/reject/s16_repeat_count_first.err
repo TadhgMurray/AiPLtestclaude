@@ -1,0 +1,7 @@
+s16_repeat_count_first.csafe:3:13: error: text is repeated by writing it first, then the count
+  |
+3 |     print(3 * "ab"); // ERROR
+  |           ~~^~~~~~
+  = help: write it the other way round, as in `"ab" * 3`
+
+csafe: 1 error

@@ -563,8 +563,8 @@ static void eff_note(Func *f, int bit, Loc loc, const char *what) {
 
 static const char *intr_io(int op) {
     switch (op) {
-    case I_PRINT: case I_WRITE: return "prints";
-    case I_READ_LINE: return "reads input";
+    case I_PRINT: case I_WRITE: case I_EPRINT: return "prints";
+    case I_READ_LINE: case I_READ_ALL: return "reads input";
     case I_EXIT: return "ends the program";
     case I_WRITE_FILE: case I_APPEND_FILE: case I_REMOVE_FILE: return "changes a file";
     case I_READ_FILE: case I_LIST_DIR: case I_FILE_EXISTS: case I_ENV: case I_ARGS: return NULL;       // only looks

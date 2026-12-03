@@ -7,7 +7,7 @@
 // bit 2 globals, bit 3 modules), and the built-in ones. With `own`, only what the module
 // offers to the files that import it.
 void near_syms(Module *m, int kinds, bool own) {
-    static const char *const funcs[] = { "print", "write", "len", "abs", "parse_int", "parse_float", "read_line", NULL };
+    static const char *const funcs[] = { "print", "write", "len", "abs", "parse_int", "parse_float", "read_line", "read_all", "eprint", NULL };
     static const char *const types[] = {
         "int", "float", "bool", "string", "char", "byte", "void", "map", "set", "stream",
         "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", NULL };

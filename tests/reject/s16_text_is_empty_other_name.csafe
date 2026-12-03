@@ -1,0 +1,6 @@
+// Breaks 16: the method is `is_empty`.
+int main() {
+    fixed s = "";
+    print(s.isEmpty()); // ERROR
+    return 0;
+}

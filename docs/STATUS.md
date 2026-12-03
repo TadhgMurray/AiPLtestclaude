@@ -91,13 +91,13 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 
 ### 2.4 The standard library
 
-Written in CSafe (`lib/`, 1,215 lines), except for a few built-ins of the compiler.
+Written in CSafe (`lib/`, 1,270 lines), except for a few built-ins of the compiler.
 
 | | |
 |---|---|
-| Always there | `print`, `write`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `Result`, `Mutex`, `Atomic`, `Py` |
+| Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Mutex`, `Atomic`, `Py` |
 | Lists | `push`, `pop`, `insert`, `remove_at`, `clear`, `sort`, `reverse`, `contains`, `index_of`, `first`, `last`, `min`, `max`, `map`, `filter`, `reduce`, `sum`, `join` |
-| Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes` |
+| Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes`, `char_at`, `repeat` (and `s * n`), `pad_left`, `pad_right`, `lines`, `is_empty` |
 | Maps and sets | `get`, `remove`, `contains`, `clear`, `keys`, `values`; `add`, `items` |
 | `math` | `pi`, `e`, roots, powers, trigonometry, logarithms, rounding |
 | `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `list_dir`, `file_exists`, `remove`, each giving a `Result` |

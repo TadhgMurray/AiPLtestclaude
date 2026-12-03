@@ -1,0 +1,7 @@
+// 16: `char_at(i)` gives the character that starts at byte i; a byte inside a character is a stop.
+int main() {
+    fixed s = "añb";
+    print(s.char_at(1));
+    print(s.char_at(2)); // STOP
+    return 0;
+}

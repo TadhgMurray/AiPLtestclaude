@@ -542,6 +542,8 @@ CSN cs_str *csn_buf_take(cs_buf *b) { return cs_buf_take(b); }
 
 CSN void csn_print(cs_str *s, int newline) { cs_print(s, newline != 0); }
 CSN cs_str *csn_read_line(void) { return cs_read_line(); }
+CSN void csn_eprint(cs_str *s) { cs_eprint(s); }
+CSN cs_str *csn_read_all(void) { return cs_read_all(); }
 CSN bool csn_parse_int(cs_str *s, int64_t *out) { return cs_parse_int(s, out); }
 CSN bool csn_parse_float(cs_str *s, double *out) { return cs_parse_float(s, out); }
 CSN void csn_exit(int64_t code) { fflush(stdout); exit((int)code); }

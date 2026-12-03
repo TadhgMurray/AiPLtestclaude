@@ -1,0 +1,7 @@
+s16_pad_fill_text.csafe:3:28: error: the argument for `fill` needs `char`, but this is `string`
+  |
+3 |     print("42".pad_left(5, "0")); // ERROR
+  |                            ^^^
+  = help: a character is written between single quotes, as in `'a'`
+
+csafe: 1 error
