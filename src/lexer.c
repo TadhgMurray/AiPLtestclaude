@@ -41,6 +41,8 @@ typedef struct {
     const char *p, *end;
     int line, col;
     VEC(Token) toks;
+    SB doc;               // `///` lines read since the last token
+    int doc_line;         // the line of the last of them
 } Lexer;
 
 static Loc here(Lexer *lx) { return (Loc){ lx->file, lx->line, lx->col }; }
@@ -168,7 +170,10 @@ static const char *skip_string(Lexer *lx, const char *s, Loc start) {
 }
 
 static void push(Lexer *lx, Tok kind, Loc loc, const char *text, int len) {
-    Token t = { kind, loc, text, len, 0, 0 };
+    Token t = { kind, loc, text, len, 0, 0, NULL };
+    // `///` lines belong to the token on the line after them
+    if (lx->doc.len && loc.line == lx->doc_line + 1) t.doc = xstrndup(lx->doc.data, lx->doc.len);
+    lx->doc.len = 0;
     vec_push(lx->toks, t);
 }
 
@@ -248,7 +253,7 @@ static void lex_number(Lexer *lx) {
 }
 
 TokenList lex(int file, const char *text, size_t len, int line, int col) {
-    Lexer L = { file, text, text + len, line, col, {0} };
+    Lexer L = { file, text, text + len, line, col, {0}, {0}, 0 };
     Lexer *lx = &L;
     for (;;) {
         // skip blanks and comments
@@ -257,7 +262,19 @@ TokenList lex(int file, const char *text, size_t len, int line, int col) {
             char c = *lx->p;
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { adv(lx, 1); continue; }
             if (c == '/' && lx->p + 1 < lx->end && lx->p[1] == '/') {
+                const char *start = lx->p;
+                int line = lx->line;
                 while (lx->p < lx->end && *lx->p != '\n') adv(lx, 1);
+                // a doc comment: `///`, but not `////`
+                if (lx->p - start >= 3 && start[2] == '/' && (lx->p - start == 3 || start[3] != '/')) {
+                    if (lx->doc.len && line != lx->doc_line + 1) lx->doc.len = 0;
+                    const char *t = start + 3, *e = lx->p;
+                    if (t < e && *t == ' ') t++;
+                    while (e > t && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) e--;
+                    sb_putn(&lx->doc, t, (size_t)(e - t));
+                    sb_putc(&lx->doc, '\n');
+                    lx->doc_line = line;
+                } else lx->doc.len = 0;
                 continue;
             }
             if (c == '/' && lx->p + 1 < lx->end && lx->p[1] == '*') {

@@ -130,11 +130,19 @@ struct FuncDecl {
     const char *recv_type;      // foreign method: the type it belongs to
     const char *tmpl;           // foreign: the expression to write instead of a plain call, or NULL
     void *import;               // foreign: the ImportDecl it came from
+    // a test block, `test "name" [stops ["text"]] { ... }`: a function the program does not call
+    bool is_test, test_stops;
+    const char *test_name;      // the name as written, without the quotes
+    const char *test_stop_text; // `stops "text"`: the stop's message must contain it, or NULL
+    // for `csafe doc`
+    const char *doc;            // the `///` lines before it, or NULL
+    Loc start, sig_end;         // its first token, and the `{` or `;` after its signature
 };
 
 typedef struct {
     const char *name; TypeExpr *type; Expr *def; Loc loc;
     bool is_private, is_fixed, is_weak;
+    const char *doc; Loc start, sig_end;
 } FieldDecl;
 typedef struct { const char *name; Loc loc; FieldDecl *fields; int nfields; } CaseDecl;
 
@@ -156,6 +164,7 @@ struct TypeDecl {
     int foreign;                // D_FOREIGN: FOREIGN_C or FOREIGN_CPP
     const char *foreign_raw;    // D_FOREIGN: the type as the foreign language writes it
     void *import;               // D_FOREIGN: the ImportDecl it came from
+    const char *doc; Loc start, sig_end;    // for `csafe doc`: as in FuncDecl
 };
 
 typedef struct {
@@ -163,6 +172,7 @@ typedef struct {
     bool is_fixed, is_private;
     Module *module;
     void *var;                  // checker
+    const char *doc; Loc start, sig_end;    // for `csafe doc`: as in FuncDecl
 } GlobalDecl;
 
 enum { FOREIGN_NONE, FOREIGN_PYTHON, FOREIGN_C, FOREIGN_CPP };
@@ -188,6 +198,7 @@ struct Module {
     FuncDecl **funcs; int nfuncs;
     TypeDecl **types; int ntypes;
     GlobalDecl **globals; int nglobals;
+    FuncDecl **tests; int ntests;   // the test blocks, in the order written
     bool is_lib;
     void *scope;                // checker
 };

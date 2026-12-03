@@ -492,6 +492,7 @@ Func *func_instance(FuncDecl *d, Type **targs, int n) {
     Func *f = new_func_obj(d, NULL, targs, n);
     f->cname = n ? xfmt("f_%s_%s_%d", d->module->name, d->name, f->id) : xfmt("f_%s_%s", d->module->name, d->name);
     if (d->foreign) f->cname = xfmt("x_%s_%s%s%s", d->module->name, d->recv_type ? d->recv_type : "", d->recv_type ? "_" : "", d->name);
+    if (d->is_test) f->cname = xfmt("t_%s_%d", d->module->name, f->id);
     fill_signature(f);
     vec_push(all_funcs, f);
     vec_push(worklist, f);
@@ -919,6 +920,88 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
 
 // ---------------------------------------------------------------- driver
 
+int opt_tests;
+FuncVec test_funcs;
+Func *test_runner;
+
+static Expr *mk_expr_at(EKind k, Loc loc) {
+    Expr *e = xalloc(sizeof *e);
+    e->kind = k;
+    e->loc = loc;
+    return e;
+}
+
+// For `csafe test`: the program's `main` is replaced by one that runs the test its first
+// argument numbers, `void main(string[] args) { if (args == ["0"]) { <test 0> } ... }`.
+static void make_test_runner(Module *mainm) {
+    for (int i = 0; i < modules.len; i++) {
+        Module *m = modules.data[i];
+        if (m->is_lib || (opt_tests == 1 && m != mainm)) continue;
+        for (int k = 0; k < m->ntests; k++) vec_push(test_funcs, func_instance(m->tests[k], NULL, 0));
+    }
+    Loc loc = { mainm->file, 0, 0 };
+    FuncDecl *d = xalloc(sizeof *d);
+    d->name = intern("main");
+    d->loc = loc;
+    d->module = mainm;
+    TypeExpr *vt = xalloc(sizeof *vt), *st = xalloc(sizeof *st), *lt = xalloc(sizeof *lt);
+    vt->kind = TE_NAME; vt->tok = K_VOID; vt->loc = loc;
+    st->kind = TE_NAME; st->tok = K_STRING; st->loc = loc;
+    lt->kind = TE_LIST; lt->elem = st; lt->loc = loc;
+    d->ret = vt;
+    d->nparams = 1;
+    d->params = xalloc(sizeof(Param));
+    d->params[0] = (Param){ intern("args"), lt, loc, false, NULL };
+    Stmt *body = xalloc(sizeof *body);
+    body->kind = S_BLOCK;
+    body->loc = loc;
+    body->stmts = xalloc(sizeof(Stmt *) * (size_t)(test_funcs.len + 1));
+    for (int i = 0; i < test_funcs.len; i++) {
+        Func *t = test_funcs.data[i];
+        Expr *num = mk_expr_at(E_STR, loc);
+        num->nparts = 1;
+        num->parts = xalloc(sizeof(StrPart));
+        const char *txt = xfmt("%d", i);
+        num->parts[0] = (StrPart){ false, txt, (int)strlen(txt), NULL, NULL };
+        Expr *list = mk_expr_at(E_LIST, loc);
+        list->nitems = 1;
+        list->items = xalloc(sizeof(Expr *));
+        list->items[0] = num;
+        Expr *arg = mk_expr_at(E_IDENT, loc);
+        arg->name = intern("args");
+        Expr *cond = mk_expr_at(E_BINARY, loc);
+        cond->op = T_EQ;
+        cond->a = arg;
+        cond->b = list;
+        CExpr *call = ce_new(CE_CALL, t_void, t->decl->loc);
+        call->fn = t;
+        call->args = xalloc(sizeof(CExpr *));
+        call->refs = xalloc(sizeof(bool));
+        Expr *core = mk_expr_at(E_CORE, loc);
+        core->core = call;
+        Stmt *cs = xalloc(sizeof *cs);
+        cs->kind = S_EXPR;
+        cs->loc = loc;
+        cs->expr = core;
+        Stmt *then = xalloc(sizeof *then);
+        then->kind = S_BLOCK;
+        then->loc = loc;
+        then->stmts = xalloc(sizeof(Stmt *));
+        then->stmts[0] = cs;
+        then->nstmts = 1;
+        Stmt *is = xalloc(sizeof *is);
+        is->kind = S_IF;
+        is->loc = loc;
+        is->cond = cond;
+        is->then_s = then;
+        body->stmts[body->nstmts++] = is;
+    }
+    d->body = body;
+    test_runner = func_instance(d, NULL, 0);
+    test_runner->cname = "t_main";
+    main_func = test_runner;
+}
+
 void check_global_inits(Func *init, void *order);   // check_stmt.c
 
 void check_program(const char *main_path) {
@@ -970,10 +1053,13 @@ void check_program(const char *main_path) {
             if (m->types[k]->ntparams == 0) type_info(type_nominal(m->types[k], NULL, 0));
         for (int k = 0; k < m->nfuncs; k++)
             if (m->funcs[k]->ntparams == 0) func_instance(m->funcs[k], NULL, 0);
+        for (int k = 0; k < m->ntests; k++) func_instance(m->tests[k], NULL, 0);    // tests too: they cannot rot
     }
 
     Sym *ms = mod_lookup_own(mainm, intern("main"));
-    if (!ms || ms->kind != SYM_FUNC || ms->imported) {
+    if (opt_tests) {
+        make_test_runner(mainm);
+    } else if (!ms || ms->kind != SYM_FUNC || ms->imported) {
         error_at((Loc){ mainm->file, 0, 0 }, "the program has no `main` function\nhelp: a program starts at `int main() { ... }`");
     } else if (ms->func->ntparams) {
         error_at(ms->func->loc, "`main` cannot have type placeholders");

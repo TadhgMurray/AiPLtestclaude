@@ -300,6 +300,11 @@ extern FuncVec all_funcs;
 extern VarVec all_globals;
 extern Func *main_func;
 extern const char *lib_dir;
+// `csafe test`: 1 builds the tests of the main module, 2 also those of the modules it imports.
+// The program's `main` is then `test_runner`, which runs the test of `test_funcs` that its first argument numbers.
+extern int opt_tests;
+extern FuncVec test_funcs;
+extern Func *test_runner;
 void check_program(const char *main_path);
 TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum or interface
 bool type_is_boxed_enum(Type *t);
@@ -325,6 +330,10 @@ extern bool effects_known;           // every function's `effects` has been work
 void prove_program(void);
 void prove_report(void);
 extern bool opt_strict, opt_checked, opt_no_prove;
+
+// ---- tools.c
+int run_tests(const char *exe, const char *filter, int timeout, bool times);     // the exit status of `csafe test`
+int print_doc(const char *path);
 
 // ---- emit_c.c
 char *emit_c_program(void);

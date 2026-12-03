@@ -14,6 +14,8 @@ static void usage(void) {
         "  csafe build FILE.csafe [-o OUT]   build an executable\n"
         "  csafe run FILE.csafe [ARGS...]    build and run\n"
         "  csafe check FILE.csafe            check only, build nothing\n"
+        "  csafe test FILE.csafe [FILTER]    run the tests of the file, each in a process of its own\n"
+        "  csafe doc FILE.csafe              print the public declarations and their `///` comments, as Markdown\n"
         "options:\n"
         "  --backend B     `c` (the default): generate C and build it with clang;\n"
         "                  `native`: write the x86-64 executable directly, with no other tool\n"
@@ -27,7 +29,11 @@ static void usage(void) {
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
         "  --no-prove      skip the prover: every obligation is checked at run time\n"
         "  --trace         when the program stops, it also lists the calls that led there (calls get slower)\n"
-        "  --leak-check    the program says at its end which objects were never let go (needs `--backend c`)\n");
+        "  --leak-check    the program says at its end which objects were never let go (needs `--backend c`)\n"
+        "options of `test`:\n"
+        "  --imports       also run the tests of the modules it imports (not those of the standard library)\n"
+        "  --timeout N     a test that runs longer than N seconds fails (default 10)\n"
+        "  --times         show how long each test took\n");
     exit(2);
 }
 
@@ -62,13 +68,25 @@ int main(int argc, char **argv) {
     if (argc < 3) usage();
     const char *cmd = argv[1];
     bool is_build = strcmp(cmd, "build") == 0, is_run = strcmp(cmd, "run") == 0, is_check = strcmp(cmd, "check") == 0;
-    if (!is_build && !is_run && !is_check) usage();
-    const char *file = NULL, *out = NULL, *emit_path = NULL;
-    int opt = 2;
-    bool explain = false, native = false;
+    bool is_test = strcmp(cmd, "test") == 0;
+    if (strcmp(cmd, "doc") == 0) {
+        if (argc != 3) usage();
+        return print_doc(argv[2]);
+    }
+    if (!is_build && !is_run && !is_check && !is_test) usage();
+    const char *file = NULL, *out = NULL, *emit_path = NULL, *filter = NULL;
+    int opt = 2, timeout = 10;
+    bool explain = false, native = false, times = false;
     int rest = argc;
+    if (is_test) opt_tests = 1;
     for (int i = 2; i < argc; i++) {
-        if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
+        if (is_test && strcmp(argv[i], "--imports") == 0) opt_tests = 2;
+        else if (is_test && strcmp(argv[i], "--times") == 0) times = true;
+        else if (is_test && strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
+            timeout = atoi(argv[++i]);
+            if (timeout <= 0) fatal("`--timeout` needs a whole number of seconds above 0");
+        }
+        else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc && !is_test) out = argv[++i];
         else if (strcmp(argv[i], "--emit-c") == 0 && i + 1 < argc) emit_path = argv[++i];
         else if (strcmp(argv[i], "--backend") == 0 && i + 1 < argc) {
             const char *b = argv[++i];
@@ -98,6 +116,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--trace") == 0) opt_trace = true;
         else if (strcmp(argv[i], "--no-prove") == 0) opt_no_prove = true;
         else if (!file) { file = argv[i]; if (is_run) { rest = i + 1; break; } }
+        else if (is_test && !filter) filter = argv[i];
         else usage();
     }
     if (!file) usage();
@@ -128,7 +147,7 @@ int main(int argc, char **argv) {
         rt_load_image(env_img ? env_img : xfmt("%s/csafe_rt.bin", exe_dir));
         char tmp_exe[] = "/tmp/csafe_run_XXXXXX";
         if (!out) {
-            if (is_run) {
+            if (is_run || is_test) {
                 int fd = mkstemp(tmp_exe);
                 if (fd < 0) fatal("cannot create a temporary file");
                 close(fd);
@@ -142,6 +161,11 @@ int main(int argc, char **argv) {
             }
         }
         x64_build(out);
+        if (is_test) {
+            int status = run_tests(out, filter, timeout, times);
+            unlink(tmp_exe);
+            return status;
+        }
         if (!is_run) return 0;
         char **rargv = xalloc(sizeof(char *) * (size_t)(argc - rest + 2));
         rargv[0] = (char *)out;
@@ -169,7 +193,7 @@ int main(int argc, char **argv) {
 
     char tmp_exe[] = "/tmp/csafe_run_XXXXXX";
     if (!out) {
-        if (is_run) {
+        if (is_run || is_test) {
             int fd = mkstemp(tmp_exe);
             if (fd < 0) fatal("cannot create a temporary file");
             close(fd);
@@ -256,9 +280,14 @@ int main(int argc, char **argv) {
     if (!emit_path) { unlink(tmp_c); stop_remove[0] = NULL; }
     if (foreign_cpp_source) unlink(tmp_obj);
     if (rc != 0) {
-        if (is_run) unlink(tmp_exe);
+        if (is_run || is_test) unlink(tmp_exe);
         if (foreign_imports.len) fatal("the C compiler refused the program; if its messages above are about the `import c` declarations, they do not match the header");
         fatal("the C compiler failed on the generated program; this is a bug in csafe (keep the C with --emit-c to inspect it)");
+    }
+    if (is_test) {
+        int status = run_tests(out, filter, timeout, times);
+        unlink(tmp_exe);
+        return status;
     }
     if (!is_run) return 0;
     char **rargv = xalloc(sizeof(char *) * (size_t)(argc - rest + 2));

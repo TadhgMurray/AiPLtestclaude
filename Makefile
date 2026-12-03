@@ -2,7 +2,7 @@
 CC ?= cc
 CFLAGS ?= -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare
 SRC = src/util.c src/lexer.c src/parser.c src/types.c src/check_decl.c src/check_stmt.c src/check_expr.c src/check_call.c src/check_pat.c src/check_par.c src/check_foreign.c src/check_near.c src/prove.c src/emit_c.c \
-      src/x64_enc.c src/x64_types.c src/x64_gen.c src/x64_elf.c src/main.c
+      src/x64_enc.c src/x64_types.c src/x64_gen.c src/x64_elf.c src/tools.c src/main.c
 OBJ = $(SRC:src/%.c=build/%.o)
 # the run-time image that programs built with `--backend native` start from
 RT_CC ?= clang
@@ -45,7 +45,8 @@ examples: all
 ASM_UNITS = $(wildcard asm/*.asm)
 ASM_NAMES = $(ASM_UNITS:asm/%.asm=%)
 ASM_OBJ = $(ASM_NAMES:%=build/asm/%.o)
-C_REST = $(filter-out $(ASM_NAMES:%=build/%.o),$(OBJ))
+# (tools.c came after the freeze: the assembly main.asm does not call it)
+C_REST = $(filter-out $(ASM_NAMES:%=build/%.o) build/tools.o,$(OBJ))
 
 asm: build/csafe-asm
 

@@ -584,7 +584,7 @@ static void put_arg(Arg *a, int reg, bool is_x) {
 // With `--trace`, the next call that do_call writes notes this place while it runs (-1: no note).
 // Set just before a call to a function of the program; calls into the run-time library have none.
 static int trace_at = -1;
-static void trace_call(CExpr *e) { if (opt_trace) trace_at = locid(e->loc); }
+static void trace_call(CExpr *e) { if (opt_trace && !(fn && fn == test_runner)) trace_at = locid(e->loc); }    // a test is where the calls start
 
 static void do_call(Args *a, int label, VL ind) {
     int ng = 0, nx = 0, ns = 0;
@@ -3827,6 +3827,7 @@ void x64_build(const char *out) {
         Func *f = all_funcs.data[i];
         if (f->state != 2) continue;
         if (f->decl && f->decl->foreign) continue;
+        if (f->decl && f->decl->is_test && !opt_tests) continue;      // tests are checked, but not part of the program
         emit_func(f);
     }
     emit_func(init_func);

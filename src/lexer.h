@@ -32,6 +32,7 @@ typedef struct {
     int len;              // length of raw text
     uint64_t ival;        // T_INT magnitude, T_CHAR code point
     double fval;
+    const char *doc;      // the `///` lines just before it (one per line, without the `///`), or NULL
 } Token;
 
 typedef struct { Token *data; int len; } TokenList;

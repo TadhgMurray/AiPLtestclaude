@@ -61,7 +61,7 @@ static const char *ctype(Type *t);
 // can say which calls led to it. The arguments are worked out before the note is made: a call
 // among them is not a call made from inside this one.
 static char *traced(Type *rt, CExpr *e, char *call) {
-    if (!opt_trace) return call;
+    if (!opt_trace || (fn && fn == test_runner)) return call;      // a test is where the calls start, as `main` is
     int loc = locid(e->loc);
     if (rt == t_void) return xfmt("({ CS_TRACE_IN(%d); %s; CS_TRACE_OUT(); })", loc, call);
     char *r = tmpn();
@@ -2805,6 +2805,7 @@ char *emit_c_program(void) {
     for (int i = 0; i < all_funcs.len; i++) {
         Func *f = all_funcs.data[i];
         if (f->state != 2) continue;
+        if (f->decl && f->decl->is_test && !opt_tests) continue;      // tests are checked, but not part of the program
         emit_func(f);
     }
     emit_func(init_func);
