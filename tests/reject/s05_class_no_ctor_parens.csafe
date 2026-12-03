@@ -1,0 +1,12 @@
+// Breaks 5.3: a class with no constructor is created with `Name()` only when every field has a
+// default value; otherwise its fields are named.
+class Named {
+    string name;
+    int age = 0;
+}
+
+int main() {
+    fixed n = Named(); // ERROR
+    print(n.name);
+    return 0;
+}

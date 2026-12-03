@@ -186,6 +186,22 @@ static const char *found_text(Token *t) {
     }
 }
 
+// A reserved word where a name was expected (3.4): what to add after "but found `word`".
+#define RESERVED_NAME ", which is a reserved word\nhelp: a reserved word cannot be used as a name; choose another name"
+static bool is_reserved(Token *t) { return t->kind >= K_AS && t->kind <= K_F64; }
+
+// Whether a reserved word where an expression should be is used as a name: what follows
+// it is what follows a value (`print(ptr);`, `set + 1`), and it does not start a statement.
+static bool reserved_as_name(Token *t) {
+    if (!is_reserved(t)) return false;
+    Tok k = t->kind, n = t[1].kind;
+    if (k == K_IF || k == K_ELSE || k == K_WHILE || k == K_FOR || k == K_RETURN || k == K_CASE || k == K_CHECK ||
+        k == K_ASSERT || k == K_LOCK || k == K_YIELD || k == K_IN || k == K_AS) return false;
+    return n == T_RPAREN || n == T_COMMA || n == T_SEMI || n == T_RBRACKET || n == T_RBRACE || n == T_DOT || n == T_LBRACKET ||
+           n == T_LPAREN || n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_PERCENT ||
+           n == T_EQ || n == T_NE || n == T_LT || n == T_LE || n == T_GT || n == T_GE || n == T_ASSIGN;
+}
+
 static bool accept(Parser *p, Tok k) {
     if (at(p, k)) { p->pos++; return true; }
     return false;
@@ -220,7 +236,7 @@ static Token *expect(Parser *p, Tok k, const char *where) {
         }
         const char *found = found_text(t);
         bool kw = t->kind >= K_AS && t->kind <= K_F64;
-        if (k < K_AS) perr(p, t->loc, "expected %s %s, but found %s%s", tok_name(k), where, found, kw ? ", which is a reserved word" : "");
+        if (k < K_AS) perr(p, t->loc, "expected %s %s, but found %s%s", tok_name(k), where, found, !kw ? "" : k == T_IDENT ? RESERVED_NAME : ", which is a reserved word");
         if (k == T_RPAREN && t->kind == T_ASSIGN)
             perr(p, t->loc, "expected `)` %s, but found `=`\nhelp: `=` gives a variable a value and is a statement of its own; to compare two values, write `==`", where);
         perr(p, t->loc, "expected `%s` %s, but found %s", tok_name(k), where, found);
@@ -658,6 +674,8 @@ static TypeExpr *try_decl_start(Parser *p) {
     int save = p->pos;
     TypeExpr *t = try_type(p);
     if (t && at(p, T_IDENT) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI)) return t;
+    if (t && is_reserved(cur(p)) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
+        perr(p, loc_here(p), "`%s` is a reserved word, so it cannot be the name of a variable\nhelp: choose another name", tok_name(cur(p)->kind));
     if (t && at(p, T_TYPENAME) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
         perr(p, loc_here(p), "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", cur(p)->text);
     if (t && cur(p)->kind >= K_AS && cur(p)->kind <= K_F64 && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
@@ -870,7 +888,7 @@ static Pat *parse_pattern_primary(Parser *p) {
         return q;
     }
     default:
-        perr(p, loc, "expected a pattern, but found %s", found_text(t));
+        perr(p, loc, "expected a pattern, but found %s%s", found_text(t), is_reserved(t) ? RESERVED_NAME : "");
     }
 }
 
@@ -1457,7 +1475,7 @@ static Expr *parse_primary(Parser *p) {
             e->b = parse_expr(p);
             return e;
         }
-        perr(p, loc, "expected an expression, but found %s", found_text(t));
+        perr(p, loc, "expected an expression, but found %s%s", found_text(t), reserved_as_name(t) ? RESERVED_NAME : "");
     }
 }
 

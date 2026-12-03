@@ -1,0 +1,7 @@
+s05_class_no_ctor_args.csafe:8:15: error: `Heap` has no constructor, so it takes no arguments
+  |
+8 |     fixed h = Heap([1, 2], 2); // ERROR
+  |               ^^^^~~~~~~~~~~~
+  = help: give its fields their values by name: `Heap{items: ..., size: ...}`
+
+csafe: 1 error

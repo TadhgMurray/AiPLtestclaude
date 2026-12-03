@@ -1,0 +1,7 @@
+s05_struct_parens.csafe:8:15: error: a struct is not created with `(...)`
+  |
+8 |     fixed p = Point(); // ERROR
+  |               ^^^^^~~
+  = help: write `Point{}`: its fields take their default values
+
+csafe: 1 error

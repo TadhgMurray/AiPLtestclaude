@@ -1,0 +1,9 @@
+// Breaks 3.4: a reserved word cannot be the name of a parameter.
+int size_of(int[] map) { // ERROR
+    return len(map);
+}
+
+int main() {
+    print(size_of([1, 2]));
+    return 0;
+}

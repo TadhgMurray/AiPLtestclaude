@@ -1,0 +1,11 @@
+// Breaks 5.3: a class with no constructor takes no arguments; its fields are named.
+class Heap {
+    int[] items = [];
+    int size = 0;
+}
+
+int main() {
+    fixed h = Heap([1, 2], 2); // ERROR
+    print(h.size);
+    return 0;
+}

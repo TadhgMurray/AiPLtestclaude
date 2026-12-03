@@ -861,6 +861,8 @@ static CExpr *check_struct_update(FnCtx *ctx, Expr *e, Type *expected) {
     return ce_block(sv, c, T, loc);
 }
 
+static CExpr *struct_lit_of(FnCtx *ctx, Expr *e, TypeDecl *d, Type *T, CExpr **pre);
+
 CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     if (e->a) return check_struct_update(ctx, e, expected);
     Loc loc = e->loc;
@@ -912,6 +914,13 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         T = resolve_type(ctx->mod, ctx->tbinds, te);
         if (T->kind == TY_ERROR) return ce_error(loc);
     }
+    return struct_lit_of(ctx, e, d, T, pre);
+}
+
+// The value of `T{...}` once T is known; pre holds the values already checked while working out T.
+static CExpr *struct_lit_of(FnCtx *ctx, Expr *e, TypeDecl *d, Type *T, CExpr **pre) {
+    Loc loc = e->loc;
+    int n = e->nitems;
     TypeInfo *ti = type_info(T);
     Type *ctor_class;
     if (T->kind == TY_CLASS && class_needs_ctor(T, &ctor_class)) {
@@ -1002,6 +1011,20 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     return c;
 }
 
+// The fields of T to write in `T{...}`, as `a: ..., b: ...`: all that can be named here, or
+// (need) those without a default value.
+static const char *fields_to_name(FnCtx *ctx, Type *T, bool need) {
+    TypeInfo *ti = type_info(T);
+    SB b = {0};
+    for (int i = 0; i < ti->nfields; i++) {
+        Field *f = &ti->fields[i];
+        if (f->is_private && !inside_type(ctx, f->owner)) continue;
+        if (need && f->decl && f->decl->def) continue;
+        sb_printf(&b, "%s%s: ...", b.len ? ", " : "", f->name);
+    }
+    return b.len ? sb_str(&b) : "";
+}
+
 static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int ntargs, Expr *call, Type *expected) {
     Loc loc = call->loc;
     Type *T;
@@ -1047,6 +1070,21 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
         }
     }
     TypeInfo *ti = type_info(T);
+    Type *ctor_class;
+    if (ti->nctors == 0 && !class_needs_ctor(T, &ctor_class)) {
+        // `C()` is `C{}` when every field has a default value; otherwise it says what to write
+        const char *need = fields_to_name(ctx, T, true);
+        if (call->nitems == 0 && !need[0]) {
+            Expr lit = { .kind = E_STRUCT_LIT, .loc = loc };
+            return struct_lit_of(ctx, &lit, d, T, NULL);
+        }
+        if (call->nitems == 0)
+            error_at(loc, "`%s` has no constructor, and not all of its fields have a default value\nhelp: give those fields their values by name: `%s{%s}`", d->name, d->name, need);
+        else
+            error_at(loc, "`%s` has no constructor, so it takes no arguments\nhelp: give its fields their values by name: `%s{%s}`", d->name, d->name, fields_to_name(ctx, T, false));
+        check_refused_args(ctx, call->items, call->nitems);
+        return ce_error(loc);
+    }
     if (ti->nctors == 0) {
         error_at(loc, "`%s` has no constructor\nhelp: create it by naming its fields: `%s{...}`", d->name, d->name);
         check_refused_args(ctx, call->items, call->nitems);
@@ -1236,7 +1274,13 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 return ce_intr(I_CPP_NEW, type_foreign(s->type), loc, 0);
             }
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
-            if (s->type->kind == D_STRUCT) error_at(loc, "a struct is not created with `(...)`\nhelp: name its fields: `%s{...}`", callee->name);
+            if (s->type->kind == D_STRUCT) {
+                // the fields to write, when the struct is not generic
+                const char *fs = "...";
+                if (!s->type->ntparams) fs = fields_to_name(ctx, type_nominal(s->type, NULL, 0), e->nitems == 0);
+                if (fs[0]) error_at(loc, "a struct is not created with `(...)`\nhelp: name its fields: `%s{%s}`", callee->name, fs);
+                else error_at(loc, "a struct is not created with `(...)`\nhelp: write `%s{}`: its fields take their default values", callee->name);
+            }
             else error_at(loc, "`%s` cannot be called", callee->name);
             check_refused_args(ctx, e->items, e->nitems);
             return ce_error(loc);

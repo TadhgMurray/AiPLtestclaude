@@ -1,0 +1,31 @@
+// 5.3: a class with no constructor, whose fields all have default values, can be created
+// with `Name()` as well as with `Name{}`.
+class Heap {
+    int[] items = [];
+    int size = 0;
+
+    void push(int x) {
+        items.push(x);
+        size++;
+    }
+}
+
+class Counter : Heap {
+    string label = "count";
+}
+
+int main() {
+    fixed h = Heap();
+    h.push(4);
+    h.push(2);
+    print(h.size);
+    print(h.items);
+    fixed g = Heap{};
+    print(g.size);
+    fixed c = Counter();
+    c.push(1);
+    print("{c.label}: {c.size}");
+    fixed Heap? maybe = Heap();
+    print(maybe != none);
+    return 0;
+}

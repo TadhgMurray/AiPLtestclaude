@@ -172,7 +172,7 @@ i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 
 `from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by` and `with` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
 
-A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
+A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
 
 ### 3.5 Literals
 
@@ -547,7 +547,7 @@ a.deposit(50);
 ```
 
 - A class instance is a shared object ([4.10](#410-values-and-shared-objects)).
-- **Creating.** A class with no constructor is created like a struct, by naming its fields. A class may instead define constructors, written as the class name with parameters: `Account(string name) { owner = name; }`. Every field must have a value by the end of the constructor. The object is then created with `Account("ada")`.
+- **Creating.** A class with no constructor is created like a struct, by naming its fields. When every field has a default value, `Heap()` is the same as `Heap{}`. A class may instead define constructors, written as the class name with parameters: `Account(string name) { owner = name; }`. Every field must have a value by the end of the constructor. The object is then created with `Account("ada")`.
 - **`private`** fields and methods are usable only inside the class.
 - **`fixed`** fields are set when the object is created and never change.
 - **Inheritance.** `class Savings : Account` gets all of `Account`'s fields and methods. A class has at most one parent class.

@@ -1,0 +1,11 @@
+// Breaks 5.1: a struct is created by naming its fields, `Point{}` when they all have defaults.
+struct Point {
+    int x = 0;
+    int y = 0;
+}
+
+int main() {
+    fixed p = Point(); // ERROR
+    print(p.x);
+    return 0;
+}

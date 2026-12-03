@@ -1,0 +1,6 @@
+// Breaks 3.4: a reserved word cannot be a name in a pattern.
+int main() {
+    fixed (lo, set) = (1, 2); // ERROR
+    print(lo);
+    return 0;
+}

@@ -1,0 +1,5 @@
+// Breaks 3.4: a reserved word cannot be the name of a variable.
+int main() {
+    int ptr = 3; // ERROR
+    return 0;
+}

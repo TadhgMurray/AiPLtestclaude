@@ -53,7 +53,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Function values | Lambdas; captured variables are copied when the lambda is made | §7.5 |
 | Functions in a block | Declared among the statements, visible to the end of the block; call themselves; contracts; capture as lambdas do | §7.9 |
 | Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
-| Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
+| Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `Name()` when every field has a default, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.6, §11.8 |
 | Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack | §7.6 |

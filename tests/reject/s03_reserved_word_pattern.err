@@ -1,0 +1,7 @@
+s03_reserved_word_pattern.csafe:3:16: error: expected a pattern, but found `set`, which is a reserved word
+  |
+3 |     fixed (lo, set) = (1, 2); // ERROR
+  |                ^^^
+  = help: a reserved word cannot be used as a name; choose another name
+
+csafe: 1 error

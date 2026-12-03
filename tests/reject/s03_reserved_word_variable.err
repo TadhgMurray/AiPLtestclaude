@@ -1,0 +1,7 @@
+s03_reserved_word_variable.csafe:3:9: error: `ptr` is a reserved word, so it cannot be the name of a variable
+  |
+3 |     int ptr = 3; // ERROR
+  |         ^^^
+  = help: choose another name
+
+csafe: 1 error

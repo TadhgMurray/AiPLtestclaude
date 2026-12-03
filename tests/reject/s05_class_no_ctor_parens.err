@@ -1,0 +1,7 @@
+s05_class_no_ctor_parens.csafe:9:15: error: `Named` has no constructor, and not all of its fields have a default value
+  |
+9 |     fixed n = Named(); // ERROR
+  |               ^^^^^~~
+  = help: give those fields their values by name: `Named{name: ...}`
+
+csafe: 1 error
