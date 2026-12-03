@@ -44,6 +44,13 @@ struct Type {
     int managed;              // 0 unknown, 1 no, 2 yes: holds counted storage
     int emit_state;           // code generator
     const char *text;         // cached display form
+    // A type with a condition, `type Index = int where value >= 0`: the same shape as `base`
+    // (the fields above are copied from it), with `cdecl` saying which condition holds.
+    TypeDecl *cdecl;          // the `type` declaration, or NULL for every other type
+    Type *base;               // the type the condition is on
+    Type **cargs; int ncargs; // the declaration's type arguments
+    Func *cond_fn;            // `bool (base value)`: the condition, as a function
+    Type *erased;             // cached type_erase
 };
 
 typedef struct {
@@ -184,7 +191,8 @@ typedef enum {
     STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE, STOP_DECREASES,
     STOP_STEP,             // the step of `a..b by s` is 0
     STOP_REPEAT,           // `s * n`, `s.repeat(n)` with n negative
-    STOP_CHAR_START        // `s.char_at(i)` with i inside a character
+    STOP_CHAR_START,       // `s.char_at(i)` with i inside a character
+    STOP_TYPE              // a value becoming a type with a condition: `e` calls the condition, `msg` names the type
 } StopKind;
 // A CE_BLOCK that works out `forall (var in args[0]..args[1]) args[2]` (QUANT_ALL) or `exists` (QUANT_ANY)
 // carries the parts in `index`, `var` and `args`, for the prover; the statements run the loop.
@@ -198,6 +206,7 @@ enum { PAT_BIND = 4 };
 struct CExpr {
     CEKind kind;
     Type *type;
+    Type *full;               // the type with its condition, where `type` is only what the condition is on (see check_expr)
     Loc loc;
     int op;                   // COp or Intr
     int64_t ival;
@@ -295,6 +304,8 @@ struct Func {
     bool is_generator;        // returns stream[T]: the body runs piece by piece, pausing at each `yield`
     Type *yield_type;
     int nyields;
+    Type *cond_of;            // the condition of this type, as a function of its one parameter `value`
+    CExpr *cond_expr;         // ... and that condition, as the body returns it
 };
 
 bool use_noted(CExpr *e);     // check_call.c
@@ -326,6 +337,13 @@ int type_bits(Type *t);
 bool type_is_managed(Type *t);
 bool type_has_param(Type *t);
 Type *type_subst(Type *t, Type **from, Type **to, int n);
+// Types with a condition (SPEC 5.6)
+Type *type_cond(TypeDecl *alias, Type *base, Type **cargs, int n);
+extern void (*type_cond_made)(Type *t);     // the checker gives each new one its condition function
+Type *type_strip(Type *t);        // without the condition on the outside: `Index` gives `int`
+Type *type_erase(Type *t);        // without any condition, also inside: `Index[]` gives `int[]` (type arguments are kept)
+bool type_has_cond(Type *t);
+void erase_conditions(void);      // before code is made: every type in the program without its conditions
 typedef VEC(Type *) TypeVec;
 typedef VEC(Func *) FuncVec;
 typedef VEC(CVar *) VarVec;
@@ -374,6 +392,7 @@ extern bool opt_strict, opt_checked, opt_no_prove;
 // ---- tools.c
 int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`
 int print_doc(const char *path);
+const char *source_between(Loc a, Loc b);   // the text from `a` up to `b` on one line, without comments
 
 // ---- stop_values.c: what a stop says about the values that made it fail
 // The plain reads in a failed condition that its note shows ("`lo` is 9, `hi` is 4"): variables,

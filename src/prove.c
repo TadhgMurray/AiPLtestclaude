@@ -341,6 +341,10 @@ static bool type_range(Type *t, i128 *lo, i128 *hi) {
     }
 }
 
+static void assume_type(State *st, Type *t, const void *key, bool heap, Val v);
+static void binding_facts(State *st, const Key *k, bool heap);
+static const Val NOVAL = { false, { 0 } };
+
 // A new unknown value of type t, with what its type alone guarantees.
 static Val fresh_val(State *st, Type *t) {
     Val v = { false, lin_const(0) };
@@ -358,6 +362,7 @@ static Val fresh_val(State *st, Type *t) {
         add_fact(st, v.lin);
         Lin b; lin_scale(&b, &v.lin, -1); b.c += LEN_MAX; add_fact(st, b);
     }
+    if (t->cdecl && v.has) assume_type(st, t, NULL, false, v);
     return v;
 }
 
@@ -495,6 +500,7 @@ static void join(State *out, State *a, State *b) {
         diffs[ndiff++] = (Diff){ s, ba->val, bb->val };
         bind_set(&r, &ba->key, lin_sym(s), ba->is_len, ba->heap || bb->heap);
     }
+    int ndiff_keys = ndiff;
     // facts: everything from before the split, plus whatever each side learned that the other also guarantees
     FactNode *ct = common_tail(a->facts, b->facts);
     r.facts = ct;
@@ -571,6 +577,19 @@ static void join(State *out, State *a, State *b) {
     // what depends on an optional: only what both sides learned (the part of the list they share)
     for (CondNode *x = a->conds; x && !r.conds; x = x->next)
         for (CondNode *y = b->conds; y; y = y->next) if (x == y) { r.conds = x; break; }
+    // a value that differs between the two ways still meets the conditions of its type
+    if (ndiff_keys) {
+        int n = r.nenv;
+        Key *ks = xalloc(sizeof(Key) * (size_t)(n + 1));
+        bool *hs = xalloc(sizeof(bool) * (size_t)(n + 1));
+        for (int i = 0; i < n; i++) { ks[i] = r.env[i].key; hs[i] = r.env[i].heap; }
+        for (int i = 0; i < n; i++) {
+            Bind *bi = bind_find(&r, &ks[i]);
+            if (!bi) continue;
+            for (int k = 0; k < ndiff; k++)
+                if (bi->val.n == 1 && bi->val.sym[0] == diffs[k].sym && bi->val.coef[0] == 1 && bi->val.c == 0) { binding_facts(&r, &ks[i], hs[i]); break; }
+        }
+    }
     *out = r;
 }
 
@@ -816,7 +835,9 @@ static void explain_missing(SB *m, bool say_need, const char *otherwise) {
 
 // A condition made only of comparisons joined by `&&`: when it cannot be proved, the
 // question that failed last is the part that is missing.
+static Func *cond_call(CExpr *c);
 static bool plain_cond(CExpr *c) {
+    if (c && cond_call(c)) return plain_cond(cond_call(c)->cond_expr);
     return c && (c->kind == CE_CMP || (c->kind == CE_AND && plain_cond(c->a) && plain_cond(c->b)));
 }
 
@@ -933,9 +954,102 @@ static void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc);
 static void assume(State *st, CExpr *c, bool truth);
 static bool prove_not(State *st, CExpr *c);
 static bool prove(State *st, CExpr *c);
+static bool prove_not(State *st, CExpr *c);
 static void quant_enter(State *st, CExpr *q);
 
-static const Val NOVAL = { false, { 0 } };
+
+// ---------------------------------------------------------------- types with a condition (SPEC 5.6)
+
+// While the condition of a type is assumed or proved for a value, its parameter `value`
+// stands for the place that holds the value: reading `value.month` reads that place's field.
+// A value without a place gets a scratch place of its own.
+typedef struct { CVar *var; Key key; bool heap; Type *type; } Alias;
+#define MAX_ALIAS 8
+static Alias aliases[MAX_ALIAS];
+static int naliases;
+static CVar scratch_vals[MAX_ALIAS];
+
+static Func *cond_call(CExpr *c) {
+    if (c->kind != CE_CALL || !c->fn || !c->fn->cond_of || !c->fn->cond_expr || c->nargs != 1) return NULL;
+    return c->fn;
+}
+static Type *natural(CExpr *e) { return e->full ? e->full : e->type; }
+
+static bool alias_active(const Key *k, Type *t) {
+    for (int i = 0; i < naliases; i++)
+        if (aliases[i].type == t && key_same(&aliases[i].key, k)) return true;
+    return false;
+}
+
+enum { CA_ASSUME, CA_ASSUME_FALSE, CA_PROVE, CA_PROVE_NOT };
+// The condition of `f` (a type's condition function) for the value at `k`, or, with no place, the value `v`.
+static bool cond_apply(State *st, Func *f, Type *t, const Key *k, bool heap, Val v, int act) {
+    if (naliases >= MAX_ALIAS - 1 || st->dead) return act == CA_PROVE || act == CA_PROVE_NOT ? st->dead : false;
+    CVar *pv = f->params[0];
+    CVar *scratch = NULL;
+    Alias a = { pv, {0}, heap, t };
+    if (k) a.key = *k;
+    else {
+        if (!v.has || (!int_like(pv->type) && !seq_like(pv->type))) return false;
+        scratch = &scratch_vals[naliases];
+        scratch->type = pv->type;
+        scratch->name = "value";
+        a.key = (Key){ scratch, 0, {0} };
+        forget_root(st, scratch);
+        bind_set(st, &a.key, v.lin, seq_like(pv->type), false);
+    }
+    aliases[naliases++] = a;
+    recording_off++;
+    bool r = false;
+    switch (act) {
+    case CA_ASSUME: assume(st, f->cond_expr, true); break;
+    case CA_ASSUME_FALSE: assume(st, f->cond_expr, false); break;
+    case CA_PROVE: r = prove(st, f->cond_expr); break;
+    default: r = prove_not(st, f->cond_expr); break;
+    }
+    recording_off--;
+    naliases--;
+    if (scratch) forget_root(st, scratch);
+    return r;
+}
+
+// What the type of a value says about it: the condition of each type in the chain
+// (`Small` is an `Index`, which is an `int`). `key` is the place holding it, or NULL.
+static void assume_type(State *st, Type *t, const void *key, bool heap, Val v) {
+    const Key *k = key;
+    for (Type *c = t; c && c->cdecl; c = c->base) {
+        Func *f = c->cond_fn;
+        if (!f || !f->cond_expr || (k && alias_active(k, c))) continue;
+        cond_apply(st, f, c, k, heap, v, CA_ASSUME);
+    }
+}
+
+// The type a place has: its variable's type, and then each field, part or optional on the way.
+static Type *key_step(Type *t, int f) {
+    if (!t) return NULL;
+    if (f == -2) return t->kind == TY_OPT ? t->elem : NULL;
+    while (t->kind == TY_OPT) t = t->elem;
+    if (f >= 1000) return t->kind == TY_TUPLE && f - 1000 < t->nargs ? t->args[f - 1000] : NULL;
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS) return NULL;
+    TypeInfo *ti = type_info(t);
+    return f >= 0 && f < ti->nfields ? ti->fields[f].type : NULL;
+}
+
+// A place got a value nothing is known about: what the types along its path say is known.
+// Every way of changing a value of a type with a condition tests it, and no part of one can be
+// changed on its own, so the condition holds of whatever the place holds now.
+static void binding_facts(State *st, const Key *k, bool heap) {
+    if (!k->root || naliases >= MAX_ALIAS - 1) return;
+    for (int i = 0; i < naliases; i++) if (aliases[i].key.root == k->root && k->root == &scratch_vals[i]) return;
+    Key p = { k->root, 0, {0} };
+    Type *t = k->root->type;
+    for (int j = 0; t; j++) {
+        if (t->cdecl) assume_type(st, t, &p, heap, NOVAL);
+        if (j == k->nf) return;
+        p.f[p.nf++] = k->f[j];
+        t = key_step(t, k->f[j]);
+    }
+}
 
 // ---------------------------------------------------------------- class invariants
 
@@ -1305,6 +1419,12 @@ static void inv_resume(State *st, const InvHeld *h) {
 static bool key_of(CExpr *e, Key *k, bool *heap) {
     switch (e->kind) {
     case CE_VAR:
+        for (int i = naliases - 1; i >= 0; i--)
+            if (aliases[i].var == e->var) {
+                *k = aliases[i].key;
+                if (aliases[i].heap) *heap = true;
+                return true;
+            }
         if (e->var->is_global || e->var->alias) return false;
         k->root = e->var;
         k->nf = 0;
@@ -1355,8 +1475,11 @@ static Val ev_loc(State *st, CExpr *e, bool run) {
     Bind *b = bind_find(st, &k);
     if (b) { Val v = { true, b->val }; return v; }
     (void)run;      // naming a value that is not known yet is harmless, and lets later reads agree with this one
-    Val v = fresh_val(st, t);
+    Val v = fresh_val(st, type_strip(t));
     bind_set(st, &k, v.lin, seq_like(t), heap);
+    binding_facts(st, &k, heap);
+    b = bind_find(st, &k);
+    if (b) v.lin = b->val;
     return v;
 }
 
@@ -1751,7 +1874,7 @@ static Val ev_call(State *st, CExpr *e) {
                 if (!all && cur_strict) note_at(f->req[bad]->loc, "`%s` requires this", f->name);
             }
         }
-        res = fresh_val(&sc, e->type);
+        res = fresh_val(&sc, natural(e));
         // `old(e)` in an `ensures` is e as it was on entry. The callee works each one out into a
         // hidden variable before anything else (those statements open its body); here the same
         // expressions are read with the arguments' values, before the call changes anything.
@@ -1826,7 +1949,7 @@ static Val ev_call(State *st, CExpr *e) {
         if (sc.dead) st->dead = true;
     } else {
         if (f->nreq && !recording_off) f->caller_unproved = true;
-        res = fresh_val(st, e->type);
+        res = fresh_val(st, natural(e));
         // the library's min and max, on whole numbers
         if (f->decl && f->module && f->module->is_lib && n == 2 && res.has && av[0].has && av[1].has && int_like(e->type)) {
             if (strcmp(f->name, "min") == 0) { add_ge(st, &av[0].lin, &res.lin, 0); add_ge(st, &av[1].lin, &res.lin, 0); }
@@ -2165,7 +2288,7 @@ static Val global_val(CVar *v) {
 
 static Val ev_node(State *st, CExpr *e, bool run) {
     if (!e) return NOVAL;
-    Type *t = e->type;
+    Type *t = natural(e);
     switch (e->kind) {
     case CE_INT:
         if (int_like(t)) { Val v = { true, lin_const(t->kind == TY_U64 ? (i128)(uint64_t)e->ival : (i128)e->ival) }; return v; }
@@ -2253,7 +2376,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
                 if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
                 else ok = ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd);
             }
-            const char *detail = e->a->type == t_string ? "cannot show that the index is inside the string" :
+            const char *detail = e->a->type->kind == TY_STRING ? "cannot show that the index is inside the string" :
                                  e->a->type->kind == TY_ARRAY ? "cannot show that the index is inside the array" : "cannot show that the index is inside the list";
             if (ok && nd.ng) oblige_needing(e, &nd, "index", detail);
             else oblige(e, ok, "index", detail);
@@ -2387,7 +2510,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         bool ok = l.has && lo.has && hi.has && ent_ge_c(st, &lo.lin, 0) && ent_ge(st, &hi.lin, &lo.lin, 0) && ent_ge(st, &l.lin, &hi.lin, 0);
         if (e->checked) {
             // a string slice must also fall between characters, which is not tracked
-            if (e->a->type == t_string) oblige(e, false, "slice", "cannot show that the slice falls between characters");
+            if (e->a->type->kind == TY_STRING) oblige(e, false, "slice", "cannot show that the slice falls between characters");
             else oblige(e, ok, "slice", "cannot show that the slice is inside the list");
         }
         Val r = NOVAL;
@@ -2425,9 +2548,19 @@ static bool cmp_terms(State *st, CExpr *c, Lin *d) {
 static bool rereadable(CExpr *c) { return (expr_effects(c) & (EFF_LOCAL | EFF_HEAP)) == 0; }
 
 static bool prove_not_quiet(State *st, CExpr *c);
+// `Index(x)`'s test: the condition of the type, for the value its argument holds.
+static bool cond_call_apply(State *st, CExpr *c, int act) {
+    Func *f = cond_call(c);
+    Key k;
+    bool heap = false;
+    if (key_of(c->args[0], &k, &heap)) return cond_apply(st, f, f->cond_of, &k, heap, NOVAL, act);
+    return cond_apply(st, f, f->cond_of, NULL, false, ev(st, c->args[0], false), act);
+}
+
 static void assume(State *st, CExpr *c, bool truth) {
     if (c && !rereadable(c)) return;
     if (!c || st->dead) return;
+    if (cond_call(c)) { cond_call_apply(st, c, truth ? CA_ASSUME : CA_ASSUME_FALSE); return; }
     switch (c->kind) {
     case CE_BOOL:
         if ((c->ival != 0) != truth) st->dead = true;
@@ -2534,6 +2667,7 @@ static bool prove(State *st, CExpr *c) {
     if (st->dead) return true;
     if (!c) return false;
     if (!rereadable(c)) return false;
+    if (cond_call(c)) return cond_call_apply(st, c, CA_PROVE);
     switch (c->kind) {
     case CE_BOOL: return c->ival != 0;
     case CE_NOT: return prove_not(st, c->a);
@@ -2565,6 +2699,7 @@ static bool prove(State *st, CExpr *c) {
 }
 static bool prove_not(State *st, CExpr *c) {
     if (st->dead) return true;
+    if (cond_call(c)) return cond_call_apply(st, c, CA_PROVE_NOT);
     switch (c->kind) {
     case CE_BOOL: return c->ival == 0;
     case CE_NOT: return prove(st, c->a);
@@ -2771,7 +2906,8 @@ static void ex_loop(State *st, CStmt *s) {
         if (mks[k_].is_len) { add_fact(&H, h_); Lin u_; lin_scale(&u_, &h_, -1); u_.c += LEN_MAX; add_fact(&H, u_); } \
         else { i128 lo_, hi_; Type *t_ = mks[k_].key.nf == 0 ? mks[k_].key.root->type : NULL; \
                if (t_ && type_range(t_, &lo_, &hi_)) { Lin a_ = h_; a_.c -= lo_; add_fact(&H, a_); Lin b_; lin_scale(&b_, &h_, -1); b_.c += hi_; add_fact(&H, b_); } } \
-    }
+    } \
+    for (int k_ = 0; k_ < nmk; k_++) binding_facts(&H, &mks[k_].key, mks[k_].heap);
     // candidate facts about the changing values: true on entry, and to be tested for staying true
     LinVec cands = {0};
     for (int k = 0; k < nmk; k++) {
@@ -3016,6 +3152,18 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                     sb_puts(&m, "\nhelp: or use `check` instead, which tests it while the program runs");
                     error_at(s->loc, "%s", sb_str(&m));
                     free(m.data);
+                }
+            } else if (s->stop == STOP_TYPE) {
+                // a value made into a type with a condition: proved, tested when the program runs, or certainly wrong
+                Type *ct = s->e->fn->cond_of;
+                TypeDecl *d = ct->cdecl;
+                const char *shown = xfmt("`%s` is `%s where %s`", type_str(ct), type_str(ct->base), d->cond_text);
+                if (!ok && !st->dead && prove_not(st, s->e)) {
+                    error_at(s->loc, "this value does not meet the condition of `%s`\nnote: %s, and here that is certainly false", type_str(ct), shown);
+                    note_at(d->loc, "`%s` is declared here", d->name);
+                } else {
+                    missing = why;
+                    oblige_at(s->loc, ok, xfmt("type %s", type_str(ct)), xfmt("cannot show that this value meets the condition of `%s`\nnote: %s", type_str(ct), shown));
                 }
             } else {
                 const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : s->stop == STOP_DECREASES ? "decreases" : "check";

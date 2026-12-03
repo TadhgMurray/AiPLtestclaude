@@ -471,6 +471,251 @@ bool const_int_expr(Module *m, Expr *e, int64_t *out, int depth) {
     }
 }
 
+// ---------------------------------------------------------------- `type Name = T;` (SPEC 5.6)
+
+// The aliases being worked out, innermost last: a name met again here is a cycle.
+static TypeDecl *alias_stack[64];
+static int alias_depth;
+
+// What `Name[args]` stands for: the type it names, or, with a condition, a type of its own
+// shaped like that one (see type_cond).
+static Type *alias_of_args(TypeDecl *d, Type **args, int n, Loc loc) {
+    if (d->alias_bad) return t_error;
+    if (n == 0 && d->alias_type) return d->alias_type;
+    if (d->alias_state == 1) {
+        SB b = {0};
+        int from = 0;
+        for (int i = 0; i < alias_depth; i++) if (alias_stack[i] == d) from = i;
+        for (int i = from; i < alias_depth; i++) sb_printf(&b, "`%s`, which is ", alias_stack[i]->name);
+        sb_printf(&b, "`%s` again", d->name);
+        error_at(d->loc, "the type `%s` is defined in terms of itself\nnote: %s\nhelp: a type can hold itself only inside a struct, class or enum", d->name, sb_str(&b));
+        for (int i = from; i < alias_depth; i++) alias_stack[i]->alias_bad = true;
+        (void)loc;
+        return t_error;
+    }
+    if (alias_depth >= 64) return t_error;
+    d->alias_state = 1;
+    alias_stack[alias_depth++] = d;
+    TBind *tb = NULL;
+    for (int i = d->ntparams - 1; i >= 0; i--) {
+        TBind *b = xalloc(sizeof *b);
+        b->name = d->tparams[i].name;
+        b->type = args[i];
+        b->next = tb;
+        tb = b;
+    }
+    Type *base = resolve_type(d->module, tb, d->alias_of);
+    alias_depth--;
+    d->alias_state = 0;
+    if (d->alias_bad || base->kind == TY_ERROR) { if (n == 0) d->alias_bad = true; return t_error; }
+    if (base == t_void) {
+        error_at(d->alias_of->loc, "`void` cannot be given another name");
+        d->alias_bad = true;
+        return t_error;
+    }
+    Type *r = d->cond ? type_cond(d, base, args, n) : base;
+    if (n == 0) d->alias_type = r;
+    return r;
+}
+
+static Type *resolve_alias(TypeDecl *d, Module *m, TBind *tb, TypeExpr *te) {
+    if (te->nargs != d->ntparams) {
+        if (d->ntparams == 0) error_at(te->loc, "`%s` does not take type arguments", d->name);
+        else error_at(te->loc, "`%s` needs %d type argument%s, as in `%s[...]`", d->name, d->ntparams, d->ntparams == 1 ? "" : "s", d->name);
+        return t_error;
+    }
+    Type *args[64];
+    for (int i = 0; i < te->nargs && i < 64; i++) {
+        args[i] = resolve_type(m, tb, te->args[i]);
+        if (args[i]->kind == TY_ERROR) return t_error;
+        if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
+        check_constraint(args[i], d->tparams[i].constraint, d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
+    }
+    return alias_of_args(d, args, te->nargs, te->loc);
+}
+
+// A type with a condition has its condition as a function, made for each set of type arguments.
+static void cond_type_made(Type *t) {
+    TypeDecl *d = t->cdecl;
+    if (!d->cond_fn || type_has_param(t)) return;
+    Func *f = func_instance(d->cond_fn, t->cargs, t->ncargs);
+    f->cond_of = t;
+    f->cname = xfmt("cond_%s_%s_%d", d->module->name, d->name, f->id);
+    t->cond_fn = f;
+}
+
+// `type Index = int where value >= 0` gives the function `bool "type Index"(int value)`, whose
+// body check_func makes from the condition.
+static void prepare_aliases(Module *m) {
+    for (int i = 0; i < m->ntypes; i++) {
+        TypeDecl *d = m->types[i];
+        if (d->kind != D_ALIAS || !d->cond) continue;
+        d->cond_text = source_between(d->cond_start, d->cond_end);
+        FuncDecl *f = xalloc(sizeof *f);
+        f->name = intern(xfmt("type %s", d->name));
+        f->loc = d->loc;
+        f->tparams = d->tparams;
+        f->ntparams = d->ntparams;
+        f->listed = true;
+        f->params = xalloc(sizeof(Param));
+        f->params[0].name = intern("value");
+        f->params[0].type = d->alias_of;
+        f->params[0].loc = d->loc;
+        f->nparams = 1;
+        TypeExpr *r = xalloc(sizeof *r);
+        r->kind = TE_NAME;
+        r->tok = K_BOOL;
+        r->loc = d->loc;
+        f->ret = r;
+        f->end_loc = d->cond_end;
+        f->is_private = true;
+        f->module = m;
+        f->is_lib = m->is_lib;
+        f->cond_of = d;
+        f->start = d->start;
+        f->sig_end = d->sig_end;
+        d->cond_fn = f;
+    }
+}
+
+// What a type with a condition must not hold: anything that can change while the value is
+// not looking, since the condition is known to hold from the moment the value is made.
+static const char *cond_base_bad(Type *t, int depth) {
+    if (depth > 40) return NULL;
+    switch (t->kind) {
+    case TY_CLASS: return "a class";
+    case TY_INTERFACE: return "an interface";
+    case TY_FUNC: return "a function";
+    case TY_STREAM: return "a stream";
+    case TY_MUTEX: return "a `Mutex`";
+    case TY_ATOMIC: return "an `Atomic`";
+    case TY_PY: return "a Python value";
+    case TY_FOREIGN: return "a foreign value";
+    case TY_WEAK: return "a `weak` reference";
+    case TY_LIST: case TY_SET: case TY_OPT: return cond_base_bad(t->elem, depth + 1);
+    case TY_MAP: {
+        const char *w = cond_base_bad(t->elem, depth + 1);
+        return w ? w : cond_base_bad(t->val, depth + 1);
+    }
+    case TY_TUPLE:
+        for (int i = 0; i < t->nargs; i++) { const char *w = cond_base_bad(t->args[i], depth + 1); if (w) return w; }
+        return NULL;
+    case TY_STRUCT: {
+        TypeInfo *ti = type_info(t);
+        for (int i = 0; i < ti->nfields; i++) { const char *w = cond_base_bad(ti->fields[i].type, depth + 1); if (w) return w; }
+        return NULL;
+    }
+    case TY_ENUM: {
+        TypeInfo *ti = type_info(t);
+        for (int c = 0; c < ti->ncases; c++)
+            for (int k = 0; k < ti->cases[c].nfields; k++) {
+                if (ti->cases[c].fields[k].type == t) continue;
+                const char *w = cond_base_bad(ti->cases[c].fields[k].type, depth + 1);
+                if (w) return w;
+            }
+        return NULL;
+    }
+    default: return NULL;
+    }
+}
+
+// A `type` declaration the programmer wrote is looked at even if nothing uses it.
+static void alias_check(TypeDecl *d) {
+    if (d->ntparams) {
+        Type **ps = xalloc(sizeof(Type *) * (size_t)(d->ntparams + 1));
+        for (int i = 0; i < d->ntparams; i++) ps[i] = type_param(d->tparams[i].name, d, i);
+        alias_of_args(d, ps, d->ntparams, d->loc);
+    } else alias_of_args(d, NULL, 0, d->loc);
+}
+
+// What the condition of a type reads must not change while a value of the type exists, and
+// the condition must not need itself to be worked out. Each function it calls is looked at.
+static VEC(Func *) cc_seen;
+static Func *cc_root;
+static bool cc_bad;
+static void cc_stmts(CStmt **ss, int n);
+static void cc_func(Func *f, Loc loc);
+static void cc_expr(CExpr *e) {
+    if (!e || cc_bad) return;
+    switch (e->kind) {
+    case CE_VAR:
+        if (e->var->is_global) {
+            CVar *g = e->var;
+            const char *bad = !g->is_fixed ? "can be changed" : cond_base_bad(g->type, 0) ? "holds something that can be changed" : NULL;
+            if (bad) {
+                error_at(e->loc, "the condition of `%s` cannot read the global `%s`, which %s\nnote: a value keeps its type for as long as it exists, so what its condition says must not change",
+                         cc_root->cond_of->cdecl->name, g->name, bad);
+                cc_bad = true;
+            }
+        }
+        break;
+    case CE_CALL: case CE_CALL_VIRT:
+        cc_func(e->fn, e->loc);
+        if (e->kind == CE_CALL_VIRT)
+            for (int i = 0; i < all_funcs.len; i++)
+                if (all_funcs.data[i]->overridden == e->fn) cc_func(all_funcs.data[i], e->loc);
+        break;
+    case CE_CLOSURE: case CE_FUNCREF:
+        cc_func(e->fn, e->loc);
+        break;
+    case CE_BLOCK:
+        cc_stmts(e->stmts, e->nstmts);
+        break;
+    default: break;
+    }
+    cc_expr(e->a);
+    cc_expr(e->b);
+    cc_expr(e->c);
+    for (int i = 0; i < e->nargs; i++) cc_expr(e->args[i]);
+}
+static void cc_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n && !cc_bad; i++) {
+        CStmt *s = ss[i];
+        cc_expr(s->e);
+        cc_expr(s->target);
+        cc_expr(s->msg);
+        cc_stmts(s->body, s->nbody);
+        cc_stmts(s->els, s->nels);
+        cc_stmts(s->step, s->nstep);
+    }
+}
+static void cc_func(Func *f, Loc loc) {
+    if (!f || cc_bad) return;
+    if (f == cc_root) {
+        error_at(loc, "the condition of `%s` needs itself to be worked out\nnote: making a `%s` tests its condition, so the condition cannot make one, or call a function that does",
+                 cc_root->cond_of->cdecl->name, type_str(cc_root->cond_of));
+        cc_bad = true;
+        return;
+    }
+    for (int i = 0; i < cc_seen.len; i++) if (cc_seen.data[i] == f) return;
+    vec_push(cc_seen, f);
+    cc_stmts(f->body, f->nbody);
+    cc_stmts(f->req, f->nreq);
+}
+
+static void check_conditions(void) {
+    for (int i = 0; i < all_types.len; i++) {
+        Type *t = all_types.data[i];
+        if (!t->cdecl || type_has_param(t) || t->cdecl->alias_bad) continue;
+        const char *bad = cond_base_bad(t->base, 0);
+        if (bad) {
+            TypeDecl *d = t->cdecl;
+            error_at(d->alias_of->loc, "a type with a condition cannot hold %s, but `%s` is `%s`\nnote: a condition is known to hold for as long as the value exists, and %s can be changed from elsewhere\nhelp: put the condition in an `invariant` of a class, or in a `requires` where the value is used",
+                     bad, type_str(t), type_str(t->base), bad);
+            d->alias_bad = true;
+        }
+    }
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (!f->cond_of || f->state != 2 || f->cond_of->cdecl->alias_bad) continue;
+        cc_root = f;
+        cc_bad = false;
+        cc_seen.len = 0;
+        vec_push(cc_seen, f);
+        cc_stmts(f->body, f->nbody);
+    }
+}
+
 Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     switch (te->kind) {
     case TE_ARRAY: {
@@ -626,6 +871,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         return t_error;
     }
     TypeDecl *d = s->type;
+    if (d->kind == D_ALIAS) return resolve_alias(d, m, tb, te);
     if (d->kind == D_FOREIGN) {
         if (te->nargs) { error_at(te->loc, "`%s` does not take type arguments", d->name); return t_error; }
         return type_foreign(d);
@@ -903,10 +1149,11 @@ static bool sig_matches(Func *a, Func *b) {
 
 static void check_value_cycle(Type *root, Type *t, int depth) {
     if (depth > 40) return;
+    t = type_strip(t);
     if (t->kind == TY_STRUCT) {
         TypeInfo *ti = type_info(t);
         for (int i = 0; i < ti->nfields; i++) {
-            Type *ft = ti->fields[i].type;
+            Type *ft = type_strip(ti->fields[i].type);
             if (ft == root) {
                 error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name);
                 ti->fields[i].type = t_error;
@@ -916,7 +1163,7 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
         }
     } else if (t->kind == TY_TUPLE) {
         for (int i = 0; i < t->nargs; i++) {
-            if (t->args[i] == root) {
+            if (type_strip(t->args[i]) == root) {
                 error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space", root->decl->name);
                 return;
             }
@@ -929,7 +1176,7 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
         }
         check_value_cycle(root, t->elem, depth + 1);
     } else if (t->kind == TY_OPT && !type_opt_is_pointer(t)) {
-        if (t->elem == root) {
+        if (type_strip(t->elem) == root) {
             error_at(root->decl->loc, "the struct `%s` contains `%s?` directly, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name, root->decl->name);
             return;
         }
@@ -963,6 +1210,7 @@ static void check_iface_conformance(Type *t, TypeInfo *ti) {
 }
 
 TypeInfo *type_info(Type *t) {
+    if (t->cdecl) return t->info = type_info(t->base);     // a condition changes nothing about the members
     if (!t->info) t->info = xalloc(sizeof(TypeInfo));
     TypeInfo *ti = t->info;
     if (ti->state != 0 || !t->decl) return ti;
@@ -1494,6 +1742,8 @@ void check_program(const char *main_path) {
     for (int i = 0; i < modules.len; i++) resolve_imports(modules.data[i]);
     if (error_count) exit(1);
     for (int i = 0; i < modules.len; i++) settle_all_placeholders(modules.data[i]);
+    type_cond_made = cond_type_made;
+    for (int i = 0; i < modules.len; i++) prepare_aliases(modules.data[i]);
 
     // global variables: types first, then their starting values in dependency order
     for (int i = 0; i < modules.len; i++) {
@@ -1522,8 +1772,11 @@ void check_program(const char *main_path) {
     for (int i = 0; i < modules.len; i++) {
         Module *m = modules.data[i];
         if (m->is_lib) continue;
-        for (int k = 0; k < m->ntypes; k++)
-            if (m->types[k]->ntparams == 0) type_info(type_nominal(m->types[k], NULL, 0));
+        for (int k = 0; k < m->ntypes; k++) {
+            TypeDecl *d = m->types[k];
+            if (d->kind == D_ALIAS) alias_check(d);
+            else if (d->ntparams == 0) type_info(type_nominal(d, NULL, 0));
+        }
         for (int k = 0; k < m->nfuncs; k++)
             if (m->funcs[k]->ntparams == 0) func_instance(m->funcs[k], NULL, 0);
         for (int k = 0; k < m->ntests; k++) func_instance(m->tests[k], NULL, 0);    // tests too: they cannot rot
@@ -1544,6 +1797,7 @@ void check_program(const char *main_path) {
     }
 
     for (int i = 0; i < worklist.len; i++) ensure_checked(worklist.data[i]);
+    check_conditions();
     if (error_count) exit(1);
     check_parallel_regions();
     if (error_count) exit(1);

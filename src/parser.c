@@ -2595,6 +2595,31 @@ static void parse_members(Parser *p, TypeDecl *d) {
     d->ninvariants = ms.invs.len;
 }
 
+// `type Name[T] = T where condition;`: another name for a type, perhaps with a condition on `value`.
+static TypeDecl *parse_alias(Parser *p, bool is_private) {
+    p->pos++;
+    TypeDecl *d = xalloc(sizeof *d);
+    d->kind = D_ALIAS;
+    d->is_private = is_private;
+    d->module = p->mod;
+    Token *name = cur(p);
+    p->pos++;
+    d->name = name->text;
+    d->loc = name->loc;
+    if (at(p, T_LBRACKET)) d->tparams = parse_tparams(p, &d->ntparams);
+    if (!at(p, T_ASSIGN)) perr(p, loc_here(p), "expected `=` after `type %s`\nhelp: a type is named as in `type Meters = float;` or `type Index = int where value >= 0;`", d->name);
+    p->pos++;
+    d->alias_of = parse_type(p);
+    d->sig_end = loc_here(p);
+    if (accept(p, K_WHERE)) {
+        d->cond_start = loc_here(p);
+        d->cond = parse_expr(p);
+        d->cond_end = loc_here(p);
+    }
+    expect(p, T_SEMI, xfmt("after the type `%s`", d->name));
+    return d;
+}
+
 static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     Token *kw = cur(p);
     p->pos++;
@@ -3004,6 +3029,14 @@ static void top_item(Parser *p, void *arg) {
         if (is_fixed) perr(p, loc, "a test cannot be `fixed`");
         parse_test(p, tops, loc);
         tops->tests.data[tops->tests.len - 1]->is_strict = is_strict;
+        return;
+    }
+    if (is_ident(p, "type") && peekn(p, 1)->kind == T_TYPENAME) {
+        if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
+        TypeDecl *d = parse_alias(p, is_private);
+        d->doc = doc;
+        d->start = loc;
+        vec_push(tops->types, d);
         return;
     }
     if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_ENUM) || at(p, K_INTERFACE)) {

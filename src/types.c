@@ -150,6 +150,89 @@ Type *type_param(const char *name, void *owner, int index) {
     return intern_type(TY_PARAM, NULL, NULL, NULL, 0, NULL, (TypeDecl *)owner, name);
 }
 
+// ---------------------------------------------------------------- types with a condition
+
+// `type Index = int where value >= 0` makes a type of its own, shaped exactly like `int`, so
+// that code which asks what kind of type it has (a list, a whole number) needs no change.
+// It is never one of the types made by intern_type, so `==` tells it apart from its base.
+static TypeVec cond_types;
+void (*type_cond_made)(Type *t);
+
+Type *type_cond(TypeDecl *alias, Type *base, Type **cargs, int n) {
+    if (base->kind == TY_ERROR) return base;
+    for (int i = 0; i < cond_types.len; i++) {
+        Type *t = cond_types.data[i];
+        if (t->cdecl != alias || t->base != base || t->ncargs != n) continue;
+        bool same = true;
+        for (int k = 0; k < n; k++) if (t->cargs[k] != cargs[k]) same = false;
+        if (same) return t;
+    }
+    Type *t = mk(base->kind);
+    t->elem = base->elem;
+    t->val = base->val;
+    t->args = base->args;
+    t->nargs = base->nargs;
+    t->ret = base->ret;
+    t->decl = base->decl;
+    t->name = base->name;
+    t->cdecl = alias;
+    t->base = base;
+    t->ncargs = n;
+    if (n) {
+        t->cargs = xalloc(sizeof(Type *) * (size_t)n);
+        memcpy(t->cargs, cargs, sizeof(Type *) * (size_t)n);
+    }
+    vec_push(cond_types, t);
+    if (type_cond_made) type_cond_made(t);
+    return t;
+}
+
+Type *type_strip(Type *t) {
+    while (t && t->cdecl) t = t->base;
+    return t;
+}
+
+bool type_has_cond(Type *t) {
+    if (!t) return false;
+    if (t->cdecl) return true;
+    switch (t->kind) {
+    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_WEAK: case TY_ATOMIC:
+        return type_has_cond(t->elem);
+    case TY_MAP: return type_has_cond(t->elem) || type_has_cond(t->val);
+    case TY_TUPLE: case TY_FUNC:
+        for (int i = 0; i < t->nargs; i++) if (type_has_cond(t->args[i])) return true;
+        return t->kind == TY_FUNC && type_has_cond(t->ret);
+    default: return false;         // a struct, class or enum is a type of its own, whatever its type arguments
+    }
+}
+
+Type *type_erase(Type *t) {
+    if (!t) return t;
+    if (t->erased) return t->erased;
+    Type *r = t;
+    if (t->cdecl) r = type_erase(t->base);
+    else if (type_has_cond(t)) {
+        Type *args[64];
+        int na = t->nargs < 64 ? t->nargs : 64;
+        for (int i = 0; i < na; i++) args[i] = type_erase(t->args[i]);
+        switch (t->kind) {
+        case TY_LIST: r = type_list(type_erase(t->elem)); break;
+        case TY_SET: r = type_set(type_erase(t->elem)); break;
+        case TY_OPT: r = type_opt(type_erase(t->elem)); break;
+        case TY_STREAM: r = type_stream(type_erase(t->elem)); break;
+        case TY_MUTEX: r = type_mutex(type_erase(t->elem)); break;
+        case TY_WEAK: r = type_weak(type_erase(t->elem)); break;
+        case TY_ATOMIC: r = type_atomic(type_erase(t->elem)); break;
+        case TY_MAP: r = type_map(type_erase(t->elem), type_erase(t->val)); break;
+        case TY_TUPLE: r = type_tuple(args, na); break;
+        case TY_FUNC: r = type_func(args, na, type_erase(t->ret)); break;
+        default: break;
+        }
+    }
+    t->erased = r;
+    return r;
+}
+
 bool type_is_int(Type *t) { return t->kind >= TY_INT && t->kind <= TY_U64; }
 bool type_is_float(Type *t) { return t->kind == TY_FLOAT || t->kind == TY_F32; }
 bool type_is_number(Type *t) { return type_is_int(t) || type_is_float(t); }
@@ -243,6 +326,13 @@ const char *type_str(Type *t) {
     case TY_PY: s = "Py"; break;
     case TY_WEAK: s = xfmt("weak %s?", type_str(t->elem)); break;
     }
+    if (t->cdecl) {
+        SB b = {0};
+        sb_puts(&b, t->cdecl->name);
+        for (int i = 0; i < t->ncargs; i++) { sb_puts(&b, i ? ", " : "["); sb_puts(&b, type_str(t->cargs[i])); }
+        if (t->ncargs) sb_putc(&b, ']');
+        s = xstrndup(b.data, b.len);
+    }
     t->text = s;
     return s;
 }
@@ -250,6 +340,10 @@ const char *type_str(Type *t) {
 bool type_has_param(Type *t) {
     if (!t) return false;
     if (t->kind == TY_PARAM) return true;
+    if (t->cdecl) {
+        for (int i = 0; i < t->ncargs; i++) if (type_has_param(t->cargs[i])) return true;
+        return type_has_param(t->base);
+    }
     if (t->elem && type_has_param(t->elem)) return true;
     if (t->val && type_has_param(t->val)) return true;
     if (t->ret && type_has_param(t->ret)) return true;
@@ -264,6 +358,12 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
         return t;
     }
     if (!type_has_param(t)) return t;
+    if (t->cdecl) {
+        Type *cargs[64];
+        int nc = t->ncargs < 64 ? t->ncargs : 64;
+        for (int i = 0; i < nc; i++) cargs[i] = type_subst(t->cargs[i], from, to, n);
+        return type_cond(t->cdecl, type_subst(t->base, from, to, n), cargs, nc);
+    }
     Type *args[64];
     int na = t->nargs < 64 ? t->nargs : 64;
     for (int i = 0; i < na; i++) args[i] = type_subst(t->args[i], from, to, n);
@@ -318,4 +418,72 @@ bool type_is_managed(Type *t) {
     }
     t->managed = m ? 2 : 1;
     return m;
+}
+
+// ---------------------------------------------------------------- erasing conditions
+
+extern Func *init_func;
+// A condition is only for the checker and the prover: once they are done, `Index` is `int`
+// everywhere, so the code generators never meet a type with a condition.
+static void erase_stmts(CStmt **ss, int n);
+static void erase_var(CVar *v) {
+    if (!v) return;
+    v->type = type_erase(v->type);
+    v->narrowed = type_erase(v->narrowed);
+}
+static void erase_expr(CExpr *e) {
+    if (!e) return;
+    e->type = type_erase(e->type);
+    e->full = NULL;
+    e->type2 = type_erase(e->type2);
+    erase_var(e->var);
+    erase_expr(e->a);
+    erase_expr(e->b);
+    erase_expr(e->c);
+    for (int i = 0; i < e->nargs; i++) erase_expr(e->args[i]);
+    erase_stmts(e->stmts, e->nstmts);
+}
+static void erase_stmts(CStmt **ss, int n) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (!s) continue;
+        erase_var(s->var);
+        erase_expr(s->e);
+        erase_expr(s->target);
+        erase_expr(s->msg);
+        erase_stmts(s->body, s->nbody);
+        erase_stmts(s->els, s->nels);
+        erase_stmts(s->step, s->nstep);
+    }
+}
+static void erase_func(Func *f) {
+    for (int i = 0; i < f->nparams; i++) erase_var(f->params[i]);
+    erase_var(f->this_var);
+    erase_var(f->ens_result);
+    for (int i = 0; i < f->ncaptures; i++) erase_var(f->captures[i]);
+    f->ret = type_erase(f->ret);
+    f->ftype = type_erase(f->ftype);
+    f->yield_type = type_erase(f->yield_type);
+    erase_stmts(f->body, f->nbody);
+    erase_stmts(f->req, f->nreq);
+    for (int i = 0; i < f->nens; i++) erase_expr(f->ens[i]);
+}
+
+void erase_conditions(void) {
+    for (int i = 0; i < all_funcs.len; i++) erase_func(all_funcs.data[i]);
+    if (init_func) erase_func(init_func);
+    for (int i = 0; i < all_globals.len; i++) {
+        CVar *g = all_globals.data[i];
+        erase_var(g);
+        erase_expr(g->ginit);
+        erase_expr(g->alias);
+    }
+    for (int i = 0; i < all_types.len; i++) {
+        Type *t = all_types.data[i];
+        if (t->cdecl || !t->info) continue;
+        TypeInfo *ti = t->info;
+        for (int k = 0; k < ti->nfields; k++) ti->fields[k].type = type_erase(ti->fields[k].type);
+        for (int c = 0; c < ti->ncases; c++)
+            for (int k = 0; k < ti->cases[c].nfields; k++) ti->cases[c].fields[k].type = type_erase(ti->cases[c].fields[k].type);
+    }
 }

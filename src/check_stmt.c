@@ -1707,6 +1707,23 @@ void note_nested_elsewhere(FnCtx *ctx, const char *name) {
     if (d) note_at(d->loc, "`%s` is declared here; a function declared in a block can be used only from its declaration to the end of that block", name);
 }
 
+static bool cexpr_uses_var(CExpr *e, CVar *v);
+static bool cstmts_use_var(CStmt **ss, int n, CVar *v) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (cexpr_uses_var(s->e, v) || cexpr_uses_var(s->target, v) || cstmts_use_var(s->body, s->nbody, v) ||
+            cstmts_use_var(s->els, s->nels, v) || cstmts_use_var(s->step, s->nstep, v)) return true;
+    }
+    return false;
+}
+static bool cexpr_uses_var(CExpr *e, CVar *v) {
+    if (!e) return false;
+    if (e->kind == CE_VAR && e->var == v) return true;
+    if (cexpr_uses_var(e->a, v) || cexpr_uses_var(e->b, v) || cexpr_uses_var(e->c, v)) return true;
+    for (int i = 0; i < e->nargs; i++) if (cexpr_uses_var(e->args[i], v)) return true;
+    return cstmts_use_var(e->stmts, e->nstmts, v);
+}
+
 void check_func(Func *f) {
     if (f->state != 0) return;
     check_func_in(f, NULL, NULL);
@@ -1844,7 +1861,23 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
         ctx.in_contract = false;
     }
     if (f->is_ctor) ctor_prologue(&ctx, f);
-    if (d->arms) {
+    if (d->cond_of) {
+        // `type Name = T where c;`: the function returns c, which may use what a contract may
+        ctx.in_contract = true;
+        ctx.allow_quant = true;
+        CExpr *c = check_cond(&ctx, d->cond_of->cond, xfmt("the condition of `%s`", d->cond_of->name));
+        ctx.in_contract = false;
+        ctx.allow_quant = false;
+        note_contract_cond(c, xfmt("type %s", d->cond_of->name));
+        if (c->type == t_bool && !cexpr_uses_var(c, f->params[0]))
+            error_at(d->cond_of->cond->loc, "the condition of `%s` does not use `value`\nnote: the condition says which values of `%s` a `%s` may hold, and `value` names the one being tested\nhelp: write it in terms of `value`, as in `type %s = %s where value >= 0;`",
+                     d->cond_of->name, type_str(f->params[0]->type), d->cond_of->name, d->cond_of->name, type_str(f->params[0]->type));
+        f->cond_expr = c;
+        CStmt *r = cs_new(CS_RETURN, d->cond_of->cond->loc);
+        r->e = c;
+        emit(&ctx, r);
+        ctx.flow.dead = true;
+    } else if (d->arms) {
         if (f->nparams == 0) {
             error_at(d->loc, "`%s` is written by cases but has no parameter to match%s", f->name,
                      f->owner && f->owner->kind == TY_ENUM ? "\nnote: the cases of a method match its parameters, not `this`\nhelp: match `this` with `case (this) { ... }`" : "");

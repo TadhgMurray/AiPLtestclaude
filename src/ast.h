@@ -152,6 +152,7 @@ struct FuncDecl {
     bool is_test, test_stops;
     const char *test_name;      // the name as written, without the quotes
     const char *test_stop_text; // `stops "text"`: the stop's message must contain it, or NULL
+    struct TypeDecl *cond_of;   // the condition of a type, `type Name = T where c;`, as a function of `value`
     Param *inputs; int ninputs; // `test "name" for (int[] xs, int x)`: made up for each run, at the start of the body
     // for `csafe doc`
     const char *doc;            // the `///` lines before it, or NULL
@@ -165,7 +166,7 @@ typedef struct {
 } FieldDecl;
 typedef struct { const char *name; Loc loc; FieldDecl *fields; int nfields; } CaseDecl;
 
-typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE, D_FOREIGN } TDKind;
+typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE, D_FOREIGN, D_ALIAS } TDKind;
 struct TypeDecl {
     TDKind kind;
     const char *name;
@@ -183,6 +184,15 @@ struct TypeDecl {
     int foreign;                // D_FOREIGN: FOREIGN_C or FOREIGN_CPP
     const char *foreign_raw;    // D_FOREIGN: the type as the foreign language writes it
     void *import;               // D_FOREIGN: the ImportDecl it came from
+    // D_ALIAS, `type Name = T;` or `type Name = T where cond;`
+    TypeExpr *alias_of;         // the type it names
+    Expr *cond;                 // the condition on `value`, or NULL
+    const char *cond_text;      // checker: the condition as written
+    Loc cond_start, cond_end;   // where it is: its first token, and the `;` after it
+    FuncDecl *cond_fn;          // checker: the condition as a function `bool (T value)`
+    int alias_state;            // checker: 1 while it is being resolved, 2 once it is known to be sound
+    bool alias_bad;             // checker: an error was reported about it
+    void *alias_type;           // checker: what it resolves to, when it has no placeholders
     const char *doc; Loc start, sig_end;    // for `csafe doc`: as in FuncDecl
 };
 

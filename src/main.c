@@ -150,6 +150,7 @@ int main(int argc, char **argv) {
     show_warnings();
     if (explain) { prove_report(); fflush(stdout); }
     if (is_check && !emit_path) return 0;
+    erase_conditions();
 
     if (native) {
         // the run-time image is built with the compiler and kept next to it

@@ -204,7 +204,7 @@ int run_tests(const char *exe, const char *filter, int timeout, bool times, int 
 
 // The source text from `a` up to `b` (not included) on one line: comments dropped, spaces
 // and line breaks made one space.
-static const char *source_between(Loc a, Loc b) {
+const char *source_between(Loc a, Loc b) {
     const char *s = src_text(a.file);
     int line = 1, col = 1;
     SB out = {0};

@@ -214,8 +214,81 @@ static bool int_widens(Type *from, Type *to) {
     return false;
 }
 
+// ---------------------------------------------------------------- types with a condition (SPEC 5.6)
+
+// Can a value of type `from` be used as a `to` as it is? It can when `to` asks no more than
+// `from` already says: a condition can always be dropped, and kept only where it is known.
+// Values are copied, so a list of `Index` is a list of `int` too; a function may be used
+// where one that takes less or gives more is wanted.
+bool cond_free(Type *from, Type *to) {
+    if (from == to) return true;
+    if (from->cdecl && cond_free(from->base, to)) return true;
+    if (to->cdecl || from->cdecl || from->kind != to->kind) return false;
+    switch (from->kind) {
+    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM:
+        return cond_free(from->elem, to->elem);
+    case TY_MAP:
+        return cond_free(from->elem, to->elem) && cond_free(from->val, to->val);
+    case TY_TUPLE:
+        if (from->nargs != to->nargs) return false;
+        for (int i = 0; i < from->nargs; i++) if (!cond_free(from->args[i], to->args[i])) return false;
+        return true;
+    case TY_FUNC:
+        if (from->nargs != to->nargs || !cond_free(from->ret, to->ret)) return false;
+        for (int i = 0; i < from->nargs; i++) if (!cond_free(to->args[i], from->args[i])) return false;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The same value, seen as type `to`: nothing happens when the program runs.
+static CExpr *retype(CExpr *e, Type *to) {
+    CExpr *c = xalloc(sizeof *c);
+    *c = *e;
+    c->type = to;
+    c->full = NULL;
+    return c;
+}
+
+// An expression of a type with a condition is looked at as the type the condition is on, so
+// that everything that works on an `int` works on an `Index`. `full` keeps the whole type,
+// for a conversion that needs no test and for the prover.
+CExpr *strip_cond(CExpr *e) {
+    if (!e->type || !e->type->cdecl) return e;
+    CExpr *c = xalloc(sizeof *c);
+    *c = *e;
+    c->full = e->full ? e->full : e->type;
+    c->type = type_strip(e->type);
+    return c;
+}
+
+// `v` made into a `to`: the condition is tested, unless the prover shows it holds.
+static CExpr *cond_check(FnCtx *ctx, CExpr *v, Type *to) {
+    Loc loc = v->loc;
+    if (!to->cond_fn) return retype(v, to);         // an error was reported about the type already
+    CVar *tmp = new_tmp(ctx, to->base);
+    tmp->stop_name = "value";
+    StmtVec sv = {0};
+    vec_push(sv, cs_let(tmp, v, loc));
+    CExpr *call = ce_new(CE_CALL, t_bool, loc);
+    call->fn = to->cond_fn;
+    call->nargs = 1;
+    call->args = xalloc(sizeof(CExpr *));
+    call->args[0] = ce_var(tmp, loc);
+    call->refs = xalloc(sizeof(bool));
+    const char *msg = xfmt("the value does not meet the condition of `%s`: `%s`", type_str(to), to->cdecl->cond_text);
+    vec_push(sv, cs_check(call, STOP_TYPE, ce_str(msg, (int)strlen(msg), loc), loc));
+    return ce_block(sv, ce_var(tmp, loc), to, loc);
+}
+
 Type *unify_types(Type *a, Type *b) {
     if (a == b) return a;
+    if (type_has_cond(a) || type_has_cond(b)) {
+        if (cond_free(a, b)) return b;
+        if (cond_free(b, a)) return a;
+        if (a->cdecl || b->cdecl) return unify_types(type_strip(a), type_strip(b));
+    }
     if (a->kind == TY_ERROR) return b;
     if (b->kind == TY_ERROR) return a;
     if (a->kind == TY_NONE) return b->kind == TY_OPT ? b : type_opt(b);
@@ -415,6 +488,13 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     Type *from = e->type;
     if (from == to || from->kind == TY_ERROR || to->kind == TY_ERROR) return e;
     if (to->kind == TY_PARAM) return e;
+    if (type_has_cond(from) && cond_free(from, to)) return retype(e, to);
+    if (to->cdecl) {
+        if (e->full && cond_free(e->full, to)) return retype(e, to);
+        CExpr *inner = try_coerce(ctx, e, to->base);
+        if (!inner || inner->type != to->base) return NULL;
+        return cond_check(ctx, inner, to);
+    }
     if (from->kind == TY_PY || to->kind == TY_PY) return py_coerce(ctx, e, to);     // copied across, and tested coming back
     if (to->kind == TY_WEAK) {
         CExpr *v = try_coerce(ctx, e, type_opt(to->elem));
@@ -539,6 +619,8 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     else if (to->kind == TY_ARRAY && from->kind == TY_LIST && from->elem == to->elem) hint = xfmt("\nnote: a list can have any length, and this needs exactly %lld elements\nhelp: convert it with `%s(...)`, which tests the length", (long long)to->alen, type_str(to));
     else if (to->kind == TY_ARRAY && from->kind == TY_ARRAY && from->elem == to->elem) hint = "\nnote: the length is part of an array's type";
     else if (to->kind == TY_LIST && to->elem == from) hint = "\nhelp: a list with one element is written `[value]`";
+    else if (type_has_cond(to) && type_erase(from) == type_erase(to))
+        hint = xfmt("\nnote: the parts of a `%s` are not known to meet the condition that `%s` asks of them\nhelp: build the new value a part at a time: each part is tested as it is converted", type_str(from), type_str(to));
     if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
     else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
     return ce_error(loc);
@@ -1715,7 +1797,13 @@ static CExpr *check_quant(FnCtx *ctx, Expr *e) {
 
 // ---------------------------------------------------------------- the main dispatch
 
+static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
+    if (expected && expected->cdecl) expected = type_strip(expected);
+    return strip_cond(check_expr_inner(ctx, e, expected));
+}
+
+static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
     Loc loc = e->loc;
     switch (e->kind) {
     case E_INT: {

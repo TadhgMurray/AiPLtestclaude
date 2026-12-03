@@ -1093,7 +1093,9 @@ void note_contract_cond(CExpr *c, const char *what) {
 static void cond_fail(Loc loc, const char *why) {
     if (cond_bad) return;
     cond_bad = true;
-    error_at(loc, "a contract must not change anything, but this %s\nnote: the compiler leaves a proved `%s` out of the program, so its condition must have no effect", why, cond_kind);
+    if (strncmp(cond_kind, "type ", 5) == 0)
+        error_at(loc, "the condition of a type must not change anything, but this %s\nnote: the compiler leaves out the test of a condition it can prove, so working it out must have no effect", why);
+    else error_at(loc, "a contract must not change anything, but this %s\nnote: the compiler leaves a proved `%s` out of the program, so its condition must have no effect", why, cond_kind);
 }
 
 static void cond_locals_in(CStmt **ss, int n);
