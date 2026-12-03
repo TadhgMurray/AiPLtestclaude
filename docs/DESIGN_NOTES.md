@@ -41,7 +41,9 @@ way. Almost all of the difference is five programs that take 1.4 to 4.4 seconds 
 and they are short: the slowest is 23 lines whose `main` has 3 obligations. Its time
 goes to proving the standard library's `sort`, once for each of the three element types
 it is used with, and the proof report says so: "standard library used: 76 obligations".
-The library is the same in every build, and it is proved again in every build.
+A five-line program that sorts one list takes 0.8 seconds to check; without the call
+to `sort` it takes 3 ms. The library is the same in every build, and it is proved again
+in every build.
 
 **Proposal.**
 
