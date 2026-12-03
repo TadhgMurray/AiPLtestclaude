@@ -1,0 +1,7 @@
+syntax_keyword_slip_top.csafe:2:1: error: expected a type, but found `strcut`
+  |
+2 | strcut Point { float x; float y; }
+  | ^^^^^^
+  = help: did you mean `struct`?
+
+csafe: 1 error

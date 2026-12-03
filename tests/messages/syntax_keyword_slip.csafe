@@ -1,0 +1,6 @@
+// A reserved word with a slip in it, where a statement starts.
+int now() {
+    retunr 7;
+}
+
+int main() { return now(); }

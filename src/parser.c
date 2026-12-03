@@ -27,7 +27,9 @@ static Loc loc_here(Parser *p) { return cur(p)->loc; }
 
 // A mistake that is a habit from another language gets an extra line saying what to
 // write here. Looks at the token the parser stopped at and the ones just before it.
-static const char *habit_help(Parser *p) {
+// `lost`: the message is that something else was expected here, or that a word is not a
+// type; only then can the word have been meant as a reserved word.
+static const char *habit_help(Parser *p, bool lost) {
     static const char *const words[][2] = {
         { "new", "there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)`" },
         { "let", "a variable starts with its type, as in `int x = 5;`, or with `var` to take the type from the value" },
@@ -49,11 +51,12 @@ static const char *habit_help(Parser *p) {
     Token *t = cur(p);
     Token *prev = p->pos > 0 ? &p->toks[p->pos - 1] : NULL;
     const char *word = NULL;
+    int at_word = (int)(t - p->toks);     // where `word` is among the tokens
     if (t->kind == T_IDENT)
         for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
             if (strcmp(words[i][0], t->text) == 0) word = t->text;
     if (word) {}
-    else if (prev && prev->kind == T_IDENT) word = prev->text;
+    else if (prev && prev->kind == T_IDENT) { word = prev->text; at_word = p->pos - 1; }
     else if (prev && prev->kind == T_RPAREN) {
         // `name ( ... )` just before: the word may be something like `elif` or `switch`
         int depth = 0, i = p->pos - 1;
@@ -61,11 +64,26 @@ static const char *habit_help(Parser *p) {
             if (p->toks[i].kind == T_RPAREN) depth++;
             else if (p->toks[i].kind == T_LPAREN && --depth == 0) break;
         }
-        if (i > 0 && p->toks[i - 1].kind == T_IDENT) word = p->toks[i - 1].text;
+        if (i > 0 && p->toks[i - 1].kind == T_IDENT) { word = p->toks[i - 1].text; at_word = i - 1; }
     }
     if (word)
         for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
             if (strcmp(words[i][0], word) == 0) return xfmt("\nhelp: %s", words[i][1]);
+    if (!word && t->kind == T_IDENT) word = t->text;
+    if (word && lost) {
+        // a reserved word with a slip in it, where a statement or declaration starts: `retunr 7;`, `clas C {`
+        Token *before = at_word > 0 ? &p->toks[at_word - 1] : NULL;
+        if (!before || before->kind == T_SEMI || before->kind == T_LBRACE || before->kind == T_RBRACE || before->loc.line < p->toks[at_word].loc.line) {
+            near_start(word);                                   // a type first: `itn x` is `int x`, not `in x`
+            for (int i = 0; types[i]; i++) near_try(types[i]);
+            const char *h = near_help();
+            if (h[0]) return h;
+            near_start(word);
+            for (int k = K_AS; k <= K_F64; k++) near_try(tok_name((Tok)k));
+            h = near_help();
+            if (h[0]) return h;
+        }
+    }
     if (t->kind == T_INC || t->kind == T_DEC)
         return xfmt("\nhelp: `%s` is a statement of its own and gives no value; write it on a line of its own", tok_name(t->kind));
     if (t->kind == T_RPAREN) {
@@ -97,7 +115,8 @@ static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    error_at(loc, "%s%s", buf, strchr(buf, '\n') ? "" : habit_help(p));
+    bool lost = strncmp(buf, "expected ", 9) == 0 || strstr(buf, " is not a type") != NULL;
+    error_at(loc, "%s%s", buf, strchr(buf, '\n') ? "" : habit_help(p, lost));
     exit(1);
 }
 

@@ -194,6 +194,15 @@ static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, E
     return NULL;
 }
 
+// The arguments of a call that was refused are still checked, for mistakes of their own.
+// While they are, a lambda is not asked for the parameter types the call would have given it.
+static int refused_calls;
+static void check_refused_args(FnCtx *ctx, Expr **items, int n) {
+    refused_calls++;
+    for (int i = 0; i < n; i++) check_expr(ctx, items[i], NULL);
+    refused_calls--;
+}
+
 // Call the function or method declared by `d`.
 //   owner: the type, for a method (then `first` is the receiver)
 //   first without owner: an already-checked first argument (a library function used as a method)
@@ -218,7 +227,7 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
         if (required == np) error_at(loc, "`%s` takes %d argument%s, but %d %s given", d->name, want, want == 1 ? "" : "s", have, have == 1 ? "was" : "were");
         else error_at(loc, "`%s` takes %d to %d arguments, but %d %s given", d->name, required - shift, want, have, have == 1 ? "was" : "were");
         note_at(d->loc, "`%s` is declared here", d->name);
-        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
     Expr **items = xalloc(sizeof(Expr *) * (size_t)(np + 1));
@@ -237,7 +246,9 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
         if (d->ntparams > 32) { error_at(loc, "too many type placeholders"); return ce_error(loc); }
         func_template(d, owner, &tps, &ptypes, &ret);
         if (!infer_generic(ctx, tps, d->tparams, d->ntparams, d->module, ptypes, prefs, items, pre, np, targs, ntargs, ret, expected, bound, loc, d->name)) {
+            refused_calls++;
             for (int i = 0; i < np; i++) if (!pre[i] && items[i]) check_expr(ctx, items[i], NULL);
+            refused_calls--;
             return ce_error(loc);
         }
         f = owner ? method_instance(owner, d, bound, d->ntparams) : func_instance(d, bound, d->ntparams);
@@ -284,11 +295,11 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
 static CExpr *call_closure(FnCtx *ctx, CExpr *callee, Expr *call) {
     Loc loc = call->loc;
     Type *ft = callee->type;
-    if (ft->kind == TY_ERROR) { for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL); return callee; }
+    if (ft->kind == TY_ERROR) { check_refused_args(ctx, call->items, call->nitems); return callee; }
     if (ft->kind == TY_PY) return py_call(ctx, callee, call);
     if (ft->kind != TY_FUNC) {
         error_at(loc, "this is a `%s`, not a function, so it cannot be called", type_str(ft));
-        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
     if (call->nitems != ft->nargs) {
@@ -473,7 +484,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         Sym *ms = mod_lookup_own(t->decl->module, intern(xfmt("%s.%s", t->decl->name, name)));
         if (!ms || ms->kind != SYM_FUNC) {
             error_at(loc, "the import declares no method `%s` for `%s`", name, type_str(t));
-            for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+            check_refused_args(ctx, call->items, call->nitems);
             return ce_error(loc);
         }
         return call_function(ctx, ms->func, NULL, recv, recv_ast, false, call, expected, NULL, 0);
@@ -495,7 +506,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         break;
     case TY_MUTEX:
         error_at(loc, "a `Mutex` is used through `lock (m) as name { ... }`");
-        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     case TY_STREAM:
         kind = "stream";
@@ -609,7 +620,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
     } else {
         error_at(loc, "`%s` has no method named `%s`", type_str(t), name);
     }
-    for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+    check_refused_args(ctx, call->items, call->nitems);
     return ce_error(loc);
 }
 
@@ -902,7 +913,7 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
     TypeInfo *ti = type_info(T);
     if (ti->nctors == 0) {
         error_at(loc, "`%s` has no constructor\nhelp: create it by naming its fields: `%s{...}`", d->name, d->name);
-        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
     Func *ctor = ti->ctors[0];
@@ -922,7 +933,7 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
 static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *name, Expr *call, Type *expected, TypeExpr **targs, int ntargs) {
     Loc loc = call->loc;
     Type *bt = recv->type;
-    if (bt->kind == TY_ERROR) { for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL); return recv; }
+    if (bt->kind == TY_ERROR) { check_refused_args(ctx, call->items, call->nitems); return recv; }
     if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS && bt->kind != TY_INTERFACE)
         return builtin_method(ctx, recv, recv_ast, name, call, expected);
     Method *m = find_method(bt, name);
@@ -934,7 +945,7 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
         near_members(bt, 2);
         error_at(loc, "`%s` has no method named `%s`%s", type_str(bt), name, near_help());
         note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
-        for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
+        check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
     if (bt->kind == TY_INTERFACE) return call_iface(ctx, bt, m, recv, call);
@@ -987,7 +998,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             near_syms(ctx->mod, 9, false);
             error_at(loc, "there is no function named `%s`%s", name, near_help());
         }
-        for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
+        check_refused_args(ctx, e->items, e->nitems);
         return ce_error(loc);
     }
     case E_TYPENAME: {
@@ -1017,7 +1028,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         bool is_case = find_case(ctx->mod, callee->name, NULL, expected, &ed, &idx, loc, true);
         if (s && s->kind == SYM_TYPE && !is_case) {
             if (s->type->kind == D_FOREIGN) {
-                for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
+                check_refused_args(ctx, e->items, e->nitems);
                 if (s->type->foreign != FOREIGN_CPP) { error_at(loc, "a `%s` comes from C; it can only be made by a function of the import", callee->name); return ce_error(loc); }
                 if (e->nitems) { error_at(loc, "`%s()` makes an empty `%s` and takes no arguments\nhelp: to build one from values, declare a function for it in the import", callee->name, callee->name); return ce_error(loc); }
                 return ce_intr(I_CPP_NEW, type_foreign(s->type), loc, 0);
@@ -1025,7 +1036,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
             if (s->type->kind == D_STRUCT) error_at(loc, "a struct is not created with `(...)`\nhelp: name its fields: `%s{...}`", callee->name);
             else error_at(loc, "`%s` cannot be called", callee->name);
-            for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
+            check_refused_args(ctx, e->items, e->nitems);
             return ce_error(loc);
         }
         for (int i = 0; i < e->nitems; i++)
@@ -1089,7 +1100,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 near_start(name);
                 near_syms(ms->module, 1, true);
                 error_at(loc, "the module `%s` has no function named `%s`%s", base->name, name, near_help());
-                for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
+                check_refused_args(ctx, e->items, e->nitems);
                 return ce_error(loc);
             }
         }
@@ -1128,7 +1139,7 @@ CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected) {
         if (p->type) pt = resolve_type(ctx->mod, ctx->tbinds, p->type);
         else if (ft && !type_has_param(ft->args[i])) pt = ft->args[i];
         else {
-            error_at(p->loc, "cannot work out the type of the parameter `%s`\nhelp: write it, as in `(int %s) => ...`", p->name, p->name);
+            if (!refused_calls) error_at(p->loc, "cannot work out the type of the parameter `%s`\nhelp: write it, as in `(int %s) => ...`", p->name, p->name);
             pt = t_error;
             bad = true;
         }

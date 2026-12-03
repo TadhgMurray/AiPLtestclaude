@@ -1,0 +1,4 @@
+// A reserved word with a slip in it, where a declaration starts.
+strcut Point { float x; float y; }
+
+int main() { return 0; }

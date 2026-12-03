@@ -1,0 +1,11 @@
+// A call that is refused does not also complain about the lambdas given to it.
+int twice(int x) { return x * 2; }
+
+int main() {
+    fixed f = cbmpose(m => m * 2, m => m + 1);
+    int[] xs = [1, 2];
+    fixed ys = xs.mapp(v => v + 1);
+    fixed g = n => n + 1;
+    print(twice(1, k => k));
+    return 0;
+}
