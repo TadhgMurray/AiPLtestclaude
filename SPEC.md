@@ -1211,16 +1211,20 @@ foreign code: none
 total: 11 obligations, 9 proved, 2 checked at run time
 ```
 
-A failed proof that is an error is reported with a concrete example of how it fails, when the compiler can find one:
+A failed proof that is an error says three things, in the words of the program: what could not be shown, values that nothing rules out (when the compiler can find some), and where the missing fact could be stated.
 
 ```
-shop.csafe:14:15: error: index may be out of range
-    return xs[len(xs) - 1];
-              ^~~~~~~~~~~
-  fails when: len(xs) = 0, which makes the index -1
-  the function `last` is strict, so this must be proved
-  to fix: add `requires len(xs) > 0`, or test `len(xs) > 0` first
+shop.csafe:14:14: error: cannot show that the index is inside the list
+   |
+14 |     return xs[len(xs) - 1];
+   |              ^
+   = note: `last` is strict, so this must be proved when compiling
+   = note: what could not be shown: `len(xs) > 0`
+   = note: for example, nothing here rules out `len(xs)` = 0
+   = help: add `requires len(xs) > 0` to `last`, or test it first with `if (len(xs) > 0)`
 ```
+
+The example is found by trying small and extreme values for the variables the missing fact depends on, and keeping the first set that every known fact allows and that breaks it. It is an example of what the compiler cannot exclude, not a claim that the program reaches it. The help line depends on where the values come from: a `requires` when they are all parameters of the function, otherwise a test, a loop `invariant`, or the `ensures` of the function that produced them.
 
 ### 11.10 Checking the prover
 
@@ -1550,12 +1554,56 @@ csafe check main.csafe             check and prove, build nothing
 | `--emit-c PATH` | Keep the generated C. |
 | `--opt N` | The optimization level given to the C compiler. |
 | `--quiet` | Do not print warnings. |
+| `--color WHEN` | Colour in messages: `auto` (only when writing to a terminal; the default), `always`, `never`. |
+| `--messages HOW` | `text` (the default), or `json`: one JSON object per message ([17.2](#172-messages)). |
 
 Options are written before the file name. With `run`, what follows the file name is passed to the program.
 
 ### 17.2 Messages
 
-Every error and warning has the form `file:line:column: kind: message`, followed by the source line with a marker under the problem, and where useful a note on how to fix it.
+A message has up to four parts, always in this order:
+
+```
+shop.csafe:10:25: error: the argument for `label` needs `string`, but this is `int`
+   |
+10 |     print(first([1, 2], 3));
+   |                         ^
+   = help: convert it with `string(...)`, or put it in text, as in `"{value}"`
+shop.csafe:4:28: note: the parameter `label` is declared here
+  |
+4 | int first(int[] xs, string label) requires len(xs) > 0 {
+  |                            ^^^^^
+```
+
+1. **The headline**, on one line: `file:line:column: kind: text`. The kind is `error` or `warning`. Lines and columns start at 1, and columns count characters, not bytes. A tool that reads compiler output needs only this line.
+2. **The source line**, with a marker under the whole word, number, text or operator at that place.
+3. **`note:` lines**, which give what the compiler knows that explains the message, and **`help:` lines**, which say what to write instead. A message that can name a fix has a help line.
+4. **A second place**, when the mistake lies between two: the other declaration, the parameter, the `requires` that was not met. It has a headline of kind `note` and a source line of its own.
+
+What a message must do:
+
+- **Say it in the words of the program.** Types are written as in the source, names are quoted, and the message is about the program, not about the compiler's workings.
+- **One mistake, one message.** A mistake is not followed by further errors that it caused, and the same message at the same place is given once.
+- **Offer the nearest name.** When a variable, function, type, field, method, enum case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
+- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead.
+- **Explain a failed proof** as described in [11.9](#119-the-proof-report).
+
+A syntax error ends the run, since what follows it cannot be read reliably. Other errors are collected, up to 20, and the run ends with their number (`csafe: 3 errors`). Warnings are printed only when there are no errors, so that a program with errors shows only what must be fixed first; `--quiet` hides them altogether.
+
+With `--messages json` each message is one line holding a JSON object, for editors and other tools:
+
+```
+{"kind":"error","file":"shop.csafe","line":10,"column":25,"width":1,
+ "message":"the argument for `label` needs `string`, but this is `int`",
+ "lines":["help: convert it with `string(...)`, or put it in text, as in `\"{value}\"`"],
+ "notes":[{"file":"shop.csafe","line":4,"column":28,"width":5,"message":"the parameter `label` is declared here"}]}
+```
+
+(shown here on four lines; the compiler writes it on one)
+
+`width` is the length of the marker in characters, `lines` holds the note and help lines in order, and `notes` holds the second places. A message about the program as a whole has an empty `file` and line 0.
+
+[docs/ERRORS.md](docs/ERRORS.md) describes how the messages are written and tested.
 
 ### 17.3 Whole-program building
 
@@ -1584,7 +1632,8 @@ The compiler is written twice: once in C, and once in hand-written x86-64 assemb
 | Kind | Holds | Passes when |
 |---|---|---|
 | run | A program and its expected output | The output matches, under both code generators and with `--checked` |
-| reject | A program and its expected error | The compiler gives that error |
+| reject | A program, its expected error, and the whole expected message | The compiler gives that error, and prints exactly that message |
+| messages | A program with several mistakes and everything the compiler should say about it, as text and as JSON | The output matches exactly |
 | stop | A program and its expected stop | It stops with that message |
 | prove | A program and its expected proof report | The report matches |
 

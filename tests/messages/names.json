@@ -1,17 +1,17 @@
-{"kind":"error","file":"names.csafe","line":9,"column":19,"width":5,"message":"there is no variable or function named `cuont` here","help":["help: did you mean `count`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":14,"column":11,"width":4,"message":"there is no variable or function named `totl` here","help":["help: did you mean `total`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":15,"column":11,"width":6,"message":"there is no function named `lenght`","help":["help: did you mean `len`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":16,"column":5,"width":7,"message":"there is no function named `println`","help":["help: `println` is called `print` in CSafe"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":17,"column":20,"width":4,"message":"there is no variable or function named `null` here","help":["help: `null` is called `none` in CSafe"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":18,"column":18,"width":4,"message":"there is no enum case or type named `None`","help":["help: `None` is called `none` in CSafe"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":19,"column":5,"width":6,"message":"there is no type named `String`","help":["help: `String` is called `string` in CSafe"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":20,"column":5,"width":4,"message":"there is no type named `Pont`","help":["help: did you mean `Point`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":21,"column":33,"width":3,"message":"`Point` has no field named `yy`","help":[],"notes":[{"file":"names.csafe","line":4,"column":8,"width":5,"message":"`Point` is declared here"}]}
-{"kind":"error","file":"names.csafe","line":24,"column":21,"width":4,"message":"the enum `Color` has no case `Gren`","help":["help: did you mean `Green`?"],"notes":[{"file":"names.csafe","line":5,"column":6,"width":5,"message":"`Color` is declared here"}]}
-{"kind":"error","file":"names.csafe","line":25,"column":15,"width":3,"message":"there is no enum case or type named `Blu`","help":["help: did you mean `Blue`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":27,"column":14,"width":6,"message":"a list has no method named `length`","help":["help: the number of elements is `len(...)`, as in `len(xs)`"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":28,"column":14,"width":4,"message":"a `int[]` has no field named `size`","help":["help: the number of elements is `len(...)`, as in `len(xs)`"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":29,"column":8,"width":6,"message":"a list has no method named `append`","help":["help: `append` is called `push` in CSafe"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":30,"column":8,"width":4,"message":"a list has no method named `psuh`","help":["help: did you mean `push`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":31,"column":16,"width":6,"message":"the module `math` has no function named `sqroot`","help":["help: did you mean `sqrt`?"],"notes":[]}
-{"kind":"error","file":"names.csafe","line":32,"column":11,"width":5,"message":"there is no variable or function named `maths` here","help":["help: did you mean `math`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":9,"column":19,"width":5,"message":"there is no variable or function named `cuont` here","lines":["help: did you mean `count`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":14,"column":11,"width":4,"message":"there is no variable or function named `totl` here","lines":["help: did you mean `total`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":15,"column":11,"width":6,"message":"there is no function named `lenght`","lines":["help: did you mean `len`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":16,"column":5,"width":7,"message":"there is no function named `println`","lines":["help: `println` is called `print` in CSafe"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":17,"column":20,"width":4,"message":"there is no variable or function named `null` here","lines":["help: `null` is called `none` in CSafe"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":18,"column":18,"width":4,"message":"there is no enum case or type named `None`","lines":["help: `None` is called `none` in CSafe"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":19,"column":5,"width":6,"message":"there is no type named `String`","lines":["help: `String` is called `string` in CSafe"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":20,"column":5,"width":4,"message":"there is no type named `Pont`","lines":["help: did you mean `Point`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":21,"column":33,"width":3,"message":"`Point` has no field named `yy`","lines":[],"notes":[{"file":"names.csafe","line":4,"column":8,"width":5,"message":"`Point` is declared here"}]}
+{"kind":"error","file":"names.csafe","line":24,"column":21,"width":4,"message":"the enum `Color` has no case `Gren`","lines":["help: did you mean `Green`?"],"notes":[{"file":"names.csafe","line":5,"column":6,"width":5,"message":"`Color` is declared here"}]}
+{"kind":"error","file":"names.csafe","line":25,"column":15,"width":3,"message":"there is no enum case or type named `Blu`","lines":["help: did you mean `Blue`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":27,"column":14,"width":6,"message":"a list has no method named `length`","lines":["help: the number of elements is `len(...)`, as in `len(xs)`"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":28,"column":14,"width":4,"message":"a `int[]` has no field named `size`","lines":["help: the number of elements is `len(...)`, as in `len(xs)`"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":29,"column":8,"width":6,"message":"a list has no method named `append`","lines":["help: `append` is called `push` in CSafe"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":30,"column":8,"width":4,"message":"a list has no method named `psuh`","lines":["help: did you mean `push`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":31,"column":16,"width":6,"message":"the module `math` has no function named `sqroot`","lines":["help: did you mean `sqrt`?"],"notes":[]}
+{"kind":"error","file":"names.csafe","line":32,"column":11,"width":5,"message":"there is no variable or function named `maths` here","lines":["help: did you mean `math`?"],"notes":[]}

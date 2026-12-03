@@ -333,7 +333,7 @@ static bool vreport(Loc loc, const char *kind, const char *fmt, va_list ap) {
         json_place(loc);
         json_text(msg, head);
         if (is_note) { sb_putc(&json, '}'); return true; }
-        sb_puts(&json, ",\"help\":[");
+        sb_puts(&json, ",\"lines\":[");
         for (const char *p = msg + head; *p; ) {
             p++;
             size_t n = strcspn(p, "\n");
@@ -405,7 +405,7 @@ void fatal(const char *fmt, ...) {
         sb_puts(&json, "{\"kind\":\"fatal\",");
         json_place((Loc){ 0, 0, 0 });
         json_text(msg, strlen(msg));
-        sb_puts(&json, ",\"help\":[],\"notes\":[");
+        sb_puts(&json, ",\"lines\":[],\"notes\":[");
         json_end();
     } else {
         fprintf(stderr, "csafe: ");

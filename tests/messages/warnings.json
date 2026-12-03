@@ -1,2 +1,2 @@
-{"kind":"warning","file":"warnings.csafe","line":3,"column":11,"width":2,"message":"`xs` never changes; declare it `fixed`","help":[],"notes":[]}
-{"kind":"warning","file":"warnings.csafe","line":4,"column":9,"width":1,"message":"`n` never changes; declare it `fixed`","help":[],"notes":[]}
+{"kind":"warning","file":"warnings.csafe","line":3,"column":11,"width":2,"message":"`xs` never changes; declare it `fixed`","lines":[],"notes":[]}
+{"kind":"warning","file":"warnings.csafe","line":4,"column":9,"width":1,"message":"`n` never changes; declare it `fixed`","lines":[],"notes":[]}

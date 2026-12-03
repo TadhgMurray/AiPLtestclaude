@@ -766,10 +766,15 @@ static char **witness(Matrix *m, int depth) {
 
 static bool pat_is_none(TPat *p) { return p->kind == TP_NONE; }
 
-static void bind_names(TPat *p, NameVec *names) {
-    for (int i = 0; i < p->nnames; i++) vec_push(*names, p->names[i]);
-    if (p->rest_name) vec_push(*names, p->rest_name);
-    for (int i = 0; i < p->nsubs; i++) bind_names(p->subs[i], names);
+// The names of a pattern that was refused are still declared, with no known type, so that
+// the body of its arm is not filled with "there is no variable" errors that it caused.
+static void declare_loosely(FnCtx *ctx, Pat *p) {
+    const char *names[2] = { p->kind == P_BIND || p->kind == P_AS ? p->name : NULL, p->rest_name };
+    for (int i = 0; i < 2; i++)
+        if (names[i] && strcmp(names[i], "_") != 0 && !lookup_local(ctx, names[i], NULL))
+            declare_local(ctx, names[i], t_error, p->loc, true, true)->used = true;
+    if (p->inner) declare_loosely(ctx, p->inner);
+    for (int i = 0; i < p->nsubs; i++) declare_loosely(ctx, p->subs[i]);
 }
 
 void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const char *what) {
@@ -808,11 +813,7 @@ void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const
         if (arm_failed) {
             // still check the body so its own mistakes are reported, with the pattern's names declared loosely
             ctx->out = &inner;
-            for (int k = 0; k < arm->npats; k++) {
-                NameVec names = {0};
-                bind_names(alts[k], &names);
-                (void)names;
-            }
+            for (int k = 0; k < arm->npats; k++) declare_loosely(ctx, arm->pats[k]);
         } else if (arm->npats == 1) {
             Binds binds = {0};
             gen_pat(alts[0], subject, &cond, &binds);
