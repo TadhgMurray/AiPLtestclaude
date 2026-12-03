@@ -175,6 +175,10 @@ void x_alu_mi(int op, Mem m, int32_t v) {
     if (v >= -128 && v <= 127) { ins(0, 1, OP1(0x83), op, 0, &m, false); put8(CODE, (uint8_t)(int8_t)v); }
     else { ins(0, 1, OP1(0x81), op, 0, &m, false); put32(CODE, (uint32_t)v); }
 }
+void x_cmp_m32i(Mem m, int32_t v) {
+    if (v >= -128 && v <= 127) { ins(0, 0, OP1(0x83), ALU_CMP, 0, &m, false); put8(CODE, (uint8_t)(int8_t)v); }
+    else { ins(0, 0, OP1(0x81), ALU_CMP, 0, &m, false); put32(CODE, (uint32_t)v); }
+}
 void x_test_rr(int a, int b) { ins(0, 1, OP1(0x85), b, a, NULL, false); }
 void x_imul_rr(int d, int s) { ins(0, 1, OP2(0x0F, 0xAF), d, s, NULL, false); }
 void x_imul_rri(int d, int s, int32_t v) {
@@ -197,6 +201,8 @@ void x_ext(int r, int size, bool sign) {
 }
 void x_inc_m(Mem m) { ins(0, 1, OP1(0xFF), 0, 0, &m, false); }
 void x_dec_m(Mem m) { ins(0, 1, OP1(0xFF), 1, 0, &m, false); }
+void x_lock(void) { put8(CODE, 0xF0); }
+void x_fs(void) { put8(CODE, 0x64); }
 void x_push(int r) { if (r & 8) put8(CODE, 0x41); put8(CODE, (uint8_t)(0x50 + (r & 7))); }
 void x_pop(int r) { if (r & 8) put8(CODE, 0x41); put8(CODE, (uint8_t)(0x58 + (r & 7))); }
 void x_ret(void) { put8(CODE, 0xC3); }

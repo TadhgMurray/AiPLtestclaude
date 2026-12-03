@@ -38,13 +38,19 @@ enum {
 // the program header the image's main() reads (symbol `csn_prog`)
 #define CSN_P_ENTRY     0     // int64_t (*)(void): runs the program, gives the exit status
 #define CSN_P_LOCS      8     // const cs_loc *
-#define CSN_P_FLAGS     16    // bit 0: built with `--trace`
+#define CSN_P_FLAGS     16    // CSN_F_*
+#define CSN_F_TRACE     1     // built with `--trace`
+#define CSN_F_THREADS   2     // has parallel code, generated with the tests of cs_par_active: tasks may run on threads
 #define CSN_P_WORDS     3
 #define CSN_TRACE_KEPT  256   // cs_trace: the count of calls (8 bytes), then this many int32 places
 
+// What else of the image the generated code reads and writes (every thread runs generated code):
+//   cs_par_active   int32, not zero while parallel tasks run: counts of users are then changed with `lock`
+//   csn_tr_tpoff    int64, constant: where this thread's cs_trace (`cs_tr`) is, counted from the thread pointer (%fs:0)
+
 // object layouts the generated code relies on
 #define CSN_OBJ_HDR     24    // cs_obj: rc, cls, wk (the image is built with CS_WEAK)
-#define CSN_MUTEX_VAL   16    // csn_mutex: rc, td, then the value
+#define CSN_MUTEX_VAL   64    // cs_mutex: rc, the lock, td, then the value
 #define CSN_CLO_HDR     32    // cs_closure: rc, fn, drop, size
 #define CSN_GEN_HDR     40    // cs_gen: rc, resume, drop, size, state (int32 at 32)
 #define CSN_GEN_STATE   32

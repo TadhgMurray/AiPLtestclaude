@@ -123,7 +123,8 @@ static int locid(Loc l) {
 
 // ---------------------------------------------------------------- stops: cold code at the end of each function
 
-enum { ST_ARITH, ST_MULU, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT };
+enum { ST_ARITH, ST_MULU, ST_SHIFT, ST_INDEX, ST_INDEX_END, ST_FIT,
+       ST_RC_INC, ST_RC_DEC };      // not stops: a count changed while tasks run (see retain_rax, release_rax)
 typedef struct { int label, kind, loc, a; int64_t b; int areg; VL bv; Type *bt; } Stub;
 static VEC(Stub) stubs;
 
@@ -156,6 +157,9 @@ static void emit_stubs(void) {
     for (int i = 0; i < stubs.len; i++) {
         Stub *s = &stubs.data[i];
         bind_label(s->label);
+        // the count of the block in rax, changed atomically; a = where to go on, b = where the block is freed
+        if (s->kind == ST_RC_INC) { x_lock(); x_inc_m(mb(RAX, 0)); x_jmp(s->a); continue; }
+        if (s->kind == ST_RC_DEC) { x_lock(); x_dec_m(mb(RAX, 0)); x_jcc(CC_NE, s->a); x_jmp((int)s->b); continue; }
         switch (s->kind) {
         case ST_ARITH:       // (r10 is free here: the right operand is never in it)
             if (s->areg >= 0 && s->areg != R10) x_mov_rr(R10, s->areg);
@@ -288,6 +292,16 @@ static void norm(int r, Type *t) {
 static void retain_at(VL l, Type *t);
 static void release_at(VL l, Type *t);
 
+// Counts of users, as CS_RC_INC and CS_RC_DEC0 in the run-time header: while parallel
+// tasks run (cs_par_active is not zero) a count is changed with `lock`, in cold code at
+// the end of the function; the rest of the time it is changed plainly. A program with
+// no parallel code, no Mutex and no Atomic never runs tasks, and has no test at all.
+static void rc_while_tasks(int kind, int go_on, int freed) {
+    if (!program_uses_threads) return;
+    x_cmp_m32i(mabs(rt("cs_par_active"), 0), 0);
+    x_jcc(CC_NE, stub(kind, 0, go_on, freed));
+}
+
 // a counted block whose pointer is in rax: count it once more (rax is kept)
 static void retain_rax(void) {
     int skip = new_label();
@@ -295,6 +309,7 @@ static void retain_rax(void) {
     x_jcc(CC_E, skip);
     x_alu_mi(ALU_CMP, mb(RAX, 0), 0);
     x_jcc(CC_L, skip);
+    rc_while_tasks(ST_RC_INC, skip, 0);
     x_inc_m(mb(RAX, 0));
     bind_label(skip);
 }
@@ -308,15 +323,17 @@ static void release_rax(Type *t) {
         xcall(rt("csn_benum_release"));
         return;
     }
-    int done = new_label();
+    int done = new_label(), freed = new_label();
     x_test_rr(RAX, RAX);
     x_jcc(CC_E, done);
     x_load(RCX, mb(RAX, 0), 8, false);
     x_test_rr(RCX, RCX);
     x_jcc(CC_LE, done);
+    rc_while_tasks(ST_RC_DEC, done, freed);
     x_alu_ri(ALU_SUB, RCX, 1);
     x_store(mb(RAX, 0), RCX, 8);
     x_jcc(CC_NE, done);
+    bind_label(freed);
     x_mov_rr(RDI, RAX);
     switch (t->kind) {
     case TY_STRING: xcall(rt("csn_str_free")); break;
@@ -404,7 +421,7 @@ static void release_at(VL l, Type *t) {
 
 // ---------------------------------------------------------------- scopes: what to release, and when
 
-typedef struct { VL loc; Type *t; } RV;
+typedef struct { VL loc; Type *t; bool unlock; } RV;     // unlock: a Mutex that `lock` holds, given back before it is released
 typedef struct Sc {
     struct Sc *parent;
     VEC(RV) vars;
@@ -425,7 +442,11 @@ static void sc_add(VL l, Type *t) {
     vec_push(scope->vars, v);
 }
 static void release_sc(Sc *s) {
-    for (int i = s->vars.len - 1; i >= 0; i--) release_at(s->vars.data[i].loc, s->vars.data[i].t);
+    for (int i = s->vars.len - 1; i >= 0; i--) {
+        RV *v = &s->vars.data[i];
+        if (v->unlock) { load_int(RDI, v->loc, t_int); xcall(rt("csn_mutex_unlock")); }
+        release_at(v->loc, v->t);
+    }
 }
 static void pop_sc(bool emit) {
     if (emit) release_sc(scope);
@@ -610,6 +631,14 @@ static void put_arg(Arg *a, int reg, bool is_x) {
 // With `--trace`, the next call that do_call writes notes this place while it runs (-1: no note).
 // Set just before a call to a function of the program; calls into the run-time library have none.
 static int trace_at = -1;
+static int32_t trace_tpoff(void) {
+    static int64_t off = 1;
+    if (off == 1) {
+        off = rt_word("csn_tr_tpoff");
+        if (off >= 0 || off < INT32_MIN / 2) fatal("internal error: native code generator: the run-time image keeps `cs_tr` at %lld from the thread pointer", (long long)off);
+    }
+    return (int32_t)off;
+}
 static void trace_call(CExpr *e) { if (opt_trace && !(fn && fn == test_runner)) trace_at = locid(e->loc); }    // a test is where the calls start
 
 static void do_call(Args *a, int label, VL ind) {
@@ -642,18 +671,19 @@ static void do_call(Args *a, int label, VL ind) {
     if (at >= 0) {
         // --trace: note the place the call is made from (CS_TRACE_IN in the run-time header).
         // The arguments are in their registers by now, so only r10 and r11 are used.
-        x_lea_label(R10, rt("cs_tr"));
-        x_load(R11, mb(R10, 0), 8, false);
-        x_inc_m(mb(R10, 0));
+        // Each thread has its own notes (cs_tr), at a fixed distance from the thread pointer.
+        // The arguments are in their registers by now, so only r11 is used.
+        int32_t tr = trace_tpoff();
+        x_fs(); x_load(R11, mabs(-1, tr), 8, false);
+        x_fs(); x_inc_m(mabs(-1, tr));
         x_alu_ri(ALU_AND, R11, CSN_TRACE_KEPT - 1);
-        x_mov_mi(mbi(R10, R11, 4, 8), at, 4);
+        x_fs(); x_mov_mi(mbi(-1, R11, 4, tr + 8), at, 4);
     }
     if (label >= 0) xcall(label);
     else { x_load(R11, lmem(ind, R11), 8, false); xcall_r(R11); }
     if (at >= 0) {
         // and drop the note (CS_TRACE_OUT): the result is in rax or xmm0, which this leaves alone
-        x_lea_label(R10, rt("cs_tr"));
-        x_dec_m(mb(R10, 0));
+        x_fs(); x_dec_m(mabs(-1, trace_tpoff()));
     }
 }
 
@@ -1249,7 +1279,12 @@ static void map_put_x(VL m, Type *mt, CExpr *key, VL *val) {
 
 static void intr_x(CExpr *e, VL *dst) {
     for (size_t i = 0; i < sizeof simple_intrs / sizeof simple_intrs[0]; i++)
-        if (simple_intrs[i].op == (Intr)e->op) { simple_intr(e, simple_intrs[i].fn, simple_intrs[i].flags, dst); return; }
+        if (simple_intrs[i].op == (Intr)e->op) {
+            // tasks run on threads, and only a program generated with the tests of cs_par_active may run them
+            if ((e->op == I_PAR_FOR || e->op == I_PAR_RUN) && !program_uses_threads) fatal("internal error: native code generator: parallel code in a program that was not noted as having any");
+            simple_intr(e, simple_intrs[i].fn, simple_intrs[i].flags, dst);
+            return;
+        }
     Post q = { 0 };
     VL c[4];
     int loc = locid(e->loc);
@@ -3380,7 +3415,7 @@ static void st(CStmt *s) {
         break;
     case CS_LOCK: {
         // the value inside the mutex is reached through `var` for the body; on every way
-        // out the mutex is given back (one thread: unlocking is nothing) and released
+        // out the mutex is given back (unlocked) and released
         VL m = ev_tmp(s->e);
         Args la = { 0 };
         arg_word(&la, m);
@@ -3392,7 +3427,8 @@ static void st(CStmt *s) {
         x_store(mb(RBP, p.off), RAX, 8);
         set_var(s->var, lind(p.off, 0));
         push_sc(0);
-        sc_add(m, s->e->type);
+        RV held = { m, s->e->type, true };
+        vec_push(scope->vars, held);
         st_list(s->body, s->nbody);
         pop_sc(true);
         break;
@@ -3819,6 +3855,7 @@ static int forwarder_at(int l, Func *target, int mode) {
     bind_label(ret_label);
     x_leave();
     x_ret();
+    emit_stubs();
     finish_frame();
     fn = saved;
     return l;
@@ -3859,6 +3896,7 @@ static int emit_entry(void) {
     bind_label(ret_label);
     x_leave();
     x_ret();
+    emit_stubs();
     finish_frame();
     return l;
 }
@@ -3933,7 +3971,7 @@ void x64_build(const char *out) {
     seg_base[SEG_ABS] = 0;
     if (seg_base[SEG_DATA] + (uint64_t)segs[SEG_DATA].len > 0x7fff0000ull) fatal("the program is too big for the native code generator");
     apply_fixups();
-    write_executable(out, label_addr(entry), label_addr(loctab), opt_trace ? 1 : 0);
+    write_executable(out, label_addr(entry), label_addr(loctab), (opt_trace ? CSN_F_TRACE : 0) | (program_uses_threads ? CSN_F_THREADS : 0));
     // CSAFE_NATIVE_MAP=path: where each function went, for reading the machine code
     const char *mp = getenv("CSAFE_NATIVE_MAP");
     if (mp) {

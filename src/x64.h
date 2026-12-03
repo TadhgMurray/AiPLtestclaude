@@ -58,6 +58,7 @@ void x_alu_rr32(int op, int d, int s);
 void x_alu_rm(int op, int d, Mem m);
 void x_alu_ri(int op, int d, int64_t v);           // v must fit in 32 bits (sign-extended)
 void x_alu_mi(int op, Mem m, int32_t v);
+void x_cmp_m32i(Mem m, int32_t v);                 // compares the 4 bytes at m
 void x_test_rr(int a, int b);
 void x_imul_rr(int d, int s);
 void x_imul_rri(int d, int s, int32_t v);
@@ -70,6 +71,8 @@ void x_movzx8(int d, int s);
 void x_ext(int r, int size, bool sign);             // sign/zero-extend the low `size` bytes of r
 void x_inc_m(Mem m);
 void x_dec_m(Mem m);
+void x_lock(void);                                  // prefix: the next instruction changes memory atomically
+void x_fs(void);                                    // prefix: the next instruction's memory operand is counted from the thread pointer
 void x_push(int r);
 void x_pop(int r);
 void x_ret(void);
@@ -101,6 +104,7 @@ void x_andp(int d, int s);
 
 void rt_load_image(const char *path);
 uint64_t rt_sym(const char *name);               // address of a symbol in the image; stops the compiler if missing
+int64_t rt_word(const char *name);               // the 8 bytes the image's file holds at that symbol
 uint64_t rt_image_end(void);
 void write_executable(const char *out, uint64_t entry, uint64_t locs, uint64_t prog_flags);
 

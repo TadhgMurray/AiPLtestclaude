@@ -18,13 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-static long csn_live;
+static long csn_live;               // counted atomically: tasks make and free blocks too
 #define DBG_MAGIC 0x5AFE5AFE5AFE5AFEull
 static void *dbg_malloc(size_t n) {
     unsigned long long *p = malloc(n + 16);
     if (!p) return NULL;
     p[0] = DBG_MAGIC; p[1] = n;
-    csn_live++;
+    __atomic_fetch_add(&csn_live, 1, __ATOMIC_RELAXED);
     return p + 2;
 }
 static void *dbg_calloc(size_t a, size_t b) { void *p = dbg_malloc(a * b); if (p) memset(p, 0, a * b); return p; }
@@ -34,7 +34,7 @@ static void dbg_free(void *q) {
     if (p[0] != DBG_MAGIC) { free(q); return; }        // a block the C library made (getline)
     p[0] = 0;
     memset(q, 0xdd, p[1]);
-    csn_live--;
+    __atomic_fetch_sub(&csn_live, 1, __ATOMIC_RELAXED);
     free(p);
 }
 static void *dbg_realloc(void *q, size_t n) {
@@ -52,14 +52,33 @@ static int dbg_memalign(void **out, size_t a, size_t n) { (void)a; *out = dbg_ma
 #define free dbg_free
 #define posix_memalign dbg_memalign
 #endif
-// Native programs always use the object header with a weak-cell field, and run
-// parallel loops on one thread: cs_parallel_for / cs_parallel_run (built without
-// CS_PARALLEL) take the chunks in order on the calling thread. The chunks do not
-// depend on the number of threads, so the results are the same as with threads.
+// Native programs always use the object header with a weak-cell field, and the
+// image always has the pool of worker threads (CS_PARALLEL): parallel forms run on
+// one worker per core, or on as many as CSAFE_THREADS says, exactly as in a program
+// built through C. The pool starts at the first parallel form, so a program without
+// one never makes a thread.
+//
+// What the generated code shares with this file while tasks run:
+//   cs_par_active   not zero while tasks run. Counts of users are then changed
+//                   atomically, here (CS_RC_INC, CS_RC_DEC0) and in the generated code,
+//                   which tests the flag before each change. A program without
+//                   parallel code is generated without the tests.
+//   cs_tr           the calls noted under `--trace`: one for each thread. The
+//                   generated code reaches it through the thread pointer (%fs), at
+//                   the offset the linker put in csn_tr_tpoff.
+// Everything else the generated code writes to is in its own stack frame, in a block
+// it owns, or in storage the checker gave to one task.
 #define CS_WEAK 1
-#define CS_TRACE_STORAGE __attribute__((used))      // cs_tr is a symbol of the image: the generated code writes to it
+#define CS_PARALLEL 1
+#define CS_PAR_STORAGE __attribute__((used))                // cs_par_active is a symbol of the image: the generated code reads it
+#define CS_TRACE_STORAGE __attribute__((used)) __thread     // cs_tr too: the generated code writes to this thread's
 #include "csafe_rt.h"
 #include "../src/x64_abi.h"
+// csn_tr_tpoff: where cs_tr is, counted from the thread pointer. The linker works it out.
+__asm__(".pushsection .rodata\n"
+        ".globl csn_tr_tpoff\n.type csn_tr_tpoff,@object\n.size csn_tr_tpoff,8\n"
+        "csn_tr_tpoff: .quad cs_tr@tpoff\n"
+        ".popsection\n");
 
 #define CSN __attribute__((used, noinline))
 
@@ -104,7 +123,10 @@ static void csn_report(void) {
 int main(int argc, char **argv) {
     cs_rt_init(argc, argv);
     cs_locp = csn_prog.locs;
-    cs_trace_on = (int)(csn_prog.flags & 1);
+    cs_trace_on = (csn_prog.flags & CSN_F_TRACE) != 0;
+    // Only code generated with the tests of cs_par_active may run on several threads. (A program
+    // without the flag has no parallel form to run; this makes sure of it.)
+    if (!(csn_prog.flags & CSN_F_THREADS)) cs_par_threads = 1;
 #ifdef CSN_DEBUG_ALLOC
     csn_live_start = csn_live;
     atexit(csn_report);
@@ -160,16 +182,12 @@ CSN void csn_obj_release(cs_obj *o) { cs_obj_release(o); }
 CSN void csn_clo_release(cs_closure *c) { cs_clo_release(c); }
 CSN void csn_gen_release(cs_gen *g) { cs_gen_release(g); }
 
-// ---------------------------------------------------------------- Mutex, Atomic (one thread: no locking is needed)
+// ---------------------------------------------------------------- Mutex, Atomic, counts
 
-typedef struct { int64_t rc; const cs_tdesc *td; char val[]; } csn_mutex;
-_Static_assert(__builtin_offsetof(csn_mutex, val) == CSN_MUTEX_VAL, "csn_mutex layout");
-typedef struct { int64_t rc; int64_t v; } csn_atomic;
-static void csn_mutex_release_(void *p) {
-    csn_mutex *m = p;
-    if (m && --m->rc == 0) { if (m->td->release) m->td->release(m->val); free(m); }
-}
-static void csn_atomic_release_(void *p) { csn_atomic *a = p; if (a && --a->rc == 0) free(a); }
+// Mutex<T> and Atomic<int> are the run-time library's own (cs_mutex, cs_atomic).
+_Static_assert(__builtin_offsetof(cs_mutex, val) == CSN_MUTEX_VAL, "cs_mutex layout");
+// any counted block: the count comes first
+typedef struct { int64_t rc; } csn_counted;
 
 // ---------------------------------------------------------------- generic per-type behaviour
 
@@ -186,8 +204,8 @@ static void g_retain(const csn_type *t, void *p) {
     switch (t->kind) {
     case CSN_STR: case CSN_LIST: case CSN_MAP: case CSN_SET: case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_BENUM: case CSN_OPTP:
     case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: {
-        int64_t *o = *(int64_t **)p;
-        if (o && *o >= 0) (*o)++;
+        csn_counted *o = *(csn_counted **)p;
+        if (o && CS_RC(o) >= 0) CS_RC_INC(o);
         return;
     }
     case CSN_IFACE: { cs_obj *o = *(cs_obj **)p; cs_obj_retain(o); return; }
@@ -201,7 +219,8 @@ static void g_retain(const csn_type *t, void *p) {
 // the last field, when it is another boxed enum, is released after the block is freed.
 static void benum_release(const csn_type *t, char *v) {
     for (;;) {
-        if (!v || *(int64_t *)v <= 0 || --*(int64_t *)v != 0) return;
+        csn_counted *o = (csn_counted *)v;
+        if (!o || CS_RC(o) <= 0 || !CS_RC_DEC0(o)) return;
         int32_t tag = *(int32_t *)(v + CSN_BENUM_TAG);
         const csn_case *c = &t->cases[tag];
         int64_t n = c->nfields;
@@ -230,8 +249,8 @@ static void g_release(const csn_type *t, void *p) {
     case CSN_STREAM: cs_gen_release(*(cs_gen **)p); return;
     case CSN_CLASS: case CSN_IFACE: cs_obj_release(*(cs_obj **)p); return;
     case CSN_BENUM: benum_release(t, *(char **)p); return;
-    case CSN_MUTEX: csn_mutex_release_(*(void **)p); return;
-    case CSN_ATOMIC: csn_atomic_release_(*(void **)p); return;
+    case CSN_MUTEX: cs_mutex_release(*(cs_mutex **)p); return;
+    case CSN_ATOMIC: cs_atomic_release(*(cs_atomic **)p); return;
     case CSN_WEAK: cs_weak_release(*(cs_weak **)p); return;
     case CSN_OPTP: if (t->elem->td.release) g_release(t->elem, p); return;
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_release(t->fields, t->nfields, p); return;
@@ -435,25 +454,21 @@ CSN void csn_obj_show(const csn_type *t, cs_buf *b, void *o) {
 CSN void csn_box_show(const csn_type *t, cs_buf *b, void *o) { g_show(t, b, (char *)o + CSN_OBJ_HDR, true); }
 CSN void csn_benum_release(const csn_type *t, void *v) { benum_release(t, v); }
 
-CSN void csn_mutex_free(void *m) { csn_mutex *x = m; if (x->td->release) x->td->release(x->val); free(x); }
-CSN void csn_atomic_free(void *a) { free(a); }
+// (the count of a Mutex or an Atomic has reached zero in the generated code: what cs_mutex_release and cs_atomic_release do then)
+CSN void csn_mutex_free(cs_mutex *m) { if (m->td->release) m->td->release(m->val); pthread_mutex_destroy(&m->mu); free(m); }
+CSN void csn_atomic_free(cs_atomic *a) { free(a); }
 CSN void csn_weak_free(cs_weak *w) { cs_small_free(w, sizeof *w); }
-CSN void *csn_mutex_new(const cs_tdesc *td, const void *value) {
-    csn_mutex *m = cs_alloc(sizeof(csn_mutex) + (size_t)td->size);
-    m->rc = 1;
-    m->td = td;
-    memcpy(m->val, value, (size_t)td->size);
-    return m;
-}
-CSN void csn_mutex_lock(void *m, int loc) { (void)m; (void)loc; }
-CSN void *csn_atomic_new(int64_t v) { csn_atomic *a = cs_alloc(sizeof *a); a->rc = 1; a->v = v; return a; }
-CSN int64_t csn_atomic_add(csn_atomic *a, int64_t n) { a->v = (int64_t)((uint64_t)a->v + (uint64_t)n); return a->v; }
-CSN int64_t csn_atomic_get(csn_atomic *a) { return a->v; }
-CSN void csn_atomic_set(csn_atomic *a, int64_t v) { a->v = v; }
+CSN cs_mutex *csn_mutex_new(const cs_tdesc *td, const void *value) { return cs_mutex_new(td, value); }
+CSN void csn_mutex_lock(cs_mutex *m, int loc) { cs_mutex_lock(m, loc); }
+CSN void csn_mutex_unlock(cs_mutex *m) { cs_mutex_unlock(m); }
+CSN cs_atomic *csn_atomic_new(int64_t v) { return cs_atomic_new(v); }
+CSN int64_t csn_atomic_add(cs_atomic *a, int64_t n) { return cs_atomic_add(a, n); }
+CSN int64_t csn_atomic_get(cs_atomic *a) { return cs_atomic_get(a); }
+CSN void csn_atomic_set(cs_atomic *a, int64_t v) { cs_atomic_set(a, v); }
 CSN cs_weak *csn_weak_of(cs_obj *o) { return cs_weak_of(o); }
 CSN cs_obj *csn_weak_get(cs_weak *w) { return cs_weak_get(w); }
 
-// ---------------------------------------------------------------- parallel code (on one thread)
+// ---------------------------------------------------------------- parallel code (on the pool of worker threads)
 
 CSN void csn_parallel_for(int64_t n, cs_closure *task) { cs_parallel_for(n, task); }
 CSN void csn_parallel_run(cs_list *tasks) { cs_parallel_run(tasks); }

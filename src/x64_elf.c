@@ -59,6 +59,12 @@ static size_t file_off(uint64_t addr) {
     fatal("internal error: native code generator: address %#llx is not in the image's file", (unsigned long long)addr);
 }
 
+int64_t rt_word(const char *name) {
+    int64_t v;
+    memcpy(&v, img + file_off(rt_sym(name)), 8);
+    return v;
+}
+
 static int cmp_phdr(const void *a, const void *b) {
     const Elf64_Phdr *x = a, *y = b;
     bool lx = x->p_type == PT_LOAD, ly = y->p_type == PT_LOAD;
@@ -92,7 +98,12 @@ void write_executable(const char *out, uint64_t entry, uint64_t locs, uint64_t p
     memcpy(buf + p + CSN_P_LOCS, &locs, 8);
     memcpy(buf + p + CSN_P_FLAGS, &prog_flags, 8);
 
-    // three more PT_LOAD entries, in the slots of headers a static program can do without
+    // Three more PT_LOAD entries, in the slots of headers a static program can do without
+    // (notes first; the unwinding table only if there are not enough notes). The headers the
+    // C library reads when the program starts stay as they are: PT_TLS, from which it makes
+    // each thread's storage (the image's bytes it describes are copied unchanged above),
+    // PT_GNU_RELRO and PT_GNU_STACK. It finds the table through the kernel (AT_PHDR), which
+    // takes it from the first loadable segment, still the image's own.
     Elf64_Ehdr *e = (Elf64_Ehdr *)buf;
     Elf64_Phdr *phs = (Elf64_Phdr *)(buf + e->e_phoff);
     int used = 0;
