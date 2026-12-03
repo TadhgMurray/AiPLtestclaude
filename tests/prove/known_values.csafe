@@ -1,0 +1,79 @@
+// 11.5: values the compiler knows without being told: `fixed` globals with a
+// constant starting value, the result of a calculation that was tested, and the
+// fields a struct or object was created with.
+
+fixed int width = 80;
+fixed int height = 25;
+fixed int cells = width * height;
+fixed string digits = "0123456789";
+int scale = 80;                 // not `fixed`: any function may change it
+
+// `y * width + x` is a plain sum once `width` is known to be 80
+int at(int[] grid, int x, int y) requires 0 <= x < width && 0 <= y < height && len(grid) == cells {
+    return grid[y * width + x];
+}
+
+byte digit(int d) requires 0 <= d < 10 {
+    return digits[d];
+}
+
+// NOT known: `scale` may have been changed since the program started
+int at_scaled(int[] grid, int x, int y) requires 0 <= x < scale && 0 <= y < height && len(grid) == cells {
+    return grid[y * scale + x];             // overflow twice and index: all tested
+}
+
+// `n * 9` is tested (nothing bounds `n`); after it, `n * 9` fits, so `n * 5` and `n * 7` do too
+int shades(int n) {
+    fixed r = (n * 9) % 256;
+    fixed g = (n * 5) % 256;
+    fixed b = (n * 7) % 256;
+    return r + g + b;
+}
+
+// NOT known: `*%` wraps around, so it says nothing about the size of `n`
+int shades_wrapping(int n) {
+    fixed r = (n *% 9) % 256;
+    fixed g = (n * 5) % 256;                // tested
+    return r + g;
+}
+
+struct Grid {
+    int w;
+    int h;
+    int[] data;
+}
+
+int cell(Grid g, int x, int y) requires 0 <= x < g.w && 0 <= y < g.h && len(g.data) == g.w * g.h {
+    return g.data[y * g.w + x];
+}
+
+class Counter {
+    int count;
+    int limit;
+    void bump() { if (count < limit) { count++; } }
+}
+
+bool room(Counter c) requires c.count <= c.limit { return c.count < c.limit; }
+
+void main() {
+    print(at([7] * cells, 3, 4));
+    print(digit(7));
+    scale = 40;
+    print(at_scaled([7] * cells, 3, 4));
+    fixed n = parse_int("11") ?? 11;
+    print(shades(n));
+    print(shades_wrapping(n));
+
+    // the fields are what the struct was created with ...
+    Grid g = Grid { w: 4, h: 3, data: [1] * 12 };
+    print(cell(g, 3, 2));
+    // ... until one of them is changed to something unknown
+    g.w = parse_int("4") ?? 4;
+    print(cell(g, 3, 2));                   // `requires` tested
+
+    // the same for an object, until a call that may change objects
+    fixed c = Counter { count: 0, limit: 2 };
+    print(room(c));
+    c.bump();
+    print(room(c));                         // `requires` tested: `bump` may have changed the fields
+}

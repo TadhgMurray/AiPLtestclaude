@@ -1,0 +1,12 @@
+ensures_old.csafe
+  Stack.push                 5 obligations   5 proved
+  Stack.top                  2 obligations   2 proved
+  Stack.shuffle              1 obligation    1 proved
+  Span.widen                 4 obligations   4 proved
+  Span.size                  1 obligation    1 proved
+  add_one                    2 obligations   2 proved
+  fill                       1 obligation    1 proved
+  grow                       3 obligations   3 proved
+  main                      11 obligations   9 proved    2 checked  line 55: requires of top, line 61: requires of size
+foreign code: none
+total: 30 obligations, 28 proved, 2 checked at run time

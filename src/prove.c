@@ -306,8 +306,16 @@ static bool call_is_direct(CExpr *e) {
 // Can running this function change a field of any object? (Worked out for the whole program beforehand.)
 static bool call_changes_objects(CExpr *e) {
     Func *f = e->fn;
-    if (!effects_known || !call_is_direct(e)) return true;
-    return (f->effects & EFF_HEAP) != 0;
+    if (!effects_known || !f || (e->kind != CE_CALL && e->kind != CE_CALL_VIRT)) return true;
+    if (f->effects & EFF_HEAP) return true;
+    if (e->kind == CE_CALL || !f->has_overrides) return false;
+    // a call through the class's method table lands in this method or in one that overrides it
+    for (int i = 0; i < all_funcs.len; i++) {
+        Func *g = all_funcs.data[i];
+        if (!(g->effects & EFF_HEAP)) continue;
+        for (Func *o = g->overridden; o; o = o->overridden) if (o == f) return true;
+    }
+    return false;
 }
 
 static bool int_like(Type *t) { return type_is_int(t) || t->kind == TY_CHAR; }
@@ -975,6 +983,58 @@ static void set_place(State *st, CExpr *place, Val v) {
     bind_set(st, &k, v.lin, seq_like(t), heap);
 }
 
+// The values a struct or a class instance was just created with (`Grid{w: 4, h: 3, ...}`),
+// kept from the creating expression to the statement that stores it in a variable.
+static struct { CExpr *e; Val *vals; } made;
+
+// `place` now holds the value that `e` created: its fields are the values given.
+// Sound: these are the values the fields were created with (symbols do not change their
+// meaning), and nothing has run between the creation and this store. An entry for a field
+// of an object is marked as such, and is dropped like any other when the field may be written.
+static void bind_made(State *st, const Key *k, CExpr *e, bool heap) {
+    if (!e || made.e != e || k->nf >= 3 || (e->kind != CE_STRUCT && e->kind != CE_NEW)) return;
+    TypeInfo *ti = type_info(e->type);
+    for (int i = 0; i < e->nargs && i < ti->nfields; i++) {
+        Type *ft = ti->fields[i].type;
+        if (!made.vals[i].has || (!int_like(ft) && !seq_like(ft))) continue;
+        Key fk = *k;
+        fk.f[fk.nf++] = i;
+        bind_set(st, &fk, made.vals[i].lin, seq_like(ft), heap || e->kind == CE_NEW);
+    }
+}
+
+// Everything known in `from` about the parts of `arg` is known in `to` about the parts of `param`.
+static void copy_fields(State *to, State *from, CExpr *arg, CVar *param) {
+    Key ak;
+    bool heap = false;
+    Type *t = param->type;
+    if (!t || (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_TUPLE) || arg->type != t) return;
+    if (!key_of(arg, &ak, &heap)) return;
+    for (int i = 0; i < from->nenv; i++) {
+        Bind *b = &from->env[i];
+        if (b->key.nf <= ak.nf || !key_under(&b->key, &ak)) continue;
+        Key nk = { param, 0, {0} };
+        for (int q = ak.nf; q < b->key.nf; q++) nk.f[nk.nf++] = b->key.f[q];
+        bind_set(to, &nk, b->val, b->is_len, b->heap);
+    }
+}
+
+// The other way round, after the call: what `from` knows about the parts of `param` holds for the parts of `arg`.
+static void copy_back(State *to, State *from, CVar *param, CExpr *arg) {
+    Key ak;
+    bool heap = false;
+    Type *t = param->type;
+    if (!t || (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_TUPLE)) return;
+    if (!key_of(arg, &ak, &heap)) return;
+    for (int i = 0; i < from->nenv; i++) {
+        Bind *b = &from->env[i];
+        if (b->key.root != param || b->key.nf == 0 || ak.nf + b->key.nf > 3) continue;
+        Key nk = ak;
+        for (int q = 0; q < b->key.nf; q++) nk.f[nk.nf++] = b->key.f[q];
+        bind_set(to, &nk, b->val, b->is_len, heap || b->heap || t->kind == TY_CLASS);
+    }
+}
+
 static bool in_range(State *st, Val v, Type *t) {
     i128 lo, hi;
     if (!v.has || !type_range(t, &lo, &hi)) return false;
@@ -1069,15 +1129,25 @@ static Val ev_call(State *st, CExpr *e) {
         }
         recording_off--;
     }
+    State sc;
+    bool have_sc = false, quiet_args = true;
     if (direct && (f->nreq || f->nens)) {
         FactNode *base = st->facts, *dbase = st->diseq;
-        State sc = st_copy(st);
+        sc = st_copy(st);
+        have_sc = true;
         if (f->this_var) forget_root(&sc, f->this_var);
+        // What is known about the fields of a struct or object that is passed is known about the
+        // parameter's fields on entry: a struct parameter is a copy, an object parameter is the same
+        // object. (Only when no argument changes anything while it is worked out: the fields are read
+        // here, after all of them.)
+        for (int i = 0; i < n; i++) if (expr_effects(e->args[i]) & (EFF_LOCAL | EFF_HEAP | EFF_GLOBAL)) quiet_args = false;
         for (int i = 0; i < f->nparams && i + off < n; i++) {
             Key k = { f->params[i], 0, {0} };
             forget_root(&sc, f->params[i]);
             if (av[i + off].has) bind_set(&sc, &k, av[i + off].lin, seq_like(f->params[i]->type), false);
+            if (quiet_args) copy_fields(&sc, st, e->args[i + off], f->params[i]);
         }
+        if (off && f->this_var && quiet_args) copy_fields(&sc, st, e->args[0], f->this_var);
         if (f->nreq) {
             recording_off++;
             bool all = true;
@@ -1101,6 +1171,22 @@ static Val ev_call(State *st, CExpr *e) {
             }
         }
         res = fresh_val(&sc, e->type);
+        // `old(e)` in an `ensures` is e as it was on entry. The callee works each one out into a
+        // hidden variable before anything else (those statements open its body); here the same
+        // expressions are read with the arguments' values, before the call changes anything.
+        for (int i = 0; f->nens && i < f->nbody; i++) {
+            CStmt *q = f->body[i];
+            if (q->kind == CS_CHECK) continue;
+            if (q->kind != CS_LET || !q->var->is_tmp || !q->e) break;
+            Type *vt = q->var->type;
+            Key qk = { q->var, 0, {0} };
+            forget_root(&sc, q->var);
+            if (!int_like(vt) && !seq_like(vt)) continue;
+            recording_off++;
+            Val ov = ev(&sc, q->e, false);
+            recording_off--;
+            if (ov.has) bind_set(&sc, &qk, ov.lin, seq_like(vt), false);
+        }
         // `ensures` talks about the values after the call: `ref` parameters get new unknown values first
         for (int i = 0; i < f->nparams && i + off < n; i++) {
             if (!f->params[i]->is_ref) continue;
@@ -1109,10 +1195,15 @@ static Val ev_call(State *st, CExpr *e) {
             post[i + off] = fresh_val(&sc, f->params[i]->type);
             if (post[i + off].has) bind_set(&sc, &k, post[i + off].lin, seq_like(f->params[i]->type), false);
         }
-        if (f->nens && f->ens_result) {
-            Key rk = { f->ens_result, 0, {0} };
-            forget_root(&sc, f->ens_result);
-            if (res.has) bind_set(&sc, &rk, res.lin, seq_like(e->type), false);
+        // ... and so do a struct the method was called on, and the fields of objects, if the call may change them
+        if (f->this_var && f->owner && f->owner->kind == TY_STRUCT) forget_root(&sc, f->this_var);
+        if (call_changes_objects(e)) clobber_heap(&sc);
+        if (f->nens && (f->ens_result || f->ret == t_void)) {
+            if (f->ens_result) {
+                Key rk = { f->ens_result, 0, {0} };
+                forget_root(&sc, f->ens_result);
+                if (res.has) bind_set(&sc, &rk, res.lin, seq_like(e->type), false);
+            }
             recording_off++;
             for (int i = 0; i < f->nens; i++) { ev(&sc, f->ens[i], true); assume(&sc, f->ens[i], true); }
             recording_off--;
@@ -1149,9 +1240,18 @@ static Val ev_call(State *st, CExpr *e) {
     }
     for (int i = 0; i < n; i++) {
         bool is_ref = e->refs && e->refs[i];
-        bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT;
+        bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT && f->mutates_this;
         if (!is_ref && !recv) continue;
         set_place(st, e->args[i], is_ref ? post[i] : NOVAL);
+    }
+    // What the `ensures` said about the fields of an object or struct the callee could change
+    // (`ensures count == old(count) + 1`) is said about the caller's own name for it. Sound: the
+    // values named are the ones the fields hold when the callee returns, and nothing runs between
+    // that and here; the entries made for fields of objects are dropped again like any other.
+    if (have_sc && f->nens && quiet_args) {
+        if (off && f->this_var && (f->owner->kind == TY_CLASS || f->mutates_this)) copy_back(st, &sc, f->this_var, e->args[0]);
+        for (int i = 0; i < f->nparams && i + off < n; i++)
+            if (f->params[i]->is_ref || (f->params[i]->type && f->params[i]->type->kind == TY_CLASS)) copy_back(st, &sc, f->params[i], e->args[i + off]);
     }
     return res;
 }
@@ -1310,12 +1410,19 @@ static Val ev_binop(State *st, CExpr *e) {
             if (!ok && r.has) {
                 // perhaps the callers can show that the result stays in range
                 Lin lo_l = lin_const(lo), hi_l = lin_const(hi);
-                if (ge_or_need(st, &r.lin, &lo_l, 0, &nd) && ge_or_need(st, &hi_l, &r.lin, 0, &nd) && nd.ng) {
-                    oblige_needing(e, &nd, "overflow", "cannot show that this calculation does not overflow");
-                    return r;
-                }
+                if (!(ge_or_need(st, &r.lin, &lo_l, 0, &nd) && ge_or_need(st, &hi_l, &r.lin, 0, &nd))) nd.ng = 0;
             }
-            oblige(e, ok, "overflow", "cannot show that this calculation does not overflow");
+            if (nd.ng) oblige_needing(e, &nd, "overflow", "cannot show that this calculation does not overflow");
+            else oblige(e, ok, "overflow", "cannot show that this calculation does not overflow");
+            // The result fits its type from here on: that was either proved (here, or by every
+            // caller), or it is tested right here and the program stops if it does not hold.
+            // (Not for `+%`: that one wraps around, and never gets here.)
+            if (!ok && r.has && r.lin.n > 0) {
+                Lin up;
+                Lin dn = r.lin; dn.c -= lo;
+                if (dn.c >= -KMAX && dn.c <= KMAX) add_fact(st, dn);
+                if (lin_scale(&up, &r.lin, -1)) { up.c += hi; if (up.c >= -KMAX && up.c <= KMAX) add_fact(st, up); }
+            }
         }
         if (r.has) return r;
         r = fresh_val(st, t);
@@ -1386,6 +1493,59 @@ static Val ev(State *st, CExpr *e, bool run) {
     return v;
 }
 
+// The value of a `fixed` global, when its starting value is a constant: `fixed int width = 80`,
+// `fixed int cells = width * height`, and the length of `fixed string digits = "0123456789"`.
+// Sound because a `fixed` global never changes, and a global's starting value may use only
+// literals, operators and earlier globals (the checker refuses calls there): no function
+// runs before every global has its value, so every read anywhere sees this value.
+static bool global_const(CExpr *e, i128 *out, int depth) {
+    i128 a, b, lo, hi;
+    if (!e || depth > 16) return false;
+    switch (e->kind) {
+    case CE_INT:
+        if (!int_like(e->type)) return false;
+        *out = e->type->kind == TY_U64 ? (i128)(uint64_t)e->ival : (i128)e->ival;
+        return true;
+    case CE_VAR:
+        if (!e->var->is_global || !e->var->is_fixed || e->var->mutated || !int_like(e->var->type)) return false;
+        return global_const(e->var->ginit, out, depth + 1);
+    case CE_CONV:
+        if (!int_like(e->type) || !int_like(e->a->type) || !global_const(e->a, &a, depth + 1)) return false;
+        if (!type_range(e->type, &lo, &hi) || a < lo || a > hi) return false;       // (that start-up would stop)
+        *out = a;
+        return true;
+    case CE_UNOP:
+        if (e->op != OP_NEG || !type_is_int(e->type) || !global_const(e->a, &a, depth + 1)) return false;
+        if (!type_range(e->type, &lo, &hi) || -a < lo || -a > hi) return false;
+        *out = -a;
+        return true;
+    case CE_BINOP:
+        if (e->wrapping || !type_is_int(e->type) || (e->op != OP_ADD && e->op != OP_SUB && e->op != OP_MUL)) return false;
+        if (!global_const(e->a, &a, depth + 1) || !global_const(e->b, &b, depth + 1)) return false;
+        a = e->op == OP_ADD ? a + b : e->op == OP_SUB ? a - b : a * b;      // each side fits 64 bits, so this fits 128
+        if (!type_range(e->type, &lo, &hi) || a < lo || a > hi) return false;
+        *out = a;
+        return true;
+    default:
+        return false;
+    }
+}
+static Val global_val(CVar *v) {
+    Val r = NOVAL;
+    i128 c;
+    if (!v->is_global || !v->is_fixed || v->mutated || !v->ginit) return r;
+    if (int_like(v->type)) {
+        CExpr self = {0};
+        self.kind = CE_VAR; self.var = v; self.type = v->type;
+        if (global_const(&self, &c, 0)) { r.has = true; r.lin = lin_const(c); }
+    } else if (seq_like(v->type)) {
+        CExpr *g = v->ginit;
+        if (g->kind == CE_STR && g->type == v->type) { r.has = true; r.lin = lin_const(g->slen); }
+        else if (g->kind == CE_LIST && g->type == v->type) { r.has = true; r.lin = lin_const(g->nargs); }
+    }
+    return r;
+}
+
 static Val ev_node(State *st, CExpr *e, bool run) {
     if (!e) return NOVAL;
     Type *t = e->type;
@@ -1396,6 +1556,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     case CE_STR: { Val v = { true, lin_const(e->slen) }; return v; }
     case CE_FLOAT: case CE_BOOL: case CE_NONE: return NOVAL;
     case CE_VAR:
+        if (e->var->is_global) return global_val(e->var);
         return ev_loc(st, e, run);
     case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: case CE_UPCAST: case CE_DOWNCAST: {
         Key k;
@@ -1548,7 +1709,14 @@ static Val ev_node(State *st, CExpr *e, bool run) {
             } else ev(st, e->args[i], true);
         }
         return fresh_val(st, t);
-    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_STRUCT: case CE_ENUM: case CE_NEW: case CE_STRBUILD:
+    case CE_STRUCT: case CE_NEW: {
+        Val *vs = xalloc(sizeof(Val) * (size_t)(e->nargs + 1));
+        for (int i = 0; i < e->nargs; i++) vs[i] = e->args[i] ? ev(st, e->args[i], true) : NOVAL;
+        made.e = e;
+        made.vals = vs;
+        return fresh_val(st, t);
+    }
+    case CE_MAP: case CE_SET: case CE_TUPLE: case CE_ENUM: case CE_STRBUILD:
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
         return fresh_val(st, t);
     case CE_FUNCREF:
@@ -1964,6 +2132,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             if (!val.has) val = fresh_val(st, v->type);
             bind_set(st, &k, val.lin, seq_like(v->type), false);
         }
+        if (s->e->type == v->type) bind_made(st, &k, s->e, false);
         return;
     }
     case CS_ASSIGN: {
@@ -1990,6 +2159,11 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             return;
         }
         set_place(st, t, val);
+        {
+            Key k;
+            bool heap = false;
+            if (s->e->type == t->type && key_of(t, &k, &heap)) bind_made(st, &k, s->e, heap);
+        }
         return;
     }
     case CS_IF: {

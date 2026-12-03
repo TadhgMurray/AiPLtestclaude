@@ -1,0 +1,11 @@
+known_values.csafe
+  Counter.bump               1 obligation    1 proved
+  at                         3 obligations   3 proved
+  digit                      1 obligation    1 proved
+  at_scaled                  3 obligations   0 proved    3 checked  line 22: overflow, line 22: overflow, line 22: index
+  shades                     8 obligations   7 proved    1 checked  line 27: overflow
+  shades_wrapping            4 obligations   3 proved    1 checked  line 36: overflow
+  cell                       4 obligations   3 proved    1 checked  line 46: overflow
+  main                      10 obligations   7 proved    3 checked  line 62: requires of at_scaled, line 72: requires of cell, line 78: requires of room
+foreign code: none
+total: 35 obligations, 26 proved, 9 checked at run time
