@@ -20,6 +20,7 @@ global src_add, src_path, src_text, read_file
 global error_at, warn_at, note_at, fatal, show_warnings
 global error_count, warning_count, quiet_warnings, message_color, message_json
 global near_start, near_try, near_word, near_help
+global span_note
 
 ; File-local structure layouts (the C ones are private to util.c).
 %define InternEnt_s     0          ; const char *s
@@ -34,6 +35,10 @@ global near_start, near_try, near_word, near_help
 %define Seen_loc        0          ; Loc loc: a place a message was given for
 %define Seen_text       16         ; const char *text: the message, interned
 %define Seen_size       24
+%define Span_at         0          ; Loc at: where the marker of an expression is
+%define Span_first      12         ; Loc first: its first token
+%define Span_last       24         ; Loc last: its last token
+%define Span_size       36
 %define NEAR_MAX        40         ; names longer than this are not compared
 
 ; ---------------------------------------------------------------------------
@@ -235,7 +240,7 @@ str_toomany:    db 10, "csafe: too many errors, giving up", 10, 0
 ; messages as JSON (NASM leaves a backslash between double quotes as it is)
 f_json_kind:    db '{"kind":"%s",', 0
 j_file:         db '"file":', 0
-f_json_place:   db ',"line":%d,"column":%d,"width":%d,"message":', 0
+f_json_place:   db ',"line":%d,"column":%d,"width":%d,"start":%d,"end":%d,"message":', 0
 j_help:         db ',"lines":[', 0
 j_notes:        db '],"notes":[', 0
 j_close:        db "]}", 10, 0
@@ -270,6 +275,9 @@ json:           resb SB_size         ; SB: the message being put together, in JS
 seen_data:      resq 1               ; VEC(Seen): data, len, cap
 seen_len:       resd 1
 seen_cap:       resd 1
+spans_data:     resq 1               ; VEC(Span): how far each expression reaches, as the
+spans_len:      resd 1               ; parser noted it; a later note for the same place
+spans_cap:      resd 1               ; replaces an earlier one
 near_name:      resq 1               ; the name that was not found (NULL: no search going on)
 near_best:      resq 1               ; the closest name allowed there so far, or NULL
 near_best_d:    resd 1               ; how far away it is
@@ -1110,16 +1118,279 @@ mark_start:
 .out:
     ret
 
+; void span_note(Loc at, Loc first, Loc last)
+;   rdi = at.file | at.line << 32, esi = at.col, rdx = first.file | first.line << 32,
+;   ecx = first.col, r8 = last.file | last.line << 32, r9d = last.col
+;   The parser tells the printer how far an expression reaches: vec_push(spans, s).
+;   The Span is built at [rbp-48 .. rbp-12); [rbp-8] = ncap while the vector grows.
+span_note:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 48
+    mov [rbp-48+Span_at+Loc.file], rdi        ; file and line in one store
+    mov [rbp-48+Span_at+Loc.col], esi
+    mov [rbp-48+Span_first+Loc.file], rdx
+    mov [rbp-48+Span_first+Loc.col], ecx
+    mov [rbp-48+Span_last+Loc.file], r8
+    mov [rbp-48+Span_last+Loc.col], r9d
+    mov eax, [spans_len]
+    cmp eax, [spans_cap]
+    jne .room
+    mov ecx, [spans_cap]              ; ncap = cap ? cap * 2 : 8
+    add ecx, ecx
+    jne .grow
+    mov ecx, 8
+.grow:
+    mov [rbp-8], ecx
+    mov rdi, [spans_data]
+    mov esi, [spans_cap]
+    imul rsi, rsi, Span_size
+    mov edx, ecx
+    imul rdx, rdx, Span_size
+    call xgrow
+    mov [spans_data], rax
+    mov ecx, [rbp-8]
+    mov [spans_cap], ecx
+.room:
+    movsxd rax, dword [spans_len]     ; spans.data[spans.len++] = s
+    imul rax, rax, Span_size
+    add rax, [spans_data]
+    movups xmm0, [rbp-48]
+    movups [rax], xmm0
+    movups xmm0, [rbp-32]
+    movups [rax+16], xmm0
+    mov ecx, [rbp-16]
+    mov [rax+32], ecx
+    inc dword [spans_len]
+    leave
+    ret
+
+; static const char *code_end(const char *t, const char *e)      rdi = t, rsi = e
+;   Where the code on a line ends: before a `//` comment and before the blanks at the end.
+;   rax = q, cl = in (the quote of the text or character being read, or 0), dl = *q
+code_end:
+    mov rax, rdi
+    xor ecx, ecx
+.loop:
+    cmp rax, rsi
+    jae .back
+    movzx edx, byte [rax]
+    test cl, cl
+    je .outside
+    cmp dl, '\'                       ; in text: an escape takes the next byte with it
+    jne .not_escape
+    lea r8, [rax+1]
+    cmp r8, rsi
+    jae .not_escape
+    inc rax
+    jmp .step
+.not_escape:
+    cmp dl, cl
+    jne .step
+    xor ecx, ecx
+    jmp .step
+.outside:
+    cmp dl, '"'
+    je .open
+    cmp dl, "'"
+    je .open
+    cmp dl, '/'
+    jne .step
+    lea r8, [rax+1]
+    cmp r8, rsi
+    jae .step
+    cmp byte [rax+1], '/'
+    je .back
+    jmp .step
+.open:
+    mov ecx, edx
+.step:
+    inc rax
+    jmp .loop
+.back:                                ; and back over the blanks before it
+    cmp rax, rdi
+    jbe .out
+    movzx edx, byte [rax-1]
+    cmp dl, ' '
+    je .blank
+    cmp dl, 9
+    je .blank
+    cmp dl, 13
+    jne .out
+.blank:
+    dec rax
+    jmp .back
+.out:
+    ret
+
+; static int column_of(const char *t, const char *p)      rdi = t, rsi = p
+;   The column of a byte of the line that starts at t. Columns count characters.
+;   eax = n, ecx = scratch
+column_of:
+    mov eax, 1
+.loop:
+    cmp rdi, rsi
+    jae .out
+    movzx ecx, byte [rdi]
+    and ecx, 0xC0
+    cmp ecx, 0x80
+    je .step
+    inc eax
+.step:
+    inc rdi
+    jmp .loop
+.out:
+    ret
+
+; static void mark_columns(Loc loc, const char *t, const char *e, int *col, int *width,
+;                          int *from, int *to)
+;   rdi = loc.file | loc.line << 32, esi = loc.col, rdx = t, rcx = e, r8 = col,
+;   r9 = width, [rbp+16] = from, [rbp+24] = to
+;   The columns a marker covers on the line t..e. The word at the place itself is *width
+;   columns from *col. The whole expression there, if the parser noted one, is
+;   *from..*to: as much of it as is on this line.
+;   rbx = t, r12 = e, r13 = col, r14 = width, r15 = m, then i, then s = &spans.data[i]
+%define MC_loc    -64                 ; Loc loc (file and line; col at -56)
+%define MC_a      -52                 ; int a
+%define MC_b      -48                 ; int b
+mark_columns:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov [rbp+MC_loc+Loc.file], rdi
+    mov [rbp+MC_loc+Loc.col], esi
+    mov rbx, rdx
+    mov r12, rcx
+    mov r13, r8
+    mov r14, r9
+    call mark_start                   ; m = mark_start(loc, t, e): the arguments are in place
+    mov r15, rax
+    mov rdi, rbx                      ; *col = column_of(t, m)
+    mov rsi, r15
+    call column_of
+    mov [r13], eax
+    mov rdi, r15                      ; *width = mark_width(m, e)
+    mov rsi, r12
+    call mark_width
+    mov [r14], eax
+    mov ecx, [r13]                    ; *from = *col
+    mov rdx, [rbp+16]
+    mov [rdx], ecx
+    lea ecx, [rcx+rax-1]              ; *to = *col + *width - 1
+    mov rdx, [rbp+24]
+    mov [rdx], ecx
+    mov r15d, [spans_len]             ; for (i = spans.len - 1; i >= 0; i--)
+.span:
+    dec r15d
+    js .out
+    movsxd rax, r15d
+    imul rax, rax, Span_size
+    add rax, [spans_data]
+    mov rcx, [rbp+MC_loc+Loc.file]    ; the same place: file, line and column
+    cmp [rax+Span_at+Loc.file], rcx
+    jne .span
+    mov ecx, [rbp+MC_loc+Loc.col]
+    cmp [rax+Span_at+Loc.col], ecx
+    jne .span
+    mov r15, rax                      ; s
+    mov rdx, [rbp+16]                 ; a = *from, b = *to
+    mov ecx, [rdx]
+    mov [rbp+MC_a], ecx
+    mov rdx, [rbp+24]
+    mov ecx, [rdx]
+    mov [rbp+MC_b], ecx
+    mov ecx, [r15+Span_first+Loc.line]
+    cmp ecx, [rbp+MC_loc+Loc.line]
+    jg .first_done
+    jl .first_above
+    mov ecx, [r15+Span_first+Loc.col] ; it starts on this line: a = first.col
+    mov [rbp+MC_a], ecx
+    jmp .first_done
+.first_above:                         ; it starts on a line above: from the first
+    mov rsi, rbx                      ; character of this one
+.lead:
+    cmp rsi, r12
+    jae .lead_done
+    movzx eax, byte [rsi]
+    cmp al, ' '
+    je .lead_step
+    cmp al, 9
+    jne .lead_done
+.lead_step:
+    inc rsi
+    jmp .lead
+.lead_done:
+    mov rdi, rbx                      ; a = column_of(t, q)
+    call column_of
+    mov [rbp+MC_a], eax
+.first_done:
+    mov ecx, [r15+Span_last+Loc.line]
+    cmp ecx, [rbp+MC_loc+Loc.line]
+    jl .last_done
+    jg .last_below
+    mov rdi, [r15+Span_last+Loc.file] ; it ends on this line:
+    mov esi, [r15+Span_last+Loc.col]  ; b = last.col + mark_width(mark_start(last, t, e), e) - 1
+    mov rdx, rbx
+    mov rcx, r12
+    call mark_start
+    mov rdi, rax
+    mov rsi, r12
+    call mark_width
+    add eax, [r15+Span_last+Loc.col]
+    dec eax
+    mov [rbp+MC_b], eax
+    jmp .last_done
+.last_below:                          ; it ends on a line below:
+    mov rdi, rbx                      ; b = column_of(t, code_end(t, e)) - 1
+    mov rsi, r12
+    call code_end
+    mov rdi, rbx
+    mov rsi, rax
+    call column_of
+    dec eax
+    mov [rbp+MC_b], eax
+.last_done:
+    mov rdx, [rbp+16]                 ; if (a < *from) *from = a
+    mov ecx, [rbp+MC_a]
+    cmp ecx, [rdx]
+    jge .from_kept
+    mov [rdx], ecx
+.from_kept:
+    mov rdx, [rbp+24]                 ; if (b > *to) *to = b
+    mov ecx, [rbp+MC_b]
+    cmp ecx, [rdx]
+    jle .out
+    mov [rdx], ecx
+.out:
+    lea rsp, [rbp-40]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
 ; static int show_source(SB *o, Loc loc, const char *kind)
 ;   rdi = o, rsi = loc.file | loc.line << 32, edx = loc.col, rcx = kind
-;   The source line with its number, and the marker under it. Returns the width of
-;   the left edge.
-;   rbx = o, r12 = loc (file, line), then p and k, r13d = col, r14 = kind, r15d = w
+;   The source line with its number, and the marker under it: `^` under the word at the
+;   place, `~` under the rest of the expression it belongs to. Returns the width of the
+;   left edge.
+;   rbx = o, r12 = loc (file, line), then p, r13d = loc.col, then c, r14 = kind,
+;   r15d = w
 %define SS_t      -48                 ; const char *t: start of the line
 %define SS_e      -56                 ; const char *e: its end
-%define SS_m      -64                 ; const char *m: where the marker starts
-%define SS_edge   -72                 ; C_EDGE
-%define SS_reset  -80                 ; C_RESET
+%define SS_edge   -64                 ; C_EDGE
+%define SS_reset  -72                 ; C_RESET
+%define SS_col    -76                 ; int col, width, from, to: the columns marked
+%define SS_width  -80
+%define SS_from   -84
+%define SS_to     -88
 show_source:
     push rbp
     mov rbp, rsp
@@ -1128,7 +1399,7 @@ show_source:
     push r13
     push r14
     push r15
-    sub rsp, 40
+    sub rsp, 56
     mov rbx, rdi
     mov r12, rsi
     mov r13d, edx
@@ -1189,51 +1460,66 @@ show_source:
     mov r9, [rbp+SS_reset]
     xor eax, eax
     call sb_printf
-    mov rdi, r12                      ; m = mark_start(loc, t, e)
+    lea rax, [rbp+SS_to]              ; mark_columns(loc, t, e, &col, &width, &from, &to)
+    push rax
+    lea rax, [rbp+SS_from]
+    push rax
+    mov rdi, r12
     mov esi, r13d
     mov rdx, [rbp+SS_t]
     mov rcx, [rbp+SS_e]
-    call mark_start
-    mov [rbp+SS_m], rax
-    mov r12, [rbp+SS_t]               ; for (p = t; p < m; p++)
-.pad:
-    cmp r12, [rbp+SS_m]
-    jae .padded
-    movzx eax, byte [r12]
-    cmp al, 9
-    jne .not_tab
-    mov rdi, rbx                      ; tabs stay tabs so the marker lines up
-    mov esi, 9
-    call sb_putc
-    jmp .pad_step
-.not_tab:
-    and eax, 0xC0                     ; one blank for a character, however many bytes
-    cmp eax, 0x80
-    je .pad_step
-    mov rdi, rbx
-    mov esi, ' '
-    call sb_putc
-.pad_step:
-    inc r12
-    jmp .pad
-.padded:
+    lea r8, [rbp+SS_col]
+    lea r9, [rbp+SS_width]
+    call mark_columns
+    add rsp, 16
+    mov r12, [rbp+SS_t]               ; p = t
+    mov r13d, 1                       ; for (c = 1; c <= to; c++)
+.column:
+    cmp r13d, [rbp+SS_to]
+    jg .marked
+    cmp r13d, [rbp+SS_from]           ; the colour from column `from` on
+    jne .coloured
     mov rdi, r14
     call kind_color
     mov rdi, rbx
     mov rsi, rax
     call sb_puts
-    mov rdi, [rbp+SS_m]               ; for (k = mark_width(m, e); k > 0; k--)
-    mov rsi, [rbp+SS_e]
-    call mark_width
-    mov r12d, eax
-.marker:
-    test r12d, r12d
-    jle .marked
-    mov rdi, rbx
+.coloured:
+    mov esi, 9                        ; tabs stay tabs so the marker lines up
+    cmp r12, [rbp+SS_e]
+    jae .not_tab
+    cmp byte [r12], 9
+    je .put
+.not_tab:
+    mov esi, ' '                      ; ' ' before from, '^' under the word, '~' elsewhere
+    cmp r13d, [rbp+SS_from]
+    jl .put
+    mov esi, '~'
+    mov eax, [rbp+SS_col]
+    cmp r13d, eax
+    jl .put
+    add eax, [rbp+SS_width]
+    cmp r13d, eax
+    jge .put
     mov esi, '^'
+.put:
+    mov rdi, rbx
     call sb_putc
-    dec r12d
-    jmp .marker
+    cmp r12, [rbp+SS_e]               ; p moves over one character, however many bytes
+    jae .next
+    inc r12
+.cont:
+    cmp r12, [rbp+SS_e]
+    jae .next
+    movzx eax, byte [r12]
+    and eax, 0xC0
+    cmp eax, 0x80
+    jne .next
+    inc r12
+    jmp .cont
+.next:
+    inc r13d
+    jmp .column
 .marked:
     mov rdi, rbx                      ; sb_printf(o, "%s\n", C_RESET)
     lea rsi, [f_line]
@@ -1399,10 +1685,11 @@ json_text:
     ret
 
 ; static void json_place(Loc loc)         rdi = loc.file | loc.line << 32, esi = loc.col
-;   Appends "file", "line", "column" and "width" of a place to the JSON message, and
-;   the key of the message text that follows.
-;   rbx = loc (file, line), r12d = col, r13d = width, r14 = path,
-;   [rbp-40] = t, [rbp-48] = e: the line of source
+;   Appends "file", "line", "column", "width", "start" and "end" of a place to the
+;   JSON message, and the key of the message text that follows.
+;   rbx = loc (file, line), r12d = col, r14 = path,
+;   [rbp-40] = t, [rbp-48] = e: the line of source; the columns marked (mark_columns):
+;   [rbp-52] = col, [rbp-56] = width, [rbp-60] = from, [rbp-64] = to, all 0 without a line
 json_place:
     push rbp
     mov rbp, rsp
@@ -1410,24 +1697,28 @@ json_place:
     push r12
     push r13
     push r14
-    sub rsp, 16
+    sub rsp, 32
     mov rbx, rdi
     mov r12d, esi
-    xor r13d, r13d
+    mov qword [rbp-56], 0             ; col = width = from = to = 0
+    mov qword [rbp-64], 0
     lea rdx, [rbp-40]
     lea rcx, [rbp-48]
     call source_line
     test al, al
     je .measured
-    mov rdi, rbx                      ; width = mark_width(mark_start(loc, t, e), e)
+    lea rax, [rbp-64]                 ; mark_columns(loc, t, e, &col, &width, &from, &to)
+    push rax
+    lea rax, [rbp-60]
+    push rax
+    mov rdi, rbx
     mov esi, r12d
     mov rdx, [rbp-40]
     mov rcx, [rbp-48]
-    call mark_start
-    mov rdi, rax
-    mov rsi, [rbp-48]
-    call mark_width
-    mov r13d, eax
+    lea r8, [rbp-52]
+    lea r9, [rbp-56]
+    call mark_columns
+    add rsp, 16
 .measured:
     lea r14, [str_empty]              ; path = loc.line > 0 ? src_path(loc.file) : ""
     mov rax, rbx
@@ -1454,9 +1745,13 @@ json_place:
     xor edx, edx
     xor ecx, ecx
 .place:
+    mov eax, [rbp-64]                 ; to, on the stack
+    sub rsp, 8
+    push rax
     lea rdi, [json]
     lea rsi, [f_json_place]
-    mov r8d, r13d
+    mov r8d, [rbp-56]                 ; width
+    mov r9d, [rbp-60]                 ; from
     xor eax, eax
     call sb_printf
     lea rsp, [rbp-32]

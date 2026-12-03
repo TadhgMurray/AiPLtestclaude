@@ -4226,6 +4226,11 @@ check_program:
     xor edx, edx
     call load_module
     mov rbx, rax                      ; mainm
+    cmp dword [error_count], 0        ; syntax errors: what was read is not complete,
+    je .loaded                        ; so nothing is checked
+    mov edi, 1
+    ccall exit
+.loaded:
     xor r13d, r13d
 .scopes:
     cmp r13d, [modules+ModuleList.len]
