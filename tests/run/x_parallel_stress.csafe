@@ -44,14 +44,14 @@ int weigh(Tree t) {
     | Fork(l, r)  => return weigh(l) + weigh(r) + 1;
 }
 
-stream<string> joined(string[] ws) {
+stream[string] joined(string[] ws) {
     for i, w in ws {
         yield w + ws[(i + 1) % len(ws)];
     }
 }
 
 // every argument is one more user of a value that all the tasks share
-int use(string s, string[] ws, map<string, int> sizes, (string => int) f, Tree t, Shape[] shapes, Node leaf, string? maybe, (string, string[]) both) {
+int use(string s, string[] ws, map[string, int] sizes, (string => int) f, Tree t, Shape[] shapes, Node leaf, string? maybe, (string, string[]) both) {
     int r = len(s) + len(ws) + f(s) + weigh(t) + len(leaf.full());
     for w in ws { r += sizes[w]; }
     for sh in shapes { r += sh.sides(); }
@@ -67,7 +67,7 @@ void main() {
     string stem = "ab";
     for i in 0..3 { stem = stem + "cd"; }           // made while the program runs: it has a count
     fixed words = [stem + string(i) for i in 0..8];
-    map<string, int> sizes = {};
+    map[string, int] sizes = {};
     for w in words { sizes[w] = len(w); }
     fixed (string => int) scale = s => len(s) + len(words) + len(stem);
     Tree tree = Leaf(stem);
@@ -111,8 +111,8 @@ void main() {
     print(made[100]);
 
     // Mutex and Atomic, with the values inside them shared too
-    fixed Mutex<map<string, int>> seen = Mutex({});
-    fixed Mutex<string[]> longest = Mutex([]);
+    fixed Mutex[map[string, int]] seen = Mutex({});
+    fixed Mutex[string[]] longest = Mutex([]);
     fixed hits = Atomic(0);
     parallel for i in 0..n {
         fixed w = words[i % len(words)];

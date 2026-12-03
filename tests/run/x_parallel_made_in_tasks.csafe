@@ -25,7 +25,7 @@ int size(Shape s) {
     | Group(f, r)   => return size(f) + size(r);
 }
 
-stream<int> count_from(int start, int step) {
+stream[int] count_from(int start, int step) {
     int v = start;
     while (true) {
         yield v;
@@ -62,7 +62,7 @@ void main() {
     // made before, released by the tasks: each pass replaces its own element
     string[] names = ["name-{i}" for i in 0..n];
     Box[] boxes = [Box("box{i}", i % 5) for i in 0..n];
-    map<string, int>[] tables = [{"a{i}": i} for i in 0..n];
+    map[string, int][] tables = [{"a{i}": i} for i in 0..n];
     Shape[] shapes = [Line("l{i}", i % 9) for i in 0..n];
     parallel for i in 0..n {
         names[i] = names[i] + "!" + string(i % 3);
@@ -76,7 +76,7 @@ void main() {
 
     // function values and streams made by the tasks, used afterwards
     (int => int)[] fs = [adder(0, "")] * n;
-    stream<int>[] ss = [count_from(0, 1) for i in 0..n];
+    stream[int][] ss = [count_from(0, 1) for i in 0..n];
     parallel for i in 0..n {
         fs[i] = adder(i, names[i]);
         ss[i] = count_from(i, 2);
