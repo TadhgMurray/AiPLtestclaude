@@ -2665,6 +2665,8 @@ static void st(CStmt *s) {
     case CS_CHECK: {
         if (s->proved && !opt_checked) return;
         int loc = locid(s->loc);
+        // what foreign code gives back is tested in its wrapper; the stop names the call, as the wrapper's other stops do
+        const char *L = fn && fn->decl && fn->decl->foreign && s->stop == STOP_TYPE ? "loc_" : xfmt("%d", loc);
         char *c = ex(s->e);
         StopValue vals[STOP_VALUES_MAX];
         int nv = stop_values(s->e, vals);
@@ -2680,13 +2682,13 @@ static void st(CStmt *s) {
             if (s->msg) {
                 char *m = tmpn();
                 char *mx = ex(s->msg);
-                line("cs_str *%s = %s; cs_stopf(%d, \"%%.*s\", (int)%s->len, (const char *)%s->d);", m, mx, loc, m, m);
-            } else line("cs_stop_check(%d, %d);", loc, s->stop);
+                line("cs_str *%s = %s; cs_stopf(%s, \"%%.*s\", (int)%s->len, (const char *)%s->d);", m, mx, L, m, m);
+            } else line("cs_stop_check(%s, %d);", L, s->stop);
             line("}");
         } else if (s->msg) {
             char *m = tmpn();
-            line("if (__builtin_expect(!%s, 0)) { cs_str *%s = %s; cs_stopf(%d, \"%%.*s\", (int)%s->len, (const char *)%s->d); }", c, m, ex(s->msg), loc, m, m);
-        } else line("if (__builtin_expect(!%s, 0)) cs_stop_check(%d, %d);", c, loc, s->stop);
+            line("if (__builtin_expect(!%s, 0)) { cs_str *%s = %s; cs_stopf(%s, \"%%.*s\", (int)%s->len, (const char *)%s->d); }", c, m, ex(s->msg), L, m, m);
+        } else line("if (__builtin_expect(!%s, 0)) cs_stop_check(%s, %d);", c, L, s->stop);
         return;
     }
     case CS_UNREACHABLE:

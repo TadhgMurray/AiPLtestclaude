@@ -1,0 +1,6 @@
+s05_stop_type_cond_foreign.csafe:12:11: stop: the value does not meet the condition of `Index`: `value >= 0`
+   |
+12 |     print(atol("-3")); // STOP
+   |           ^^^^~~~~~~
+   = note: `value` is -3
+   = help: build with `--trace` to see the calls that led here
