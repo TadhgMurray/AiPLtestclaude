@@ -1,0 +1,11 @@
+// Breaks 17.6: a `strict` test must have every obligation proved, like a strict function.
+int first(int[] xs) requires len(xs) > 0 { return xs[0]; }
+
+void main() { }
+
+strict test "first of a list" {
+    int[] xs = [3, 4];
+    xs.pop();
+    xs.pop();
+    check (first(xs) == 3); // ERROR
+}

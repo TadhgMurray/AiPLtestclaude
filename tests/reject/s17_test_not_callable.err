@@ -1,0 +1,6 @@
+s17_test_not_callable.csafe:3:5: error: there is no function named `twice_of_two`
+  |
+3 |     twice_of_two(); // ERROR
+  |     ^^^^^^^^^^^^~~
+
+csafe: 1 error

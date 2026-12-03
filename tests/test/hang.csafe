@@ -1,0 +1,25 @@
+// 17.6: a test that does not finish in time fails, and the run goes on.
+// TEST: --timeout 1
+// EXIT: 1
+
+int spin(int n) {
+    int i = 0;
+    while (true) {
+        if (i == n) { return i; }
+        i = i +% 2;
+    }
+}
+
+void main() { }
+
+test "finishes" {
+    check (spin(8) == 8);
+}
+
+test "never finishes" {
+    check (spin(9) == 9);
+}
+
+test "after it" {
+    check (spin(0) == 0);
+}

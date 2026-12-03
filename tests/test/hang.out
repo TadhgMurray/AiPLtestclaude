@@ -1,0 +1,5 @@
+ok      finishes
+FAILED  never finishes
+    it did not finish within 1 second (`--timeout N` sets the limit)
+ok      after it
+2 passed, 1 failed

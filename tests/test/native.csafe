@@ -1,0 +1,23 @@
+// 17.4, 17.6: tests built by the native code generator report the same way.
+// TEST: --backend native
+// EXIT: 1
+
+int last(int[] xs) {
+    return xs[len(xs) - 1];
+}
+
+void main() { }
+
+test "last of three" {
+    check (last([1, 2, 3]) == 3);
+}
+
+test "last of none" {
+    int[] e = [];
+    check (last(e) == 0);
+}
+
+test "last of none stops" stops "out of range" {
+    int[] e = [];
+    print(last(e));
+}

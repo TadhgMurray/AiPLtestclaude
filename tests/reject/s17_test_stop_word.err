@@ -1,0 +1,7 @@
+s17_test_stop_word.csafe:4:21: error: expected `{` to start the test
+  |
+4 | test "pop on empty" stop { // ERROR
+  |                     ^^^^
+  = help: a test that must stop is written `test "pop on empty" stops { ... }`
+
+csafe: 1 error

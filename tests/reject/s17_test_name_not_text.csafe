@@ -1,0 +1,8 @@
+// Breaks 17.6: the name of a test is text, in quotes.
+int twice(int x) { return x * 2; }
+
+void main() { }
+
+test twice_of_two { // ERROR
+    check (twice(2) == 4);
+}

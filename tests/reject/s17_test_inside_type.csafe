@@ -1,0 +1,10 @@
+// Breaks 17.6: a test cannot be a member of a type.
+struct Point {
+    int x;
+    int y;
+    test "a point" { // ERROR
+        check (true);
+    }
+}
+
+void main() { }

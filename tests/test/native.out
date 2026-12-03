@@ -1,0 +1,9 @@
+ok      last of three
+FAILED  last of none
+    native.csafe:6:14: stop: index -1 is out of range for a list of length 0
+      |
+    6 |     return xs[len(xs) - 1];
+      |            ~~^~~~~~~~~~~~~
+      = help: build with `--trace` to see the calls that led here
+ok      last of none stops
+2 passed, 1 failed

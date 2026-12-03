@@ -1,0 +1,9 @@
+// Breaks 17.6: a test is written at the top level of a file, not inside a function.
+int twice(int x) { return x * 2; }
+
+void main() {
+    print(twice(2));
+    test "twice of two" { // ERROR
+        check (twice(2) == 4);
+    }
+}

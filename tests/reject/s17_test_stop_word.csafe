@@ -1,0 +1,7 @@
+// Breaks 17.6: a test that must stop is marked `stops`.
+void main() { }
+
+test "pop on empty" stop { // ERROR
+    int[] e = [];
+    print(e.pop());
+}

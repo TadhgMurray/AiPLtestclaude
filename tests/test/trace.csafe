@@ -1,0 +1,18 @@
+// 11.8, 17.6: with `--trace`, a failed test lists the calls from the test to the stop.
+// The test is where the list ends, as `main` is for a program.
+// TEST: --trace
+// EXIT: 1
+
+int depth(int n) {
+    if (n == 0) {
+        int[] e = [];
+        return e[0];
+    }
+    return depth(n - 1) + 1;
+}
+
+void main() { }
+
+test "deep stop" {
+    check (depth(3) == 3);
+}

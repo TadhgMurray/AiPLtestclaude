@@ -1,0 +1,8 @@
+// Breaks 17.6: a test takes no parameters.
+int twice(int x) { return x * 2; }
+
+void main() { }
+
+test "twice" (int x) { // ERROR
+    check (twice(x) == x + x);
+}

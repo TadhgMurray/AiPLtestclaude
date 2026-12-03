@@ -1,0 +1,7 @@
+s17_test_parameters.csafe:6:14: error: expected `{` to start the test
+  |
+6 | test "twice" (int x) { // ERROR
+  |              ^
+  = help: a test takes no parameters: `test "twice" { ... }`
+
+csafe: 1 error

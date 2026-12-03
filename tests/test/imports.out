@@ -1,0 +1,9 @@
+ok      imports: two rectangles
+ok      shapes: area of a square
+FAILED  shapes: a wrong area
+    ./shapes.csafe:21:5: stop: check failed
+       |
+    21 |     check (area(Rect { w: 2, h: 5 }) == 12);
+       |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       = help: build with `--trace` to see the calls that led here
+2 passed, 1 failed

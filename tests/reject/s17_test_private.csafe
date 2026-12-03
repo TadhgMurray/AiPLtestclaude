@@ -1,0 +1,8 @@
+// Breaks 17.6: a test is not `private`; it can use the private functions of its file anyway.
+private int twice(int x) { return x * 2; }
+
+void main() { }
+
+private test "twice of two" { // ERROR
+    check (twice(2) == 4);
+}

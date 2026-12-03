@@ -1,0 +1,7 @@
+s17_test_private.csafe:6:1: error: a test cannot be `private`
+  |
+6 | private test "twice of two" { // ERROR
+  | ^^^^^^^
+  = help: leave out `private`: a test is never called by name, and it can use the `private` declarations of its file anyway
+
+csafe: 1 error

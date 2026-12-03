@@ -1,0 +1,7 @@
+s17_test_inside_function.csafe:6:5: error: the test "twice of two" is inside the function `main`
+  |
+6 |     test "twice of two" { // ERROR
+  |     ^^^^
+  = help: write it at the top level of the file, after the end of `main`
+
+csafe: 1 error

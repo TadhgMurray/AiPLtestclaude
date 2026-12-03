@@ -12,6 +12,10 @@
 #                                              on the line marked `// STOP`; with NAME.err, everything the stop
 #                                              prints must be exactly that. A line `// FLAGS: --trace` in the
 #                                              program adds options to its build.
+#   tests/test/NAME.csafe + NAME.out           `csafe test --quiet NAME.csafe` must print exactly NAME.out. A line
+#                                              `// TEST: ...` gives more options and a filter; `// EXIT: N` the
+#                                              exit status (default 0). Other files there are modules they import.
+#   tests/doc/NAME.csafe + NAME.md             `csafe doc NAME.csafe` must print exactly NAME.md
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export CS="${CSAFE:-$ROOT/build/csafe}"
 export TMP=$(mktemp -d)
@@ -76,12 +80,30 @@ one() {
             if [ -f "$dir/$name.err" ] && ! cmp -s "$exe.err2" "$dir/$name.err"; then echo "FAIL $kind/$name (the report of the stop changed: see tests/update_messages.sh)"; return; fi;;
         esac
         echo "PASS $kind/$name";;
+    test)
+        args=$(sed -n 's|^// TEST: ||p' "$f" | head -1)
+        want=$(sed -n 's|^// EXIT: ||p' "$f" | head -1)
+        ( cd "$dir" && "$CS" test $CSAFE_FLAGS --quiet "$name.csafe" $args ) >"$exe.out" 2>&1; rc=$?
+        if [ "$rc" != "${want:-0}" ]; then echo "FAIL $kind/$name (exit status $rc, expected ${want:-0})"; return; fi
+        # (with `--trace` given for every test, a report has the calls in it: only the lines that are not indented are compared)
+        case " $CSAFE_FLAGS " in *" --trace "*)
+            if ! cmp -s <(grep -v '^    ' "$exe.out") <(grep -v '^    ' "$dir/$name.out"); then echo "FAIL $kind/$name (wrong output)"; return; fi;;
+        *)
+            if ! cmp -s "$exe.out" "$dir/$name.out"; then echo "FAIL $kind/$name (wrong output)"; return; fi;;
+        esac
+        echo "PASS $kind/$name";;
+    doc)
+        ( cd "$dir" && "$CS" doc "$name.csafe" ) >"$exe.out" 2>&1
+        if ! cmp -s "$exe.out" "$dir/$name.md"; then echo "FAIL $kind/$name (wrong output)"; return; fi
+        echo "PASS $kind/$name";;
     esac
 }
 export -f one
 
 { find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" "$ROOT/tests/prove" -maxdepth 1 -name '*.csafe' 2>/dev/null
   for t in "$ROOT"/tests/messages/*.txt; do [ -f "$t" ] && echo "${t%.txt}.csafe"; done
+  for t in "$ROOT"/tests/test/*.out; do [ -f "$t" ] && echo "${t%.out}.csafe"; done
+  for t in "$ROOT"/tests/doc/*.md; do [ -f "$t" ] && echo "${t%.md}.csafe"; done
   find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | grep -v -E -- "${CSAFE_TEST_SKIP:-^$}" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true

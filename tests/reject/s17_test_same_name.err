@@ -1,0 +1,11 @@
+s17_test_same_name.csafe:10:6: error: there is already a test named "twice" in this file
+   |
+10 | test "twice" { // ERROR
+   |      ^^^^^^^
+   = help: give each test its own name: it is how `csafe test` reports it and picks it out
+s17_test_same_name.csafe:6:6: note: the first test named "twice" is here
+  |
+6 | test "twice" {
+  |      ^^^^^^^
+
+csafe: 1 error

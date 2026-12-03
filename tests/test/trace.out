@@ -1,0 +1,11 @@
+FAILED  deep stop
+    trace.csafe:9:17: stop: index 0 is out of range for a list of length 0
+      |
+    9 |         return e[0];
+      |                ~^~~
+    trace.csafe:11:12: note: called from `depth`, 3 times in a row
+       |
+    11 |     return depth(n - 1) + 1;
+       |            ^^^^^~~~~~~~
+    trace.csafe:17:12: note: called from `test "deep stop"`
+0 passed, 1 failed

@@ -1,0 +1,29 @@
+ok      average of two
+FAILED  average is rounded up
+    average of 1 and 2 is 1
+    failures.csafe:20:5: stop: check failed
+       |
+    20 |     check (average([1, 2]) == 2);
+       |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~
+       = help: build with `--trace` to see the calls that led here
+FAILED  average of nothing
+    failures.csafe:9:14: stop: division by zero
+      |
+    9 |     return s / len(xs);
+      |            ~~^~~~~~~~~
+      = help: build with `--trace` to see the calls that led here
+FAILED  must stop, but does not
+    it was to stop, but it finished
+    5
+FAILED  stops, but not as expected
+    it stopped, but its message does not contain "the list is empty"
+    failures.csafe:9:14: stop: division by zero
+      |
+    9 |     return s / len(xs);
+      |            ~~^~~~~~~~~
+      = help: build with `--trace` to see the calls that led here
+FAILED  ends the program itself
+    it ended with exit status 3
+    leaving
+ok      still runs after the others
+2 passed, 5 failed

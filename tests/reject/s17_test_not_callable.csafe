@@ -1,0 +1,8 @@
+// Breaks 17.6: a test has no name a program can call.
+void main() {
+    twice_of_two(); // ERROR
+}
+
+test "twice_of_two" {
+    check (2 * 2 == 4);
+}

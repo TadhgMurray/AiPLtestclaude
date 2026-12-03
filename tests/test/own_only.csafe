@@ -1,0 +1,8 @@
+// 17.6: without `--imports`, only the tests of the file itself are run.
+import shapes;
+
+void main() { }
+
+test "an area" {
+    check (shapes.area(shapes.Rect { w: 4, h: 5 }) == 20);
+}

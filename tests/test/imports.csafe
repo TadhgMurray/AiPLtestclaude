@@ -1,0 +1,20 @@
+// 17.6: with `--imports`, the tests of the modules a file imports are run after its own,
+// each named with its module.
+// TEST: --imports
+// EXIT: 1
+import shapes;
+
+int total_area(shapes.Rect[] rs) {
+    int s = 0;
+    for r in rs {
+        check (r.w >= 0 && r.h >= 0 && r.w < 1000000 && r.h < 1000000);
+        s += shapes.area(r);
+    }
+    return s;
+}
+
+void main() { }
+
+test "two rectangles" {
+    check (total_area([shapes.Rect { w: 1, h: 2 }, shapes.Rect { w: 3, h: 1 }]) == 5);
+}

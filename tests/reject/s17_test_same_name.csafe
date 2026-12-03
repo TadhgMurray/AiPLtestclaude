@@ -1,0 +1,12 @@
+// Breaks 17.6: two tests of one file cannot have the same name.
+int twice(int x) { return x * 2; }
+
+void main() { }
+
+test "twice" {
+    check (twice(2) == 4);
+}
+
+test "twice" { // ERROR
+    check (twice(0) == 0);
+}

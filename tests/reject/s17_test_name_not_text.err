@@ -1,0 +1,7 @@
+s17_test_name_not_text.csafe:6:6: error: the name of a test is written as text
+  |
+6 | test twice_of_two { // ERROR
+  |      ^^^^^^^^^^^^
+  = help: write `test "twice_of_two" { ... }`
+
+csafe: 1 error

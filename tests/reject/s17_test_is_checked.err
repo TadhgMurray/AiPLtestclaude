@@ -1,0 +1,10 @@
+s17_test_is_checked.csafe:7:18: error: the argument for `x` needs `int`, but this is `string`
+  |
+7 |     check (twice("two") == 4); // ERROR
+  |                  ^^^^^
+s17_test_is_checked.csafe:2:15: note: the parameter `x` is declared here
+  |
+2 | int twice(int x) { return x * 2; }
+  |               ^
+
+csafe: 1 error

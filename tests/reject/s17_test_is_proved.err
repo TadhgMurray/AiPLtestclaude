@@ -1,0 +1,13 @@
+s17_test_is_proved.csafe:10:12: error: cannot show that the `requires` of `first` holds here
+   |
+10 |     check (first(xs) == 3); // ERROR
+   |            ^^^^^~~~~
+   = note: `test "first of a list"` is strict, so this must be proved when compiling
+   = note: with the values known at this point, it is certainly false
+   = help: add a test, a `requires`, or an `invariant` that settles it
+s17_test_is_proved.csafe:2:38: note: `first` requires this
+  |
+2 | int first(int[] xs) requires len(xs) > 0 { return xs[0]; }
+  |                              ~~~~~~~~^~~
+
+csafe: 1 error

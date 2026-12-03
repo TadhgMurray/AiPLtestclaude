@@ -1,0 +1,44 @@
+// 17.6: tests that fail. Each runs in a process of its own, so the run goes on after
+// a stop; a failed test shows what it printed and the report of its stop.
+// EXIT: 1
+import os;
+
+int average(int[] xs) {
+    int s = 0;
+    for x in xs { s += x; }
+    return s / len(xs);
+}
+
+void main() { }
+
+test "average of two" {
+    check (average([2, 4]) == 3);
+}
+
+test "average is rounded up" {
+    print("average of 1 and 2 is {average([1, 2])}");
+    check (average([1, 2]) == 2);
+}
+
+test "average of nothing" {
+    int[] none_here = [];
+    check (average(none_here) == 0);
+}
+
+test "must stop, but does not" stops {
+    print("{average([5])}");
+}
+
+test "stops, but not as expected" stops "the list is empty" {
+    int[] e = [];
+    print(average(e));
+}
+
+test "ends the program itself" {
+    print("leaving");
+    os.exit(3);
+}
+
+test "still runs after the others" {
+    check (average([7]) == 7);
+}

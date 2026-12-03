@@ -1,0 +1,26 @@
+// 3.4, 17.6: `test` is special only where a declaration starts and text follows it, so it
+// stays an ordinary name. The tests of a file are checked, but `build` leaves them out:
+// this program prints only what `main` prints.
+
+struct Exam {
+    string test;
+    int score;
+}
+
+int test(int x) { return x + 1; }
+
+void main() {
+    int test_count = 2;
+    fixed Exam e = Exam { test: "maths", score: test(test_count) };
+    print("{e.test}: {e.score}");
+}
+
+test "the next number" {
+    print("not printed by the program");
+    check (test(1) == 2);
+}
+
+test "a field named test" stops {
+    fixed Exam e = Exam { test: "", score: 0 };
+    check (e.test != "");
+}

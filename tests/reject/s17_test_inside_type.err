@@ -1,0 +1,7 @@
+s17_test_inside_type.csafe:5:5: error: a test cannot be inside a type
+  |
+5 |     test "a point" { // ERROR
+  |     ^^^^
+  = help: write `test "..." { ... }` at the top level of the file, after the type
+
+csafe: 1 error

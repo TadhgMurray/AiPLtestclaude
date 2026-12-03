@@ -1,0 +1,7 @@
+ok      insert in the middle
+ok      insert at the ends
+ok      a private function
+ok      pop on empty
+ok      index past the end
+ok      a check of my own
+6 passed, 0 failed

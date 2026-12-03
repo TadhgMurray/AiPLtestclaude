@@ -1,0 +1,8 @@
+// Breaks 17.6: a test is checked like any function, though `build` leaves it out.
+int twice(int x) { return x * 2; }
+
+void main() { }
+
+test "twice of text" {
+    check (twice("two") == 4); // ERROR
+}

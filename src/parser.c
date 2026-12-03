@@ -2302,7 +2302,7 @@ static void top_item(Parser *p, void *arg) {
     }
     if (is_ident(p, "test") && (peekn(p, 1)->kind == T_STRING ||
         ((peekn(p, 1)->kind == T_IDENT || peekn(p, 1)->kind == T_TYPENAME) && (peekn(p, 2)->kind == T_LBRACE || peekn(p, 2)->kind == T_IDENT)))) {
-        if (is_private) perr(p, loc, "a test cannot be `private`: it is never called by name, and it can already use the `private` declarations of its file");
+        if (is_private) perr(p, loc, "a test cannot be `private`\nhelp: leave out `private`: a test is never called by name, and it can use the `private` declarations of its file anyway");
         if (is_fixed) perr(p, loc, "a test cannot be `fixed`");
         parse_test(p, tops, loc);
         tops->tests.data[tops->tests.len - 1]->is_strict = is_strict;

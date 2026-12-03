@@ -1,0 +1,22 @@
+// 17.6: a filter runs only the tests whose name contains it.
+// TEST: pop
+
+int[] drop_last(int[] xs) requires len(xs) > 0 {
+    int[] ys = xs;
+    ys.pop();
+    return ys;
+}
+
+void main() { }
+
+test "pop one" {
+    check (drop_last([1, 2]) == [1]);
+}
+
+test "this one would fail" {
+    check (drop_last([1, 2]) == [2]);
+}
+
+test "pop the last" {
+    check (drop_last([1]) == []);
+}

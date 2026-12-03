@@ -208,7 +208,7 @@ int print_doc(const char *path) {
         #define BEFORE(x, y) (!(y) || (x)->start.line < (y)->start.line || ((x)->start.line == (y)->start.line && (x)->start.col < (y)->start.col))
         if (f && BEFORE(f, d) && BEFORE(f, g)) {
             nf++;
-            if (!f->is_private) doc_item("##", f->start, f->sig_end, f->doc);
+            if (!f->is_private && strcmp(f->name, "main") != 0) doc_item("##", f->start, f->sig_end, f->doc);     // `main` is not called from outside
         } else if (d && BEFORE(d, g)) {
             nt++;
             if (d->is_private) continue;

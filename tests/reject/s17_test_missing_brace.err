@@ -1,0 +1,11 @@
+s17_test_missing_brace.csafe:5:1: error: the test "twice of two" starts inside the function `twice`
+  |
+5 | test "twice of two" { // ERROR
+  | ^^^^
+  = help: a `}` is missing above this line: `twice` is not closed yet
+s17_test_missing_brace.csafe:2:5: note: `twice` starts here
+  |
+2 | int twice(int x) {
+  |     ^^^^^
+
+csafe: 1 error

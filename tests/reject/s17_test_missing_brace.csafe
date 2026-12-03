@@ -1,0 +1,9 @@
+// Breaks 17.6: a test where the function above it is not closed yet.
+int twice(int x) {
+    return x * 2;
+
+test "twice of two" { // ERROR
+    check (twice(2) == 4);
+}
+
+void main() { }

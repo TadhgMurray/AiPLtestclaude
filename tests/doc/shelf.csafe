@@ -1,0 +1,60 @@
+// 17.1: `csafe doc` prints the public declarations in the order written, each with its
+// signature, its contracts and the `///` lines before it. This comment is not one of them.
+
+/// The most books a shelf can hold.
+fixed int capacity = 40;
+
+/// How a book is kept.
+enum Cover { Hard, Soft, Worn(int years) }
+
+/// A shelf of books, by title.
+/// Titles are kept in the order they were put on the shelf.
+class Shelf {
+    private string[] titles;
+    /// Where the shelf stands.
+    string room = "hall";
+
+    /// An empty shelf.
+    Shelf() { this.titles = []; }
+
+    /// Puts a book at the end.
+    void add(string title)
+        requires len(titles) < capacity     // the shelf is not full
+    {
+        titles.push(title);
+    }
+
+    /// How many books there are.
+    int count() ensures result >= 0 { return len(titles); }
+
+    private void sort_titles() { }
+}
+
+/// Anything that can be read aloud.
+interface Readable {
+    /// The text to read.
+    string text();
+}
+
+private int hidden_helper() { return 1; }
+
+//// Four slashes: an ordinary comment, so `shortest` has no doc text.
+int shortest(string[] titles) requires len(titles) > 0 {
+    int best = len(titles[0]);
+    for t in titles { if (len(t) < best) { best = len(t); } }
+    return best;
+}
+
+/// The words of a title.
+///
+/// Spaces separate them.
+string[] words(string title) {
+    | "" => return [];
+    | _ => return title.split(" ");
+}
+
+void main() { }
+
+test "this test is not in the documentation" {
+    check (hidden_helper() == 1);
+}
