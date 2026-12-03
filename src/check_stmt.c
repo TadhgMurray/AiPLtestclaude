@@ -850,17 +850,18 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
             error_at(loc, "`%s` may not have a value yet here", place->var->name);
         place = stabilize_place(ctx, place);
         CExpr *rhs;
+        Type *pt = type_strip(place->type);         // arithmetic on an `Index` is arithmetic on an `int`; the result is tested as it is stored
         if (s->kind == S_INCDEC) {
-            if (!type_is_number(place->type)) { error_at(loc, "`%s` works on numbers, but this is `%s`", tok_name((Tok)s->op), type_str(place->type)); return; }
-            rhs = type_is_float(place->type) ? ce_new(CE_FLOAT, place->type, loc) : ce_int(1, place->type, loc);
-            if (type_is_float(place->type)) rhs->fval = 1.0;
+            if (!type_is_number(pt)) { error_at(loc, "`%s` works on numbers, but this is `%s`", tok_name((Tok)s->op), type_str(place->type)); return; }
+            rhs = type_is_float(pt) ? ce_new(CE_FLOAT, pt, loc) : ce_int(1, pt, loc);
+            if (type_is_float(pt)) rhs->fval = 1.0;
         } else {
             Type *want = (bop == T_SHL || bop == T_SHR) ? NULL :
-                         (place->type->kind == TY_LIST && bop == T_STAR) ? t_int : place->type;
-            if (user_operand_type(place->type, bop)) want = user_operand_type(place->type, bop);
+                         (pt->kind == TY_LIST && bop == T_STAR) ? t_int : pt;
+            if (user_operand_type(pt, bop)) want = user_operand_type(pt, bop);
             rhs = check_expr(ctx, s->values[0], want);
         }
-        CExpr *read = ce_copy(place);
+        CExpr *read = strip_cond(ce_copy(place));
         if (read->kind == CE_MAP_GET) read->checked = true;
         read->place_read = true;
         CExpr *val = binary_values(ctx, bop, read, rhs, loc);

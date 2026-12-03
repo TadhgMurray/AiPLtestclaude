@@ -1354,6 +1354,8 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
 }
 
 CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
+    l = strip_cond(l);          // an operator works on the type a condition is on, and gives that type
+    r = strip_cond(r);
     if (l->type->kind == TY_ERROR || r->type->kind == TY_ERROR) return ce_error(loc);
     if (l->type->kind == TY_PY || r->type->kind == TY_PY) return py_binary(ctx, tok, l, r, loc);
     switch (tok) {

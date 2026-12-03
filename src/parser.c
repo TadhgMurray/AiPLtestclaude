@@ -2610,12 +2610,12 @@ static TypeDecl *parse_alias(Parser *p, bool is_private) {
     if (!at(p, T_ASSIGN)) perr(p, loc_here(p), "expected `=` after `type %s`\nhelp: a type is named as in `type Meters = float;` or `type Index = int where value >= 0;`", d->name);
     p->pos++;
     d->alias_of = parse_type(p);
-    d->sig_end = loc_here(p);
     if (accept(p, K_WHERE)) {
         d->cond_start = loc_here(p);
         d->cond = parse_expr(p);
         d->cond_end = loc_here(p);
     }
+    d->sig_end = loc_here(p);       // `csafe doc` shows the whole declaration, condition and all
     expect(p, T_SEMI, xfmt("after the type `%s`", d->name));
     return d;
 }

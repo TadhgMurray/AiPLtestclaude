@@ -1487,7 +1487,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 return ce_error(loc);
             }
         }
-        CExpr *recv = place_expr(ctx, base, false);
+        CExpr *recv = strip_cond(place_expr(ctx, base, false));     // a method of `Sorted` is a method of `int[]`: what it gives back has no condition
         return method_call(ctx, recv, base, name, e, expected, callee->targs, callee->ntargs);
     }
     default:
