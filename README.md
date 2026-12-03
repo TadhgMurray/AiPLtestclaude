@@ -30,6 +30,8 @@ make                                   # builds build/csafe
 build/csafe build hello.csafe -o hello # compile a program
 build/csafe run hello.csafe            # compile and run
 build/csafe check hello.csafe          # check only
+build/csafe test hello.csafe [FILTER]  # run the tests in the file, each in a process of its own
+build/csafe doc hello.csafe            # print the public declarations and their /// comments, as Markdown
 make test                              # run the conformance tests
 CSAFE_FLAGS="--backend native" make test   # the same tests through the native back end
 make leaks                             # checks that test programs release all their memory, with both back ends
@@ -52,6 +54,30 @@ Options go before the file name:
 | `--opt N` | The C optimization level (default 2) |
 | `--emit-c PATH` | Keep the generated C |
 
+Tests are written next to the code they test, and `csafe test` runs them (SPEC §17.6):
+
+```
+test "average of two" {
+    check (average([2, 4]) == 3);
+}
+
+test "pop on empty" stops "the list is empty" {
+    int[] xs = [];
+    print(xs.pop());
+}
+
+test "insert keeps the order" for (int[] xs, int x) {   // run on 100 made-up inputs
+    check (is_sorted(insert(xs, x)));
+}
+```
+
+| Option of `test` | Effect |
+|---|---|
+| `--imports` | Also run the tests of the modules the file imports |
+| `--timeout N` | A run that takes longer than N seconds fails (default 10) |
+| `--times` | Show how long each test took |
+| `--inputs N`, `--seed N` | How many made-up inputs a test with `for (...)` gets (default 100), and where they start from (default 1) |
+
 Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code; `CSAFE_CC`, `CSAFE_CXX`, `CSAFE_CFLAGS` and `CSAFE_PYTHON_CONFIG` choose the tools used to build programs. The default is clang; with a GCC older than version 15, a `tail return` is not guaranteed to reuse the stack and is left to GCC's own optimization.
 
 ## Layout
@@ -68,7 +94,7 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 | `asm/` | A second implementation of the compiler, in hand-written x86-64 assembly. Frozen: it is no longer kept up with `src/` |
 | `runtime/csafe_rt.h` | Support code that generated programs include |
 | `lib/` | The standard library, written in CSafe |
-| `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, expected messages and expected stop reports |
+| `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, expected messages and expected stop reports, and what `csafe test` and `csafe doc` print |
 | `bench/` | Benchmarks, each in CSafe and C++ |
 | `examples/` | Twelve complete programs (calculator, Life, Mandelbrot, bank, Dijkstra, a Brainf*** VM, C and Python callers, ...) with their expected output; `make examples` builds and runs them with both back ends |
 

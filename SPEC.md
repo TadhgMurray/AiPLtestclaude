@@ -142,7 +142,11 @@ Source files are UTF-8 text with the extension `.csafe`. Each file is one module
 /* between the markers,
    /* and these can nest */
    across lines */
+
+/// says what the declaration under it is for
 ```
+
+Lines that start with `///` just before a declaration, or before a field, constructor or method of a type, are its documentation, which `csafe doc` prints ([17.7](#177-documentation-comments)). `////` starts an ordinary comment. Anywhere else, `///` is an ordinary comment too.
 
 ### 3.3 Names
 
@@ -166,7 +170,7 @@ weak      while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old` and `result` are special only in the places this document says so, and are ordinary names elsewhere.
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test` and `stops` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
 
 A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
 
@@ -867,7 +871,7 @@ check (age >= 0) else "age was {age}";      // with a message
 ```
 
 - `assert (c);` asks the compiler to prove `c`. If it cannot, that is an error. Nothing happens at run time.
-- `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program.
+- `check (c);` tests `c` while the program runs and stops if it is false. After it, the compiler treats `c` as known. It is the way to bring facts about outside input into the program, and the assertion of a test ([17.6](#176-tests-in-the-language)).
 
 The condition of an `assert` must have no effects, like every contract ([11.3](#113-contracts)). The condition of a `check` may do things, and is then always run, whether or not the compiler can tell how it will come out.
 
@@ -1567,6 +1571,8 @@ The standard library is written in CSafe. This list is the planned starting poin
 csafe build main.csafe -o app      build an executable
 csafe run main.csafe               build and run
 csafe check main.csafe             check and prove, build nothing
+csafe test main.csafe [FILTER]     run the tests of the file (17.6)
+csafe doc main.csafe               print the documentation of the file (17.7)
 ```
 
 | Option | Effect |
@@ -1662,7 +1668,89 @@ The compiler was written twice: once in C, and once in hand-written x86-64 assem
 - The C implementation is the compiler. It alone is kept up with this document.
 - The assembly implementation is frozen. It followed the C one part by part, each part with the same calling convention as the C it replaced, and at its last common point the two produced byte-for-byte identical output for the same input: the generated C, the native executable, and every message. It does not have what was added after that point ([docs/STATUS.md](docs/STATUS.md) says what).
 
-### 17.6 Tests
+### 17.6 Tests in the language
+
+A test is written next to the code it tests, at the top level of a file:
+
+```
+int[] insert(int[] xs, int x) requires is_sorted(xs) { ... }
+
+test "insert in the middle" {
+    check (insert([1, 3], 2) == [1, 2, 3]);
+}
+
+test "pop on empty" stops "the list is empty" {
+    int[] xs = [];
+    print(xs.pop());
+}
+
+test "insert keeps the order" for (int[] xs, int x) {
+    check (is_sorted(insert(xs, x)));
+}
+```
+
+- A test has a name, written as text. Two tests of one file cannot have the same name.
+- A test is checked like a function, used or not: its types, its names and its obligations. A `strict` test must be proved in full. It can use the `private` declarations of its file.
+- A test has no name that a program can call, and `build` and `run` leave the tests out of the program.
+- The body is ordinary code, and `check (c);` is the assertion: a test fails when it stops. A test may print; what it prints is shown only when it fails.
+- **`stops`** marks a test that must stop. With text after it, the message of the stop must contain that text.
+- **`for (...)`** gives a test inputs, which are made up for each run: `int` (from −10 × size to 10 × size), `bool`, `float`, `char`, `string`, and lists of these, from size 1 up to 21. The inputs come from a fixed seed, so a run gives the same inputs every time. An input that does not meet the `requires` of a function the test calls is not used, and another is made: the `requires` written for the prover say which inputs make sense. A test with inputs fails at the first input it fails with, and shows it. It cannot be marked `stops`.
+- `test` and `stops` are not reserved words ([3.4](#34-reserved-words)).
+
+`csafe test FILE [FILTER]` builds the tests of the file and runs each in a process of its own, so that a stop or a crash in one does not end the others:
+
+```
+$ csafe test shop.csafe
+ok      insert in the middle
+FAILED  average of two
+    shop.csafe:35:5: stop: check failed
+       |
+    35 |     check (average([2, 3]) == 3);
+       |     ^^^^^~~~~~~~~~~~~~~~~~~~~~~~
+ok      pop on empty
+ok      insert keeps the order (100 inputs, 194 more did not meet a `requires`)
+3 passed, 1 failed
+```
+
+- There is one line per test, in the order of the file. Under a test that failed come, indented, why it failed when the report does not say it (it did not stop, it ran too long, it stopped with another message), what it printed, and the report of its stop. A line of totals ends the run.
+- The exit status is 0 when every test passed, and 1 otherwise or when no name contains the filter.
+- `FILTER` runs only the tests whose name contains it.
+- The output is the same on every run, so that it can be compared with a stored one.
+- A test that runs longer than the time limit is ended and fails. What it printed may then be lost.
+- Each run is a program whose `main` runs that one test: the file's own `main` is not run. A test with inputs gets the size and the seed as arguments too, and is built with `--trace`, so that its stop says from which call a `requires` failed.
+
+| Option of `test` | Effect |
+|---|---|
+| `--imports` | Also run the tests of the modules the file imports, but not those of the standard library. Each test is then named with its module. |
+| `--timeout N` | The time limit of one run, in seconds (10 when not given). |
+| `--times` | Show how long each test took. |
+| `--inputs N` | How many inputs a test with `for (...)` is run with (100 when not given). |
+| `--seed N` | Where the made-up inputs start from (1 when not given). |
+
+The options of 17.1 apply as well: `--backend native`, `--trace`, `--checked` and the rest. The options of `test` and the filter may come before or after the file name.
+
+### 17.7 Documentation comments
+
+`csafe doc FILE` prints, as Markdown, the public declarations of the file in the order they are written: for each, its signature with its contracts, on one line as written, and its `///` lines ([3.2](#32-comments)). The public fields, constructors and methods of a type follow it under smaller headings. An enum is shown with its cases. `main` and the tests are left out. The file is read, not checked.
+
+````
+$ csafe doc shelf.csafe
+# shelf
+
+## `fixed int capacity = 40`
+
+The most books a shelf can hold.
+
+## `class Shelf`
+
+A shelf of books, by title.
+
+### `void add(string title) requires len(titles) < capacity`
+
+Puts a book at the end.
+````
+
+### 17.8 The compiler's tests
 
 | Kind | Holds | Passes when |
 |---|---|---|
@@ -1671,8 +1759,10 @@ The compiler was written twice: once in C, and once in hand-written x86-64 assem
 | messages | A program with several mistakes and everything the compiler should say about it, as text and as JSON | The output matches exactly |
 | stop | A program and its expected stop; for some, everything the stop prints | It stops with that message on the marked line, and prints exactly the stored report |
 | prove | A program and its expected proof report | The report matches |
+| test | A file of tests, and everything `csafe test` prints for it with its exit status | The output matches exactly |
+| doc | A file, and everything `csafe doc` prints for it | The output matches exactly |
 
-### 17.7 Platform
+### 17.9 Platform
 
 Version 1 targets x86-64 Linux.
 
@@ -1683,7 +1773,7 @@ Version 1 targets x86-64 Linux.
 This grammar covers the core language. `{ x }` means zero or more, `[ x ]` means optional, `|` separates choices, and text in quotes is written literally. `Name` is a capitalized name and `name` a lowercase one ([3.3](#33-names)).
 
 ```
-program     = { import | declaration } ;
+program     = { import | declaration | test } ;
 
 import      = "import" modpath [ "as" name ] ";"
             | "import" anyname { "," anyname } "from" modpath ";" ;
@@ -1691,6 +1781,7 @@ modpath     = name { "." name } ;
 
 declaration = [ "private" ] ( function | struct | class | enum | interface | global ) ;
 global      = [ "fixed" ] type name "=" expr ";" ;
+test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" params ")" ) block ;
 
 function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" { contract } body ;
 params      = param { "," param } ;

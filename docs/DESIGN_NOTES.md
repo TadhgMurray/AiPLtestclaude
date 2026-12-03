@@ -1,7 +1,8 @@
 # Design notes
 
 Proposals for CSafe after version 1, written in answer to the review logged in
-[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided.** Each
+[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
+which is marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -15,7 +16,7 @@ In the order I would do them:
 | D1 | Prove the standard library once; give the prover a step budget | Review row 7 (build time) | Medium | Do first |
 | G1 | A proof ratchet: fail the build when a proved obligation becomes a checked one | Row 2 (keeps it true over time) | Small | Do |
 | R1 | `using` blocks and a `Closable` interface | Row 6 (cleanup) | Medium | Do |
-| T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Do |
+| T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Done |
 | Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
 | C2 | Threads in natively built programs | Row 5 | Medium | Do |
 | T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
@@ -99,6 +100,40 @@ void test_parse_empty() {
 
 **Cost.** The runner is generated CSafe plus a small driver. Random values need a
 generator per type, derived by the compiler.
+
+**Done**, in a different form (SPEC §17.6). The owner chose test blocks over functions
+named `test_*`:
+
+```
+test "parse the empty text" {
+    check (parse("") == Err(ParseError.Empty));
+}
+```
+
+- A test is written next to the code, has a name in text, and is checked and proved like
+  a function, but has no name to call and is left out of what `build` and `run` make. It
+  can use the `private` declarations of its file. `test` and `stops` stay ordinary names.
+- `csafe test FILE [FILTER]` builds one program whose `main` runs the test its first
+  argument numbers, then runs it once per test, each in a process of its own with a time
+  limit. It prints `ok` or `FAILED` per test in file order, with the report of a failed
+  one under it, and the exit status says whether all passed. `--imports` adds the tests
+  of the imported modules.
+- `stops` (with text the message must contain, if wanted) marks a test that must stop.
+- What a test prints is shown only when it fails.
+- Tests are not built with `--checked` unless it is given: the run should behave as the
+  program will. `CSAFE_FLAGS="--checked"` runs the test files that way in the test suite.
+- Random inputs are per test, not per function: `test "insert keeps the order" for
+  (int[] xs, int x) { ... }`. The inputs are made at random from a fixed seed (whole
+  numbers, truth values, decimals, characters, text, and lists of these), from small to
+  larger, and printed at the start of the run, so a failed run shows them. An input that
+  breaks the `requires` of a function the test calls is not used. Such a test is built
+  with `--trace`, so that the stop says whether the `requires` failed in a call made by
+  the test itself (input not used) or deeper down (a failure). Not built: inputs made to
+  meet a `requires` by construction (a sorted list is found by chance, about one try in
+  three for short lists), shrinking a failing input, inputs of structs and enums, and
+  `--random` over every function without a test.
+- `///` comments and `csafe doc` (SPEC §17.7) came with it: the public declarations with
+  their contracts and comments, as Markdown.
 
 ### T2–T5. Formatter, editor support, packages, debugger
 

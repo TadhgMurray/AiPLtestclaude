@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 21,531 lines of C and
+and `strict` code must be proved in full. The compiler is 22,161 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 374 conformance tests pass in each of five set-ups: through C, natively, each of
+The 398 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (12 tests) cannot be built natively and are left out there.
 
@@ -61,6 +61,8 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex<T>` with `lock`, `Atomic<int>`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |
 | Foreign code | `import c` (headers, libraries, inline expressions), `import cpp` (through a generated wrapper), `import python` (any module or pip package; the interpreter is built in). Foreign code is trusted and listed by `--explain` | §15 |
 | Modules | One file is one module; `import m`, `import a, B from m`, `private`; cycles allowed | §14 |
+| Tests | `test "name" { ... }` next to the code, checked and proved but left out of the program; `stops` for a test that must stop; `for (int[] xs, int x)` for made-up inputs, with the `requires` of what the test calls deciding which inputs are used | §17.6 |
+| Documentation | `///` lines before a declaration, printed by `csafe doc` with the signatures and contracts | §3.2, §17.7 |
 
 ### 2.2 The prover
 
@@ -77,18 +79,18 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 
 | | |
 |---|---|
-| Commands | `csafe build FILE [-o OUT]`, `csafe run FILE [ARGS]`, `csafe check FILE` |
+| Commands | `csafe build FILE [-o OUT]`, `csafe run FILE [ARGS]`, `csafe check FILE`, `csafe test FILE [FILTER]` (each test in a process of its own, with a time limit; `--imports` for the tests of imported modules), `csafe doc FILE` (Markdown) |
 | Code generators | `--backend c` (the default: one C file, built by clang) and `--backend native` (the compiler writes the executable itself, no other tool). They must give the same output, the same stops and the same reports; the tests run under both |
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 374: 159 programs that must run and print exactly their output, 108 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 398: 160 programs that must run and print exactly their output, 121 that must be refused with exactly their message, 54 that must stop (9 with their whole report), 45 message tests, 8 proof reports, 9 files whose `csafe test` output is compared whole, 1 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons |
 | Benchmarks | Six programs, each in CSafe and C++ (`bench/run.sh`) |
 
 ### 2.4 The standard library
 
-Written in CSafe (`lib/`, 1,166 lines), except for a few built-ins of the compiler.
+Written in CSafe (`lib/`, 1,215 lines), except for a few built-ins of the compiler.
 
 | | |
 |---|---|
@@ -133,8 +135,9 @@ allocation for every short string (`words`).
 | Threads in natively built programs | Parallel code runs on one thread there; proposal C2 | README |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
-| Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.7 |
-| `csafe test`, a formatter, editor support beyond JSON messages, packages, line numbers for a debugger | Not built; proposals T1–T5 | DESIGN_NOTES |
+| Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.9 |
+| A formatter, editor support beyond JSON messages, packages, line numbers for a debugger | Not built; proposals T2–T5 | DESIGN_NOTES |
+| Made-up inputs that meet a `requires` by construction, smaller failing inputs (shrinking), inputs of structs and enums | Not built: inputs are made at random and those that do not meet a `requires` are left out | SPEC §17.6 |
 | Fast builds: the standard library is proved again in every build (13.2 s against 0.7 s without the prover, over 168 programs) | Known; proposal D1 | DESIGN_NOTES D1 |
 | In messages: recovery inside a statement, parsing a file that has a mistake in its characters, markers over several lines, error numbers, fixes an editor can apply | Open | ERRORS §13 |
 | In stop reports: the values that failed a contract, the operands of an overflow; the calls without `--trace` | Open | ERRORS §13 |
@@ -147,14 +150,14 @@ unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
 ## 4. Plans, in order
 
 These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
-document recommends. None is started; none is decided.
+document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6;
+none of the others is started or decided.
 
 | # | Plan | Why | Size |
 |---|---|---|---|
 | D1 | Prove the standard library once and store the result; a step budget for each obligation | Build time: almost all of it is the library proved again | Medium |
 | G1 | A proof ratchet: the build fails when something that was proved becomes checked | Keeps "proved" true as the code changes | Small |
 | R1 | `using (File f = …) { }` and a `Closable` interface | Files and locks that close themselves, with no hidden code | Medium |
-| T1 | `csafe test`: functions named `test_*`, each in its own process, with `requires` as the oracle for random inputs | The first tool people ask for | Medium |
 | Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
 | C2 | Threads in natively built programs | The two generators would differ only in speed | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
@@ -204,6 +207,7 @@ on every test. It is frozen there, by decision of 3 December 2026. What it lacks
 - stop reports with the line of source and the marker (the programs it builds print the first line only);
 - `--trace`;
 - the marker of a `check` or an `assert` reaching to the end of its condition;
-- `--trace` and `--leak-check` in the usage text.
+- `--trace` and `--leak-check` in the usage text;
+- test blocks, `csafe test`, `///` comments and `csafe doc`.
 
 Everything later will be added to this list rather than to `asm/`.

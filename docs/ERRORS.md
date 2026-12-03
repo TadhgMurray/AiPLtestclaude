@@ -412,6 +412,8 @@ Messages are tested on their own:
   program): calls through a method, an interface and a function value, a function that
   calls itself, a chain longer than the list shows, and a stream read inside a parallel
   loop. The tests are run with both code generators, which must print the same report.
+- Every file in `tests/test` with a `NAME.out` is run by `csafe test`, and everything it
+  prints, the reports of failed tests included, must be exactly that file.
 - After changing a message: `tests/update_messages.sh` rewrites the expected files,
   and the change is then read in `git diff` like any other. A wording that reads badly
   in the diff reads badly in the terminal.
