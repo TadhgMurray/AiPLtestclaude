@@ -1,6 +1,6 @@
 // N-queens as a lazy stream of solutions, plus a few lazy sequences.
 //
-// Shows: generators (`stream<T>`, `yield`), a recursive generator, lazy and
+// Shows: generators (`stream[T]`, `yield`), a recursive generator, lazy and
 // endless streams (primes, fibonacci), generic stream helpers (`take`,
 // `keep`, `each`), lambdas passed to generics, comprehensions, `zip`,
 // `for i, x in stream`, and `s.next()` for pulling one value by hand.
@@ -10,7 +10,7 @@
 
 // All ways to put queens on the first rows of an n x n board. `cols[r]` is the
 // column of the queen in row r. Rows are filled one at a time.
-stream<int[]> place(int n, int[] cols) {
+stream[int[]] place(int n, int[] cols) {
     fixed row = len(cols);
     if (row == n) {
         yield cols;
@@ -45,12 +45,12 @@ string board(int[] cols) {
 
 // ---------------------------------------------------------------- lazy sequences
 
-stream<int> naturals(int from) {
+stream[int] naturals(int from) {
     int n = from;
     while (true) { yield n; n++; }
 }
 
-stream<int> primes() {
+stream[int] primes() {
     int[] found = [];
     for n in naturals(2) {
         bool prime = true;
@@ -65,7 +65,7 @@ stream<int> primes() {
     }
 }
 
-stream<int> fibonacci() {
+stream[int] fibonacci() {
     int a = 0;
     int b = 1;
     while (true) {
@@ -74,20 +74,20 @@ stream<int> fibonacci() {
     }
 }
 
-stream<T> take<T>(stream<T> s, int count) {
+stream[T] take(stream[T] s, int count) {
     for i, x in s {
         if (i >= count) { return; }
         yield x;
     }
 }
 
-stream<T> keep<T>(stream<T> s, (T => bool) test) {
+stream[T] keep(stream[T] s, (T => bool) test) {
     for x in s {
         if (test(x)) { yield x; }
     }
 }
 
-stream<U> each<T, U>(stream<T> s, (T => U) f) {
+stream[U] each[T, U](stream[T] s, (T => U) f) {
     for x in s { yield f(x); }
 }
 

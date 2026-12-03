@@ -28,7 +28,7 @@ class Account : Describable {
     }
 
     // Money can only leave if it is there: the failure is a value, not a crash.
-    Result<int, string> withdraw(int amount) requires amount > 0 {
+    Result[int, string] withdraw(int amount) requires amount > 0 {
         if (amount > available()) {
             return Err("{owner}: cannot withdraw {money(amount)}, only {money(available())} available");
         }
@@ -73,7 +73,7 @@ class Current : Account {
 
     override int available() { return balance + overdraft_limit - overdrawn; }
 
-    override Result<int, string> withdraw(int amount) {
+    override Result[int, string] withdraw(int amount) {
         if (amount > available()) {
             return Err("{owner}: refused {money(amount)}, limit is {money(overdraft_limit)}");
         }
@@ -94,7 +94,7 @@ string money(int cents) {
     return "${cents / 100}.{c < 10 ? "0" : ""}{c}";
 }
 
-Result<bool, string> transfer(Account from, Account to, int amount) requires amount > 0 && amount <= 1000000000 {
+Result[bool, string] transfer(Account from, Account to, int amount) requires amount > 0 && amount <= 1000000000 {
     fixed _left = try from.withdraw(amount);
     to.deposit(amount);
     return Ok(true);
@@ -111,7 +111,7 @@ class Dice {
 }
 
 void main() {
-    map<string, Account> bank = {};
+    map[string, Account] bank = {};
     bank["ada"] = Savings("ada", 100000, 25);
     bank["bob"] = Current("bob", 5000, 20000);
     bank["cy"] = Account("cy", 0);

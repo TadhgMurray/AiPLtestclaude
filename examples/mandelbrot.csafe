@@ -35,7 +35,7 @@ string glyph(int n) {
     return shades[k..k + 1];
 }
 
-Result<int, string> write_ppm(string path, int[] counts) {
+Result[int, string] write_ppm(string path, int[] counts) {
     string body = "P3\n{width} {height}\n255\n";
     for n in counts {
         fixed r = n >= max_iter ? 0 : (n * 9) % 256;
@@ -78,7 +78,7 @@ int main(string[] args) {
     print("{inside} of {len(counts)} points never escaped; {work} iterations in all; slowest escape {slowest}");
 
     // A shared structure needs a Mutex: a histogram of escape times by decade.
-    fixed Mutex<map<int, int>> histogram = Mutex({});
+    fixed Mutex[map[int, int]] histogram = Mutex({});
     parallel for y in 0..height {
         for x in 0..width {
             fixed bucket = counts[y * width + x] / 50;

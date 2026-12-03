@@ -20,8 +20,8 @@ enum Command {
 
 struct Game {
     Room room;
-    set<string> bag;
-    set<string> opened;       // things already unlocked
+    set[string] bag;
+    set[string] opened;       // things already unlocked
     int moves;
     bool won;
 }
@@ -48,7 +48,7 @@ Room? exit(Room from, string dir) {
 }
 
 // What lies on the floor of each room at the start.
-map<string, Room> items = {"lamp": Cellar, "book": Library, "key": Garden, "crown": Vault};
+map[string, Room] items = {"lamp": Cellar, "book": Library, "key": Garden, "crown": Vault};
 
 Command parse(string line) {
     fixed words = line.trim().lower().split(" ");

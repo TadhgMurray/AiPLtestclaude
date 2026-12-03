@@ -71,7 +71,7 @@ int main() {
     if (case (odd) { | 5 => true; | _ => false; }) { print("five odd"); }
 
     // a map or set value goes in parentheses, since `{` after `=>` starts a block
-    map<string, int> counts = case (odd) { | 0 => ({}); | n => ({"odd": n}); };
+    map[string, int] counts = case (odd) { | 0 => ({}); | n => ({"odd": n}); };
     print(counts);
     return 0;
 }

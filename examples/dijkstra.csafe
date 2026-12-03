@@ -1,6 +1,6 @@
 // Shortest paths in a road map (Dijkstra) with a generic binary heap.
 //
-// Shows: a generic class (`Heap<T: Ordered>`), maps of lists, sets, tuples
+// Shows: a generic class (`Heap[T: Ordered]`), maps of lists, sets, tuples
 // as heap entries, optionals (`prev.get(...)`), parsing text with `split`,
 // `Result`/`try` for bad input, command-line arguments.
 //
@@ -8,7 +8,7 @@
 //       csafe run examples/dijkstra.csafe Oslo Lund       (another route)
 
 // A min-heap kept in a list: the smallest element is `items[0]`.
-class Heap<T: Ordered> {
+class Heap[T: Ordered] {
     T[] items = [];
 
     int size() { return len(items); }
@@ -53,8 +53,8 @@ struct Road {
 }
 
 // "Oslo Lund 590" per line; roads go both ways.
-Result<map<string, Road[]>, string> parse_map(string[] text) {
-    map<string, Road[]> graph = {};
+Result[map[string, Road[]], string] parse_map(string[] text) {
+    map[string, Road[]] graph = {};
     for n, line in text {
         fixed parts = line.trim().split(" ");
         if (len(parts) == 1 && len(parts[0]) == 0) { continue; }
@@ -70,11 +70,11 @@ Result<map<string, Road[]>, string> parse_map(string[] text) {
 }
 
 // Distance to every city reachable from `start`, and the city we came from.
-(map<string, int>, map<string, string>) dijkstra(map<string, Road[]> graph, string start) {
-    map<string, int> dist = {start: 0};
-    map<string, string> prev = {};
-    set<string> done = {};
-    fixed queue = Heap<(int, string)>{};
+(map[string, int], map[string, string]) dijkstra(map[string, Road[]] graph, string start) {
+    map[string, int] dist = {start: 0};
+    map[string, string] prev = {};
+    set[string] done = {};
+    fixed queue = Heap[(int, string)]{};
     queue.push((0, start));
     while (queue.size() > 0) {
         fixed top = queue.pop();
@@ -96,7 +96,7 @@ Result<map<string, Road[]>, string> parse_map(string[] text) {
     return (dist, prev);
 }
 
-string[] path_to(map<string, string> prev, string start, string goal) {
+string[] path_to(map[string, string] prev, string start, string goal) {
     string[] path = [goal];
     string at = goal;
     while (at != start) {
@@ -129,7 +129,7 @@ int main(string[] args) {
     fixed goal = len(args) > 1 ? args[1] : "Hamburg";
 
     // the heap works on any ordered type
-    fixed h = Heap<int>{};
+    fixed h = Heap[int]{};
     for x in [5, 3, 8, 1, 9, 2] { h.push(x); }
     string[] order = [];
     while (h.size() > 0) { order.push(string(h.pop() ?? -1)); }

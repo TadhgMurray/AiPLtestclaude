@@ -2631,7 +2631,7 @@ static Stmt *test_inputs(Parser *p, Tops *tops, FuncDecl *f) {
     const char *text = sb_str(&b);
     int file = src_add(xfmt("%s (the inputs of test \"%s\")", src_path(p->mod->file), f->test_name), text);
     TokenList sub = lex(file, text, strlen(text), 1, 1);
-    Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, {0}, false, p->mod, p->rec, p->member_rec, p->top_rec, p->quiet };
+    Parser sp_ = { sub.data, sub.len, 0, p->spec, p->spec_jmp, false, p->mod, p->rec, p->member_rec, p->top_rec, p->quiet };
     sp_.cur_fn = f;
     Stmt *s = parse_block(&sp_);
     // the module the inputs come from, once per file

@@ -23,8 +23,8 @@ string[] words_of(string text) {
     return out;
 }
 
-map<string, int> count_words(string[] words, set<string> ignore) {
-    map<string, int> counts = {};
+map[string, int] count_words(string[] words, set[string] ignore) {
+    map[string, int] counts = {};
     for w in words {
         if (w in ignore) { continue; }
         counts[w] = (counts.get(w) ?? 0) + 1;
@@ -33,7 +33,7 @@ map<string, int> count_words(string[] words, set<string> ignore) {
 }
 
 // The `n` most frequent words, ties broken alphabetically.
-(string, int)[] top(map<string, int> counts, int n) {
+(string, int)[] top(map[string, int] counts, int n) {
     // sort (-count, word) pairs: the smallest is the most frequent
     fixed keyed = [(-c, w) for w, c in counts];
     fixed best = sorted(keyed);
@@ -41,7 +41,7 @@ map<string, int> count_words(string[] words, set<string> ignore) {
     return [(w, -c) for (c, w) in best[0..k]];
 }
 
-Result<int, string> report(string path, int n) {
+Result[int, string] report(string path, int n) {
     fixed text = try fs.read_file(path);
     fixed lines = try fs.read_lines(path);
     fixed words = words_of(text);
@@ -60,7 +60,7 @@ Result<int, string> report(string path, int n) {
     print("{len(once)} words occur only once, e.g. {sorted(once.items())[0..4]}");
 
     // words grouped by length, as a map of lists
-    map<int, string[]> by_len = {};
+    map[int, string[]] by_len = {};
     for w in sorted(counts.keys()) {
         if (!(len(w) in by_len)) { by_len[len(w)] = []; }
         by_len[len(w)].push(w);

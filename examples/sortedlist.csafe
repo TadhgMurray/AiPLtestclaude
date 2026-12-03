@@ -11,7 +11,7 @@
 // Binary search on the half-open window [lo, hi): the first position in it where
 // `target` could go. Written as a recursion because the prover follows each
 // branch of an `if` separately but cannot yet merge them at the end of a loop body.
-strict int search<T: Ordered>(T[] xs, T target, int lo, int hi)
+strict int search(T[] xs, T target, int lo, int hi) where T: Ordered
     requires 0 <= lo <= hi <= len(xs)
     ensures lo <= result <= hi
     decreases hi - lo
@@ -23,21 +23,21 @@ strict int search<T: Ordered>(T[] xs, T target, int lo, int hi)
 }
 
 // The first position where `target` could be inserted and keep the list in order.
-strict int lower_bound<T: Ordered>(T[] xs, T target)
+strict int lower_bound(T[] xs, T target) where T: Ordered
     ensures 0 <= result <= len(xs)
 {
     return search(xs, target, 0, len(xs));
 }
 
 // Where `target` is, or `none`.
-strict int? find<T: Ordered>(T[] xs, T target) {
+strict int? find(T[] xs, T target) where T: Ordered {
     fixed i = lower_bound(xs, target);
     if (i < len(xs) && xs[i] == target) { return i; }
     return none;
 }
 
 // Insert keeping the order; the list grows by exactly one.
-strict void insert_sorted<T: Ordered>(ref T[] xs, T v)
+strict void insert_sorted(ref T[] xs, T v) where T: Ordered
     ensures len(xs) == old(len(xs)) + 1
 {
     fixed i = lower_bound(xs, v);
@@ -45,7 +45,7 @@ strict void insert_sorted<T: Ordered>(ref T[] xs, T v)
 }
 
 // Remove one copy of `v` if present; says whether it did.
-strict bool remove_sorted<T: Ordered>(ref T[] xs, T v)
+strict bool remove_sorted(ref T[] xs, T v) where T: Ordered
     ensures len(xs) == old(len(xs)) || len(xs) == old(len(xs)) - 1
 {
     fixed i = lower_bound(xs, v);
@@ -57,12 +57,12 @@ strict bool remove_sorted<T: Ordered>(ref T[] xs, T v)
 }
 
 // The k-th smallest element (k counts from 0).
-strict T nth<T>(T[] xs, int k) requires 0 <= k < len(xs) {
+strict T nth(T[] xs, int k) requires 0 <= k < len(xs) {
     return xs[k];
 }
 
 // How many elements lie in the half-open interval [lo, hi).
-strict int count_between<T: Ordered>(T[] xs, T lo, T hi)
+strict int count_between(T[] xs, T lo, T hi) where T: Ordered
     ensures 0 <= result <= len(xs)
 {
     fixed a = lower_bound(xs, lo);
@@ -96,7 +96,7 @@ strict int[] merge(int[] a, int[] b) ensures len(result) == len(a) + len(b) {
     return merge_from(a, b, 0, 0, []);
 }
 
-bool is_sorted<T: Ordered>(T[] xs) {
+bool is_sorted(T[] xs) where T: Ordered {
     for i in 1..len(xs) {
         if (xs[i] < xs[i - 1]) { return false; }
     }

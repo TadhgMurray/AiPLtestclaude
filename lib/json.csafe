@@ -18,7 +18,7 @@ enum Json {
     Num(float value),
     Str(string value),
     Arr(Json[] items),
-    Obj(map<string, Json> fields)
+    Obj(map[string, Json] fields)
 }
 
 // Arrays and objects may be nested this deep when reading; deeper text is an `Err`, so that
@@ -126,7 +126,7 @@ private bool is_digit(int c) {
 }
 
 // The string that starts at the opening quote at `pos`. On success `pos` is after the closing quote.
-private Result<string, string> read_string(string text, ref int pos)
+private Result[string, string] read_string(string text, ref int pos)
     requires 0 <= pos <= len(text)
     ensures 0 <= pos <= len(text)
 {
@@ -192,7 +192,7 @@ private Result<string, string> read_string(string text, ref int pos)
 }
 
 // The number that starts at `pos` (a `-` or a digit).
-private Result<Json, string> read_number(string text, ref int pos)
+private Result[Json, string] read_number(string text, ref int pos)
     requires 0 <= pos <= len(text)
     ensures 0 <= pos <= len(text)
 {
@@ -244,7 +244,7 @@ private Result<Json, string> read_number(string text, ref int pos)
     return Ok(Num(x));
 }
 
-private Result<Json, string> read_array(string text, ref int pos, int depth)
+private Result[Json, string] read_array(string text, ref int pos, int depth)
     requires 0 <= pos <= len(text)
     ensures 0 <= pos <= len(text)
 {
@@ -269,11 +269,11 @@ private Result<Json, string> read_array(string text, ref int pos, int depth)
     }
 }
 
-private Result<Json, string> read_object(string text, ref int pos, int depth)
+private Result[Json, string] read_object(string text, ref int pos, int depth)
     requires 0 <= pos <= len(text)
     ensures 0 <= pos <= len(text)
 {
-    map<string, Json> fields = {};
+    map[string, Json] fields = {};
     pos = skip_space(text, pos + 1);
     if (peek(text, pos) == 125) {
         pos++;
@@ -303,7 +303,7 @@ private Result<Json, string> read_object(string text, ref int pos, int depth)
     }
 }
 
-private Result<Json, string> read_value(string text, ref int pos, int depth)
+private Result[Json, string] read_value(string text, ref int pos, int depth)
     requires 0 <= pos <= len(text)
     ensures 0 <= pos <= len(text)
 {
@@ -341,7 +341,7 @@ private Result<Json, string> read_value(string text, ref int pos, int depth)
 
 // Reads one JSON value; nothing but white space may follow it.
 // An error says where (line and column, counted from 1) and what was expected.
-Result<Json, string> parse(string text) {
+Result[Json, string] parse(string text) {
     int pos = skip_space(text, 0);
     fixed v = try read_value(text, ref pos, 0);
     pos = skip_space(text, pos);
@@ -525,7 +525,7 @@ Json[]? as_list(Json v) {
     | _ => return none;
 }
 
-map<string, Json>? as_map(Json v) {
+map[string, Json]? as_map(Json v) {
     | Obj(fields) => return fields;
     | _ => return none;
 }

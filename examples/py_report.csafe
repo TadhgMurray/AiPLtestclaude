@@ -32,7 +32,7 @@ void main() {
     ];
 
     // CSafe lists and maps are converted to Python objects on the way in
-    map<string, int[]> by_name = {};
+    map[string, int[]] by_name = {};
     for s in class_list { by_name[s.name] = s.scores; }
     fixed string text = json.dumps(by_name);
     print("as JSON: {text}");

@@ -80,7 +80,7 @@ Board step(Board b) {
     return Board { w: w, h: h, cells: next };
 }
 
-stream<Board> generations(Board start) {
+stream[Board] generations(Board start) {
     Board b = start;
     while (true) {
         yield b;

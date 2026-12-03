@@ -22,7 +22,7 @@ enum Op {
 
 bool is_op_char(char c) { return c in "+-<>.,[]"; }
 
-Result<Op[], string> compile(string source) {
+Result[Op[], string] compile(string source) {
     Op[] code = [];
     int[] open = [];                       // positions of unmatched `[`
     fixed chars = [c for c in source if is_op_char(c)];
@@ -62,7 +62,7 @@ Result<Op[], string> compile(string source) {
 }
 
 // Run the program. Returns what it printed and how many instructions it took.
-Result<(string, int), string> run(Op[] code, byte[] input, int limit) {
+Result[(string, int), string] run(Op[] code, byte[] input, int limit) {
     byte[] tape = [byte(0)] * 300;
     int head = 0;
     int pc = 0;
