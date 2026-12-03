@@ -168,6 +168,7 @@ CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_comp(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_try(FnCtx *ctx, Expr *e);
 CExpr *check_conv(FnCtx *ctx, Expr *e);
+CExpr *range_step(FnCtx *ctx, Expr *step_ast, int *sign);   // the step of `a..b by s`, worked out once
 void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter, bool is_ref, Loc loc, void (*body)(FnCtx *, void *), void *arg);
 void ctor_after_super(FnCtx *ctx, Loc loc);
 

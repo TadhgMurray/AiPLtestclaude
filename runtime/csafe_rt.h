@@ -297,7 +297,8 @@ static __attribute__((noreturn, cold)) void cs_stop_slice(int64_t a, int64_t b, 
 static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(loc, "internal error: reached code the compiler believed unreachable"); }
 
 static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "requires failed", "ensures failed", "invariant failed", "internal error",
-                                             "decreases failed: this loop or recursion is not getting closer to its end" };
+                                             "decreases failed: this loop or recursion is not getting closer to its end",
+                                             "the step of the range is 0" };
 static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
 
 static inline __attribute__((malloc)) void *cs_alloc(size_t n) {

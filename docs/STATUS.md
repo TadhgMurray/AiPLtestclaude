@@ -44,7 +44,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Basic types | `int` (64 bits), `float`, `bool`, `string`, `char` (a code point), `byte`; sized `i8`…`u64`, `f32`, `f64` | §4.1 |
 | Arithmetic | Overflow never wraps silently: it is proved impossible or it stops. Wrapping operators `+%` `-%` `*%` where wrapping is meant. Conversions only where nothing is lost; the others are written (`i32(n)`) and checked | §4.2 |
 | Text | UTF-8, immutable; `"{expr}"` with formats (`:.2`, `:8`, `:x`); text on several lines between `"""` (indentation removed); raw text `r"..."` and `r"""..."""` where `\` and `{` mean themselves; `len` and indexes count bytes, `for c in s` gives characters; a slice may not cut a character | §3.5, §4.3, §9.6 |
-| Collections | Lists `T[]`, `map[K,V]`, `set[T]` (insertion order, the same every run), tuples, ranges `a..b`, slices, comprehensions | §4.4–4.8, §9.5 |
+| Collections | Lists `T[]`, `map[K,V]`, `set[T]` (insertion order, the same every run), tuples, ranges `a..b` and, in `for`, with a step (`10..0 by -1`), slices, comprehensions | §4.4–4.8, §9.5 |
 | Optionals | `T?`, `none`, `??`; the compiler follows tests (`if (x != none)`) so no unwrapping is written | §4.7 |
 | Values and sharing | Everything is a value and is copied on assignment (cheaply: storage is shared until one side changes it), except class instances, which are shared | §4.10, §12.2 |
 | Variables | Typed or `var`; `fixed` for what never changes (deep for values); no reuse of a visible name; assigned on every path before use | §6 |

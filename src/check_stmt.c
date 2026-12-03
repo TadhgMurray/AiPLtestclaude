@@ -321,6 +321,76 @@ static void lock_root(CExpr *iter, bool on) {
     if (iter && iter->kind == CE_VAR && !iter->var->is_tmp) iter->var->locked = on;
 }
 
+// The step of `a..b by s`, worked out once. `*sign` is 1 or -1 when the step is a literal,
+// and 0 when it is known only when running; such a step is tested for 0, an obligation like
+// a divisor. NULL after an error.
+CExpr *range_step(FnCtx *ctx, Expr *step_ast, int *sign) {
+    Expr *lit = step_ast;
+    bool neg = false;
+    if (lit->kind == E_UNARY && lit->op == T_MINUS) { neg = true; lit = lit->a; }
+    if (lit->kind == E_INT && lit->ival <= (uint64_t)INT64_MAX) {
+        int64_t k = neg ? -(int64_t)lit->ival : (int64_t)lit->ival;
+        if (k == 0) { error_at(step_ast->loc, "the step of a range cannot be 0"); return NULL; }
+        *sign = k > 0 ? 1 : -1;
+        return ce_int(k, t_int, step_ast->loc);
+    }
+    *sign = 0;
+    CExpr *s = check_expr_to(ctx, step_ast, t_int, "the step of the range");
+    if (s->type->kind == TY_ERROR) return NULL;
+    CVar *v = new_tmp(ctx, t_int);
+    emit(ctx, cs_let(v, s, step_ast->loc));
+    emit(ctx, cs_check(ce_cmp(OP_NE, ce_var(v, step_ast->loc), ce_int(0, t_int, step_ast->loc), step_ast->loc), STOP_STEP, NULL, step_ast->loc));
+    return ce_var(v, step_ast->loc);
+}
+
+static CExpr *ce_or(CExpr *a, CExpr *b) {
+    CExpr *e = ce_new(CE_OR, t_bool, a->loc);
+    e->a = a;
+    e->b = b;
+    return e;
+}
+
+static CExpr *ce_choose(CExpr *c, CExpr *a, CExpr *b, Type *t, Loc loc) {
+    CExpr *e = ce_new(CE_COND, t, loc);
+    e->a = c;
+    e->b = a;
+    e->c = b;
+    return e;
+}
+
+static CExpr *unchecked(int op, CExpr *a, CExpr *b, Loc loc) {
+    CExpr *e = ce_bin(op, a, b, t_int, loc);
+    e->checked = false;
+    return e;
+}
+
+// Going on in `a..b by s` from `i`, with `n` the end: whether i comes before the end, and
+// the next i. With s > 0 that is `i < n` and, as long as i + s < n, i + s; with s < 0 it is
+// the same the other way round. When the next value would pass the end, i becomes the end,
+// so the last step cannot overflow. (`n - s` is worked out only where it fits.)
+static void range_step_parts(CVar *i, CVar *n, CExpr *s, int sign, CExpr **cond, CExpr **next, Loc loc) {
+#define I ce_var(i, loc)
+#define N ce_var(n, loc)
+#define S ce_copy(s)
+    CExpr *up_cond = ce_cmp(OP_LT, I, N, loc);
+    CExpr *down_cond = ce_cmp(OP_GT, I, N, loc);
+    // s > 0: n >= INT_MIN + s && i < n - s;  s < 0: n <= INT_MAX + s && i > n - s
+    CExpr *up_go = sign < 0 ? NULL : ce_and(ce_cmp(OP_GE, N, s->kind == CE_INT ? ce_int(INT64_MIN + s->ival, t_int, loc) : unchecked(OP_ADD, ce_int(INT64_MIN, t_int, loc), S, loc), loc),
+                          ce_cmp(OP_LT, I, unchecked(OP_SUB, N, S, loc), loc));
+    CExpr *down_go = sign > 0 ? NULL : ce_and(ce_cmp(OP_LE, N, s->kind == CE_INT ? ce_int(INT64_MAX + s->ival, t_int, loc) : unchecked(OP_ADD, ce_int(INT64_MAX, t_int, loc), S, loc), loc),
+                            ce_cmp(OP_GT, I, unchecked(OP_SUB, N, S, loc), loc));
+    CExpr *pos = ce_cmp(OP_GT, S, ce_int(0, t_int, loc), loc);
+    if (sign > 0) { *cond = up_cond; *next = ce_choose(up_go, unchecked(OP_ADD, I, S, loc), N, t_int, loc); }
+    else if (sign < 0) { *cond = down_cond; *next = ce_choose(down_go, unchecked(OP_ADD, I, S, loc), N, t_int, loc); }
+    else {
+        *cond = ce_or(ce_and(pos, up_cond), ce_and(ce_cmp(OP_LT, S, ce_int(0, t_int, loc), loc), down_cond));
+        *next = ce_choose(ce_choose(ce_copy(pos), up_go, down_go, t_bool, loc), unchecked(OP_ADD, I, S, loc), N, t_int, loc);
+    }
+#undef I
+#undef N
+#undef S
+}
+
 static void declare_loop_var(FnCtx *ctx, const char *name, CExpr *value, Loc loc) {
     CVar *v = declare_local(ctx, name, value->type, loc, true, true);
     v->used = true;
@@ -364,7 +434,11 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         pop_scope(ctx);
         ctx->out = save;
     } else {
+        // `a..b by s`: the range without its step, which is worked out after it
+        Expr *step_ast = iter_ast->kind == E_RANGE ? iter_ast->c : NULL;
+        if (step_ast) iter_ast->c = NULL;
         CExpr *iter = check_expr(ctx, iter_ast, NULL);
+        if (step_ast) iter_ast->c = step_ast;
         Type *it = iter->type;
         if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
@@ -438,6 +512,14 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             }
             emit(ctx, cs_let(i, lo, loc));
             emit(ctx, cs_let(n, hi, loc));
+            if (step_ast) {
+                int sign;
+                CExpr *st = range_step(ctx, step_ast, &sign);
+                if (!st) { pop_scope(ctx); return; }
+                CExpr *next;
+                range_step_parts(i, n, st, sign, &loop->e, &next, loc);
+                vec_push(step, cs_assign(ce_var(i, loc), next, loc));
+            }
         } else {
             src = new_tmp(ctx, it);
             src->is_snapshot = true;
@@ -450,12 +532,14 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
                 emit(ctx, cs_let(clen, ce_int(1, t_int, loc), loc));
             }
         }
-        loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(n, loc), loc);
-        if (clen) {
-            CExpr *sum = ce_bin(OP_ADD, ce_var(i, loc), ce_var(clen, loc), t_int, loc);
-            sum->checked = false;
-            vec_push(step, cs_assign(ce_var(i, loc), sum, loc));
-        } else vec_push(step, cs_assign(ce_var(i, loc), unchecked_add(ce_var(i, loc), 1, loc), loc));
+        if (!step_ast) {                   // (a range with a step has its test and step already)
+            loop->e = ce_cmp(OP_LT, ce_var(i, loc), ce_var(n, loc), loc);
+            if (clen) {
+                CExpr *sum = ce_bin(OP_ADD, ce_var(i, loc), ce_var(clen, loc), t_int, loc);
+                sum->checked = false;
+                vec_push(step, cs_assign(ce_var(i, loc), sum, loc));
+            } else vec_push(step, cs_assign(ce_var(i, loc), unchecked_add(ce_var(i, loc), 1, loc), loc));
+        }
 
         f0 = ctx->flow;
         ctx->loop_depth++;

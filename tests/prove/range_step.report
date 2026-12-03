@@ -1,0 +1,8 @@
+range_step.csafe
+  every_other                1 obligation    1 proved
+  backwards                  2 obligations   2 proved
+  strided                    2 obligations   2 proved
+  any_step                   2 obligations   0 proved    2 checked  line 29: step, line 30: index
+  main                       5 obligations   2 proved    3 checked  line 37: overflow, line 37: overflow, line 37: overflow
+foreign code: none
+total: 12 obligations, 7 proved, 5 checked at run time

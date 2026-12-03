@@ -1,0 +1,7 @@
+s08_range_step_not_in_for.csafe:4:23: error: a range with a step can only be gone through by `for`: `for i in a..b by s`
+  |
+4 |     if (n in 0..10 by 2) { // ERROR
+  |                       ^
+  = help: to test a number against a step, use `%`, as in `n in 0..10 && n % 2 == 0`
+
+csafe: 1 error

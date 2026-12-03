@@ -1,0 +1,6 @@
+// Breaks 4.4 and 4.8: a slice has no step.
+int main() {
+    fixed xs = [1, 2, 3, 4, 5];
+    print(xs[0..5 by 2]); // ERROR
+    return 0;
+}

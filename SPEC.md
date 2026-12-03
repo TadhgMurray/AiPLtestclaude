@@ -170,7 +170,7 @@ void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test` and `stops` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops` and `by` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)).)
 
 A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine.
 
@@ -369,6 +369,20 @@ What is known about a variable from a test ends when the variable may have been 
 for i in 0..len(xs) { ... }
 if (i in 0..len(xs)) { ... }
 ```
+
+**A step.** In `for`, a range may have a step after `by`: `a..b by s` goes `a`, `a + s`, `a + 2s`, and so on, and stops before it reaches or passes `b`. With a negative step it counts down, and the end is again left out, as in `a..b`:
+
+```
+for i in 0..10 by 2 { ... }               // 0, 2, 4, 6, 8
+for i in 10..0 by -1 { ... }              // 10, 9, ..., 1
+for i in len(xs) - 1..-1 by -1 { ... }    // the positions of xs, last first
+```
+
+- When the start is already at or past the end, in the direction of the step, there are no passes.
+- The step is never 0. A literal 0 is an error; any other step is an obligation, like a divisor ([11.1](#111-obligations)).
+- The last step never overflows: a range that ends near the largest `int` stops there.
+- The loop variable stays between the start and the end, and the compiler knows it, so `xs[i]` in such a loop is proved as in a loop without a step.
+- A step works in every `for` over a range: loops, comprehensions and `parallel for`. A slice, a pattern and an `in` test have no step.
 
 ### 4.9 Function values
 
@@ -916,6 +930,7 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for i, x in xs { }` | Position and element of a list |
 | `for k, v in m { }` | Key and value of a map |
 | `for i in a..b { }` | The whole numbers from `a` up to but not including `b` |
+| `for i in a..b by s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
 | `for c in text { }` | The characters of a string |
 | `for x in stream { }` | The values of a stream |
 | `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
@@ -1196,6 +1211,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | `a << n`, `a >> n` | `0 <= n` and `n` is less than the number of bits |
 | `int(f)`, `i32(n)`, `byte(n)`, `char(n)` | The value fits the target type |
 | `xs * n` | `n >= 0` |
+| `for i in a..b by s` | `s != 0` |
 | Calling `f(...)` | `f`'s `requires` |
 | `return` | The function's `ensures` |
 | A loop with `invariant` | True before the loop and after every pass |
@@ -2021,7 +2037,7 @@ or          = and { "||" and } ;
 and         = compare { "&&" compare } ;
 compare     = range { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) range }
             | range "is" pattern { "|" pattern } ;
-range       = bitor [ ".." bitor ] ;
+range       = bitor [ ".." bitor [ "by" bitor ] ] ;     (a step only where `for` goes through it)
 bitor       = bitxor { "|" bitxor } ;
 bitxor      = bitand { "^" bitand } ;
 bitand      = shift { "&" shift } ;

@@ -1485,6 +1485,7 @@ static Expr *parse_postfix(Parser *p) {
             } else {
                 Expr *x = parse_expr(p);
                 if (x->kind == E_RANGE && !x->op) {      // op marks a parenthesized range
+                    if (x->c) perr(p, x->c->loc, "a slice has no step: `by` goes with a range in `for`\nhelp: take every other element with a loop: `[xs[i] for i in a..b by 2]`");
                     is_slice = true;
                     lo = x->a;
                     hi = x->b;
@@ -1600,6 +1601,10 @@ static Expr *parse_range(Parser *p) {
         Expr *e = mk_expr(E_RANGE, loc);
         e->a = l;
         if (!at(p, T_RBRACKET)) e->b = parse_bin(p, 0);
+        if (e->b && is_ident(p, "by")) {          // `a..b by s`: only `for` goes through it
+            p->pos++;
+            e->c = parse_bin(p, 0);
+        }
         return spanned(p, e, first);
     }
     return l;

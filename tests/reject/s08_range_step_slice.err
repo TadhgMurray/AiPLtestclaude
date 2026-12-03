@@ -1,0 +1,7 @@
+s08_range_step_slice.csafe:4:22: error: a slice has no step: `by` goes with a range in `for`
+  |
+4 |     print(xs[0..5 by 2]); // ERROR
+  |                      ^
+  = help: take every other element with a loop: `[xs[i] for i in a..b by 2]`
+
+csafe: 1 error

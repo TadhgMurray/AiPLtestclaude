@@ -1500,6 +1500,7 @@ CExpr *check_expr(FnCtx *ctx, Expr *e, Type *expected) {
     case E_QUANT: return check_quant(ctx, e);
     case E_RANGE: {
         if (!e->b) { error_at(loc, "a range needs an end: `a..b`"); return ce_error(loc); }
+        if (e->c) { error_at(e->c->loc, "a range with a step can only be gone through by `for`: `for i in a..b by s`\nhelp: to test a number against a step, use `%%`, as in `n in 0..10 && n %% 2 == 0`"); return ce_error(loc); }
         CExpr *r = ce_new(CE_RANGE, t_range, loc);
         r->a = check_expr_to(ctx, e->a, t_int, "the start of the range");
         r->b = check_expr_to(ctx, e->b, t_int, "the end of the range");

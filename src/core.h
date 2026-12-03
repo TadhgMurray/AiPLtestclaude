@@ -161,7 +161,8 @@ typedef enum {
 } Intr;
 
 typedef enum {
-    STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE, STOP_DECREASES
+    STOP_CHECK, STOP_ASSERT, STOP_REQUIRES, STOP_ENSURES, STOP_INVARIANT, STOP_UNREACHABLE, STOP_DECREASES,
+    STOP_STEP              // the step of `a..b by s` is 0
 } StopKind;
 // A CE_BLOCK that works out `forall (var in args[0]..args[1]) args[2]` (QUANT_ALL) or `exists` (QUANT_ANY)
 // carries the parts in `index`, `var` and `args`, for the prover; the statements run the loop.

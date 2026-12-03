@@ -184,11 +184,46 @@ static CStmt *combine_stmt(CVar *c, void *arg) {
 
 // ---------------------------------------------------------------- parallel for, parallel [...]
 
+static CExpr *cond_int(CExpr *c, CExpr *a, CExpr *b, Loc loc) {
+    CExpr *e = ce_new(CE_COND, t_int, loc);
+    e->a = c;
+    e->b = a;
+    e->c = b;
+    return e;
+}
+
+// How many passes `lo..hi by s` has: (hi - lo - 1) / s + 1 when s > 0 and hi > lo, the same
+// the other way round when s < 0, and otherwise none.
+static CExpr *range_count(CVar *lo, CVar *hi, CExpr *s, int sign, Loc loc) {
+    CExpr *up = NULL, *down = NULL;
+    if (sign >= 0) {
+        CExpr *d = ce_bin(OP_SUB, ce_bin(OP_SUB, ce_var(hi, loc), ce_var(lo, loc), t_int, loc), ce_int(1, t_int, loc), t_int, loc);
+        d->checked = false;
+        CExpr *q = ce_bin(OP_ADD, ce_bin(OP_DIV, d, ce_copy(s), t_int, loc), ce_int(1, t_int, loc), t_int, loc);
+        q->checked = false;
+        up = cond_int(ce_cmp(OP_GT, ce_var(hi, loc), ce_var(lo, loc), loc), q, ce_int(0, t_int, loc), loc);
+    }
+    if (sign <= 0) {
+        CExpr *d = ce_bin(OP_SUB, ce_bin(OP_SUB, ce_var(lo, loc), ce_var(hi, loc), t_int, loc), ce_int(1, t_int, loc), t_int, loc);
+        d->checked = false;
+        CExpr *m = s->kind == CE_INT ? ce_int(-s->ival, t_int, loc) : ce_bin(OP_SUB, ce_int(0, t_int, loc), ce_copy(s), t_int, loc);
+        CExpr *q = ce_bin(OP_ADD, ce_bin(OP_DIV, d, m, t_int, loc), ce_int(1, t_int, loc), t_int, loc);
+        q->checked = false;
+        down = cond_int(ce_cmp(OP_GT, ce_var(lo, loc), ce_var(hi, loc), loc), q, ce_int(0, t_int, loc), loc);
+    }
+    if (sign > 0) return up;
+    if (sign < 0) return down;
+    return cond_int(ce_cmp(OP_GT, ce_copy(s), ce_int(0, t_int, loc), loc), up, down, loc);
+}
+
 // Lowers a loop whose passes run as tasks. With `comp`, the passes build the list a
 // comprehension describes, and the variable holding that list is returned.
 static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVar *rv, int nrv, Stmt *stmt, Expr *comp, Type *want_elem) {
     program_uses_threads = true;
+    Expr *step_ast = iter_ast->kind == E_RANGE ? iter_ast->c : NULL;     // `a..b by s`: the step is worked out after the range
+    if (step_ast) iter_ast->c = NULL;
     CExpr *iter = check_expr(ctx, iter_ast, NULL);
+    if (step_ast) iter_ast->c = step_ast;
     Type *it = iter->type;
     if (it->kind == TY_ERROR || !par_allowed(ctx, loc)) return NULL;
     if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
@@ -201,6 +236,8 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
 
     // what is gone through, and how many passes there are
     CVar *src = NULL, *lo0 = NULL, *n = new_tmp(ctx, t_int);
+    CExpr *st = NULL;           // the step of `a..b by s`
+    int sign = 0;
     if (it->kind == TY_LIST) {
         src = new_tmp(ctx, it);
         src->is_snapshot = true;
@@ -219,11 +256,17 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
         }
         emit(ctx, cs_let(lo0, lo, loc));
         emit(ctx, cs_let(hi0, hi, loc));
-        CExpr *count = ce_new(CE_COND, t_int, loc);
-        count->a = ce_cmp(OP_GT, ce_var(hi0, loc), ce_var(lo0, loc), loc);
-        count->b = ce_bin(OP_SUB, ce_var(hi0, loc), ce_var(lo0, loc), t_int, loc);
-        count->c = ce_int(0, t_int, loc);
-        emit(ctx, cs_let(n, count, loc));
+        if (step_ast) {
+            st = range_step(ctx, step_ast, &sign);
+            if (!st) return NULL;
+            emit(ctx, cs_let(n, range_count(lo0, hi0, st, sign, loc), loc));
+        } else {
+            CExpr *count = ce_new(CE_COND, t_int, loc);
+            count->a = ce_cmp(OP_GT, ce_var(hi0, loc), ce_var(lo0, loc), loc);
+            count->b = ce_bin(OP_SUB, ce_var(hi0, loc), ce_var(lo0, loc), t_int, loc);
+            count->c = ce_int(0, t_int, loc);
+            emit(ctx, cs_let(n, count, loc));
+        }
     }
 
     // variables the passes combine into
@@ -329,7 +372,12 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
     CExpr *elem;
     if (src) elem = ce_index(read_var(tc, src, ctx, loc), ce_var(j, loc), it->elem, false, loc);
     else {
-        elem = ce_bin(OP_ADD, read_var(tc, lo0, ctx, loc), ce_var(j, loc), t_int, loc);
+        CExpr *off = ce_var(j, loc);
+        if (st) {               // pass j has lo + j * s, which lies in the range and so fits
+            off = ce_bin(OP_MUL, off, st->kind == CE_VAR ? read_var(tc, st->var, ctx, loc) : ce_copy(st), t_int, loc);
+            off->checked = false;
+        }
+        elem = ce_bin(OP_ADD, read_var(tc, lo0, ctx, loc), off, t_int, loc);
         elem->checked = false;
     }
     if (fv->pat) {

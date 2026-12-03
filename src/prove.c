@@ -869,6 +869,7 @@ typedef struct LoopCtx { State *breaks; int nbreaks; State *conts; int nconts; }
 static Val ev(State *st, CExpr *e, bool run);
 static void ex_stmts(State *st, CStmt **ss, int n, LoopCtx *lc);
 static void assume(State *st, CExpr *c, bool truth);
+static bool prove_not(State *st, CExpr *c);
 static bool prove(State *st, CExpr *c);
 static void quant_enter(State *st, CExpr *q);
 
@@ -1536,6 +1537,8 @@ static void assume(State *st, CExpr *c, bool truth) {
         return;
     case CE_OR:
         if (!truth) { assume(st, c->a, false); assume(st, c->b, false); }
+        else if (prove_not(st, c->a)) assume(st, c->b, true);       // one side known false: the other holds
+        else if (prove_not(st, c->b)) assume(st, c->a, true);
         return;
     case CE_BLOCK:
         if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;       // what a quantifier says about each element is not kept (yet)
@@ -1981,6 +1984,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                 }
             } else {
                 const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : s->stop == STOP_DECREASES ? "decreases" : "check";
+                if (s->stop == STOP_STEP) { missing = why; oblige_at(s->loc, ok, "step", "cannot show that the step of this range is not 0"); assume(st, s->e, true); return; }
                 if (!ok && s->stop != STOP_CHECK && s->e->kind == CE_BLOCK && (s->e->index == QUANT_ALL || s->e->index == QUANT_ANY))
                     warn_at(s->loc, "this `%s` could not be proved, so the program tests it with a loop every time it gets here", s->e->index == QUANT_ALL ? "forall" : "exists");
                 if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }
