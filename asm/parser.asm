@@ -23,8 +23,8 @@
 extern lex, tok_name, decode_char
 extern xalloc, xgrow, xstrndup, xfmt, intern
 extern sb_putc, sb_puts, sb_printf, sb_str
-extern src_text, src_path, error_at
-extern _setjmp, longjmp, snprintf, exit, strcmp, strlen, memchr, memcpy, strtoull
+extern src_text, src_path, error_at, near_start, near_try, near_help
+extern _setjmp, longjmp, snprintf, exit, strcmp, strchr, strlen, memchr, memcpy, strtoull
 
 global parse_file
 
@@ -34,6 +34,82 @@ s_underscore:   db "_", 0
 s_plural:       db "s", 0
 s_pct_s:        db "%s", 0
 s_pct_star_s:   db "%.*s", 0
+s_pct_s_s:      db "%s%s", 0
+
+; habit_help: words that are habits from other languages, and what to write here.
+hw_new:      db "new", 0
+hw_let:      db "let", 0
+hw_auto:     db "auto", 0
+hw_const:    db "const", 0
+hw_final:    db "final", 0
+hw_def:      db "def", 0
+hw_fn:       db "fn", 0
+hw_func:     db "func", 0
+hw_function: db "function", 0
+hw_and:      db "and", 0
+hw_or:       db "or", 0
+hw_not:      db "not", 0
+hw_elif:     db "elif", 0
+hw_elsif:    db "elsif", 0
+hw_elseif:   db "elseif", 0
+hw_switch:   db "switch", 0
+hw_match:    db "match", 0
+hw_foreach:  db "foreach", 0
+hh_new:      db "there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)`", 0
+hh_let:      db "a variable starts with its type, as in `int x = 5;`, or with `var` to take the type from the value", 0
+hh_auto:     db "write `var` to take the type from the value, as in `var x = 5;`", 0
+hh_fixed:    db "a variable that never changes is declared `fixed`, as in `fixed int x = 5;`", 0
+hh_func:     db "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`", 0
+hh_and:      db "`and` is written `&&`", 0
+hh_or:       db "`or` is written `||`", 0
+hh_not:      db "`not` is written `!`", 0
+hh_elif:     db "write `else if`", 0
+hh_case:     db "choosing between cases is written `case (value) { | pattern => ... }`", 0
+hh_for:      db "going through a list is written `for x in xs { ... }`", 0
+ht_int:      db "int", 0
+ht_float:    db "float", 0
+ht_bool:     db "bool", 0
+ht_string:   db "string", 0
+ht_char:     db "char", 0
+ht_byte:     db "byte", 0
+ht_void:     db "void", 0
+ht_i8:       db "i8", 0
+ht_i16:      db "i16", 0
+ht_i32:      db "i32", 0
+ht_i64:      db "i64", 0
+ht_u8:       db "u8", 0
+ht_u16:      db "u16", 0
+ht_u32:      db "u32", 0
+ht_u64:      db "u64", 0
+ht_f32:      db "f32", 0
+ht_f64:      db "f64", 0
+
+; words[][2]: the word, and the help for it
+align 8
+habit_words:
+    dq hw_new, hh_new
+    dq hw_let, hh_let
+    dq hw_auto, hh_auto
+    dq hw_const, hh_fixed
+    dq hw_final, hh_fixed
+    dq hw_def, hh_func
+    dq hw_fn, hh_func
+    dq hw_func, hh_func
+    dq hw_function, hh_func
+    dq hw_and, hh_and
+    dq hw_or, hh_or
+    dq hw_not, hh_not
+    dq hw_elif, hh_elif
+    dq hw_elsif, hh_elif
+    dq hw_elseif, hh_elif
+    dq hw_switch, hh_case
+    dq hw_match, hh_case
+    dq hw_foreach, hh_for
+HABIT_WORDS equ ($ - habit_words) / 16
+; the built-in type names, ending with NULL
+habit_types:
+    dq ht_int, ht_float, ht_bool, ht_string, ht_char, ht_byte, ht_void
+    dq ht_i8, ht_i16, ht_i32, ht_i64, ht_u8, ht_u16, ht_u32, ht_u64, ht_f32, ht_f64, 0
 
 ; Binary levels from loosest (index 0) to tightest, for the purely left-associative
 ; operators; each row holds up to five tokens and ends with 0.
@@ -50,11 +126,197 @@ section .text
 
 ; ======================================================================== basics
 
+; int paren_back(Parser *p, int depth)
+;   rdi = p, esi = depth, eax = i. Leaf. Walks back from the token before the current
+; one: a `)` adds one to depth, a `(` takes one off, and the walk stops at the `(`
+; that brings depth to 0. Returns the index of that token, or -1 if there is none.
+paren_back:
+    mov eax, [rdi + P.pos]
+    dec eax
+    mov rdx, [rdi + P.toks]
+.loop:
+    test eax, eax
+    js .done
+    movsxd rcx, eax
+    imul rcx, rcx, Token_size
+    mov ecx, [rdx + rcx + Token.kind]
+    cmp ecx, T_RPAREN
+    jne .not_close
+    inc esi
+    jmp .next
+.not_close:
+    cmp ecx, T_LPAREN
+    jne .next
+    dec esi
+    jz .done
+.next:
+    dec eax
+    jmp .loop
+.done:
+    ret
+
+; const char *habit_help(Parser *p)
+;   rbx = p, r12 = t (the token the parser stopped at), r13 = prev (the token before
+;   it, or NULL), r14 = word, r15 = loop index.
+; A mistake that is a habit from another language gets an extra line saying what to
+; write here. Returns "" or a text that starts with a line break and "help: ".
+habit_help:
+    FENTER 0
+    mov rbx, rdi
+    CUR rbx
+    mov r12, rax
+    xor r13d, r13d
+    mov eax, [rbx + P.pos]
+    test eax, eax
+    jle .have_prev
+    dec eax
+    imul rax, rax, Token_size
+    add rax, [rbx + P.toks]
+    mov r13, rax
+.have_prev:
+    xor r14d, r14d
+    cmp dword [r12 + Token.kind], T_IDENT
+    jne .word_before
+    xor r15d, r15d
+.own_loop:
+    mov rax, r15
+    shl rax, 4
+    mov rdi, [habit_words + rax]
+    mov rsi, [r12 + Token.text]
+    call strcmp
+    test eax, eax
+    jnz .own_next
+    mov r14, [r12 + Token.text]
+.own_next:
+    inc r15
+    cmp r15, HABIT_WORDS
+    jb .own_loop
+    test r14, r14
+    jnz .lookup
+.word_before:
+    test r13, r13
+    jz .lookup
+    mov eax, [r13 + Token.kind]
+    cmp eax, T_IDENT
+    jne .not_name_before
+    mov r14, [r13 + Token.text]
+    jmp .lookup
+.not_name_before:
+    cmp eax, T_RPAREN
+    jne .lookup
+    ; `name ( ... )` just before: the word may be something like `elif` or `switch`
+    mov rdi, rbx
+    xor esi, esi
+    call paren_back
+    test eax, eax
+    jle .lookup
+    dec eax
+    imul rax, rax, Token_size
+    add rax, [rbx + P.toks]
+    cmp dword [rax + Token.kind], T_IDENT
+    jne .lookup
+    mov r14, [rax + Token.text]
+.lookup:
+    test r14, r14
+    jz .incdec
+    xor r15d, r15d
+.lookup_loop:
+    mov rax, r15
+    shl rax, 4
+    mov rdi, [habit_words + rax]
+    mov rsi, r14
+    call strcmp
+    test eax, eax
+    jnz .lookup_next
+    shl r15, 4
+    mov rsi, [habit_words + r15 + 8]
+    STRLIT rdi, {10, "help: %s"}
+    xor eax, eax
+    call xfmt
+    FLEAVE
+.lookup_next:
+    inc r15
+    cmp r15, HABIT_WORDS
+    jb .lookup_loop
+.incdec:
+    mov eax, [r12 + Token.kind]
+    cmp eax, T_INC
+    je .is_incdec
+    cmp eax, T_DEC
+    jne .for_in
+.is_incdec:
+    mov edi, eax
+    call tok_name
+    mov rsi, rax
+    STRLIT rdi, {10, "help: `%s` is a statement of its own and gives no value; write it on a line of its own"}
+    xor eax, eax
+    call xfmt
+    FLEAVE
+.for_in:
+    cmp dword [r12 + Token.kind], T_RPAREN
+    jne .two_names
+    ; `for (x in xs)`
+    mov rdi, rbx
+    mov esi, 1
+    call paren_back
+    test eax, eax
+    jle .two_names
+    movsxd rcx, eax
+    imul rcx, rcx, Token_size
+    add rcx, [rbx + P.toks]             ; rcx = &toks[i]
+    cmp dword [rcx - Token_size + Token.kind], K_FOR
+    jne .two_names
+    add eax, 2
+    cmp eax, [rbx + P.pos]
+    jge .two_names
+    cmp dword [rcx + 2*Token_size + Token.kind], K_IN
+    jne .two_names
+    STRLIT rax, {10, "help: going through a list is written without parentheses: `for x in xs { ... }`"}
+    FLEAVE
+.two_names:
+    cmp dword [r12 + Token.kind], T_IDENT
+    jne .none
+    test r13, r13
+    jz .name_after
+    cmp dword [r13 + Token.kind], T_IDENT
+    je .first_name                      ; prev is the first of the two names
+.name_after:
+    PEEKKIND 1
+    cmp eax, T_IDENT
+    jne .none
+    mov r13, r12                        ; t is the first of the two names
+.first_name:
+    ; two names in a row: the first was probably meant as a type
+    mov rdi, [r13 + Token.text]
+    call near_start
+    xor r15d, r15d
+.types_loop:
+    mov rdi, [habit_types + r15*8]
+    test rdi, rdi
+    jz .types_done
+    call near_try
+    inc r15
+    jmp .types_loop
+.types_done:
+    call near_help
+    cmp byte [rax], 0
+    jne .done
+    mov rsi, [r13 + Token.text]
+    STRLIT rdi, {10, "help: if `%s` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter"}
+    xor eax, eax
+    call xfmt
+.done:
+    FLEAVE
+.none:
+    mov rax, empty_str
+    FLEAVE
+
 ; _Noreturn void perr(Parser *p, Loc loc, const char *fmt, a1, a2, a3, a4)
 ;   rdi = p, rsi:rdx = loc, rcx = printf format, r8..r11 = up to four arguments.
 ; While speculating it longjmps to p->spec_jmp; otherwise it formats the message
 ; into a 512-byte buffer (as vsnprintf does in the C), reports it with
-; error_at(loc, "%s", buf) and exits with status 1.
+; error_at(loc, "%s%s", buf, help) and exits with status 1. help is "" when the
+; message has a second line of its own, otherwise habit_help(p).
 perr:
     cmp dword [rdi + P.spec], 0
     jle .report
@@ -67,7 +329,8 @@ perr:
     mov rbp, rsp
     and rsp, -16
     sub rsp, 528                    ; [rsp] = 7th argument of snprintf, buffer at rsp+16
-    mov r12, rsi                    ; r12:r13 = loc (this function never returns)
+    mov rbx, rdi                    ; rbx = p (this function never returns)
+    mov r12, rsi                    ; r12:r13 = loc
     mov r13, rdx
     mov [rsp], r11
     mov rdx, rcx                    ; snprintf(buf, 512, fmt, a1, a2, a3, a4)
@@ -78,9 +341,19 @@ perr:
     mov esi, 512
     xor eax, eax
     call snprintf
+    lea rdi, [rsp + 16]
+    mov esi, 10
+    call strchr
+    mov r8, empty_str
+    test rax, rax
+    jnz .have_help
+    mov rdi, rbx
+    call habit_help
+    mov r8, rax
+.have_help:
     mov rdi, r12
     mov rsi, r13
-    mov rdx, s_pct_s
+    mov rdx, s_pct_s_s
     lea rcx, [rsp + 16]
     xor eax, eax
     call error_at
@@ -174,6 +447,15 @@ expect:
 .no_kw:
     PERR "expected %s %s, but found `%s`%s"
 .punct:
+    cmp r12d, T_RPAREN
+    jne .plain
+    cmp dword [r14 + Token.kind], T_ASSIGN
+    jne .plain
+    mov r8, r13                     ; where
+    STRLIT rcx, {"expected `)` %s, but found `=`", 10, "help: `=` gives a variable a value and is a statement of its own; to compare two values, write `==`"}
+    mov rdi, rbx
+    call perr
+.plain:
     PERR "expected `%s` %s, but found `%s`"
 
 ; void rewind_to(Parser *p, int pos, int nsplits)
@@ -825,12 +1107,25 @@ try_decl_start:
     test r14, r14
     jz .no
     AT T_IDENT
-    jne .no
+    jne .not_ident
     PEEKKIND 1
     cmp eax, T_ASSIGN
     je .yes
     cmp eax, T_SEMI
     je .yes
+    jmp .no
+.not_ident:
+    cmp dword [rax + Token.kind], T_TYPENAME
+    jne .no
+    PEEKKIND 1
+    cmp eax, T_ASSIGN
+    je .capital
+    cmp eax, T_SEMI
+    jne .no
+.capital:
+    CUR rbx
+    mov r8, [rax + Token.text]
+    PERR_HERE "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized"
 .no:
     mov rdi, rbx
     mov esi, r12d
@@ -3354,6 +3649,25 @@ parse_simple:
     mov rdi, rbx
     call parse_expr
     mov r15, rax
+    ; `word name = ...;` on one line: the word was meant as a type
+    cmp dword [r15 + Expr.kind], E_IDENT
+    jne .not_type_word
+    AT T_IDENT
+    jne .not_type_word
+    mov ecx, [rax + Token.loc + 4]
+    cmp ecx, [r15 + Expr.loc + 4]
+    jne .not_type_word
+    PEEKKIND 1
+    cmp eax, T_ASSIGN
+    je .type_word
+    cmp eax, T_SEMI
+    jne .not_type_word
+.type_word:
+    mov rsi, [r15 + Expr.loc]
+    mov edx, [r15 + Expr.loc + 8]
+    mov r8, [r15 + Expr.name]
+    PERR "`%s` is not a type"
+.not_type_word:
     CURKIND
     cmp eax, T_COMMA
     je .assign
