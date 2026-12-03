@@ -1,8 +1,8 @@
 # Design notes
 
 Proposals for CSafe after version 1, written in answer to the review logged in
-[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
-which is marked done with what was built. Each
+[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1
+and C2, which are marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -18,7 +18,7 @@ In the order I would do them:
 | R1 | `using` blocks and a `Closable` interface | Row 6 (cleanup) | Medium | Do |
 | T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Done |
 | Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
-| C2 | Threads in natively built programs | Row 5 | Medium | Do |
+| C2 | Threads in natively built programs | Row 5 | Medium | **Done** |
 | T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
 | S3 | Drop `ptr[T]` from the specification | Row 1 | Negative | Do |
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
@@ -186,8 +186,11 @@ The auditable part gets better through T4's `csafe audit`, not through pointers.
 
 ### C2. Threads in natively built programs
 
-**Problem.** With `--backend native`, parallel loops run on one thread: the run-time
-image is built without thread support.
+**Done.** Natively built programs run their parallel forms on the pool of worker
+threads: one worker per core, or as many as `CSAFE_THREADS` says.
+
+**Problem.** With `--backend native`, parallel loops ran on one thread: the run-time
+image was built without thread support.
 
 **Proposal.** Build the image with the thread pool, linked statically. The generated
 code needs no change in what it computes: a loop is already cut into chunks that do
@@ -198,6 +201,58 @@ while tasks run (the C back end does this already).
 
 **Cost.** Start-up code for threads in a static image; a run of the parallel tests
 under both back ends with 1, 2 and 8 threads.
+
+**What was built.**
+
+- *The image.* `runtime/native_rt.c` is compiled with `CS_PARALLEL` and linked
+  statically with the thread library. The C library's start-up code needs the
+  image's `PT_TLS` header to make each thread's storage. The executable writer
+  already kept it: it puts the program's segments in the slots of the notes.
+- *Counts of users.* The generated code changes them inline. In a program with
+  parallel code, a `Mutex` or an `Atomic`, each change first tests `cs_par_active`,
+  a flag of the image that is set while tasks run. If it is set, the count is changed
+  with a `lock` instruction, in cold code at the end of the function. A program with
+  none of these is generated as before, and the image never starts the pool for it.
+- *Fixed memory.* The generated code had one piece: the notes of calls kept under
+  `--trace` (`cs_tr`). Each thread now has its own, reached through the thread
+  pointer. The linker writes the distance into the image and the compiler reads it
+  there. Everything else is in a stack frame, in a block the task owns, or in
+  storage the checker gave to one task. The checking image used by `make leaks`
+  counts its blocks atomically.
+- *`Mutex` and `Atomic`.* They were plain values, with nothing to lock. They are
+  now the run-time library's own. `lock` gives the `Mutex` back on every way out
+  of its body.
+- *Stacks.* A worker has a stack of 8 MB that the run-time library maps itself, and
+  below it a megabyte that cannot be touched. A task that runs out of stack stops
+  the program with `out of stack`, under both back ends. Two tasks that stop at
+  the same moment give one report: this was a fault of the C back end too, and
+  is mended in the shared run-time library.
+
+**Measured** (4 cores, other work running on the machine; the best of 12 runs or more).
+
+- The conformance tests pass natively with `CSAFE_THREADS` unset, 1, 2 and 8, and
+  with `--trace`. `make leaks` passes.
+- Each of the 15 test programs with parallel code, run 100 times natively with 8
+  threads, gave its output and its report every time, and left no block alive.
+- A loop of 2,000 passes of arithmetic: 2,649 ms on one thread, 1,343 ms on two,
+  688 ms on four, 680 ms with `CSAFE_THREADS=8`. Through C: 2,572, 1,309, 649 and
+  657 ms.
+- Programs without parallel code are generated as before. The run-time functions
+  that look at a count have one instruction more (`nbody`: 0.04% more instructions
+  run; `words`: 0.06%; the other four benchmarks: 0.02% or less). Processor time
+  before and after, in ms: `collatz` 797 and 793, `fib` 233 and 231, `matmul` 76.0
+  and 76.5, `nbody` 510 and 516, `sieve` 151 and 150, `words` 246 and 243. A
+  benchmark moves by 2% from one set of runs to the next on this machine, so
+  these are the same. An executable is 123 KB bigger (1.21 MB before): the thread
+  library.
+- A count is read without a look at the flag on x86, where the atomic read is the
+  same instruction as the plain one. With the look, `nbody` was 3% slower.
+
+**Tests.** Four were added. `tests/run/x_parallel_stress`: many tasks hold the same
+values at once; it fails on every run when counts are not atomic.
+`tests/run/x_parallel_lock_exits`: every way out of a `lock` body.
+`tests/run/x_parallel_made_in_tasks`: values made in one thread and released in
+another. `tests/stop/x_parallel_out_of_stack`: a task runs out of stack.
 
 ### C1. Concurrent I/O without `async`
 

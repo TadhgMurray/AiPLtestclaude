@@ -1317,7 +1317,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 - The report goes to the error output. Its first line has the file, line and column and says what happened; under it come the line of source and a marker, drawn as in the compiler's own messages ([17.2](#172-messages)). The program carries these lines with it: it does not read the source file when it stops.
 - A condition that fails (`requires`, `ensures`, `check`, `assert`, `invariant`, `decreases`) adds a note with the values in it: `` = note: `lo` is 9, `hi` is 4 ``. Shown are variables, fields, `len` of those, `result` and `old(e)`, when their type is a number, `bool`, `char`, `string`, an enum without data, or `T?` of those. Nothing is called or indexed again to show a value. Text longer than about 40 bytes is cut and ends in `...`; at most four values are shown, each once, in the order they are written. A `decreases` also says the measure it had before. The values are read only once the condition has failed.
 - Output already printed is flushed. The exit status is 70.
-- A stop cannot be caught or resumed. In parallel code it stops the whole program.
+- A stop cannot be caught or resumed. In parallel code it stops the whole program. When several tasks stop at the same moment, one of them reports.
 - The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
 
 A program built with `--trace` also lists the calls that led to the stop, the newest first. The first call is shown with its line of source; the others take a line each:
@@ -1520,6 +1520,8 @@ Locks make collisions impossible. They do not prevent two tasks from waiting on 
 ### 13.5 Workers
 
 Tasks run on a pool of worker threads, one per processor core by default. The environment variable `CSAFE_THREADS` overrides the number. While tasks are running, the counts that manage memory are updated atomically; programs without parallel code do not pay for this.
+
+The pool starts when the program reaches its first parallel form. A worker has a stack of 8 MB. A task that runs out of stack stops the program with `out of stack`, as the main thread does ([11.8](#118-stops)).
 
 ---
 
@@ -1790,7 +1792,7 @@ The compiler reads all of a program's CSafe source at once. Build time is not a 
 - **Through C.** The compiler writes one C file and has clang optimize it. This is the path for best speed, and the one that foreign code uses.
 - **Native.** The compiler chooses the x86-64 instructions, encodes them, and writes the executable file itself. It needs no other tool when a program is built. The run-time library is the same one, kept as a ready-made image beside the compiler; the executable is that image plus the program's code and data. It exists for independence and for comparison, and makes no attempt at loop optimization.
 
-Both generators give programs that behave the same: the same output and the same stops, with the same reports, locations and lists of calls. Two differences: programs with foreign imports need the C path, and natively built programs run their parallel loops on one thread (the results are the same, because how a loop is cut into chunks never depends on the number of threads).
+Both generators give programs that behave the same: the same output and the same stops, with the same reports, locations and lists of calls. Both run parallel code on the same pool of worker threads ([13.5](#135-workers)). One difference: programs with foreign imports need the C path.
 
 A benchmark suite holds the same programs in CSafe and C++, and reports both generators against C++.
 
@@ -2111,6 +2113,5 @@ Described in this document but not in the present compiler:
 - Termination of functions that call each other in a circle.
 - Changing a class instance from a parallel task, even one that only that task can reach.
 - A guaranteed tail call to a function whose parameter types differ from the caller's; `tail return` reports an error there.
-- Parallel loops on more than one thread in natively built programs ([17.4](#174-two-code-generators)).
 - `char(n)` accepts the surrogate numbers 55296 to 57343, which are not characters.
 - Text read from outside the program is not required to be valid UTF-8; bytes that are not a character read as the character U+FFFD when the text is gone through.

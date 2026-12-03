@@ -361,6 +361,7 @@ calls.csafe:33:11: note: called from `main`
 | Twelve lines at most, then `and N calls before these` | The program keeps the newest 256 calls; it counts all of them. |
 | A stream is traced to the `for` or `next()` that read it, a parallel task to the calls that led to the parallel loop | These are the two places where the code that runs is not called by the code around it. |
 | `out of stack` lists the calls too | It has no place of its own, and the calls are the whole answer. |
+| Tasks that stop at the same moment give one report | The first one reports and the rest wait for the exit. Two reports with their lines mixed would be worse than one. |
 | It is an option | A note is two writes to memory for every call. `fib`, which does nothing but call, takes twice as long with it; the other five benchmarks are within a hundredth. Without the option nothing is added to the program. |
 
 ## 9. Warnings

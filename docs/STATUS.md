@@ -80,7 +80,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | | |
 |---|---|
 | Commands | `csafe build FILE [-o OUT]`, `csafe run FILE [ARGS]`, `csafe check FILE`, `csafe test FILE [FILTER]` (each test in a process of its own, with a time limit; `--imports` for the tests of imported modules), `csafe doc FILE` (Markdown) |
-| Code generators | `--backend c` (the default: one C file, built by clang) and `--backend native` (the compiler writes the executable itself, no other tool). They must give the same output, the same stops and the same reports; the tests run under both |
+| Code generators | `--backend c` (the default: one C file, built by clang) and `--backend native` (the compiler writes the executable itself, no other tool). They must give the same output, the same stops and the same reports; the tests run under both. Both run parallel code on worker threads, one per core or as many as `CSAFE_THREADS` says |
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
@@ -132,7 +132,6 @@ allocation for every short string (`words`).
 | Catching a stop | Decided against | SPEC §11.8 |
 | Overloading, named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
-| Threads in natively built programs | Parallel code runs on one thread there; proposal C2 | README |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
 | Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.9 |
@@ -150,8 +149,8 @@ unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
 ## 4. Plans, in order
 
 These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
-document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6;
-none of the others is started or decided.
+document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6,
+and so is C2 (threads in natively built programs); none of the others is started or decided.
 
 | # | Plan | Why | Size |
 |---|---|---|---|
@@ -159,7 +158,7 @@ none of the others is started or decided.
 | G1 | A proof ratchet: the build fails when something that was proved becomes checked | Keeps "proved" true as the code changes | Small |
 | R1 | `using (File f = …) { }` and a `Closable` interface | Files and locks that close themselves, with no hidden code | Medium |
 | Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
-| C2 | Threads in natively built programs | The two generators would differ only in speed | Medium |
+| C2 | Threads in natively built programs | **Done.** Natively built programs run parallel code on the pool of worker threads. The two generators differ only in speed, and in foreign code | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
 | S3 | Drop `ptr[T]` from the specification | Foreign code is the one way out; say so | Negative |
 | L1 | ~~Cut class inheritance and `import cpp`~~ | Decided: both stay. The reason to cut was the size of the language, and size is not a goal here | — |

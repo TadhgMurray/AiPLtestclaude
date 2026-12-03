@@ -29,7 +29,7 @@ Four rows are a plain yes. The five that are not, and what each needs, are worke
 | 7 | Build time | Open. Measured: the prover's time is almost all spent re-proving the standard library in every build. Proposal D1 (prove the library once; a step budget). |
 | 7 | Tools | Open. Proposals T1–T5 (`csafe test`, formatter, editor support, packages with an audit, debugger line numbers). `--messages json` is the first piece of editor support. |
 | 1 | No in-language escape hatch | Open, and proposed to stay that way. `ptr[T]` as specified is a checked pointer, not an escape hatch; proposal S3 argues for dropping it and for saying plainly that foreign code is the only way out. |
-| 5 | No async I/O; native back end single-threaded | Open. Proposals C2 (threads in the native runtime) and C1 (many I/O tasks from a `parallel for`, without `async`). |
+| 5 | No async I/O; native back end single-threaded | Half done. Natively built programs now run parallel code on the pool of worker threads (proposal C2, built). Async I/O is open: proposal C1 (many I/O tasks from a `parallel for`, without `async`). |
 | 6 | Files and locks cannot close themselves | Open. Proposal R1 (`using` blocks and a `Closable` interface), which keeps the "no hidden code on release" rule. |
 | 9 | Many features | Open. Proposal L1: cut class inheritance and `import cpp`. |
 
