@@ -1,8 +1,8 @@
 // 11.3: `try` handing a failure back is a way out of the function like any `return`:
 // the function's `ensures` is tested there too. Callers rely on it either way.
-Result<int, string> fail() { return Err("no"); }
+Result[int, string] fail() { return Err("no"); }
 
-Result<int, string> take(ref int n) ensures n > 0 { // STOP
+Result[int, string] take(ref int n) ensures n > 0 { // STOP
     n = -1;
     fixed v = try fail();
     n = 1;

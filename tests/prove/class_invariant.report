@@ -15,9 +15,9 @@ class_invariant.csafe
   Clock.read                 2 obligations   1 proved    1 checked  line 73: invariant
   Level.get                  2 obligations   1 proved    1 checked  line 86: invariant
   Pair.good                  3 obligations   2 proved    1 checked  line 95: invariant
-  Pair.bad                   4 obligations   0 proved    4 checked  line 95: invariant, line 101: overflow, line 103: overflow, line 95: invariant
+  Pair.bad                   4 obligations   1 proved    3 checked  line 95: invariant, line 101: overflow, line 95: invariant
   Pair.touch                 3 obligations   2 proved    1 checked  line 95: invariant
   lower                      1 obligation    1 proved
   main                       5 obligations   3 proved    2 checked  line 111: requires of peek, line 139: requires of bad
 foreign code: none
-total: 53 obligations, 35 proved, 18 checked at run time
+total: 53 obligations, 36 proved, 17 checked at run time

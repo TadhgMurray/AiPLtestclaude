@@ -1,6 +1,6 @@
 // 11.3: a class invariant is tested when a method finishes, also when it finishes
 // by `try` handing a failure back.
-Result<int, string> fail() { return Err("no"); }
+Result[int, string] fail() { return Err("no"); }
 
 class Account {
     int balance;
@@ -8,7 +8,7 @@ class Account {
 
     Account(int start) requires start >= 0 { balance = start; }
 
-    Result<int, string> withdraw(int n) {
+    Result[int, string] withdraw(int n) {
         balance -= n;
         fixed fee = try fail();
         balance += n - fee;
