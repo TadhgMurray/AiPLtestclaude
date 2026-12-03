@@ -603,11 +603,11 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         }
         near_start(name);
         near_builtin_methods(kind);
-        error_at(loc, "a %s has no method named `%s`%s", kind, name, member_help(t, name));
+        error_at(loc, "`%s` has no method named `%s`%s", type_str(t), name, member_help(t, name));
     } else if (t->kind == TY_OPT) {
         error_at(loc, "this `%s` may be `none`, so `%s` cannot be called on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(t), name);
     } else {
-        error_at(loc, "a `%s` has no method named `%s`", type_str(t), name);
+        error_at(loc, "`%s` has no method named `%s`", type_str(t), name);
     }
     for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
     return ce_error(loc);
@@ -811,8 +811,10 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
             bool again = false;
             for (int k = 0; k < filling.len; k++) if (filling.data[k] == T) again = true;
             if (again) {
-                error_at(f->decl->loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end\nhelp: make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made",
-                         f->name, type_str(T), type_str(f->type->kind == TY_OPT ? f->type->elem : f->type), type_str(T));
+                // (a struct that contains itself has been reported already, and its field has no type)
+                if (f->type->kind != TY_ERROR)
+                    error_at(f->decl->loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end\nhelp: make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made",
+                             f->name, type_str(T), type_str(f->type->kind == TY_OPT ? f->type->elem : f->type), type_str(T));
                 c->args[i] = ce_error(loc);
                 bad = true;
                 continue;

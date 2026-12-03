@@ -372,7 +372,7 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     }
     if (type_is_number(from) && type_is_number(to)) hint = xfmt("\nhelp: convert it with `%s(...)`", type_str(to));
     else if (from->kind == TY_OPT && from->elem == to) hint = "\nnote: it may be `none`\nhelp: test it against `none` first, or give a fallback with `??`";
-    else if (from->kind == TY_NONE) hint = xfmt("\nnote: only a `%s?` can be `none`", type_str(to));
+    else if (from->kind == TY_NONE) hint = xfmt("\nnote: `none` fits only a type that ends in `?`, such as `%s?`", type_str(to));
     else if (from == t_void) hint = "\nnote: this gives no value";
     else if (from->kind == TY_FUNC && from->nargs == 0 && from->ret == to) hint = "\nhelp: this is a function; call it with `()` to get its value";
     else if (from == t_string && to == t_char) hint = "\nhelp: a character is written between single quotes, as in `'a'`";

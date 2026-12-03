@@ -2,6 +2,6 @@ s03_none_for_plain_type.csafe:3:19: error: `x` needs `int`, but this is `none`
   |
 3 |     fixed int x = none; // ERROR
   |                   ^^^^
-  = note: only a `int?` can be `none`
+  = note: `none` fits only a type that ends in `?`, such as `int?`
 
 csafe: 1 error

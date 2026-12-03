@@ -489,6 +489,8 @@ void near_try(const char *cand) {
     near_word(cand);
     if (near_best == cand) return;
     int d = near_distance(near_name, cand);
+    // more than one slip is believed only when the first letter is right (`iter` is not `filter`)
+    if (d > 1 && ((near_name[0] ^ cand[0]) & ~0x20)) d = 99;
     // one slip away from another language's long word for it: `lenght` is `length`, which is `len`
     for (size_t i = 0; i < sizeof other_names / sizeof other_names[0]; i++)
         if (d > 1 && strlen(other_names[i][0]) >= 6 && strcmp(other_names[i][1], cand) == 0 && near_distance(near_name, other_names[i][0]) <= 1) d = 1;

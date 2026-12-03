@@ -643,7 +643,7 @@ s_empty:        db 0
 s_fmt_nofit:    db "%lld does not fit in `%s`", 0
 s_hint_conv:    db 10, "help: convert it with `%s(...)`", 0
 s_hint_opt:     db 10, "note: it may be `none`", 10, "help: test it against `none` first, or give a fallback with `??`", 0
-s_hint_none:    db 10, "note: only a `%s?` can be `none`", 0
+s_hint_none:    db 10, "note: `none` fits only a type that ends in `?`, such as `%s?`", 0
 s_hint_void:    db 10, "note: this gives no value", 0
 s_hint_func:    db 10, "help: this is a function; call it with `()` to get its value", 0
 s_hint_char:    db 10, "help: a character is written between single quotes, as in `'a'`", 0
@@ -1368,7 +1368,7 @@ coerce:
 .none_hint:
     cmp dword [rax+Type.kind], TY_NONE
     jne .void_hint
-    mov rdi, r12                       ; hint = xfmt("\nnote: only a `%s?` can be `none`", type_str(to))
+    mov rdi, r12                       ; hint = xfmt("\nnote: `none` fits only a type that ends in `?`, such as `%s?`", type_str(to))
     call type_str
     lea rdi, [s_hint_none]
     mov rsi, rax

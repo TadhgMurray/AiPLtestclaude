@@ -1,0 +1,382 @@
+# Design notes
+
+Proposals for CSafe after version 1, written in answer to the review logged in
+[REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided.** Each
+proposal says what problem it answers, what it would look like, what it would cost, and
+what it deliberately leaves out. The numbers quoted were measured on this repository
+on 3 December 2026.
+
+## Summary
+
+In the order I would do them:
+
+| # | Proposal | Answers | Size | Recommendation |
+|---|---|---|---|---|
+| D1 | Prove the standard library once; give the prover a step budget | Review row 7 (build time) | Medium | Do first |
+| G1 | A proof ratchet: fail the build when a proved obligation becomes a checked one | Row 2 (keeps it true over time) | Small | Do |
+| R1 | `using` blocks and a `Closable` interface | Row 6 (cleanup) | Medium | Do |
+| T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Do |
+| Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
+| C2 | Threads in natively built programs | Row 5 | Medium | Do |
+| T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
+| S3 | Drop `ptr<T>` from the specification | Row 1 | Negative | Do |
+| L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decide before 1.0 |
+| C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
+| N1 | Types with a range or a condition | Shorter contracts | Large | Design first |
+| E1 | Recovery after a syntax error; longer explanations | Row 7 (errors) | Medium | Later |
+| K1 | A stop inside an isolated task becomes an error value | Long-running programs | Large | Idea only |
+
+A proposal marked "negative" removes more than it adds.
+
+---
+
+## Part 1. What the review found
+
+### D1. Prove the standard library once, and give the prover a budget
+
+**Problem.** The specification says "build time is not a goal". Measured: checking the
+168 programs in `tests/run`, `tests/prove` and `bench` (5,062 lines) takes 0.7 seconds
+with the prover off and 13.2 seconds with it on. The median program takes 4 ms either
+way. Almost all of the difference is five programs that take 1.4 to 4.4 seconds each,
+and they are short: the slowest is 23 lines whose `main` has 3 obligations. Its time
+goes to proving the standard library's `sort`, once for each of the three element types
+it is used with, and the proof report says so: "standard library used: 76 obligations".
+The library is the same in every build, and it is proved again in every build.
+
+**Proposal.**
+
+1. **Proofs of the library are made when the compiler is built** and stored beside it
+   (`lib/prelude.proofs`): for each function and each kind of element type, which
+   obligations were proved. The compiler uses the stored result when the hash of the
+   library source and the compiler version match, and proves again when they do not.
+   Sound, because a function is proved from its own body and the contracts of what it
+   calls, never from its callers.
+2. **The same store for the program's own functions** (`.csafe-cache/`), keyed by the
+   hash of the function's text and of the contracts it depends on. An edit to one
+   function re-proves that function.
+3. **A step budget per obligation.** The prover counts its own steps (not time, so
+   that the result is the same on every machine and in both compilers). When the
+   budget runs out the obligation is checked at run time, which is always allowed
+   outside `strict`. `csafe run` and `csafe check` use a small budget; `csafe build`
+   uses the present, unlimited one. In `strict` code running out is an error that says
+   so, with the option that raises the budget.
+4. `--explain` shows the prover's steps per function, so that a slow proof can be found.
+
+With that, section 17.3 can say: checking is fast; a release build may take its time.
+
+**Cost.** A file format for stored proofs and the hashing, in both compilers. The
+step counter touches the prover's inner loop.
+
+**Left out.** Separate compilation. The compiler still reads the whole program; only
+proofs are reused.
+
+### T1. `csafe test`, with contracts as the oracle
+
+**Problem.** There is no way to run tests without writing a `main` that calls them.
+
+**Proposal.** No new syntax. `csafe test FILE` builds a runner that calls every
+function whose name starts with `test_`, takes no parameters and returns nothing.
+
+```
+void test_parse_empty() {
+    check parse("") == Err(ParseError.Empty);
+}
+```
+
+- A test fails when it stops. `check` is the assertion, and its stop message already
+  gives the place and the values. Each test runs in its own process, since a stop
+  cannot be caught; the runner reports the stop and carries on with the next.
+- Tests are built with `--checked`, so every test run also tests the prover.
+- **`csafe test --random`**: for each function whose parameters are plain data (numbers,
+  text, lists, structs, enums), the runner makes random arguments that satisfy its
+  `requires` and calls it. A stop, or a failed `ensures`, is a failure, reported with
+  the arguments. This is what a gradual verifier should offer: whatever was not
+  proved is at least exercised, and the contract that was written for the prover is
+  used a second time. The proof report already lists which obligations are only
+  checked; the random run aims at the functions that contain them.
+
+**Cost.** The runner is generated CSafe plus a small driver. Random values need a
+generator per type, derived by the compiler.
+
+### T2–T5. Formatter, editor support, packages, debugger
+
+**A decision first: tools are written once, in CSafe.** The rule that everything
+exists in C and in assembly is for the compiler. A formatter or a test runner written
+in CSafe is also the first large CSafe program outside the test suite.
+
+- **T2. `csafe fmt`.** One style, no options. CSafe already has one way to write most
+  things, so the formatter is mostly line breaking. It needs the lexer to keep
+  comments, which it throws away today.
+- **T3. Editor support.** `--messages json` (done in this round) is enough for an
+  editor to show errors as you save. Checking without the prover takes 2 to 12 ms per
+  program, so two more one-shot commands, `csafe type FILE:LINE:COLUMN` and
+  `csafe where FILE:LINE:COLUMN`, give hover and go-to-definition without a server
+  that has to stay running. A language-server wrapper around the three commands is
+  then a small program.
+- **T4. Packages.** No registry. `csafe get URL@TAG` copies a dependency into `deps/`
+  and records its content hash in `csafe.lock`; `import` finds it there. The part
+  worth having: **`csafe audit`** lists every foreign import in the whole tree of
+  dependencies, by package, and a build option refuses foreign code in dependencies
+  that are not on an allowed list. A dependency with no foreign imports cannot
+  corrupt memory whatever it does, and CSafe can state that mechanically; few
+  ecosystems can.
+- **T5. Debugger.** The generated C carries no `#line` directives. Adding them makes
+  gdb and lldb step through CSafe source lines with the C back end. Small.
+
+### S3. Drop `ptr<T>`
+
+**Problem.** The review counts `ptr<T>` as CSafe's missing escape hatch. As specified
+(§12.4) it is not one: every use is proved or checked, and "there is no unchecked way
+to use a pointer in CSafe code". It is a checked pointer that the compiler does not
+have.
+
+**Proposal.** Remove §12.4. State the design plainly instead:
+
+> CSafe has no escape hatch inside the language. The only code that can break the
+> guarantee is foreign code, every use of it is an `import` line at the top of a
+> file, and `--explain` lists them.
+
+- What `ptr<T>` was for is covered: foreign code is given lists and its own types;
+  linked structures are built from classes and `weak`.
+- The escape from the *prover* already exists and is safe: `check`. It tests the
+  fact once, and from there on the prover has it.
+- There should be no `assume` and no unchecked indexing. Each would be faster than
+  `check` by one comparison and would make every claim about the language conditional.
+
+The auditable part gets better through T4's `csafe audit`, not through pointers.
+
+**Cost.** Deleting a section.
+
+### C2. Threads in natively built programs
+
+**Problem.** With `--backend native`, parallel loops run on one thread: the run-time
+image is built without thread support.
+
+**Proposal.** Build the image with the thread pool, linked statically. The generated
+code needs no change in what it computes: a loop is already cut into chunks that do
+not depend on the number of threads, and each chunk is already a function the pool
+can call. What has to be checked is that the native generator's code for a chunk
+keeps nothing in fixed memory, and that reference counts are updated atomically
+while tasks run (the C back end does this already).
+
+**Cost.** Start-up code for threads in a static image; a run of the parallel tests
+under both back ends with 1, 2 and 8 threads.
+
+### C1. Concurrent I/O without `async`
+
+**Problem.** `parallel for` is for computing: it makes one task per chunk and one
+worker per core. Waiting on 200 network replies needs 200 things in flight.
+
+**Proposal.** One addition to the existing form:
+
+```
+parallel for i, url in urls tasks 64 {
+    pages[i] = fetch(url, timeout: 5.0);
+}
+```
+
+`tasks N` means one task per pass and up to N of them at once, on threads that may
+block. Everything else is unchanged: the loop ends when every pass has ended, and
+the collision rules are the same, so `pages[i]` is the pass's own element. Timeouts are
+arguments of the library functions that wait, and come back as `Result`.
+
+**Left out, on purpose.** `async` and `await`. They split every library into two
+colours of function and would be the largest addition to the language since
+generics. A program that needs 100,000 connections on one thread is outside what
+CSafe is for in version 1.
+
+### R1. `using` and `Closable`
+
+**Problem.** Memory is released the moment it is unused, but a file, a socket or a
+connection cannot close itself, because the specification rules out user code that
+runs on release. That rule is right: with values that are copied on assignment and
+objects that are shared, the moment of release depends on who else holds the object,
+and code that runs "at some point" is hidden control flow.
+
+**Proposal.** Keep the rule. Make closing explicit, tied to a block, and checked:
+
+```
+interface Closable { void close(); }
+
+using (File f = try open("data.txt")) {
+    for line in f.lines() { ... }
+}                                   // f.close() runs here
+```
+
+- `close()` runs on every way out of the block: the end, `return`, `break`,
+  `continue`, and an error passed up by `try`. It does not run on a stop, which ends
+  the program.
+- Several resources: `using (A a = ..., B b = ...)`, closed in reverse order.
+- `lock (m) as x { }` is the same idea and stays as it is.
+- **A warning for the one that got away**: a local of a `Closable` type that is
+  neither in a `using`, nor returned, stored or passed on, gets "`f` is never closed;
+  declare it in `using`".
+- **Use after close is an obligation.** A resource keeps `bool open`, and its methods
+  say `requires open`. Then writing to a closed file is proved impossible, or checked
+  with a clear stop, by the machinery that already exists. No new rules.
+
+**Considered and not proposed.** Destructors, for the reason above. `defer`, because
+it is tied to the function rather than the block, and runs in an order that has to be
+learned.
+
+**Cost.** One statement, one interface, one warning. The block's exits are already
+known to the compiler, since `lock` needs them.
+
+### L1. What could be cut
+
+The specification is 15,600 words. Counted in the repository:
+
+| Feature | Words of specification | Test and benchmark programs using it (of 359) |
+|---|---|---|
+| Class inheritance (`: Parent`, `override`, `super`) | part of 343 | 11 |
+| Interfaces | 125 | 7 |
+| Generics | 146 | 7 |
+| Generators (`yield`, `stream<T>`) | 281 | 9 |
+| Function bodies by cases | 123 | 35 |
+| `tail return` | with 7.4 | 7 |
+| Parallel code | 784 | 20 |
+| `import c` | 315 | 5 |
+| `import cpp` | 264 | 3 |
+| `import python` | 326 | 7 |
+
+Test programs are written to cover features, so the counts show what the tests lean
+on, not what users would. With that caution:
+
+- **Cut class inheritance.** Classes stay, as the one kind of shared object, and
+  interfaces stay, as the one way to treat different types alike. Inheritance adds
+  `override`, `super`, patterns over derived classes and a naming rule (decision 15 in
+  §20) for something interfaces with a field of the "parent" type already do.
+- **Cut `import cpp`.** A C++ library is reached through a few lines of `extern "C"`,
+  which is what the compiler generates behind `import cpp` anyway. Two foreign-code
+  systems are easier to audit than three.
+- **Keep generators for now, but they are next.** They cost the most machinery for
+  their use. Comprehensions and closures cover most of what they are used for.
+- **Keep bodies by cases and `tail return`.** They are small, they are used, and they
+  make recursive code over lists and enums short.
+
+Cutting the first two would remove about 500 words of specification and the matching
+code from two compilers.
+
+---
+
+## Part 2. Further proposals
+
+### G1. A proof ratchet
+
+**Problem.** Gradual verification has a quiet failure: an edit somewhere makes a fact
+unavailable, an obligation that was proved becomes checked, and nothing says so. The
+program still builds and still passes its tests, a little slower and with a new place
+where it can stop. `strict` prevents it for the functions that have it, and nothing
+does for the rest.
+
+**Proposal.** `csafe check --explain --baseline proofs.txt`.
+
+- The baseline file is the proof report, kept in the repository.
+- The build fails when any function has more checked obligations than the baseline
+  says, and names the function and the obligation, with the same "what could not be
+  shown" lines that `strict` errors now have.
+- When the numbers improve, `--update-baseline` rewrites the file; the change shows
+  in review as fewer checks.
+
+A team can then adopt proofs function by function without marking anything `strict`,
+and never go backwards without seeing it.
+
+**Cost.** Reading the report format back in and comparing. The messages exist.
+
+### Y1. A CSafe module that Python can import
+
+**Problem.** `import python` lets CSafe call Python. The other direction is listed as
+not in version 1, and it is the more likely way in: nobody rewrites a Python program,
+but many would replace its slowest function.
+
+**Proposal.** `csafe build --python-module fast.csafe` writes `fast.so`.
+
+- Exported: every public function whose parameters and result are plain data. Numbers,
+  text and lists are copied in and out, structs become named tuples, enums become
+  small classes, `Result` becomes a returned value or a raised exception. Copying at
+  the border is what value semantics already means inside the language.
+- **`requires` is always tested at the border.** The caller is code the prover never
+  saw. A failed `requires` raises `ValueError` with the contract's text, and a stop
+  inside becomes a Python exception instead of ending the interpreter.
+- Inside the module nothing changes: what was proved stays unchecked.
+
+**Cost.** A generator for the wrapper functions (the C back end only), and a
+second way of reporting a stop.
+
+### N1. Types with a condition
+
+**Problem.** The new messages often end with "add `requires i >= 0`". Followed
+faithfully, the same clause ends up on every function that takes an index.
+
+**Sketch.**
+
+```
+type Index   = int where value >= 0;
+type Percent = int where 0 <= value && value <= 100;
+```
+
+Giving a value to such a type is an obligation (proved or checked, as always); reading
+one gives the prover the fact for free. A `requires` written once on a type instead
+of on twenty functions.
+
+**Why only a sketch.** It is a new kind of type, and questions follow at once: is
+`Index + 1` an `Index`, do lists of them carry the fact per element, how does it meet
+generics. It should be designed against real strict code, not from this example, and
+it is the one proposal here that makes the language larger in a way users must learn.
+
+### E1. Messages: the next steps
+
+From [ERRORS.md §11](ERRORS.md#11-what-is-still-missing): recovery after a syntax
+error at the next statement, so that one run reports more than one; markers that
+cover a whole expression; a longer explanation per kind of mistake (`csafe explain`);
+and fixes that an editor can apply.
+
+### K1. A stop inside an isolated task
+
+**Problem.** A stop ends the program and cannot be caught. That is right for a
+calculation and wrong for a server, where one bad request should not end the other
+thousand.
+
+**Idea.** The compiler already works out, for the collision rules, what a task can
+change. A task that changes nothing outside itself, and touches no class instance
+from outside, leaves nothing half-done when it stops. For such a task, and only for
+such a task, a stop could be turned into an `Err` at the task's edge:
+
+```
+Result<Reply, Stopped> r = isolated handle(request);
+```
+
+That is not catching a stop inside the code that failed; the failed code is gone. It
+is what makes a "let it fail" server sound here, where in most languages it is a hope.
+
+**Why only an idea.** Memory owned by the stopped task must be released without
+running its code, which the reference counts do not allow today, and the meaning of
+"isolated" must be simple enough to explain in one paragraph.
+
+---
+
+## Part 3. Decisions I would keep, and two I would look at again
+
+**Keep.**
+
+- *Values are copied, sharing is written out* (`ref` at the call, classes for shared
+  objects). It is what lets the collision rules for parallel code be decided when
+  compiling, and what makes Y1 and K1 possible at all.
+- *No name is reused, nothing is overloaded.* The messages in this round lean on it:
+  "did you mean" has one candidate list, and a second place can say "`x` is declared
+  here" without choosing between several.
+- *A stop cannot be caught.* (K1 does not change that for the code that stopped.)
+- *Unproved means checked, never trusted.* Every proposal above keeps it: a budget
+  that runs out leads to a check (D1), the border with Python is checked (Y1), there
+  is no `assume` (S3).
+
+**Look at again.**
+
+- *"Build time is not a goal"* (§17.3). True for `build`; for `check` and `run` it
+  should be a goal, and D1 shows it is within reach: without the prover's work on the
+  library, checking is a few milliseconds.
+- *Text: `len` and indexing count bytes, `for` goes through characters* (decision 6 in
+  §20). Two views of the same value under the same operators. The messages now count
+  characters for their columns, which is a third place where the question shows.
+  Either make `len` count characters and give bytes their own name (`bytes(s)`), or
+  say in one early paragraph of the specification why not.

@@ -71,7 +71,7 @@ names.csafe:25:15: error: there is no enum case or type named `Blu`
    |               ^^^
    = help: did you mean `Blue`?
 
-names.csafe:27:14: error: a list has no method named `length`
+names.csafe:27:14: error: `int[]` has no method named `length`
    |
 27 |     print(xs.length());
    |              ^^^^^^
@@ -83,13 +83,13 @@ names.csafe:28:14: error: a `int[]` has no field named `size`
    |              ^^^^
    = help: the number of elements is `len(...)`, as in `len(xs)`
 
-names.csafe:29:8: error: a list has no method named `append`
+names.csafe:29:8: error: `int[]` has no method named `append`
    |
 29 |     xs.append(3);
    |        ^^^^^^
    = help: `append` is called `push` in CSafe
 
-names.csafe:30:8: error: a list has no method named `psuh`
+names.csafe:30:8: error: `int[]` has no method named `psuh`
    |
 30 |     xs.psuh(4);
    |        ^^^^

@@ -36,7 +36,7 @@ types.csafe:29:17: error: `plain` needs `int`, but this is `none`
    |
 29 |     int plain = none;
    |                 ^^^^
-   = note: only a `int?` can be `none`
+   = note: `none` fits only a type that ends in `?`, such as `int?`
 
 types.csafe:30:19: error: `nothing` needs `int`, but this is `void`
    |
