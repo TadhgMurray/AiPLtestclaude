@@ -1,5 +1,5 @@
 int main() {
-    map<int, string> m = {};
+    map[int, string] m = {};
     m[30] = "c";
     m[10] = "a";
     m[20] = "b";
@@ -8,7 +8,7 @@ int main() {
         print("{k} -> {v}");
     }
     print(m);
-    map<(int, int), string> grid = {(1, 2): "p", (0, 0): "origin"};
+    map[(int, int), string] grid = {(1, 2): "p", (0, 0): "origin"};
     grid[(5, 5)] = "far";
     for key, val in grid {
         print("{key} = {val}");

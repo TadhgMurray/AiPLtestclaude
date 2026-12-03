@@ -4,7 +4,7 @@ struct Point {
     int y;
 }
 
-T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     T best = xs[0];
     for item in xs {
         if (item > best) {

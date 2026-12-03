@@ -1,28 +1,28 @@
 // The part of the standard library that is always available. Written in CSafe.
 
-enum Result<T, E> {
+enum Result[T, E] {
     Ok(T value),
     Err(E error)
 }
 
-T min<T: Ordered>(T a, T b) {
+T min(T a, T b) where T: Ordered {
     if (b < a) { return b; }
     return a;
 }
 
-T max<T: Ordered>(T a, T b) {
+T max(T a, T b) where T: Ordered {
     if (b > a) { return b; }
     return a;
 }
 
-stream<(A, B)> zip<A, B>(A[] xs, B[] ys) {
+stream[(A, B)] zip(A[] xs, B[] ys) {
     fixed n = min(len(xs), len(ys));
     for i in 0..n {
         yield (xs[i], ys[i]);
     }
 }
 
-T[] reversed<T>(T[] xs) {
+T[] reversed(T[] xs) {
     T[] out = [];
     int i = len(xs) - 1;
     while (i >= 0) {
@@ -32,7 +32,7 @@ T[] reversed<T>(T[] xs) {
     return out;
 }
 
-T[] sorted<T: Ordered>(T[] xs) {
+T[] sorted(T[] xs) where T: Ordered {
     T[] out = xs;
     list_sort(ref out);
     return out;
@@ -40,25 +40,25 @@ T[] sorted<T: Ordered>(T[] xs) {
 
 // ---------------------------------------------------------------- list methods
 
-int? list_index_of<T>(T[] xs, T v) {
+int? list_index_of(T[] xs, T v) {
     for i, x in xs {
         if (x == v) { return i; }
     }
     return none;
 }
 
-T? list_first<T>(T[] xs) {
+T? list_first(T[] xs) {
     if (len(xs) == 0) { return none; }
     return xs[0];
 }
 
-T? list_last<T>(T[] xs) {
+T? list_last(T[] xs) {
     if (len(xs) == 0) { return none; }
     return xs[len(xs) - 1];
 }
 
 // A stable merge sort.
-void list_sort<T: Ordered>(ref T[] xs) {
+void list_sort(ref T[] xs) where T: Ordered {
     fixed n = len(xs);
     if (n < 2) { return; }
     T[] src = xs;
@@ -100,7 +100,7 @@ void list_sort<T: Ordered>(ref T[] xs) {
     xs = src;
 }
 
-void list_reverse<T>(ref T[] xs) {
+void list_reverse(ref T[] xs) {
     int i = 0;
     int j = len(xs) - 1;
     while (i < j) {
@@ -110,7 +110,7 @@ void list_reverse<T>(ref T[] xs) {
     }
 }
 
-U[] list_map<T, U>(T[] xs, (T => U) f) {
+U[] list_map[T, U](T[] xs, (T => U) f) {
     U[] out = [];
     for x in xs {
         out.push(f(x));
@@ -118,7 +118,7 @@ U[] list_map<T, U>(T[] xs, (T => U) f) {
     return out;
 }
 
-T[] list_filter<T>(T[] xs, (T => bool) f) {
+T[] list_filter(T[] xs, (T => bool) f) {
     T[] out = [];
     for x in xs {
         if (f(x)) { out.push(x); }
@@ -126,7 +126,7 @@ T[] list_filter<T>(T[] xs, (T => bool) f) {
     return out;
 }
 
-U list_reduce<T, U>(T[] xs, ((U, T) => U) f, U start) {
+U list_reduce[T, U](T[] xs, ((U, T) => U) f, U start) {
     U acc = start;
     for x in xs {
         acc = f(acc, x);
@@ -134,7 +134,7 @@ U list_reduce<T, U>(T[] xs, ((U, T) => U) f, U start) {
     return acc;
 }
 
-T list_sum<T>(T[] xs) {
+T list_sum(T[] xs) {
     T total = 0;
     for x in xs {
         total += x;
@@ -142,7 +142,7 @@ T list_sum<T>(T[] xs) {
     return total;
 }
 
-T? list_min<T: Ordered>(T[] xs) {
+T? list_min(T[] xs) where T: Ordered {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     for x in xs {
@@ -151,7 +151,7 @@ T? list_min<T: Ordered>(T[] xs) {
     return best;
 }
 
-T? list_max<T: Ordered>(T[] xs) {
+T? list_max(T[] xs) where T: Ordered {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     for x in xs {
@@ -304,7 +304,7 @@ byte[] string_bytes(string s) {
 
 // ---------------------------------------------------------------- map and set methods
 
-K[] map_keys<K, V>(map<K, V> m) {
+K[] map_keys(map[K, V] m) {
     K[] out = [];
     for k in m {
         out.push(k);
@@ -312,7 +312,7 @@ K[] map_keys<K, V>(map<K, V> m) {
     return out;
 }
 
-V[] map_values<K, V>(map<K, V> m) {
+V[] map_values[K, V](map[K, V] m) {
     V[] out = [];
     for _, v in m {
         out.push(v);
@@ -320,7 +320,7 @@ V[] map_values<K, V>(map<K, V> m) {
     return out;
 }
 
-T[] set_items<T>(set<T> s) {
+T[] set_items(set[T] s) {
     T[] out = [];
     for x in s {
         out.push(x);

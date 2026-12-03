@@ -21,8 +21,8 @@ typedef enum {
     TY_NONE,           // `none` before it meets a T?
     TY_EMPTY_LIST,     // `[]` before its element type is known
     TY_EMPTY_BRACES,   // `{}` before it is known to be a map or a set
-    TY_MUTEX,          // Mutex<T>: a value only one task at a time can reach
-    TY_ATOMIC,         // Atomic<int>: a counter safe to use from any task
+    TY_MUTEX,          // Mutex[T]: a value only one task at a time can reach
+    TY_ATOMIC,         // Atomic[int]: a counter safe to use from any task
     TY_FOREIGN,        // a type from a C or C++ import; `decl` says which
     TY_PY,             // a value that lives in Python
     TY_WEAK,           // how a `weak C?` field is stored: a cell that forgets the object when it is gone
@@ -264,7 +264,7 @@ struct Func {
     const char *eff_what;
     bool address_taken;       // used as a function value
     bool this_escapes;        // constructor: calls a method of the object it is building, or hands the object on
-    bool is_generator;        // returns stream<T>: the body runs piece by piece, pausing at each `yield`
+    bool is_generator;        // returns stream[T]: the body runs piece by piece, pausing at each `yield`
     Type *yield_type;
     int nyields;
 };

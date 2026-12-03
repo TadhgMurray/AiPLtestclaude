@@ -1,7 +1,7 @@
 // Breaks 4.7: a loop body that can set the variable to `none` (here inside `lock`) ends what was known before the loop.
 class Node { int n = 1; }
 void main() {
-    fixed Mutex<int> m = Mutex(0);
+    fixed Mutex[int] m = Mutex(0);
     Node? v = Node{};
     if (v != none) {
         for k in 0..2 {

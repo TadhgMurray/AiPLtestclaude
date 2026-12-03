@@ -1,5 +1,5 @@
 // Breaks 5.6: try returns the Err from the enclosing function, so both must have the same error type.
-Result<int, string> parse_pos(string s) {
+Result[int, string] parse_pos(string s) {
     fixed n = parse_int(s);
     if (n == none) {
         return Err("bad");
@@ -7,7 +7,7 @@ Result<int, string> parse_pos(string s) {
     return Ok(n);
 }
 
-Result<int, int> twice(string s) {
+Result[int, int] twice(string s) {
     fixed v = try parse_pos(s); // ERROR
     return Ok(v * 2);
 }

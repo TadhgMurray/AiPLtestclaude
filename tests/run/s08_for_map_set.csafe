@@ -1,5 +1,5 @@
 int main() {
-    fixed map<string, int> m = {"b": 2, "a": 1, "c": 3};
+    fixed map[string, int] m = {"b": 2, "a": 1, "c": 3};
     for k, v in m {
         print("{k}={v}");
     }
@@ -8,12 +8,12 @@ int main() {
         total += val;
     }
     print(total);
-    fixed set<int> s = {9, 4, 7};
+    fixed set[int] s = {9, 4, 7};
     for x in s {
         print(x);
     }
-    fixed map<int, string> sq = {};
-    fixed set<string> none_set = {};
+    fixed map[int, string] sq = {};
+    fixed set[string] none_set = {};
     for q in none_set {
         print("never {q}");
     }

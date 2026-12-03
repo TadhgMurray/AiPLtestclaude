@@ -4,14 +4,14 @@
 //| program ends with a message and a location, and never continues in a broken state.
 import fs;
 
-Result<int, string> parse_positive(string text) {
+Result[int, string] parse_positive(string text) {
     fixed n = parse_int(text.trim());
     if (n == none) { return Err("`{text}` is not a number"); }
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
 
-Result<int, string> total(string[] items) {
+Result[int, string] total(string[] items) {
     int sum = 0;
     for item in items {
         sum += try parse_positive(item);

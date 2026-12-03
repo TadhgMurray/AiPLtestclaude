@@ -1498,7 +1498,7 @@ static void cs_parallel_run(cs_list *tasks) {
 }
 
 #ifdef CS_PARALLEL
-// Mutex<T>: the value lives inside, and is reached only between lock and unlock.
+// Mutex[T]: the value lives inside, and is reached only between lock and unlock.
 typedef struct cs_mutex { int64_t rc; pthread_mutex_t mu; const cs_tdesc *td; _Alignas(16) char val[]; } cs_mutex;
 static cs_mutex *cs_mutex_new(const cs_tdesc *td, const void *value) {
     cs_mutex *m = cs_alloc(sizeof(cs_mutex) + (size_t)td->size);
@@ -1518,7 +1518,7 @@ static inline void cs_mutex_lock(cs_mutex *m, int loc) {
 }
 static inline void cs_mutex_unlock(cs_mutex *m) { pthread_mutex_unlock(&m->mu); }
 
-// Atomic<int>
+// Atomic[int]
 typedef struct cs_atomic { int64_t rc; int64_t v; } cs_atomic;
 static cs_atomic *cs_atomic_new(int64_t v) { cs_atomic *a = cs_alloc(sizeof *a); a->rc = 1; a->v = v; return a; }
 static inline cs_atomic *cs_atomic_retain(cs_atomic *a) { if (a) CS_RC_INC(a); return a; }

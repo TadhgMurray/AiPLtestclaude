@@ -3,7 +3,7 @@ struct Point {
     int y;
 }
 
-int count_equal<T: Equal>(T[] xs, T target) {
+int count_equal(T[] xs, T target) where T: Equal {
     int n = 0;
     for item in xs {
         if (item == target) {

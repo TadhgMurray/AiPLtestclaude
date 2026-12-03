@@ -1067,7 +1067,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
     case S_YIELD: {
         Func *f = ctx->fn;
         if (ctx->in_global_init || !f || !f->is_generator) {
-            error_at(loc, "`yield` can only be used in a function whose return type is `stream<T>`");
+            error_at(loc, "`yield` can only be used in a function whose return type is `stream[T]`");
             return;
         }
         if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }

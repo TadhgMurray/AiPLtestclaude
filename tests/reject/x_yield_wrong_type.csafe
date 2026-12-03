@@ -1,5 +1,5 @@
 // Breaks 7.6: each yielded value must have the stream's element type.
-stream<int> numbers() {
+stream[int] numbers() {
     yield "one"; // ERROR
 }
 

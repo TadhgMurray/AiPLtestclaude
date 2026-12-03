@@ -5,7 +5,7 @@ int share(int x) {
     return 100 / (x - 5); // STOP
 }
 
-stream<int> shares(int upto) {
+stream[int] shares(int upto) {
     for i in 0..upto {
         yield share(i * 2 + 1);
     }

@@ -1,10 +1,10 @@
 int main() {
     fixed int[] xs = [1, 2, 3];
     fixed int[] empty = [];
-    fixed map<string, int> ages = {"ada": 36, "alan": 41};
-    fixed map<string, int> no_ages = {};
-    fixed set<int> s = {3, 1, 2};
-    fixed set<int> no_s = {};
+    fixed map[string, int] ages = {"ada": 36, "alan": 41};
+    fixed map[string, int] no_ages = {};
+    fixed set[int] s = {3, 1, 2};
+    fixed set[int] no_s = {};
     fixed (int, string) t = (1, "a");
     fixed (int, (bool, char)) nested = (7, (true, 'z'));
     print(xs);

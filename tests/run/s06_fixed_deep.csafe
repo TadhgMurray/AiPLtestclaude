@@ -30,8 +30,8 @@ int main() {
     fixed Box c = b;
     c.v = 100;
     print(b.v);
-    fixed map<string, int> m = {"a": 1};
-    map<string, int> m2 = m;
+    fixed map[string, int] m = {"a": 1};
+    map[string, int] m2 = m;
     m2["b"] = 2;
     print(m);
     print(m2);

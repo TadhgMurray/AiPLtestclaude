@@ -39,7 +39,7 @@ void main() {
     print(g.cells);
 
     // Mutex and Atomic
-    fixed Mutex<int[]> results = Mutex([]);
+    fixed Mutex[int[]] results = Mutex([]);
     fixed hits = Atomic(0);
     parallel for x in 0..100 {
         if (x % 10 == 0) {

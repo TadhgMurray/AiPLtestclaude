@@ -18,13 +18,13 @@ int rand_int(int lo, int hi) requires lo < hi {
 void seed(int n) { __seed(n); }
 
 // One element of a list that is not empty.
-T choice<T>(T[] xs) requires len(xs) > 0 {
+T choice(T[] xs) requires len(xs) > 0 {
     fixed i = rand_int(0, len(xs));
     return xs[i];
 }
 
 // The list in a random order.
-T[] shuffled<T>(T[] xs) {
+T[] shuffled(T[] xs) {
     T[] out = xs;
     int i = len(out) - 1;
     while (i > 0) invariant i < len(out) {

@@ -337,7 +337,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     }
     if (!s && !te->qual && (strcmp(te->name, "Mutex") == 0 || strcmp(te->name, "Atomic") == 0)) {
         bool is_mutex = te->name[0] == 'M';
-        if (te->nargs != 1) { error_at(te->loc, "`%s` needs one type argument, as in `%s`", te->name, is_mutex ? "Mutex<int[]>" : "Atomic<int>"); return t_error; }
+        if (te->nargs != 1) { error_at(te->loc, "`%s` needs one type argument, as in `%s`", te->name, is_mutex ? "Mutex[int[]]" : "Atomic[int]"); return t_error; }
         Type *e = resolve_type(m, tb, te->args[0]);
         if (e->kind == TY_ERROR) return e;
         if (e == t_void) { error_at(te->args[0]->loc, "`void` cannot be a type argument"); return t_error; }
@@ -346,6 +346,12 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         return is_mutex ? type_mutex(e) : type_atomic(e);
     }
     if (!s || s->kind != SYM_TYPE) {
+        TypeDecl *ed;
+        int idx;
+        if (!te->qual && find_case(m, te->name, NULL, NULL, &ed, &idx, te->loc, true)) {
+            error_at(te->loc, "`%s` is a case of the enum `%s`, not a type", te->name, ed->name);
+            return t_error;
+        }
         near_start(te->name);
         near_syms(m, 2, false);
         for (TBind *b = tb; b; b = b->next) near_try(b->name);
@@ -359,7 +365,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     }
     if (te->nargs != d->ntparams) {
         if (d->ntparams == 0) error_at(te->loc, "`%s` does not take type arguments", d->name);
-        else error_at(te->loc, "`%s` needs %d type argument%s, as in `%s<...>`", d->name, d->ntparams, d->ntparams == 1 ? "" : "s", d->name);
+        else error_at(te->loc, "`%s` needs %d type argument%s, as in `%s[...]`", d->name, d->ntparams, d->ntparams == 1 ? "" : "s", d->name);
         return t_error;
     }
     Type *args[64];
@@ -937,6 +943,108 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
     return false;
 }
 
+// ---------------------------------------------------------------- type placeholders of functions
+
+typedef VEC(TParam) TParamVec;
+
+static bool one_capital(const char *s) { return s[0] >= 'A' && s[0] <= 'Z' && !s[1]; }
+
+// The placeholders a signature implies: each type named by one capital letter that is not a
+// type in scope and not a placeholder of the type the function belongs to, in the order
+// they are first written.
+static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
+    if (!t) return;
+    if (t->kind == TE_NAME && !t->tok && !t->qual && one_capital(t->name)) {
+        bool known = false;
+        for (int i = 0; i < out->len; i++) if (out->data[i].name == t->name) known = true;
+        for (int i = 0; f->owner && i < f->owner->ntparams; i++) if (f->owner->tparams[i].name == t->name) known = true;
+        if (!known) {
+            Sym *s = mod_lookup(f->module, t->name);
+            known = s && s->kind == SYM_TYPE;
+        }
+        if (!known) {
+            TParam tp = { t->name, NULL, t->loc, { 0, 0, 0 } };
+            vec_push(*out, tp);
+        }
+    }
+    if (t->kind == TE_LIST || t->kind == TE_OPT) implied_placeholders(f, t->elem, out);
+    for (int i = 0; i < t->nargs; i++) implied_placeholders(f, t->args[i], out);
+    if (t->kind == TE_FUNC) implied_placeholders(f, t->ret, out);
+}
+
+// What a placeholder must provide is an interface, or one of the four built-in ones.
+static void check_bound(Module *m, TParam *tp) {
+    const char *c = tp->constraint;
+    if (!c || strcmp(c, "Ordered") == 0 || strcmp(c, "Hashable") == 0 || strcmp(c, "Equal") == 0 || strcmp(c, "Printable") == 0) return;
+    Sym *s = mod_lookup(m, c);
+    if (s && s->kind == SYM_TYPE && s->type->kind == D_INTERFACE) return;
+    if (s && s->kind == SYM_TYPE) {
+        error_at(tp->bound_loc, "`%s` is not an interface\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", c, tp->name);
+    } else {
+        near_start(c);
+        near_try("Ordered"); near_try("Hashable"); near_try("Equal"); near_try("Printable");
+        for (int i = 0; i < m->ntypes; i++) if (m->types[i]->kind == D_INTERFACE) near_try(m->types[i]->name);
+        const char *h = near_help();
+        error_at(tp->bound_loc, "there is no interface named `%s`%s", c,
+                 h[0] ? h : xfmt("\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", tp->name));
+    }
+    tp->constraint = NULL;      // said once, here; uses of the placeholder are not told again
+}
+
+// Settles the placeholders of a function: the ones it lists, or else the ones its signature
+// implies, and what its `where` asks of them.
+static void settle_placeholders(FuncDecl *f) {
+    if (f->foreign) return;
+    bool in_iface = f->owner && f->owner->kind == D_INTERFACE;
+    if (!f->listed && !f->is_ctor && !in_iface) {
+        TParamVec v = {0};
+        implied_placeholders(f, f->ret, &v);
+        for (int i = 0; i < f->nparams; i++) implied_placeholders(f, f->params[i].type, &v);
+        f->tparams = v.data;
+        f->ntparams = v.len;
+    }
+    for (int i = 0; i < f->nwheres; i++) {
+        TParam *w = &f->wheres[i], *tp = NULL;
+        for (int k = 0; k < f->ntparams; k++) if (f->tparams[k].name == w->name) tp = &f->tparams[k];
+        if (!tp) {
+            bool of_owner = false;
+            for (int k = 0; f->owner && k < f->owner->ntparams; k++) if (f->owner->tparams[k].name == w->name) of_owner = true;
+            Sym *s = mod_lookup(f->module, w->name);
+            if (of_owner)
+                error_at(w->loc, "`%s` is a type placeholder of `%s`, not of `%s`\nhelp: say what it must provide where `%s` lists it, as in `%s[%s: %s]`",
+                         w->name, f->owner->name, f->name, f->owner->name, f->owner->name, w->name, w->constraint);
+            else if (s && s->kind == SYM_TYPE)
+                error_at(w->loc, "`%s` is a type, not a type placeholder of `%s`\nnote: `where` says what a placeholder of the function must provide", w->name, f->name);
+            else if (f->ntparams == 0)
+                error_at(w->loc, "`%s` is not a type placeholder of `%s`\nnote: `%s` has no type placeholders: a type named by one capital letter in its return type or its parameters is one", w->name, f->name, f->name);
+            else {
+                SB b = {0};
+                for (int k = 0; k < f->ntparams; k++) sb_printf(&b, "%s`%s`", k == 0 ? "" : k + 1 < f->ntparams ? ", " : " and ", f->tparams[k].name);
+                error_at(w->loc, "`%s` is not a type placeholder of `%s`\nnote: the type placeholder%s of `%s` %s %s", w->name, f->name,
+                         f->ntparams == 1 ? "" : "s", f->name, f->ntparams == 1 ? "is" : "are", sb_str(&b));
+            }
+            continue;
+        }
+        if (tp->constraint) {
+            error_at(w->loc, "what `%s` must provide is said twice\nhelp: a placeholder takes one: keep `%s: %s` or `%s: %s`", w->name, w->name, tp->constraint, w->name, w->constraint);
+            continue;
+        }
+        tp->constraint = w->constraint;
+        tp->bound_loc = w->bound_loc;
+    }
+    for (int i = 0; i < f->ntparams; i++) check_bound(f->module, &f->tparams[i]);
+}
+
+static void settle_all_placeholders(Module *m) {
+    for (int i = 0; i < m->nfuncs; i++) settle_placeholders(m->funcs[i]);
+    for (int i = 0; i < m->ntypes; i++) {
+        TypeDecl *d = m->types[i];
+        for (int k = 0; k < d->ntparams; k++) check_bound(m, &d->tparams[k]);
+        for (int k = 0; k < d->nmethods; k++) settle_placeholders(d->methods[k]);
+        for (int k = 0; k < d->nctors; k++) settle_placeholders(d->ctors[k]);
+    }
+}
+
 // ---------------------------------------------------------------- driver
 
 int opt_tests;
@@ -1055,6 +1163,7 @@ void check_program(const char *main_path) {
     for (int i = 0; i < modules.len; i++) build_scope(modules.data[i]);
     for (int i = 0; i < modules.len; i++) resolve_imports(modules.data[i]);
     if (error_count) exit(1);
+    for (int i = 0; i < modules.len; i++) settle_all_placeholders(modules.data[i]);
 
     // global variables: types first, then their starting values in dependency order
     for (int i = 0; i < modules.len; i++) {

@@ -2,7 +2,7 @@ int main() {
     fixed int? a = 5;
     fixed int? b = none;
     fixed string? name = none;
-    fixed map<string, int> m = {"k": 7};
+    fixed map[string, int] m = {"k": 7};
     print(a ?? 0);
     print(b ?? 0);
     print((a ?? 0) + (b ?? 10));

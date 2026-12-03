@@ -54,6 +54,7 @@ struct Expr {
     bool *refs;                     // per-argument `ref`
     int *ops;                       // comparison chain operators
     TypeExpr **targs; int ntargs;   // explicit generic arguments
+    Expr *alt;                      // name[X](...): `[X]` read as an index, where it can be one (see call_targs)
     TypeExpr *texpr;                // conversion target, struct literal type
     StrPart *parts; int nparts;     // text literal
     Param *params; int nparams;     // lambda
@@ -117,12 +118,14 @@ struct Stmt {
     bool is_parallel; ReduceVar *reduces; int nreduces;                              // S_FORIN written `parallel for`
 };
 
-typedef struct { const char *name; const char *constraint; Loc loc; } TParam;
+typedef struct { const char *name; const char *constraint; Loc loc; Loc bound_loc; } TParam;
 
 struct FuncDecl {
     const char *name;
     Loc loc;
-    TParam *tparams; int ntparams;
+    TParam *tparams; int ntparams;     // listed in `[ ]`, or (checker) implied by the signature
+    bool listed;                       // the placeholders were written as a list
+    TParam *wheres; int nwheres;       // `where T: Bound, ...`
     Param *params; int nparams;
     TypeExpr *ret;
     Expr **requires; int nrequires;

@@ -26,10 +26,10 @@ void main() {
     for key in data { print(key); }
 
     // CSafe values handed over: lists, maps, tuples, none
-    map<string, int> ages = {"ann": 31, "bob": 27};
+    map[string, int] ages = {"ann": 31, "bob": 27};
     string text = json.dumps(ages);
     print(text);
-    map<string, int> back = json.loads(text);
+    map[string, int] back = json.loads(text);
     print(back);
     (int, string) pair = json.loads("[7, \"seven\"]");
     print(pair);

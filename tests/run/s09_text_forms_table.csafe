@@ -4,8 +4,8 @@ int main() {
     fixed int? some = 5;
     fixed int? nothing = none;
     fixed int[] empty = [];
-    fixed map<string, int> no_map = {};
-    fixed set<int> no_set = {};
+    fixed map[string, int] no_map = {};
+    fixed set[int] no_set = {};
     fixed int?[] opts = [1, none];
     fixed string?[] sopts = ["a", none];
     print(42);

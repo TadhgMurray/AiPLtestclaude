@@ -23,164 +23,164 @@ class Pair {
     Pair(Tag f, int s) { first = f; second = s; }
 }
 
-Result<int, string> p(int x) {
+Result[int, string] p(int x) {
     if (x == 1) { return Err("one"); }
     return Ok(x);
 }
 
 Tag[] tags(int i) { return [Tag("a{i}"), Tag("b{i}"), Tag("c{i}")]; }
-map<int, Tag> table(int i) { return {i: Tag("m{i}"), 7: Tag("seven")}; }
+map[int, Tag] table(int i) { return {i: Tag("m{i}"), 7: Tag("seven")}; }
 
-Result<int, string> index_assign(int i) {
+Result[int, string] index_assign(int i) {
     Tag[] xs = tags(i);
     xs[try p(i)] = Tag("new{i}");
     return Ok(len(xs));
 }
 
-Result<int, string> key_assign(int i) {
-    map<int, Tag> m = table(i);
+Result[int, string] key_assign(int i) {
+    map[int, Tag] m = table(i);
     m[try p(i)] = Tag("new{i}");
     return Ok(len(m));
 }
 
-Result<int, string> slice_of_temporary(int i) {
+Result[int, string] slice_of_temporary(int i) {
     return Ok(len(tags(i)[0..try p(i)]));
 }
 
-Result<int, string> index_of_temporary(int i) {
+Result[int, string] index_of_temporary(int i) {
     return Ok(len(tags(i)[try p(i)].name));
 }
 
-Result<int, string> get_on_temporary(int i) {
+Result[int, string] get_on_temporary(int i) {
     fixed found = table(i).get(try p(i));
     if (found != none) { return Ok(len(found.name)); }
     return Ok(0);
 }
 
-Result<int, string> in_temporary(int i) {
+Result[int, string] in_temporary(int i) {
     if ((try p(i)) in table(i)) { return Ok(1); }
     return Ok(0);
 }
 
-Result<int, string> constructor(int i) {
+Result[int, string] constructor(int i) {
     fixed made = Pair(Tag("first{i}"), try p(i));
     return Ok(made.second);
 }
 
-Result<int, string> boxed_literal(int i) {
+Result[int, string] boxed_literal(int i) {
     fixed Sized s = Boxed { tag: Tag("box{i}"), extra: try p(i) };
     return Ok(s.size());
 }
 
-Result<string, string> long_text(int i) {
+Result[string, string] long_text(int i) {
     return Ok("a text that is long enough not to fit in the small buffer, number {i}: {try p(i)}");
 }
 
 void add(ref Tag t, int n) { t = Tag("{t.name}+{n}"); }
 
-Result<int, string> ref_field(int i) {
+Result[int, string] ref_field(int i) {
     Holder h = Holder { tag: Tag("held{i}") };
     add(ref h.tag, try p(i));
     return Ok(h.size());
 }
 
-Result<Tag, string> pt(int x) {
+Result[Tag, string] pt(int x) {
     if (x == 1) { return Err("one"); }
     return Ok(Tag("made{x}"));
 }
 
 class Shelf {
     Tag[] xs;
-    set<int> seen;
+    set[int] seen;
     Shelf(int i) { xs = tags(i); seen = {i, 40}; }
 }
 
-set<int> numbers(int i) { return {i, 2, 40}; }
+set[int] numbers(int i) { return {i, 2, 40}; }
 
 struct Inner { Tag tag; int n; }
 struct Outer { Inner inner; int n; }
 
-Result<int, string> contains_on_temporary(int i) {
+Result[int, string] contains_on_temporary(int i) {
     if (tags(i).contains(try pt(i))) { return Ok(1); }
     return Ok(0);
 }
 
-Result<int, string> in_temporary_set(int i) {
+Result[int, string] in_temporary_set(int i) {
     if ((try p(i)) in numbers(i)) { return Ok(1); }
     return Ok(0);
 }
 
-Result<int, string> key_of_temporary(int i) {
+Result[int, string] key_of_temporary(int i) {
     return Ok(len(table(i)[try p(i)].name));
 }
 
-Result<int, string> push_through_temporary(int i) {
+Result[int, string] push_through_temporary(int i) {
     Shelf(i).xs.push(try pt(i));
     return Ok(1);
 }
 
-Result<int, string> assign_through_temporary(int i) {
+Result[int, string] assign_through_temporary(int i) {
     Shelf(i).xs[try p(i)] = Tag("n{i}");
     return Ok(2);
 }
 
-Result<int, string> add_through_temporary(int i) {
+Result[int, string] add_through_temporary(int i) {
     Shelf(i).seen.add(try p(i));
     return Ok(3);
 }
 
-Result<int, string> text_argument(int i) {
+Result[int, string] text_argument(int i) {
     fixed t = Tag("{try p(i)}");
     return Ok(len(t.name));
 }
 
-Result<int, string> very_long_text(int i) {
+Result[int, string] very_long_text(int i) {
     fixed t = "this text is well over one hundred and four bytes long before its last part, so that it no longer fits in place: {i} and {try p(i)}";
     return Ok(len(t));
 }
 
-Result<int, string> nested_literal(Tag shared, int i) {
+Result[int, string] nested_literal(Tag shared, int i) {
     fixed o = Outer { inner: Inner { tag: shared, n: try p(i) }, n: 1 };
     return Ok(o.inner.n + o.n);
 }
 
 class Drawer {
     Tag[] xs;
-    map<int, Tag> m;
+    map[int, Tag] m;
     Tag[][] grid;
     Drawer(int i) { xs = tags(i); m = table(i); grid = [tags(i), tags(i + 10)]; }
 }
 
-Result<int, string> insert_through_temporary(int i) {
+Result[int, string] insert_through_temporary(int i) {
     Drawer(i).xs.insert(try p(i), Tag("ins{i}"));
     Drawer(i).xs.insert(0, try pt(i));
     return Ok(4);
 }
 
-Result<int, string> remove_through_temporary(int i) {
+Result[int, string] remove_through_temporary(int i) {
     Drawer(i).xs.remove_at(try p(i));
     Drawer(i).m.remove(try p(i));
     return Ok(5);
 }
 
-Result<int, string> key_assign_through_temporary(int i) {
+Result[int, string] key_assign_through_temporary(int i) {
     Drawer(i).m[try p(i)] = Tag("k{i}");
     return Ok(6);
 }
 
-Result<int, string> key_assign_in_object(int i) {
+Result[int, string] key_assign_in_object(int i) {
     fixed d = Drawer(i);
     d.m[try p(i)] = Tag("k{i}");
     return Ok(len(d.m));
 }
 
-Result<int, string> nested_index_assign(int i) {
+Result[int, string] nested_index_assign(int i) {
     fixed d = Drawer(i);
     d.grid[(try p(i)) - 2][0] = Tag("g{i}");
     return Ok(len(d.grid[0][0].name));
 }
 
-Result<int, string> ref_element(int i) {
+Result[int, string] ref_element(int i) {
     fixed d = Drawer(i);
     add(ref d.xs[0], try p(i));
     return Ok(len(d.xs[0].name));
@@ -188,7 +188,7 @@ Result<int, string> ref_element(int i) {
 
 (int => int) adder(Tag t) { return (int n) => len(t.name) + n; }
 
-Result<int, string> temporary_function(int i) {
+Result[int, string] temporary_function(int i) {
     return Ok(adder(Tag("fn{i}"))(try p(i)));
 }
 

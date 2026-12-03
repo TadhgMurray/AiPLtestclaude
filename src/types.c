@@ -133,14 +133,14 @@ const char *type_str(Type *t) {
     case TY_LIST:
         s = t->elem->kind == TY_FUNC ? xfmt("(%s)[]", type_str(t->elem)) : xfmt("%s[]", type_str(t->elem));
         break;
-    case TY_SET: s = xfmt("set<%s>", type_str(t->elem)); break;
-    case TY_MAP: s = xfmt("map<%s, %s>", type_str(t->elem), type_str(t->val)); break;
+    case TY_SET: s = xfmt("set[%s]", type_str(t->elem)); break;
+    case TY_MAP: s = xfmt("map[%s, %s]", type_str(t->elem), type_str(t->val)); break;
     case TY_OPT:
         s = t->elem->kind == TY_FUNC ? xfmt("(%s)?", type_str(t->elem)) : xfmt("%s?", type_str(t->elem));
         break;
-    case TY_STREAM: s = xfmt("stream<%s>", type_str(t->elem)); break;
-    case TY_MUTEX: s = xfmt("Mutex<%s>", type_str(t->elem)); break;
-    case TY_ATOMIC: s = xfmt("Atomic<%s>", type_str(t->elem)); break;
+    case TY_STREAM: s = xfmt("stream[%s]", type_str(t->elem)); break;
+    case TY_MUTEX: s = xfmt("Mutex[%s]", type_str(t->elem)); break;
+    case TY_ATOMIC: s = xfmt("Atomic[%s]", type_str(t->elem)); break;
     case TY_TUPLE: {
         SB b = {0};
         sb_putc(&b, '(');
@@ -166,9 +166,9 @@ const char *type_str(Type *t) {
         if (t->nargs == 0) { s = t->decl->name; break; }
         SB b = {0};
         sb_puts(&b, t->decl->name);
-        sb_putc(&b, '<');
+        sb_putc(&b, '[');
         for (int i = 0; i < t->nargs; i++) { if (i) sb_puts(&b, ", "); sb_puts(&b, type_str(t->args[i])); }
-        sb_putc(&b, '>');
+        sb_putc(&b, ']');
         s = xstrndup(b.data, b.len);
         break;
     }

@@ -1,5 +1,5 @@
 // Breaks 7.6: a generator keeps running after its call returns, so it cannot hold a `ref`.
-stream<int> each(ref int[] xs) { // ERROR
+stream[int] each(ref int[] xs) { // ERROR
     for x in xs { yield x; }
 }
 

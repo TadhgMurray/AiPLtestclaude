@@ -15,7 +15,7 @@ struct Vec {
 class Body {
     Vec pos;
     Vec[] trail = [];
-    map<string, int[]> tags = {};
+    map[string, int[]] tags = {};
 
     void move(float dx) {
         trail.push(pos);
@@ -23,7 +23,7 @@ class Body {
     }
 }
 
-struct Stack<T> {
+struct Stack[T] {
     T[] items = [];
 
     void push(T v) { items.push(v); }
@@ -31,8 +31,8 @@ struct Stack<T> {
     int size() { return len(items); }
 }
 
-class Counter<T> {
-    map<T, int> counts = {};
+class Counter[T] {
+    map[T, int] counts = {};
 
     void add(T v) {
         if (v in counts) { counts[v] += 1; } else { counts[v] = 1; }
@@ -68,12 +68,12 @@ int main() {
     b.tags["a"][0] = 7;
     print(b.tags);
 
-    Stack<string> st = Stack<string>{};
+    Stack[string] st = Stack[string]{};
     st.push("x");
     st.push("y");
     print("{st.pop()} {st.size()}");
 
-    fixed c = Counter<string>{};
+    fixed c = Counter[string]{};
     for word in "a b a c b a".split(" ") {
         c.add(word);
     }

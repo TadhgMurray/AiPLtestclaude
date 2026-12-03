@@ -1,8 +1,8 @@
-T head_of<T>(T[] xs) requires len(xs) > 0 {
+T head_of(T[] xs) requires len(xs) > 0 {
     return xs[0];
 }
 
-T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     T best = xs[0];
     for x in xs {
         if (x > best) {
@@ -12,11 +12,11 @@ T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
     return best;
 }
 
-(B, A) swap_pair<A, B>((A, B) t) {
+(B, A) swap_pair[A, B]((A, B) t) {
     return (t.1, t.0);
 }
 
-int count_where<T>(T[] xs, (T => bool) pred) {
+int count_where(T[] xs, (T => bool) pred) {
     int n = 0;
     for x in xs {
         if (pred(x)) {
@@ -29,11 +29,11 @@ int count_where<T>(T[] xs, (T => bool) pred) {
 int main() {
     print(head_of([4, 5]));
     print(head_of(["z", "y"]));
-    print(head_of<int>([7]));
+    print(head_of[int]([7]));
     print(largest([3, 9, 2]));
     print(largest(["pear", "apple"]));
     print(largest([1.5, 0.5]));
-    print(largest<char>(['a', 'q', 'c']));
+    print(largest[char](['a', 'q', 'c']));
     print(swap_pair((1, "one")));
     print(count_where([1, 2, 3, 4], k => k % 2 == 0));
     print(count_where(["a", "bb", "cc"], w => len(w) == 2));

@@ -109,7 +109,7 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
     }
     for (int i = 0; i < ntps; i++) {
         if (!bound[i]) {
-            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s<...>(...)`", tdecls[i].name, name, name);
+            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...](...)`", tdecls[i].name, name, name);
             return false;
         }
         if (!check_constraint(bound[i], tdecls[i].constraint, dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
@@ -930,6 +930,48 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
 
 // ---------------------------------------------------------------- calls
 
+// `name[X](...)` is written the same whether `[X]` gives a function its type argument or
+// picks an element that is then called, as in `handlers[Red](x)`. What `name` is decides.
+// Here it is not a function (it is `what`: a variable, a field): the call to check instead,
+// with `[X]` as an index of `base`; or NULL, after saying so, if `X` can only be a type.
+static Expr *call_of_element(Expr *call, Expr *base, const char *what) {
+    Expr *callee = call->a;
+    if (!callee->alt) {
+        error_at(callee->loc, "`%s` is %s, not a function, so it takes no type arguments", callee->name, what);
+        return NULL;
+    }
+    Expr *ix = xalloc(sizeof *ix), *c = xalloc(sizeof *c);
+    *ix = *callee->alt;
+    ix->a = base;
+    *c = *call;
+    c->a = ix;
+    return c;
+}
+
+// The callee without its type arguments.
+static Expr *plain_callee(Expr *callee) {
+    Expr *b = xalloc(sizeof *b);
+    *b = *callee;
+    b->targs = NULL;
+    b->ntargs = 0;
+    b->alt = NULL;
+    return b;
+}
+
+// Whether a call of the plain name `name` calls a function or a method (and not a value held
+// in a variable or a field). A name that is nothing counts as a function: the call says so.
+static bool names_function(FnCtx *ctx, const char *name) {
+    if (lookup_local(ctx, name, NULL)) return false;
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        if (!c->this_type) continue;
+        if (find_method(c->this_type, name)) return true;
+        if (find_field(c->this_type, name, NULL)) return false;
+        break;
+    }
+    Sym *s = mod_lookup(ctx->mod, name);
+    return !(s && s->kind == SYM_GLOBAL);
+}
+
 static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *name, Expr *call, Type *expected, TypeExpr **targs, int ntargs) {
     Loc loc = call->loc;
     Type *bt = recv->type;
@@ -940,6 +982,18 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
     if (!m) {
         int idx;
         Field *f = find_field(bt, name, &idx);
+        if (f && ntargs && call->a->kind == E_FIELD) {
+            // `obj.field[X](...)`: the receiver is checked already
+            Expr *fld = plain_callee(call->a), *done = xalloc(sizeof *done);
+            done->kind = E_CORE;
+            done->loc = recv->loc;
+            done->core = recv;
+            fld->a = done;
+            Expr *c2 = call_of_element(call, fld, "a field");
+            if (c2) return check_call(ctx, c2, expected);
+            check_refused_args(ctx, call->items, call->nitems);
+            return ce_error(loc);
+        }
         if (f && f->type->kind == TY_FUNC) return call_closure(ctx, field_access(ctx, recv, name, loc), call);
         near_start(name);
         near_members(bt, 2);
@@ -962,6 +1016,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
     case E_IDENT: {
         const char *name = callee->name;
         FnCtx *owner = NULL;
+        if (callee->ntargs && !names_function(ctx, name)) {
+            Expr *c2 = call_of_element(e, plain_callee(callee), "a variable");
+            if (c2) return check_call(ctx, c2, expected);
+            check_refused_args(ctx, e->items, e->nitems);
+            return ce_error(loc);
+        }
         CVar *v = lookup_local(ctx, name, &owner);
         if (v) return call_closure(ctx, read_var(ctx, v, owner, callee->loc), e);
         for (FnCtx *c = ctx; c; c = c->outer) {
@@ -1018,7 +1078,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             Type *vt = v->type;
             if (vt->kind == TY_ERROR) return ce_error(loc);
             if (vt->kind == TY_NONE || vt->kind == TY_EMPTY_LIST || vt->kind == TY_EMPTY_BRACES || vt == t_void) {
-                error_at(loc, "cannot work out what this `%s` holds\nhelp: write the variable's type, as in `Mutex<int[]> m = Mutex([]);`", callee->name);
+                error_at(loc, "cannot work out what this `%s` holds\nhelp: write the variable's type, as in `Mutex[int[]] m = Mutex([]);`", callee->name);
                 return ce_error(loc);
             }
             if (!is_mutex && vt != t_int) { error_at(loc, "an `Atomic` holds an `int`"); return ce_error(loc); }
@@ -1094,6 +1154,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 if (s && (s->imported || s->kind == SYM_MODULE)) s = NULL;
                 if (s && s->is_private) { error_at(loc, "`%s` is private to the module `%s`", name, base->name); return ce_error(loc); }
                 if (s && s->kind == SYM_FUNC) return call_function(ctx, s->func, NULL, NULL, NULL, false, e, expected, callee->targs, callee->ntargs);
+                if (s && s->kind == SYM_GLOBAL && callee->ntargs) {
+                    Expr *c2 = call_of_element(e, plain_callee(callee), "a variable");
+                    if (c2) return check_call(ctx, c2, expected);
+                    check_refused_args(ctx, e->items, e->nitems);
+                    return ce_error(loc);
+                }
                 if (s && s->kind == SYM_GLOBAL) return call_closure(ctx, read_var(ctx, s->global, NULL, loc), e);
                 if (s && s->kind == SYM_TYPE && s->type->kind == D_CLASS) return construct_class(ctx, s->type, NULL, 0, e, expected);
                 if (callee->op == 1) return construct_case(ctx, name, base->name, NULL, 0, e->items, e->nitems, true, expected, loc);

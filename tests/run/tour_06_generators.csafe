@@ -1,7 +1,7 @@
 //# Generators
 //| A function that returns `stream<T>` hands back values one at a time with `yield`. Its
 //| body runs only as far as each value is asked for, so a stream can be endless.
-stream<int> naturals() {
+stream[int] naturals() {
     int n = 0;
     while (true) {
         yield n;
@@ -9,7 +9,7 @@ stream<int> naturals() {
     }
 }
 
-stream<int> primes() {
+stream[int] primes() {
     for n in naturals() {
         if (n < 2) { continue; }
         bool prime = true;
@@ -22,7 +22,7 @@ stream<int> primes() {
     }
 }
 
-stream<T> take<T>(stream<T> s, int count) {
+stream[T] take(stream[T] s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
         yield x;

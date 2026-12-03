@@ -6,7 +6,7 @@ string show(int? v) {
 int main() {
     print(show(5));
     print(show(none));
-    fixed map<string, int> m = {"a": 1};
+    fixed map[string, int] m = {"a": 1};
     case (m.get("a")) {
         | none => print("no a");
         | v    => print("a is {v}");

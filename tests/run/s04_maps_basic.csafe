@@ -1,5 +1,5 @@
 int main() {
-    map<string, int> ages = {"ada": 36, "alan": 41};
+    map[string, int] ages = {"ada": 36, "alan": 41};
     print(ages["ada"]);
     ages["grace"] = 85;
     ages["ada"] = 37;
@@ -15,7 +15,7 @@ int main() {
     ages.remove("nobody");
     print(ages);
     print(len(ages));
-    map<int, string> names = {1: "one", 2: "two"};
+    map[int, string] names = {1: "one", 2: "two"};
     names[3] = "three";
     print(names);
     print(names[2]);

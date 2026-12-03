@@ -19,14 +19,14 @@ int main() {
     c[0] = 0;
     print(a);
     print(c);
-    fixed map<string, int> m = {"x": 1};
-    map<string, int> m2 = m;
+    fixed map[string, int] m = {"x": 1};
+    map[string, int] m2 = m;
     m2["x"] = 2;
     m2["y"] = 3;
     print(m);
     print(m2);
-    fixed set<int> s = {1};
-    set<int> s2 = s;
+    fixed set[int] s = {1};
+    set[int] s2 = s;
     s2.add(2);
     print(s);
     print(s2);

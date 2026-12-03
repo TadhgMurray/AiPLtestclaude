@@ -30,7 +30,7 @@ class Dog : Animal {
     override string sound() { return "woof"; }
 }
 
-T largest<T: Ordered>(T[] xs) requires len(xs) > 0 {
+T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     T best = xs[0];
     for x in xs { if (x > best) { best = x; } }
     return best;

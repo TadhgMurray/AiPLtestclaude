@@ -311,7 +311,7 @@ def program():
         c.ret = f.ret
         c.in_gen = f.gen
         strict = "strict " if R.random() < 0.08 else ""
-        head = "%s%s %s(%s)" % (strict, "stream<int>" if f.gen else f.ret, f.name,
+        head = "%s%s %s(%s)" % (strict, "stream[int]" if f.gen else f.ret, f.name,
                                ", ".join(("ref " if p[2] else "") + p[1] + " " + p[0] for p in f.params))
         c.pure = True
         cs = contract(c, f)

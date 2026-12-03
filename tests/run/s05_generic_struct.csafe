@@ -1,21 +1,21 @@
-struct Pair<A, B> {
+struct Pair[A, B] {
     A first;
     B second;
 }
 
-Pair<B, A> flip<A, B>(Pair<A, B> pr) {
-    return Pair<B, A>{first: pr.second, second: pr.first};
+Pair[B, A] flip[A, B](Pair[A, B] pr) {
+    return Pair[B, A]{first: pr.second, second: pr.first};
 }
 
 int main() {
-    fixed Pair<int, string> p = Pair<int, string>{first: 1, second: "one"};
+    fixed Pair[int, string] p = Pair[int, string]{first: 1, second: "one"};
     print(p.first);
     print(p.second);
-    fixed Pair<string, int> q = flip(p);
+    fixed Pair[string, int] q = flip(p);
     print(q.first);
     print(q.second);
-    Pair<int, int> r = Pair<int, int>{first: 1, second: 2};
-    fixed Pair<int, int> r2 = r;
+    Pair[int, int] r = Pair[int, int]{first: 1, second: 2};
+    fixed Pair[int, int] r2 = r;
     r.second = 20;
     print(r.first + r.second);
     print(r2.second);

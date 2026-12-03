@@ -1,6 +1,6 @@
-x_foreign_bad_type.csafe:3:32: error: a map<string, int> parameter cannot be handed to C
+x_foreign_bad_type.csafe:3:32: error: a map[string, int] parameter cannot be handed to C
   |
-3 |     int count(map<string, int> m); // ERROR
+3 |     int count(map[string, int] m); // ERROR
   |                                ^
   = note: numbers, `bool`, `string`, lists of numbers and the import's own types can
 

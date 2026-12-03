@@ -1,5 +1,5 @@
 // Breaks 13.2: a stream is shared; two tasks cannot take values from the same one.
-stream<int> numbers() {
+stream[int] numbers() {
     yield 1;
     yield 2;
 }

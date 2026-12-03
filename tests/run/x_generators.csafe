@@ -1,5 +1,5 @@
 // 7.6: generators. Functions that return stream<T> hand back values one at a time.
-stream<int> countdown(int from) {
+stream[int] countdown(int from) {
     int n = from;
     while (n > 0) {
         yield n;
@@ -7,14 +7,14 @@ stream<int> countdown(int from) {
     }
 }
 
-stream<string> words(string text) {
+stream[string] words(string text) {
     for w in text.split(" ") {
         if (len(w) == 0) { continue; }
         yield w;
     }
 }
 
-stream<int> fibs() {
+stream[int] fibs() {
     int a = 0;
     int b = 1;
     while (true) {
@@ -25,7 +25,7 @@ stream<int> fibs() {
     }
 }
 
-stream<T> take<T>(stream<T> s, int n) {
+stream[T] take(stream[T] s, int n) {
     int i = 0;
     if (n <= 0) { return; }
     for x in s {
@@ -35,7 +35,7 @@ stream<T> take<T>(stream<T> s, int n) {
     }
 }
 
-stream<(int, string)> numbered(string[] names) {
+stream[(int, string)] numbered(string[] names) {
     for i, name in names {
         yield (i + 1, name);
     }
@@ -44,7 +44,7 @@ stream<(int, string)> numbered(string[] names) {
 struct Grid {
     int w;
     int h;
-    stream<(int, int)> cells() {
+    stream[(int, int)] cells() {
         for y in 0..h {
             for x in 0..w {
                 yield (x, y);
@@ -67,7 +67,7 @@ class Tree {
             if (r != none) { r.insert(v); } else { right = Tree(v); }
         }
     }
-    stream<int> walk() {
+    stream[int] walk() {
         fixed l = left;
         if (l != none) { for v in l.walk() { yield v; } }
         yield value;

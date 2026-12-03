@@ -1,6 +1,6 @@
 // 13.2, 12.2: maps that share storage are each made private by the pass that owns them.
 void main() {
-    map<string, int>[] ms = [{"a": 1}] * 8;
+    map[string, int][] ms = [{"a": 1}] * 8;
     parallel for i in 0..8 {
         for k in 0..500 { ms[i]["k{k}"] = k; }
     }

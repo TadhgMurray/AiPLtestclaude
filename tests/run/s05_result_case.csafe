@@ -1,16 +1,16 @@
-Result<int, string> safe_div(int a, int b) {
+Result[int, string] safe_div(int a, int b) {
     if (b == 0) {
         return Err("div by zero");
     }
     return Ok(a / b);
 }
 
-string render(Result<int, string> res) {
+string render(Result[int, string] res) {
     | Ok(v)      => return "ok {v}";
     | Err(msg)   => return "error: {msg}";
 }
 
-T unwrap_or<T>(Result<T, string> res, T fallback) {
+T unwrap_or(Result[T, string] res, T fallback) {
     | (Ok(v), _)  => return v;
     | (Err(_), _) => return fallback;
 }
