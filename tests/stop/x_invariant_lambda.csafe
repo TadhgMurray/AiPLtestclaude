@@ -1,0 +1,17 @@
+// 11.3: a lambda made in a method can change the object's fields later, when no method
+// is running; the next method finds the invariant false on its way in.
+class Deferred {
+    int n = 0;
+    invariant n >= 0; // STOP
+    (() => void) breaker() { return () => { n = n - 1; }; }
+    int get() { return n; }
+}
+
+void main() {
+    fixed d = Deferred{};
+    fixed f = d.breaker();
+    print(d.get());
+    f();
+    print(d.n);
+    print(d.get());
+}

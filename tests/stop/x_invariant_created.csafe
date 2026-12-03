@@ -1,0 +1,15 @@
+// 11.3: an object created by naming its fields is not tested when it is made; a
+// value that breaks the invariant is caught on the way into the first method.
+class Level {
+    int n;
+    invariant n >= 0; // STOP
+    int get() { return n; }
+}
+
+void main() {
+    fixed ok = Level{ n: 3 };
+    print(ok.get());
+    fixed v = Level{ n: (parse_int("-3") ?? 0) };
+    print(v.n);
+    print(v.get());
+}

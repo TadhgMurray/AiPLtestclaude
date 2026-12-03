@@ -640,6 +640,43 @@ static bool call_writes_arg(CExpr *e, int i) {
     return false;
 }
 
+// `<`, `<=`, `>` and `>=` on structs or classes, or on lists and tuples that hold them, run
+// the `compare` methods of those types: calls that the core form does not show as calls.
+// (The code generators pick the method in the same way.) What such a method changes counts
+// as a change made by the comparison.
+static void cmp_collect(Type *t, FuncVec *out) {
+    switch (t->kind) {
+    case TY_TUPLE:
+        for (int i = 0; i < t->nargs; i++) cmp_collect(t->args[i], out);
+        break;
+    case TY_LIST:
+        cmp_collect(t->elem, out);
+        break;
+    case TY_STRUCT: case TY_CLASS: {
+        TypeInfo *ti = type_info(t);
+        for (int i = 0; ti && i < ti->nmethods; i++) {
+            Func *f = ti->methods[i].impl;
+            if (f && strcmp(ti->methods[i].name, "compare") == 0 && f->nparams == 1 && f->ret == t_int && f->params[0]->type == t) {
+                vec_push(*out, f);
+                break;
+            }
+        }
+        break;
+    }
+    default: break;
+    }
+}
+void cmp_calls(CExpr *e, FuncVec *out) {
+    out->len = 0;
+    if (!e || e->kind != CE_CMP || e->op == OP_EQ || e->op == OP_NE || !e->a || !e->a->type) return;
+    cmp_collect(e->a->type, out);
+    if (e->fn) {
+        for (int i = 0; i < out->len; i++) if (out->data[i] == e->fn) return;
+        vec_push(*out, e->fn);
+    }
+}
+static FuncVec cmp_fns;
+
 static void eff_stmts(CStmt **ss, int n);
 static void eff_expr(CExpr *e) {
     if (!e) return;
@@ -668,6 +705,10 @@ static void eff_expr(CExpr *e) {
     case CE_CLOSURE:
         if (!e->fn->is_task) e->fn->address_taken = true;
         else { Edge ed = { cur, e->fn, 0, NULL, NULL, e->loc }; vec_push(edges, ed); }      // a task started here runs here
+        break;
+    case CE_CMP:
+        cmp_calls(e, &cmp_fns);
+        for (int i = 0; i < cmp_fns.len; i++) { Edge ed = { cur, cmp_fns.data[i], 0, NULL, NULL, e->loc }; vec_push(edges, ed); }
         break;
     case CE_FUNCREF:
         e->fn->address_taken = true;
@@ -1124,6 +1165,13 @@ static void cond_expr(CExpr *e) {
         if (eff) cond_fail(e->loc, xfmt("calls %s, which %s", who->is_lambda ? "a function value" : xfmt("`%s`", who->name), what));
         break;
     }
+    case CE_CMP:
+        cmp_calls(e, &cmp_fns);
+        for (int i = 0; i < cmp_fns.len && !cond_bad; i++) {
+            Func *g = cmp_fns.data[i];
+            if (g->state == 2 && g->effects) cond_fail(e->loc, xfmt("calls `%s`, which %s", g->name, g->eff_what));
+        }
+        break;
     case CE_BLOCK:
         cond_stmts(e->stmts, e->nstmts);
         break;
@@ -1175,6 +1223,10 @@ static void fx_expr(CExpr *e) {
     case CE_CLOSURE:
         for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) fx_bits |= EFF_LOCAL;
         if (e->fn->is_task) fx_bits |= e->fn->effects;
+        break;
+    case CE_CMP:
+        cmp_calls(e, &cmp_fns);
+        for (int i = 0; i < cmp_fns.len; i++) if (cmp_fns.data[i]->state == 2) fx_bits |= cmp_fns.data[i]->effects;
         break;
     case CE_BLOCK:
         fx_stmts(e->stmts, e->nstmts);

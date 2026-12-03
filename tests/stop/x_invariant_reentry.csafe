@@ -1,0 +1,22 @@
+// 11.3: a method that calls out while its object's invariant is broken, to code that
+// comes back into the object: the method entered then finds the invariant false.
+// (The fields are only changed by the class itself, yet this test must stay.)
+class Clock {
+    int ticks = 0;
+    int shown = 0;
+    invariant shown == ticks; // STOP
+    void tick() requires ticks < 1000000 {
+        ticks = ticks + 1;
+        report(this);
+        shown = ticks;
+    }
+    int read() { return shown; }
+}
+void report(Clock c) { print(c.read()); }
+
+void main() {
+    fixed k = Clock{};
+    print(k.read());
+    k.tick();
+    print(k.read());
+}

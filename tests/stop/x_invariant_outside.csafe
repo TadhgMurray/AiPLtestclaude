@@ -1,0 +1,16 @@
+// 11.3: a field changed from outside between two method calls is caught on the way
+// into the next method. (The prover drops that test only for classes whose fields
+// nothing outside can change; this one must keep it.)
+class Tank {
+    int level = 0;
+    invariant level >= 0; // STOP
+    int read() { return level; }
+}
+
+void main() {
+    fixed t = Tank{};
+    print(t.read());
+    t.level = -5;
+    print(t.level);
+    print(t.read());
+}

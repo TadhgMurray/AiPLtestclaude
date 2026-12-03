@@ -909,6 +909,365 @@ static void quant_enter(State *st, CExpr *q);
 
 static const Val NOVAL = { false, { 0 } };
 
+// ---------------------------------------------------------------- class invariants
+
+// Every method of a class tests the class's invariants on the way in and on the way out,
+// and a constructor tests them at its end (the checker writes those tests). The test on the
+// way in is there because a field may have been changed from outside since the last method
+// finished. For many classes that cannot happen, and the prover then knows more:
+//
+// A class's invariants are SEALED when nothing but the class's own code can make them false:
+//   (a) they read only fields of the object itself, not through another object, not `weak`
+//       ones, and call nothing: so only a write to one of those fields can change them;
+//   (b) every write to such a field, anywhere in the program, is an assignment (or `push` and
+//       the like) on `this.field` written in a method of the class or of a class that extends
+//       it, or in a constructor. Not in a lambda, a parallel task or a generator, not
+//       through another name for an object, and the field is never handed on with `ref`.
+// Every such method tests the invariants at each of its exits (also where `try` leaves it).
+//
+// Rule 1 (after a call). In a method of a sealed class, if the invariants are shown to hold
+// just before a call, they hold again when the call returns, whatever the call did.
+//   Why: while the call runs, the object's fields are written only inside methods running on
+//   this same object (b), further up the stack. Take the last such write: the method it is in
+//   returns before the call does, and tests the invariants on its way out, after that write.
+//   No write follows, and by (a) nothing else changes them. If no such method ran, nothing
+//   changed. So the facts about the fields are dropped as for any call, but the invariant
+//   itself is put back.
+//
+// Rule 2 (on entry). The test on the way in is proved for every method of a sealed class when,
+// in addition,
+//   (c) wherever a method of the class (or a constructor that lets the object out) makes a
+//       call that might lead back into a method of the class, the invariants are shown to
+//       hold at that call; and
+//   (d) wherever an object of the class is created by naming its fields, the invariants are
+//       shown to hold for the values given (creation through a constructor is tested by the
+//       constructor's own end).
+//   Why, by looking at the first entry where the invariant would be false: the object's fields
+//   were last written inside a method (or constructor) running on that object. If that one has
+//   returned, its exit test (or (d), if the object was never written since it was made) says
+//   the invariant held then, and nothing changed it since. If it is still running, the entry
+//   was reached through a call it made, and (c) says the invariant held at that call; the
+//   functions in between are not running on this object's fields (b).
+// When (c) or (d) fails anywhere, the class keeps all its entry tests. The body of a method is
+// looked at assuming the invariant on entry either way: it was proved, or it is tested there.
+//
+// Classes with type parameters are left as they were (every test stays).
+typedef struct ClassInv {
+    Type *cls;              // the class that declares the invariants
+    Func *ref;              // a method whose body opens with the tests of these invariants
+    CExpr **inv; int ninv;  // the invariants as lowered in `ref`: they read `ref->this_var`
+    bool *reads;            // for each field of cls: do the invariants read it
+    bool sealed;            // (a) and (b) hold
+    bool open;              // (c) or (d) failed somewhere
+    signed char *reach;     // by function id: 1 calling it may lead into a method of this class, -1 it cannot, 0 not asked yet
+} ClassInv;
+static VEC(ClassInv) class_invs;
+static int max_func_id;
+
+static ClassInv *class_inv_of(Type *c) {
+    for (int i = 0; i < class_invs.len; i++) if (class_invs.data[i].cls == c) return &class_invs.data[i];
+    return NULL;
+}
+
+static bool is_self(CExpr *a, CVar *self) {
+    while (a && a->kind == CE_UPCAST) a = a->a;
+    return a && a->kind == CE_VAR && a->var == self;
+}
+
+// (a): may an invariant contain this expression? Notes the fields of the object it reads.
+static VarVec inv_locals;
+static bool inv_ok(ClassInv *ci, CExpr *e, CVar *self) {
+    if (!e) return true;
+    switch (e->kind) {
+    case CE_INT: case CE_FLOAT: case CE_BOOL: case CE_STR: case CE_NONE:
+        return true;
+    case CE_VAR:
+        if (e->var->is_global) return e->var->is_fixed && !e->var->mutated;
+        for (int i = 0; i < inv_locals.len; i++) if (inv_locals.data[i] == e->var) return true;     // a quantifier's variable
+        return false;           // the object as a whole, or a name that is not the class's own
+    case CE_FIELD:
+        if (is_self(e->a, self)) {
+            TypeInfo *ti = type_info(ci->cls);
+            if (e->index < 0 || e->index >= ti->nfields || ti->fields[e->index].is_weak) return false;
+            ci->reads[e->index] = true;
+            return true;
+        }
+        if (e->a->type->kind != TY_STRUCT) return false;        // through another object: its fields change on their own
+        return inv_ok(ci, e->a, self);
+    case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UNOP: case CE_NOT: case CE_CONV:
+    case CE_OPT_WRAP: case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_UPCAST: case CE_DOWNCAST:
+        return inv_ok(ci, e->a, self);
+    case CE_INDEX: case CE_MAP_GET: case CE_BINOP: case CE_CMP: case CE_AND: case CE_OR: case CE_RANGE:
+        return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self);
+    case CE_COND: case CE_SLICE:
+        return inv_ok(ci, e->a, self) && inv_ok(ci, e->b, self) && inv_ok(ci, e->c, self);
+    case CE_LIST: case CE_TUPLE:
+        for (int i = 0; i < e->nargs; i++) if (!inv_ok(ci, e->args[i], self)) return false;
+        return true;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LEN: case I_ABS: case I_LIST_CONTAINS: case I_STR_CONTAINS: case I_MAP_HAS: case I_RANGE_HAS: case I_STR_CMP:
+            for (int i = 0; i < e->nargs; i++) if (!inv_ok(ci, e->args[i], self)) return false;
+            return true;
+        default:
+            return false;
+        }
+    case CE_BLOCK:
+        if ((e->index == QUANT_ALL || e->index == QUANT_ANY) && e->nargs == 3) {
+            // the statements are the loop that tests the same thing at run time: the parts say it all
+            if (!inv_ok(ci, e->args[0], self) || !inv_ok(ci, e->args[1], self)) return false;
+            vec_push(inv_locals, e->var);
+            bool ok = inv_ok(ci, e->args[2], self);
+            inv_locals.len--;
+            return ok;
+        }
+        if (e->index == 0) {
+            // values worked out once and named (`a <= b <= c` names b): each must be allowed itself
+            int mark = inv_locals.len;
+            bool ok = true;
+            for (int i = 0; i < e->nstmts && ok; i++) {
+                CStmt *s = e->stmts[i];
+                if (s->kind != CS_LET || !s->e || !inv_ok(ci, s->e, self)) ok = false;
+                else vec_push(inv_locals, s->var);
+            }
+            ok = ok && inv_ok(ci, e->a, self);
+            inv_locals.len = mark;
+            return ok;
+        }
+        return false;
+    default:
+        return false;           // a call, a function value, a new object, ...
+    }
+}
+
+// (b): a place is written, in function g. `direct`: by an assignment or a list/map operation written
+// right there; otherwise it is handed to other code (`ref`, a struct method that changes it, a task).
+static void inv_note_write(Func *g, CExpr *p, bool direct) {
+    while (p) {
+        switch (p->kind) {
+        case CE_FIELD:
+            if (p->a->type->kind == TY_CLASS) {
+                for (int i = 0; i < class_invs.len; i++) {
+                    ClassInv *ci = &class_invs.data[i];
+                    if (!ci->sealed) continue;
+                    if (!class_is_subclass(p->a->type, ci->cls) && !class_is_subclass(ci->cls, p->a->type)) continue;
+                    if (p->index < 0 || p->index >= type_info(ci->cls)->nfields || !ci->reads[p->index]) continue;
+                    // allowed: directly, on `this`, in a method of the class or of one that extends it, or in a
+                    // constructor of the class or of one it extends (which runs before the object's own constructor ends)
+                    bool frame = g && g->is_method && !g->is_lambda && !g->is_task && !g->is_generator && g->owner && g->owner->kind == TY_CLASS &&
+                                 (class_is_subclass(g->owner, ci->cls) || (g->is_ctor && class_is_subclass(ci->cls, g->owner)));
+                    if (!(direct && frame && is_self(p->a, g->this_var))) ci->sealed = false;
+                }
+                return;         // what lies before this is only read, to find the object
+            }
+            p = p->a;
+            break;
+        case CE_INDEX: case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET: case CE_ENUM_GET: case CE_UPCAST: case CE_DOWNCAST:
+            p = p->a;
+            break;
+        default:
+            return;
+        }
+    }
+}
+
+typedef struct { FuncVec callees; bool unknown, done; } CallInfo;      // what a function's body calls; `unknown`: something the prover cannot name
+static CallInfo *call_info;
+static char *inv_scanned;
+
+static void inv_scan_func(Func *g);
+static void inv_scan_stmts(Func *g, CStmt **ss, int n, CallInfo *ci);
+static void inv_scan_expr(Func *g, CExpr *e, CallInfo *ci) {
+    if (!e) return;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT:
+        if (e->fn) vec_push(ci->callees, e->fn); else ci->unknown = true;
+        // fall through
+    case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+        if (e->kind == CE_CALL_IFACE || e->kind == CE_CALL_CLOSURE) ci->unknown = true;
+        for (int i = 0; i < e->nargs; i++) {
+            bool recv = i == 0 && e->fn && e->fn->is_method && !e->fn->is_ctor && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->fn->mutates_this;
+            if ((e->refs && e->refs[i]) || recv) inv_note_write(g, e->args[i], false);
+        }
+        break;
+    case CE_INTR:
+        switch ((Intr)e->op) {
+        case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
+        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD: case I_LIST_EXTEND:
+            if (e->nargs) inv_note_write(g, e->args[0], true);
+            break;
+        case I_ATOMIC_ADD: case I_ATOMIC_SET: case I_PY_SETATTR: case I_PY_SETITEM:
+            if (e->nargs) inv_note_write(g, e->args[0], false);
+            break;
+        case I_STREAM_NEXT: case I_PAR_FOR: case I_PAR_RUN: case I_PY_ATTEMPT:
+            ci->unknown = true;         // runs a generator's body, or tasks
+            break;
+        default: break;
+        }
+        break;
+    case CE_CLOSURE:
+        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) inv_note_write(g, e->args[i], false);
+        if (e->fn) { vec_push(ci->callees, e->fn); inv_scan_func(e->fn); }
+        break;
+    case CE_FUNCREF:
+        if (e->fn) { vec_push(ci->callees, e->fn); inv_scan_func(e->fn); }
+        break;
+    case CE_CMP: {
+        // `a < b` on structs or classes runs their `compare` methods
+        FuncVec fs = {0};
+        cmp_calls(e, &fs);
+        for (int i = 0; i < fs.len; i++) vec_push(ci->callees, fs.data[i]);
+        break;
+    }
+    case CE_BLOCK:
+        inv_scan_stmts(g, e->stmts, e->nstmts, ci);
+        break;
+    default: break;
+    }
+    inv_scan_expr(g, e->a, ci);
+    inv_scan_expr(g, e->b, ci);
+    if (e->kind != CE_INDEX) inv_scan_expr(g, e->c, ci);
+    for (int i = 0; i < e->nargs; i++) inv_scan_expr(g, e->args[i], ci);
+}
+static void inv_scan_stmts(Func *g, CStmt **ss, int n, CallInfo *ci) {
+    for (int i = 0; i < n; i++) {
+        CStmt *s = ss[i];
+        if (s->kind == CS_ASSIGN) inv_note_write(g, s->target, true);
+        if (s->kind == CS_YIELD) ci->unknown = true;
+        inv_scan_expr(g, s->e, ci);
+        inv_scan_expr(g, s->target, ci);
+        inv_scan_expr(g, s->msg, ci);
+        inv_scan_stmts(g, s->body, s->nbody, ci);
+        inv_scan_stmts(g, s->els, s->nels, ci);
+        inv_scan_stmts(g, s->step, s->nstep, ci);
+    }
+}
+static void inv_scan_func(Func *g) {
+    if (!g || g->id < 0 || g->id > max_func_id) {
+        // a function the tables have no room for: nothing can be promised about any class
+        for (int i = 0; i < class_invs.len; i++) class_invs.data[i].sealed = false;
+        return;
+    }
+    if (inv_scanned[g->id]) return;
+    inv_scanned[g->id] = 1;
+    inv_scan_stmts(g, g->body, g->nbody, &call_info[g->id]);
+}
+
+// Works out which classes have sealed invariants. Before any function is proved.
+static void class_invs_init(void) {
+    extern Func *init_func;
+    max_func_id = init_func ? init_func->id : 0;
+    for (int i = 0; i < all_funcs.len; i++) if (all_funcs.data[i]->id > max_func_id) max_func_id = all_funcs.data[i]->id;
+    max_func_id += 16;
+    call_info = xalloc(sizeof(CallInfo) * (size_t)(max_func_id + 1));
+    inv_scanned = xalloc((size_t)max_func_id + 1);
+    for (int i = 0; i < all_types.len; i++) {
+        Type *t = all_types.data[i];
+        if (t->kind != TY_CLASS || !t->decl || !t->info || t->info->state != 2 || type_has_param(t)) continue;
+        if (t->decl->ninvariants == 0 || t->decl->ntparams > 0) continue;
+        // a method of the class, or of a class that extends it: its body opens with the tests
+        ClassInv ci;
+        memset(&ci, 0, sizeof ci);
+        ci.cls = t;
+        int at = 0;
+        for (int k = 0; k < all_funcs.len && !ci.ref; k++) {
+            Func *m = all_funcs.data[k];
+            if (!m->is_method || m->is_ctor || m->is_lambda || m->state != 2 || !m->owner || m->owner->kind != TY_CLASS) continue;
+            if (type_has_param(m->owner) || m->owner->decl->ntparams > 0 || !class_is_subclass(m->owner, t)) continue;
+            at = 0;
+            for (Type *c = m->owner; c && c != t; c = type_info(c)->parent) at += c->decl->ninvariants;
+            bool fits = at + t->decl->ninvariants <= m->nbody;
+            for (int q = 0; fits && q < at + t->decl->ninvariants; q++)
+                if (m->body[q]->kind != CS_CHECK || m->body[q]->stop != STOP_INVARIANT) fits = false;
+            if (fits) ci.ref = m;
+        }
+        if (!ci.ref) continue;          // no method: no entry test to drop
+        ci.ninv = t->decl->ninvariants;
+        ci.inv = xalloc(sizeof(CExpr *) * (size_t)ci.ninv);
+        ci.reads = xalloc((size_t)type_info(t)->nfields + 1);
+        ci.sealed = true;
+        for (int q = 0; q < ci.ninv; q++) {
+            ci.inv[q] = ci.ref->body[at + q]->e;
+            inv_locals.len = 0;
+            if (!inv_ok(&ci, ci.inv[q], ci.ref->this_var)) ci.sealed = false;
+        }
+        vec_push(class_invs, ci);
+    }
+    if (!class_invs.len) return;
+    for (int i = 0; i < all_funcs.len; i++) if (all_funcs.data[i]->state == 2) inv_scan_func(all_funcs.data[i]);
+    if (init_func) inv_scan_func(init_func);
+}
+
+// May calling f lead into a method of the class (one whose entry test could be dropped)?
+static bool inv_reach_walk(ClassInv *ci, Func *f, char *seen) {
+    if (!f || f->id < 0 || f->id > max_func_id) return true;
+    if (seen[f->id]) return false;
+    seen[f->id] = 1;
+    if (f->is_method && !f->is_ctor && f->owner && f->owner->kind == TY_CLASS && class_is_subclass(f->owner, ci->cls)) return true;
+    if (f->decl && f->decl->foreign) return false;      // foreign code does not call back into the program
+    if (f->state != 2 || !inv_scanned[f->id]) return true;
+    CallInfo *in = &call_info[f->id];
+    if (in->unknown) return true;
+    for (int i = 0; i < in->callees.len; i++) if (inv_reach_walk(ci, in->callees.data[i], seen)) return true;
+    if (f->has_overrides) {
+        // a call through the method table lands in this method or in one that overrides it
+        for (int i = 0; i < all_funcs.len; i++) {
+            Func *g = all_funcs.data[i];
+            for (Func *o = g->overridden; o; o = o->overridden)
+                if (o == f && inv_reach_walk(ci, g, seen)) return true;
+        }
+    }
+    return false;
+}
+static bool inv_may_reach(ClassInv *ci, Func *f) {
+    if (!f || f->id < 0 || f->id > max_func_id) return true;
+    if (!ci->reach) ci->reach = xalloc((size_t)max_func_id + 1);
+    if (!ci->reach[f->id]) {
+        char *seen = calloc((size_t)max_func_id + 1, 1);
+        ci->reach[f->id] = inv_reach_walk(ci, f, seen) ? 1 : -1;
+        free(seen);
+    }
+    return ci->reach[f->id] > 0;
+}
+
+// The invariants the function being proved may rely on and must keep: those tested at its entry.
+#define MAX_INV 12
+typedef struct { ClassInv *ci; CStmt *test; } FrameInv;
+static FrameInv cur_invs[MAX_INV];
+static int cur_ninv;
+typedef struct { bool held[MAX_INV]; } InvHeld;
+
+// An entry test whose fate is settled when the whole program has been looked at.
+typedef struct { Func *fn; CStmt *test; ClassInv *ci; int left_idx; bool strict; const char *owner; } EntryTest;
+static VEC(EntryTest) entry_tests;
+
+static bool prove_quiet(State *st, CExpr *c) {
+    Missing save = missing;
+    recording_off++;
+    bool ok = prove(st, c);
+    recording_off--;
+    missing = save;
+    return ok;
+}
+
+// Just before a call (callee NULL: one the prover cannot name): which invariants are shown to hold?
+// Where one is not, and the call might come back into the class, the class keeps its entry tests (c).
+static InvHeld inv_hold(State *st, Func *callee) {
+    InvHeld h;
+    memset(&h, 0, sizeof h);
+    for (int k = 0; k < cur_ninv; k++) {
+        ClassInv *ci = cur_invs[k].ci;
+        if (!ci || !ci->sealed) continue;
+        h.held[k] = prove_quiet(st, cur_invs[k].test->e);
+        if (!h.held[k] && !recording_off && !ci->open && inv_may_reach(ci, callee)) ci->open = true;
+    }
+    return h;
+}
+// The call has returned and what it may have changed is forgotten: rule 1.
+static void inv_resume(State *st, const InvHeld *h) {
+    for (int k = 0; k < cur_ninv; k++) if (h->held[k]) assume(st, cur_invs[k].test->e, true);
+}
+
 static bool key_of(CExpr *e, Key *k, bool *heap) {
     switch (e->kind) {
     case CE_VAR:
@@ -1000,6 +1359,26 @@ static void bind_made(State *st, const Key *k, CExpr *e, bool heap) {
         Key fk = *k;
         fk.f[fk.nf++] = i;
         bind_set(st, &fk, made.vals[i].lin, seq_like(ft), heap || e->kind == CE_NEW);
+    }
+}
+
+// (d): an object was created by naming its fields. Do the invariants of its class (and of the
+// classes it extends) hold for the values given? If that cannot be shown, the class keeps its entry tests.
+static void inv_created(State *st, CExpr *e, Val *vs) {
+    for (int i = 0; i < class_invs.len; i++) {
+        ClassInv *ci = &class_invs.data[i];
+        if (!ci->sealed || ci->open || !class_is_subclass(e->type, ci->cls)) continue;
+        State sc = st_copy(st);
+        CVar *self = ci->ref->this_var;
+        TypeInfo *ti = type_info(ci->cls);
+        forget_root(&sc, self);
+        for (int k = 0; k < ti->nfields && k < e->nargs; k++) {
+            Type *ft = ti->fields[k].type;
+            if (!vs[k].has || (!int_like(ft) && !seq_like(ft))) continue;
+            Key fk = { self, 1, { k } };
+            bind_set(&sc, &fk, vs[k].lin, seq_like(ft), true);
+        }
+        for (int q = 0; q < ci->ninv && !ci->open; q++) if (!prove_quiet(&sc, ci->inv[q])) ci->open = true;
     }
 }
 
@@ -1228,7 +1607,9 @@ static Val ev_call(State *st, CExpr *e) {
     }
     // what the call may have changed: when every field of an object that it may write is known,
     // only what is known about those fields is forgotten
-    if (call_changes_objects(e)) {
+    InvHeld held = inv_hold(st, f);
+    bool clobbered = call_changes_objects(e);
+    if (clobbered) {
         if (call_is_direct(e) && !f->heap_any && f->nheap) {
             for (int k = 0; k < f->nheap; k++) {
                 int m = 0;
@@ -1253,6 +1634,7 @@ static Val ev_call(State *st, CExpr *e) {
         for (int i = 0; i < f->nparams && i + off < n; i++)
             if (f->params[i]->is_ref || (f->params[i]->type && f->params[i]->type->kind == TY_CLASS)) copy_back(st, &sc, f->params[i], e->args[i + off]);
     }
+    if (clobbered) inv_resume(st, &held);
     return res;
 }
 
@@ -1280,13 +1662,19 @@ static Val ev_intr(State *st, CExpr *e) {
     Val r = NOVAL;
     Lin one = lin_const(1);
     switch ((Intr)e->op) {
-    case I_STREAM_NEXT:
+    case I_STREAM_NEXT: {
         // runs a piece of some generator's body
+        InvHeld held = inv_hold(st, NULL);
         clobber_heap(st);
+        inv_resume(st, &held);
         return fresh_val(st, e->type);
-    case I_PAR_FOR: case I_PAR_RUN:
+    }
+    case I_PAR_FOR: case I_PAR_RUN: {
+        InvHeld held = inv_hold(st, NULL);
         clobber_heap(st);
+        inv_resume(st, &held);
         return NOVAL;
+    }
     case I_FOREIGN:
         return fresh_val(st, e->type);
     case I_LIST_EXTEND:
@@ -1649,10 +2037,22 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         if (a.has && lin_scale(&r.lin, &a.lin, -1)) { r.has = true; return r; }
         return fresh_val(st, t);
     }
-    case CE_CMP:
+    case CE_CMP: {
         ev(st, e->a, true);
         ev(st, e->b, true);
+        // An ordering comparison of structs or classes (or of lists and tuples of them) runs
+        // their `compare` methods. Those are calls like any other: what is known about
+        // objects is dropped when one may change an object, and a class invariant that is
+        // not shown to hold here cannot be relied on by a method the call comes back into.
+        FuncVec fs = {0};
+        cmp_calls(e, &fs);
+        for (int i = 0; i < fs.len; i++) {
+            Func *f = fs.data[i];
+            InvHeld held = inv_hold(st, f);
+            if (!effects_known || (f->effects & EFF_HEAP)) { clobber_heap(st); inv_resume(st, &held); }
+        }
         return NOVAL;
+    }
     case CE_NOT:
         ev(st, e->a, true);
         return NOVAL;
@@ -1692,8 +2092,12 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     case CE_CALL_IFACE: case CE_CALL_CLOSURE:
         if (e->kind == CE_CALL_CLOSURE) ev(st, e->a, true);
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
-        clobber_heap(st);
-        for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) set_place(st, e->args[i], NOVAL);
+        {
+            InvHeld held = inv_hold(st, NULL);
+            clobber_heap(st);
+            for (int i = 0; i < e->nargs; i++) if (e->refs && e->refs[i]) set_place(st, e->args[i], NOVAL);
+            inv_resume(st, &held);
+        }
         return fresh_val(st, t);
     case CE_LIST: {
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
@@ -1714,6 +2118,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         for (int i = 0; i < e->nargs; i++) vs[i] = e->args[i] ? ev(st, e->args[i], true) : NOVAL;
         made.e = e;
         made.vals = vs;
+        if (e->kind == CE_NEW && !recording_off && !st->dead) inv_created(st, e, vs);
         return fresh_val(st, t);
     }
     case CE_MAP: case CE_SET: case CE_TUPLE: case CE_ENUM: case CE_STRBUILD:
@@ -1897,6 +2302,12 @@ static void mods_stmts(CStmt **ss, int n, ModSet *m);
 static void mods_expr(CExpr *e, ModSet *m) {
     if (!e) return;
     switch (e->kind) {
+    case CE_CMP: {
+        FuncVec fs = {0};
+        cmp_calls(e, &fs);
+        for (int i = 0; i < fs.len; i++) if (!effects_known || (fs.data[i]->effects & EFF_HEAP)) m->clobber = true;
+        break;
+    }
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
         if (call_changes_objects(e)) m->clobber = true;
         for (int i = 0; i < e->nargs; i++) {
@@ -2054,12 +2465,19 @@ static void ex_loop(State *st, CStmt *s) {
         MAKE_HEAD(h0)
         cond_candidates(st, &h0, s->e, &cands);
     }
+    // A class invariant of the method this loop is in is a candidate too, when it holds on the way
+    // in: it then holds at the top of every pass if a pass that starts with it ends with it. (The
+    // same induction as for the other candidates; without it a loop that calls the object's own
+    // methods would know nothing about the object at those calls.)
+    bool inv_cand[MAX_INV];
+    for (int k = 0; k < cur_ninv; k++) inv_cand[k] = cur_invs[k].ci && cur_invs[k].ci->sealed && !st->dead && prove_quiet(st, cur_invs[k].test->e);
     // drop candidates until the rest survive a pass through the loop
     bool settled = false;
     recording_off++;
     for (int iter = 0; iter < 12 && !settled; iter++) {
         MAKE_HEAD(head)
         for (int i = 0; i < cands.n; i++) add_fact(&head, cands.v[i]);
+        for (int k = 0; k < cur_ninv; k++) if (inv_cand[k]) assume(&head, cur_invs[k].test->e, true);
         State body = st_copy(&head);
         if (s->e) { ev(&body, s->e, true); assume(&body, s->e, true); }
         LoopCtx lc;
@@ -2077,14 +2495,17 @@ static void ex_loop(State *st, CStmt *s) {
                 else settled = false;
             }
             cands.n = m;
+            for (int k = 0; k < cur_ninv; k++)
+                if (inv_cand[k] && !prove_quiet(&back, cur_invs[k].test->e)) { inv_cand[k] = false; settled = false; }
         }
     }
     recording_off--;
-    if (!settled) cands.n = 0;
+    if (!settled) { cands.n = 0; for (int k = 0; k < cur_ninv; k++) inv_cand[k] = false; }
     // the pass that counts
     MAKE_HEAD(head)
 #undef MAKE_HEAD
     for (int i = 0; i < cands.n; i++) add_fact(&head, cands.v[i]);
+    for (int k = 0; k < cur_ninv; k++) if (inv_cand[k]) assume(&head, cur_invs[k].test->e, true);
     free(cands.v);
     if (s->e) ev(&head, s->e, true);
     State exit_ = st_copy(&head);
@@ -2214,6 +2635,21 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         ev(st, s->e, true);
         if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
         bool ok = prove(st, s->e);
+        for (int k = 0; k < cur_ninv && !ok && !recording_off; k++) {
+            if (cur_invs[k].test != s || !cur_invs[k].ci) continue;
+            // The class's invariant on the way in. Whether this test can go is known only when the whole
+            // program has been looked at (see "class invariants" above); until then it counts as tested.
+            // Either way the body may rely on it from here: it was proved, or it is tested right here.
+            EntryTest et = { cur_fn, s, cur_invs[k].ci, cur_left.len, cur_strict, owner_name(cur_fn) };
+            Left l = { s->loc, "invariant" };
+            s->proved = false;
+            cur_total++;
+            vec_push(cur_left, l);
+            vec_push(entry_tests, et);
+            missing.set = false;
+            assume(st, s->e, true);
+            return;
+        }
         Missing why = {0};
         if (!ok && plain_cond(s->e)) why = missing;
         // a test whose condition does something (prints, changes a variable) still has to run, proved or not
@@ -2287,7 +2723,27 @@ static void prove_func(Func *f) {
         if (v.lin.n == 1 && v.lin.coef[0] == 1 && v.lin.c == 0) f->entry_syms[i] = v.lin.sym[0];
     }
     cur_entry = needs_possible(f) && !cur_strict ? f->entry_syms : NULL;      // strict code states its needs itself, with `requires`
+    // the class invariants this function may rely on and must keep: the tests its body opens with
+    cur_ninv = 0;
+    if (f->is_method && !f->is_lambda && !f->is_task && !f->is_generator && f->owner && f->owner->kind == TY_CLASS && class_invs.len) {
+        if (!f->is_ctor) {
+            int at = 0;
+            for (Type *c = f->owner; c; c = type_info(c)->parent) {
+                ClassInv *ci = class_inv_of(c);
+                for (int i = 0; c->decl && i < c->decl->ninvariants; i++, at++) {
+                    CStmt *t = at < f->nbody ? f->body[at] : NULL;
+                    if (!t || t->kind != CS_CHECK || t->stop != STOP_INVARIANT) { ci = NULL; continue; }
+                    if (cur_ninv < MAX_INV) cur_invs[cur_ninv++] = (FrameInv){ ci, t };
+                    else if (ci) ci->sealed = false;        // more invariants than are followed
+                }
+            }
+        } else if (f->this_escapes) {
+            // a constructor that lets the object out before its end: other code may see it unfinished
+            for (Type *c = f->owner; c; c = type_info(c)->parent) { ClassInv *ci = class_inv_of(c); if (ci) ci->open = true; }
+        }
+    }
     ex_stmts(&st, f->body, f->nbody, NULL);
+    cur_ninv = 0;
     cur_entry = NULL;
     f->prove_done = true;
     FnReport r = { f, cur_total, cur_proved, NULL, cur_left.len };
@@ -2312,6 +2768,11 @@ static void callees_expr(CExpr *e, FuncVec *out) {
     if (!e) return;
     if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT) && e->fn) vec_push(*out, e->fn);
     if (e->kind == CE_CLOSURE && e->fn) vec_push(*out, e->fn);
+    if (e->kind == CE_CMP) {
+        FuncVec fs = {0};
+        cmp_calls(e, &fs);
+        for (int i = 0; i < fs.len; i++) vec_push(*out, fs.data[i]);
+    }
     if (e->kind == CE_BLOCK) callees_stmts(e->stmts, e->nstmts, out);
     callees_expr(e->a, out);
     callees_expr(e->b, out);
@@ -2364,8 +2825,25 @@ void prove_program(void) {
         }
     }
     // callees before callers, so that what a callee needs is known when its callers are looked at
+    class_invs_init();
     for (int i = 0; i < all_funcs.len; i++) prove_ordered(all_funcs.data[i]);
     if (init_func) prove_func(init_func);
+    // the tests of class invariants on the way into methods: gone for the classes found sealed all through
+    for (int i = entry_tests.len - 1; i >= 0; i--) {
+        EntryTest *et = &entry_tests.data[i];
+        if (et->ci->sealed && !et->ci->open) {
+            for (int k = 0; k < reports.len; k++) {
+                FnReport *r = &reports.data[k];
+                if (r->fn != et->fn) continue;
+                r->proved++;
+                r->left[et->left_idx].what = NULL;      // taken out of the list below
+            }
+            et->test->proved = true;
+        } else if (et->strict) {
+            error_at(et->test->loc, "cannot show that this `invariant` holds when `%s` is entered\nnote: %s, so this must be proved when compiling\nnote: a class invariant is known on the way into a method only when nothing but the class's own methods can change the fields it reads\nhelp: make sure those fields are only assigned through `this` inside the class, and that the invariant holds wherever a method calls out", et->fn->name,
+                     et->fn->is_strict ? xfmt("`%s` is strict", et->owner) : "the program is built with `--strict`");
+        }
+    }
     // a need that every caller could show proves the obligation it came from
     for (int i = 0; i < reports.len; i++) {
         FnReport *r = &reports.data[i];
@@ -2386,6 +2864,12 @@ void prove_program(void) {
         }
         int m = 0;
         for (int k = 0; k < r->nleft; k++) if (!gone[k]) r->left[m++] = r->left[k];
+        r->nleft = m;
+    }
+    for (int i = 0; i < reports.len; i++) {
+        FnReport *r = &reports.data[i];
+        int m = 0;
+        for (int k = 0; k < r->nleft; k++) if (r->left[k].what) r->left[m++] = r->left[k];
         r->nleft = m;
     }
     // the report lists functions in the order they were declared

@@ -1,0 +1,141 @@
+// 11.3, 11.5: a class invariant is known on the way into a method, without a test, when
+// nothing but the class's own methods can change the fields it reads. Each class below
+// shows one case; the ones marked NOT keep the test on the way in.
+
+// Sealed: `pos` and `text` are only assigned through `this`, inside the class.
+class Cursor {
+    string text;
+    int pos = 0;
+    invariant 0 <= pos && pos <= len(text);
+
+    Cursor(string t) { text = t; }
+
+    // the entry test is gone; `pos++` cannot overflow and keeps the invariant
+    bool advance() {
+        if (pos >= len(text)) { return false; }
+        pos++;
+        return true;
+    }
+    byte peek() requires pos < len(text) { return text[pos]; }      // index proved from the invariant
+
+    // after a call that may change the object, the invariant is known again (not the fields)
+    int skip(int n) requires 0 <= n <= 1000 {
+        int done = 0;
+        for i in 0..n {
+            if (!advance()) { break; }
+            done++;
+        }
+        return pos;
+    }
+}
+
+// Sealed, with a class that extends it: both classes' methods keep the invariant.
+class Meter {
+    int level = 0;
+    int top = 10;
+    invariant 0 <= level && level <= top && top <= 1000;
+    void fill() { level = top; }
+    int room() { return top - level; }
+}
+class Gauge : Meter {
+    void drain() { if (level > 0) { level--; } }
+}
+
+// NOT sealed: `main` assigns the field from outside, so every method tests on the way in.
+class Open {
+    int n = 0;
+    invariant n >= 0;
+    int get() { return n; }
+}
+
+// NOT sealed: a lambda made in a method changes the field later, when no method is running.
+class Deferred {
+    int n = 0;
+    invariant n >= 0;
+    (() => void) breaker() { return () => { n = -1; }; }
+    int get() { return n; }
+}
+
+// NOT sealed: the field is handed on with `ref`.
+void lower(ref int x) { x = x - 1; }
+class Lent {
+    int n = 0;
+    invariant n >= 0;
+    void dip() { lower(ref n); n = n + 1; }
+    int get() { return n; }
+}
+
+// Sealed, but NOT known on entry: `tick` calls out while the invariant is broken, and the
+// function it calls comes back into the class.
+class Clock {
+    int ticks = 0;
+    int shown = 0;
+    invariant shown == ticks;
+    void tick(bool loud) requires ticks < 1000000 {
+        ticks = ticks + 1;
+        if (loud) { report(this); }     // `shown` is behind here
+        shown = ticks;
+    }
+    int read() { return shown; }
+}
+void report(Clock c) { print(c.read()); }
+
+// Sealed, but NOT known on entry: an object is created with a value that is not shown to fit.
+class Level {
+    int n;
+    invariant n >= 0;
+    int get() { return n; }
+}
+
+// Rule 1 needs the invariant just before the call. Here it is broken at the call, so after
+// the call nothing is known and the test at the end stays.
+class Pair {
+    int a = 0;
+    int b = 0;
+    invariant a <= b;
+    void good(Pair other) requires b < 1000000 {
+        b = b + 1;
+        other.touch();          // the invariant holds here: known again afterwards, end test proved
+    }
+    void bad(Pair other) requires a < 1000000 {
+        a = b + 1;
+        other.touch();          // broken here (`other` may be this object: its entry test stays)
+        b = b + 1;              // repaired if `other` left this object alone: tested at the end
+    }
+    void touch() { if (a < b) { a = a + 1; } }
+}
+
+void main() {
+    fixed c = Cursor("abc");
+    print(c.advance());
+    print(c.peek());
+    print(c.skip(5));
+
+    fixed g = Gauge{};
+    g.fill();
+    g.drain();
+    print(g.room());
+
+    fixed o = Open{};
+    o.n = 5;
+    print(o.get());
+
+    fixed d = Deferred{};
+    fixed f = d.breaker();
+    print(d.get());
+
+    fixed l = Lent{};
+    l.dip();
+    print(l.get());
+
+    fixed k = Clock{};
+    k.tick(false);
+
+    fixed v = Level{ n: parse_int("3") ?? 3 };
+    print(v.get());
+
+    fixed p = Pair{};
+    p.good(p);
+    p.bad(Pair{});
+    print(p.a);
+}

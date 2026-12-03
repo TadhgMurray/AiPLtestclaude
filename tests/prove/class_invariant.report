@@ -1,0 +1,23 @@
+class_invariant.csafe
+  Cursor.advance             4 obligations   4 proved
+  Cursor.peek                3 obligations   3 proved
+  Cursor.skip                3 obligations   3 proved
+  Cursor.(constructor)       1 obligation    1 proved
+  Meter.fill                 2 obligations   2 proved
+  Meter.room                 3 obligations   3 proved
+  Gauge.drain                3 obligations   3 proved
+  Open.get                   2 obligations   1 proved    1 checked  line 47: invariant
+  Deferred.breaker           2 obligations   1 proved    1 checked  line 54: invariant
+  Deferred.get               2 obligations   1 proved    1 checked  line 54: invariant
+  Lent.dip                   3 obligations   0 proved    3 checked  line 63: invariant, line 64: overflow, line 63: invariant
+  Lent.get                   2 obligations   1 proved    1 checked  line 63: invariant
+  Clock.tick                 3 obligations   2 proved    1 checked  line 73: invariant
+  Clock.read                 2 obligations   1 proved    1 checked  line 73: invariant
+  Level.get                  2 obligations   1 proved    1 checked  line 86: invariant
+  Pair.good                  3 obligations   2 proved    1 checked  line 95: invariant
+  Pair.bad                   4 obligations   0 proved    4 checked  line 95: invariant, line 101: overflow, line 103: overflow, line 95: invariant
+  Pair.touch                 3 obligations   2 proved    1 checked  line 95: invariant
+  lower                      1 obligation    1 proved
+  main                       5 obligations   3 proved    2 checked  line 111: requires of peek, line 139: requires of bad
+foreign code: none
+total: 53 obligations, 35 proved, 18 checked at run time
