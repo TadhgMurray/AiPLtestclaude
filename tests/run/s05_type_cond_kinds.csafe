@@ -1,0 +1,50 @@
+// 5.6: a condition can be put on each kind of type that holds a plain value.
+type Index = int where value >= 0;
+type Port = u16 where value >= 1024;
+type Level = byte where value <= 9;
+type Ratio = float where 0.0 <= value && value <= 1.0;
+type Yes = bool where value;
+type Lower = char where 'a' <= value && value <= 'z';
+type NonEmpty = string where len(value) > 0;
+type Some = int[] where len(value) > 0;
+type Pairs = map[string, int] where len(value) % 2 == 0;
+type Few = set[int] where len(value) <= 3;
+type Span = (int, int) where value.0 <= value.1;
+type Known = int? where value != none;
+
+struct Ymd { int y; int m; int d; }
+type Date = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d <= 31;
+
+enum Shape { Circle(float r), Square(float side) }
+type Round = Shape where value is Circle(_);
+
+void main() {
+    fixed Index i = 7;
+    fixed Port p = 8080;
+    fixed Level l = 3;
+    fixed Ratio r = 0.25;
+    fixed Yes y = true;
+    fixed Lower c = 'k';
+    fixed NonEmpty s = "text";
+    fixed Some xs = [4, 5];
+    fixed Pairs m = {"a": 1, "b": 2};
+    fixed Few f = {1, 2};
+    fixed Span sp = (2, 5);
+    fixed Known k = 41;
+    fixed Date d = Ymd{y: 2026, m: 12, d: 3};
+    fixed Round ro = Shape.Circle(2.0);
+    print(i + 1);
+    print(p);
+    print(l);
+    print(r * 4.0);
+    print(y);
+    print(c);
+    print(s + "!");
+    print(xs[0]);
+    print(len(m));
+    print(3 in f);
+    print(sp.1 - sp.0);
+    print((k ?? 0) + 1);
+    print("{d.y}-{d.m}-{d.d}");
+    print(ro is Circle(_));
+}

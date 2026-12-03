@@ -1,0 +1,10 @@
+// Breaks 5.6: in strict code, every conversion into a type with a condition must be proved.
+type Index = int where value >= 0;
+
+strict Index to_index(int n) {
+    return n; // ERROR
+}
+
+void main() {
+    print(to_index(3));
+}

@@ -1,0 +1,6 @@
+// Breaks 5.6: a condition is about `value`, the value of the type.
+type Positive = int where 1 > 0; // ERROR
+
+void main() {
+    print(1);
+}

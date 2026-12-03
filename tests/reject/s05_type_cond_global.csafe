@@ -1,0 +1,8 @@
+// Breaks 5.6: a condition cannot read a global that can change.
+int limit = 5;
+type Low = int where value < limit; // ERROR
+
+void main() {
+    fixed Low l = 3;
+    print(l);
+}

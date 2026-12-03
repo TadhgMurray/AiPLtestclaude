@@ -1,0 +1,11 @@
+s05_type_cond_literal.csafe:5:21: error: this value does not meet the condition of `Index`
+  |
+5 |     fixed Index i = -1; // ERROR
+  |                     ^~
+  = note: `Index` is `int where value >= 0`, and here that is certainly false
+s05_type_cond_literal.csafe:2:6: note: `Index` is declared here
+  |
+2 | type Index = int where value >= 0;
+  |      ^^^^^
+
+csafe: 1 error

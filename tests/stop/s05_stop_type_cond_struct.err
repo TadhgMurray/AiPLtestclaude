@@ -1,0 +1,6 @@
+s05_stop_type_cond_struct.csafe:6:12: stop: the value does not meet the condition of `Date`: `1 <= value.m && value.m <= 12 && 1 <= value.d && value.d <= 31`
+  |
+6 |     return Ymd{y: parts[0], m: parts[1], d: parts[2]}; // STOP
+  |            ^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = note: `value.m` is 13, `value.d` is 3
+  = help: build with `--trace` to see the calls that led here

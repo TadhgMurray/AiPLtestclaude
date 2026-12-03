@@ -1,0 +1,8 @@
+// Breaks 5.6: a list with a condition is not changed in place: `push` could break it.
+type Short = int[] where len(value) <= 3;
+
+void main() {
+    Short s = [1, 2];
+    s.push(3); // ERROR
+    print(s);
+}

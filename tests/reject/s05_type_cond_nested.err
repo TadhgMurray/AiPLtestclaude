@@ -1,0 +1,8 @@
+s05_type_cond_nested.csafe:6:24: error: `ys` needs `Index[]`, but this is `int[]`
+  |
+6 |     fixed Index[] ys = xs; // ERROR
+  |                        ^^
+  = note: nothing says the parts of this `int[]` meet the condition that `Index[]` asks of them
+  = help: build the new value a part at a time: each part is tested as it is converted
+
+csafe: 1 error

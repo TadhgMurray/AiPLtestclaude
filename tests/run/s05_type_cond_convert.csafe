@@ -1,0 +1,49 @@
+// 5.6: conversions into a type with a condition are tested; conversions out of one are free.
+type Index = int where value >= 0;
+type Digit = Index where value <= 9;
+type Word = string where len(value) > 0 && len(value) <= 8;
+
+int plain(int n) { return n * 10; }
+Index as_index(int n) { return Index(n); }
+
+int apply(int n, (int => int) f) { return f(n); }
+
+void main() {
+    // in: an assignment, a call, a return and `Name(x)` all test the value
+    fixed Index i = 5;
+    print(as_index(12));
+    fixed text = "37";
+    fixed parsed = parse_int(text) ?? 0;
+    fixed Index from_text = parsed;
+    print(from_text);
+    fixed w = Word("short");
+    print(w);
+    // a Digit is an Index, which is an int: each step out is free
+    fixed Digit d = 7;
+    fixed Index di = d;
+    fixed int n = di;
+    print(plain(d) + n);
+    // and in again, through both conditions
+    fixed Digit back = Digit(i);
+    print(back);
+    // lists, maps and tuples of them convert to the plain ones as they are
+    fixed Index[] idxs = [1, 2, 3];
+    fixed int[] ints = idxs;
+    print(ints);
+    fixed map[string, Digit] digits = {"one": 1, "two": 2};
+    fixed map[string, int] counts = digits;
+    print(counts["two"]);
+    fixed (Index, Word) pair = (4, "four");
+    fixed (int, string) loose = pair;
+    print(loose);
+    // a literal list, map or tuple converts part by part
+    fixed Digit[] ds = [0, 9, 4];
+    print(ds);
+    // a function that gives a Digit can be used where one that gives an int is wanted
+    fixed (int => Digit) clamp = x => x < 0 ? Digit(0) : x > 9 ? Digit(9) : Digit(x);
+    print(apply(42, clamp));
+    // `var` and `fixed` keep the condition of the value
+    var j = i;
+    j = j + 1;
+    print(j);
+}

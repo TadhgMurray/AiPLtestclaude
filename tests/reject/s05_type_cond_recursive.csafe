@@ -1,0 +1,11 @@
+// Breaks 5.6: a condition cannot need itself to be worked out.
+type Even = int where half_of(value) * 2 == value;
+
+int half_of(int n) {
+    fixed Even e = n; // ERROR
+    return e / 2;
+}
+
+void main() {
+    print(half_of(4));
+}

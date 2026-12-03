@@ -1,0 +1,8 @@
+s05_type_cond_no_value.csafe:2:29: error: the condition of `Positive` does not use `value`
+  |
+2 | type Positive = int where 1 > 0; // ERROR
+  |                           ~~^~~
+  = note: the condition says which values of `int` belong to `Positive`, and `value` names the one being tested
+  = help: write it in terms of `value`, as in `type Positive = int where value >= 0;`
+
+csafe: 1 error

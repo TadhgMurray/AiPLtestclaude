@@ -1,0 +1,8 @@
+s05_type_cond_class.csafe:3:13: error: a type with a condition cannot hold a class, but `Rich` is `Account`
+  |
+3 | type Rich = Account where value.balance > 100; // ERROR
+  |             ^^^^^^^
+  = note: a condition is known to hold for as long as the value exists, and a class can be changed from elsewhere
+  = help: put the condition in an `invariant` of a class, or in a `requires` where the value is used
+
+csafe: 1 error

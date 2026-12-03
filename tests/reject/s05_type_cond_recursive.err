@@ -1,0 +1,7 @@
+s05_type_cond_recursive.csafe:5:20: error: the condition of `Even` needs itself to be worked out
+  |
+5 |     fixed Even e = n; // ERROR
+  |                    ^
+  = note: every new `Even` is tested against this condition, so the condition cannot make one, or call a function that does
+
+csafe: 1 error

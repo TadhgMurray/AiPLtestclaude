@@ -1,0 +1,9 @@
+// Breaks 5.6: no part of a value of a type with a condition is changed on its own.
+struct Range { int lo; int hi; }
+type Ordered = Range where value.lo <= value.hi;
+
+void main() {
+    Ordered r = Range{lo: 1, hi: 5};
+    r.lo = 9; // ERROR
+    print(r.lo);
+}

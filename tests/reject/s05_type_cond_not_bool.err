@@ -1,0 +1,7 @@
+s05_type_cond_not_bool.csafe:2:30: error: the condition of `Index` must be a `bool`, but this is `int`
+  |
+2 | type Index = int where value + 1; // ERROR
+  |                        ~~~~~~^~~
+  = help: a number is not a truth value, so compare it, as in `x != 0`
+
+csafe: 1 error

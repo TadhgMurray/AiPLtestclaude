@@ -1,0 +1,8 @@
+s05_type_cond_push.csafe:6:5: error: cannot call `push` on this: a `Short` cannot be changed in place, only given a whole new value
+  |
+6 |     s.push(3); // ERROR
+  |     ^
+  = note: `Short` is `int[] where len(value) <= 3`, and the condition is tested on each whole new value
+  = help: work out the new value in a variable of type `int[]`, then assign all of it
+
+csafe: 1 error

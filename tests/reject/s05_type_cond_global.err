@@ -1,0 +1,7 @@
+s05_type_cond_global.csafe:3:30: error: the condition of `Low` cannot read the global `limit`, which can be changed
+  |
+3 | type Low = int where value < limit; // ERROR
+  |                              ^^^^^
+  = note: a value keeps its type for as long as it exists, so what its condition says must not change
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+type_cond_after.csafe
+  cell                       3 obligations   3 proved
+  right                      3 obligations   3 proved
+  main                       5 obligations   5 proved
+foreign code: none
+total: 11 obligations, 11 proved, 0 checked at run time

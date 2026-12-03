@@ -1,0 +1,6 @@
+// Breaks 5.6: an alias must name a type that exists.
+type Distance = Meters; // ERROR
+
+void main() {
+    print(1);
+}

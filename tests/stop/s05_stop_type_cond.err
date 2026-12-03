@@ -1,0 +1,6 @@
+s05_stop_type_cond.csafe:12:22: stop: the value does not meet the condition of `Index`: `value >= 0`
+   |
+12 |         print(at(xs, n)); // STOP
+   |                      ^
+   = note: `value` is -1
+   = help: build with `--trace` to see the calls that led here

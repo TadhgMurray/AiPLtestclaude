@@ -1,0 +1,6 @@
+s05_type_alias_unknown.csafe:2:17: error: there is no type named `Meters`
+  |
+2 | type Distance = Meters; // ERROR
+  |                 ^^^^^^
+
+csafe: 1 error

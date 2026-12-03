@@ -1,0 +1,64 @@
+// 5.6 and 11: what the prover knows from a type with a condition, and what it must show to make one.
+type Index = int where value >= 0;
+type Month = int where 1 <= value && value <= 12;
+type Some = int[] where len(value) > 0;
+
+struct Ymd { int y; Month m; int d; }
+type Date = Ymd where 1 <= value.d && value.d <= 31;
+
+// proved from the types alone: no `requires`
+int days_in(Month m) {
+    fixed lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return lengths[m - 1];
+}
+
+int last(Some xs) {
+    return xs[len(xs) - 1];
+}
+
+int day_of_year(Date d) {
+    fixed starts = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    return starts[d.m - 1] + d.d;
+}
+
+int get(int[] xs, Index? at) {
+    if (at == none || at >= len(xs)) { return -1; }
+    return xs[at];
+}
+
+// a conversion the prover shows
+Index next(Index i) {
+    return i + 1;
+}
+
+Month following(Month m) {
+    if (m == 12) { return 1; }
+    return m + 1;
+}
+
+// a value kept through a loop keeps its type
+int sum_to(Index n) {
+    Index i = 0;
+    int total = 0;
+    while (i < n) {
+        total += i;
+        i = i + 1;
+    }
+    return total;
+}
+
+// conversions that are tested when the program runs: nothing is known about the value
+Month from_text(string s) {
+    return parse_int(s) ?? 1;
+}
+
+void main() {
+    print(days_in(2));
+    print(last([3, 4]));
+    print(day_of_year(Ymd{y: 2026, m: 12, d: 3}));
+    print(get([1, 2], 1));
+    print(next(4));
+    print(following(12));
+    print(sum_to(10));
+    print(from_text("7"));
+}

@@ -1,0 +1,12 @@
+types_with_condition.csafe
+  days_in                    2 obligations   2 proved
+  last                       2 obligations   2 proved
+  day_of_year                3 obligations   2 proved    1 checked  line 21: overflow
+  get                        1 obligation    1 proved
+  next                       2 obligations   2 proved
+  following                  3 obligations   3 proved
+  sum_to                     4 obligations   3 proved    1 checked  line 44: overflow
+  from_text                  1 obligation    0 proved    1 checked  line 52: type Month
+  main                       8 obligations   8 proved
+foreign code: none
+total: 26 obligations, 23 proved, 3 checked at run time

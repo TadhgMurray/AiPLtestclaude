@@ -1,0 +1,27 @@
+// 5.6, before: every function that takes a position in the board says what it needs.
+
+int cell(int[] board, int row, int col)
+    requires 0 <= row && row < 8 && 0 <= col && col < 8 && len(board) == 64
+{
+    return board[row * 8 + col];
+}
+
+int right(int col)
+    requires 0 <= col && col < 8
+{
+    if (col + 1 < 8) { return col + 1; }
+    return col;
+}
+
+int count_right(int[] board, int row, int col)
+    requires 0 <= row && row < 8 && 0 <= col && col < 8 && len(board) == 64
+{
+    return cell(board, row, right(col));
+}
+
+void main() {
+    int[] board = [];
+    for i in 0..64 { board.push(i); }
+    print(cell(board, 2, 3));
+    print(count_right(board, 7, 7));
+}

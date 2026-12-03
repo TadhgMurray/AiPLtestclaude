@@ -1,0 +1,12 @@
+// Breaks 5.6: working out a condition changes nothing.
+type Logged = int where report(value); // ERROR
+
+bool report(int n) {
+    print(n);
+    return true;
+}
+
+void main() {
+    fixed Logged l = 3;
+    print(l);
+}

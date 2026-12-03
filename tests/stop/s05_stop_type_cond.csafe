@@ -1,0 +1,14 @@
+// 5.6: a value that does not meet the condition of its type stops the program where it is converted.
+type Index = int where value >= 0;
+
+int at(int[] xs, Index i) {
+    return i < len(xs) ? xs[i] : -1;
+}
+
+void main() {
+    fixed xs = [5, 6, 7];
+    for text in ["2", "-1"] {
+        fixed n = parse_int(text) ?? 0;
+        print(at(xs, n)); // STOP
+    }
+}

@@ -1,0 +1,7 @@
+// Breaks 5.6: a condition cannot be put on a class, whose fields can change from anywhere.
+class Account { int balance; }
+type Rich = Account where value.balance > 100; // ERROR
+
+void main() {
+    print(1);
+}

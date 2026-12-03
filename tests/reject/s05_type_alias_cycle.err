@@ -1,0 +1,8 @@
+s05_type_alias_cycle.csafe:2:6: error: the type `Tree` is defined in terms of itself
+  |
+2 | type Tree = Forest[]; // ERROR
+  |      ^^^^
+  = note: `Tree` uses `Forest`, which uses `Tree` again
+  = help: a type can hold itself only inside a struct, class or enum
+
+csafe: 1 error

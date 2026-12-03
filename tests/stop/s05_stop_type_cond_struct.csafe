@@ -1,0 +1,14 @@
+// 5.6: the note of the stop gives the parts of the value that the condition reads.
+struct Ymd { int y; int m; int d; }
+type Date = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d <= 31;
+
+Date parse_date(int[] parts) requires len(parts) == 3 {
+    return Ymd{y: parts[0], m: parts[1], d: parts[2]}; // STOP
+}
+
+void main() {
+    fixed Date ok = parse_date([2026, 12, 3]);
+    print(ok.m);
+    fixed Date bad = parse_date([2026, 13, 3]);
+    print(bad.m);
+}

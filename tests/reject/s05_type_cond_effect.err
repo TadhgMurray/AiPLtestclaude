@@ -1,0 +1,7 @@
+s05_type_cond_effect.csafe:2:25: error: the condition of a type must not change anything, but this calls `report`, which prints
+  |
+2 | type Logged = int where report(value); // ERROR
+  |                         ^^^^^^~~~~~~~
+  = note: the compiler leaves out the test of a condition it can prove, so working it out must have no effect
+
+csafe: 1 error

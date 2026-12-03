@@ -1,0 +1,6 @@
+// Breaks 5.6: a condition is a `bool`.
+type Index = int where value + 1; // ERROR
+
+void main() {
+    print(1);
+}

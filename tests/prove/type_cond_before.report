@@ -1,0 +1,7 @@
+type_cond_before.csafe
+  cell                       3 obligations   3 proved
+  right                      2 obligations   2 proved
+  count_right                2 obligations   1 proved    1 checked  line 19: requires of cell
+  main                       2 obligations   2 proved
+foreign code: none
+total: 9 obligations, 8 proved, 1 checked at run time

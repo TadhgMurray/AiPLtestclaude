@@ -1,0 +1,24 @@
+// 5.6, after: the type says what a position is, once, and no function repeats it.
+type Coord = int where 0 <= value && value < 8;
+type Board = int[] where len(value) == 64;
+
+int cell(Board board, Coord row, Coord col) {
+    return board[row * 8 + col];
+}
+
+Coord right(Coord col) {
+    if (col + 1 < 8) { return col + 1; }
+    return col;
+}
+
+int count_right(Board board, Coord row, Coord col) {
+    return cell(board, row, right(col));
+}
+
+void main() {
+    int[] squares = [];
+    for i in 0..64 { squares.push(i); }
+    fixed board = Board(squares);
+    print(cell(board, 2, 3));
+    print(count_right(board, 7, 7));
+}

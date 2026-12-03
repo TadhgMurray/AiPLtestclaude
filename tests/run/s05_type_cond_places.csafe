@@ -1,0 +1,76 @@
+// 5.6: a value of a type with a condition keeps it wherever it is kept, and the prover knows it
+// wherever it is read: in a field, a list, a map, an optional, a tuple, a generic, a lambda.
+type Index = int where value >= 0;
+
+struct Cursor { Index at; string name; }
+class Reader { Index pos; int[] data; }
+struct Box[T] { T item; }
+
+T first[T](T[] xs) requires len(xs) > 0 {
+    return xs[0];
+}
+
+int at_field(int[] xs, Cursor c) {
+    return c.at < len(xs) ? xs[c.at] : -1;          // `c.at >= 0` is known from its type
+}
+
+int next(Reader r) {
+    if (r.pos < len(r.data)) {
+        fixed v = r.data[r.pos];
+        r.pos = r.pos + 1;
+        return v;
+    }
+    return -1;
+}
+
+int pick(int[] xs, Index[] which) {
+    int total = 0;
+    for w in which {
+        if (w < len(xs)) { total += xs[w]; }
+    }
+    return total;
+}
+
+int from_map(int[] xs, map[string, Index] places, string key) {
+    fixed i = places[key];
+    return i < len(xs) ? xs[i] : -1;
+}
+
+int from_opt(int[] xs, Index? maybe) {
+    if (maybe == none) { return -1; }
+    return maybe < len(xs) ? xs[maybe] : -1;
+}
+
+int from_tuple(int[] xs, (Index, string) t) {
+    return t.0 < len(xs) ? xs[t.0] : -1;
+}
+
+void main() {
+    fixed xs = [10, 20, 30, 40];
+    print(at_field(xs, Cursor{at: 2, name: "c"}));
+    fixed r = Reader{pos: 0, data: xs};
+    print(next(r) + next(r));
+    print(pick(xs, [0, 3, 9]));
+    print(from_map(xs, {"b": 1}, "b"));
+    print(from_opt(xs, 3));
+    print(from_opt(xs, none));
+    print(from_tuple(xs, (1, "one")));
+    // a generic keeps the type it is given: first(...) gives an Index
+    fixed Index[] idxs = [3, 1];
+    fixed Index top = first(idxs);
+    print(xs[top % len(xs)]);
+    fixed Box[Index] b = Box{item: 2};
+    print(xs[b.item % len(xs)]);
+    // a lambda's parameter and result
+    fixed (Index => int) get = k => k < len(xs) ? xs[k] : 0;
+    print(get(1));
+    fixed (int => Index) square = k => Index(k * k);
+    print(square(-3));
+    // a field of a class or a list element is tested when it is set
+    r.pos = 3;
+    print(next(r));
+    Index[] slots = [0, 0];
+    slots[1] = 5;
+    slots.push(7);
+    print(slots);
+}

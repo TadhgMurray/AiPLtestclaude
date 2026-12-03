@@ -1,0 +1,11 @@
+s05_type_cond_strict.csafe:5:12: error: cannot show that this value meets the condition of `Index`
+  |
+5 |     return n; // ERROR
+  |            ^
+  = note: `Index` is `int where value >= 0`
+  = note: `to_index` is strict, so this must be proved when compiling
+  = note: what could not be shown: `n >= 0`
+  = note: for example, nothing here rules out `n` = -1
+  = help: add `requires n >= 0` to `to_index`, or test it first with `if (n >= 0)`
+
+csafe: 1 error
