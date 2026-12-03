@@ -1,5 +1,6 @@
 *.o
-.claude/
+.claude/*
+!.claude/settings.json
 build/
 bench/*.bin
 bench/*.cs
