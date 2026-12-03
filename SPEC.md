@@ -1374,6 +1374,7 @@ int[] sorted_copy(int[] xs)
 - A contract that is not proved is tested while running ([11.2](#112-proved-checked-or-rejected)). For a `forall` this means running the loop it describes, which can be slow; the compiler warns when it does this.
 - `decreases` on a `while` or C-style `for` loop is compared at the end of every pass with its value at the start of the pass. On a function it is compared at each call the function makes to itself: the measure for the new arguments must be smaller than the measure on entry, which must not be negative. A measure that fails the test at run time is a stop, so a loop or recursion with `decreases` cannot run forever. Functions that call each other in a circle are not covered.
 - A class `invariant` may use the object's own fields. It is tested when the constructor finishes, and at the start and end of every method. Fields changed from outside between method calls are therefore caught at the next call.
+- Inside a method the invariant is known at the start. The test at the start is proved, and left out, when the compiler can show that nothing breaks the invariant while no method is running. That needs four things. The invariant reads only the object's own fields: no fields of other objects, no calls, no `<` that runs a `compare` method. Those fields are written only by the class's own methods and constructors, directly on the object: not from outside, not through `ref`, not in a lambda, a task or a generator. Wherever a method calls code that could come back into the class, the invariant is shown to hold before the call. Wherever an object is made by naming its fields, the invariant is shown for the values given. For every other class the test stays.
 - `old(e)` is worked out when the function starts, before its body, and can be used only in `ensures`.
 - A method that overrides another must work for everything the parent's `requires` allows, and must deliver everything the parent's `ensures` promises.
 
@@ -1410,9 +1411,17 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the `ensures` of functions that were called, and the `requires` of a method about the fields of its own object, which holds for the object it was called on once the call is made,
 - loop invariants, written or worked out,
 - the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
-- the values of `fixed` variables and literals,
+- the values of `fixed` variables and literals, including `fixed` global variables whose value is a constant, and the lengths of `fixed` global lists and strings,
 - the limits of types: a `byte` is between 0 and 255, a length is never negative,
-- how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on.
+- how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on,
+- a calculation that is tested while running: after the test, its result is known to fit its type,
+- the values a struct or an object was created with, and what an `ensures` says about the fields of an object or of a `ref` argument,
+- the `invariant` of a class, at the start of its methods and after a call before which it was shown to hold ([11.3](#113-contracts)),
+- optionals: whether a variable or field holds a value, and which, after `x = v`, `x = none`, or a test against `none`. An `ensures` of the form `result == none || c` gives `c` to a caller once the caller has found that the result is not `none`.
+
+Where the branches of an `if` meet again, the compiler keeps what holds on both sides: the bounds of each variable that changed, and how two changed variables stand to each other. After `if (c) { lo = mid + 1; } else { hi = mid; }` it still knows `lo <= hi` if that held at the end of each branch.
+
+`a || b` is shown by showing `a`, or `b`, or `b` where `a` is false.
 
 ### 11.6 When facts are dropped
 
@@ -1420,14 +1429,18 @@ A fact about a variable is dropped when the variable, or any part of it, is assi
 
 Because lists, maps, structs and the other values can change only through their own name ([4.10](#410-values-and-shared-objects)), nothing else can invalidate a fact about them.
 
-Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything.
+Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything. `<`, `<=`, `>` and `>=` on structs or classes run their `compare` methods and count as calls.
+
+What is known about an optional is dropped with the variable or field that holds it.
+
+A class invariant known inside a method is dropped at a call that may change the object, unless it was shown to hold just before the call: then it holds again when the call returns.
 
 ### 11.7 Reach of the prover
 
 | Stage | The prover handles |
 |---|---|
 | 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
-| 6 | `forall` over a range, when its condition can be shown for an arbitrary position. `decreases` on loops and on a function that calls itself. Class invariants, `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. Products that share a factor (stage 3 already). |
+| 6 | `forall` over a range, when its condition can be shown for an arbitrary position. `decreases` on loops and on a function that calls itself. Class invariants, known at the start of each method and proved there for classes that only change their own fields ([11.3](#113-contracts)). `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. What holds on both sides where branches meet, including how two changed variables stand to each other. Optionals: `none` or not, and the value held. Products that share a factor (stage 3 already). |
 
 Not in this version, and so always tested at run time or unavailable: using a known `forall` to learn about one element, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
 

@@ -72,6 +72,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 |---|---|
 | Proves | List and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
 | Works out by itself | Loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
+| Knows | What holds on both sides where branches meet (a binary search as a loop is proved). A class invariant at the start of each method; the test there is proved for classes that only change their own fields. Values of `fixed` globals, fields at creation, what `ensures` says about fields. Whether an optional holds a value, and which (`ensures result == none || ...` is proved and used by callers) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
 | Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
 

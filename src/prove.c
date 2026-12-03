@@ -472,6 +472,10 @@ static FactNode *common_tail(FactNode *a, FactNode *b) {
 }
 
 #define JOIN_PAIRS 8        // values that differ are compared pairwise only among the first few (the cost grows with the square)
+static bool lin_shares(const Lin *x, const Lin *y) {
+    for (int i = 0; i < x->n; i++) for (int k = 0; k < y->n; k++) if (x->sym[i] == y->sym[k]) return true;
+    return false;
+}
 static void join(State *out, State *a, State *b) {
     if (a->dead) { *out = st_copy(b); return; }
     if (b->dead) { *out = st_copy(a); return; }
@@ -547,6 +551,21 @@ static void join(State *out, State *a, State *b) {
             else if (ent_ge(a, &diffs[k].va, &diffs[j].va, 0) && ent_ge(b, &diffs[k].vb, &diffs[j].vb, 0)) add_ge(&r, &sk, &sj, 0);
             if (ent_ge(a, &diffs[j].va, &diffs[k].va, 1) && ent_ge(b, &diffs[j].vb, &diffs[k].vb, 1)) add_ge(&r, &sj, &sk, 1);
             else if (ent_ge(a, &diffs[j].va, &diffs[k].va, 0) && ent_ge(b, &diffs[j].vb, &diffs[k].vb, 0)) add_ge(&r, &sj, &sk, 0);
+            // The distance between the two, against a value that did not change: after
+            // `if (c) { lo = mid + 1; } else { hi = mid; }`, `hi - lo` is below what it was when the
+            // pass began (the value a `decreases` kept). Asked only of unchanged values that share a
+            // name with the distance on one side. Sound for the same reason: kept only when each
+            // path, with its own values, guarantees it.
+            Lin dk, dj, na, nb;
+            if (!lin_addmul(&dk, &sk, &sj, -1) || !lin_scale(&dj, &dk, -1) || !lin_scale(&na, &da, -1) || !lin_scale(&nb, &db, -1)) continue;
+            for (int o = 1; o < nothers; o++) {
+                const Lin *u = &others[o];
+                if (u->n == 0 || (!lin_shares(u, &da) && !lin_shares(u, &db))) continue;
+                if (ent_ge(a, u, &da, 1) && ent_ge(b, u, &db, 1)) add_ge(&r, u, &dk, 1);
+                else if (ent_ge(a, u, &da, 0) && ent_ge(b, u, &db, 0)) add_ge(&r, u, &dk, 0);
+                if (ent_ge(a, u, &na, 1) && ent_ge(b, u, &nb, 1)) add_ge(&r, u, &dj, 1);
+                else if (ent_ge(a, u, &na, 0) && ent_ge(b, u, &nb, 0)) add_ge(&r, u, &dj, 0);
+            }
         }
     }
     // what depends on an optional: only what both sides learned (the part of the list they share)
@@ -2379,10 +2398,9 @@ static bool prove_cmp(State *st, CExpr *c, int op) {
 // Put the quantifier's variable in scope with nothing known about it but lo <= i < hi.
 // Returns false if the range is known to be empty.
 static void quant_enter(State *st, CExpr *q) {
-    bool save = recording_off;
-    recording_off = true;           // the bounds were looked at when the block was first met
+    recording_off++;                // the bounds were looked at when the block was first met
     Val lo = ev(st, q->args[0], true), hi = ev(st, q->args[1], true);
-    recording_off = save;
+    recording_off--;                // (a count, not a flag: loops inside loops raise it more than once)
     Key k = { q->var, 0, {0} };
     forget_root(st, q->var);
     Val i = fresh_val(st, t_int);

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Random small CSafe programs that exercise the prover. Usage: random_programs.py SEED (the program is written to standard output)"""
+"""Random small CSafe programs that exercise the prover. Usage: random_programs.py SEED (the program is written to standard output)
+
+Besides random statements, a program may hold shapes the prover has rules for: a search by
+halves, two variables that move together through branches that meet again, a class whose
+invariant ties a position to a list, and a function that gives an optional index."""
 import random, sys
 
 R = random.Random(int(sys.argv[1]))
@@ -39,6 +43,8 @@ class Ctx:
         self.ret = "int"
         self.in_gen = False
         self.pure = False
+        self.cur = False        # the program has the class K
+        self.opt = False        # the program has the function fnd
     def fresh(self):
         self.n += 1
         return "v%d" % self.n
@@ -143,6 +149,87 @@ def val_of(c, t, d=0):
         return "C{f: %s}" % int_expr(c, "int", d + 1)
     return int_expr(c, t, d)
 
+# Shapes the prover has rules for. Each comes with variants that are wrong, so that a rule
+# applied too widely shows up as a difference between a build with `--checked` and one without
+# (tests/fuzz_checked.sh).
+def shaped(c, depth):
+    k = R.random()
+    lists = c.ofs("int[]")
+    if k < 0.2 and lists:
+        # a search by halves: two bounds that change in branches that meet again
+        l = R.choice(lists)[0]
+        lo, hi, mid, fuel = c.fresh(), c.fresh(), c.fresh(), c.fresh()
+        key = int_expr(c, "int", 3)
+        skip = pick("", "", "if (%s[%s] == %s) { %s = %s; continue; } " % (l, mid, key, hi, mid))
+        return ["int %s = %s;" % (lo, pick("0", "0", "0", "1")),
+                "int %s = len(%s)%s;" % (hi, l, pick("", "", "", " - 1", " + 1")),
+                "int %s = 70;" % fuel,
+                "while (%s %s %s && %s > 0) {" % (lo, pick("<", "<", "<="), hi, fuel),
+                "    %s--;" % fuel,
+                "    int %s = %s + (%s - %s) / 2%s;" % (mid, lo, hi, lo, pick("", "", "", " + 1")),
+                "    " + skip + "if (%s[%s] < %s) { %s = %s + %s; } else { %s = %s%s; }" % (l, mid, key, lo, mid, pick("1", "1", "1", "0", "2"), hi, mid, pick("", "", "", " - 1", " + 1")),
+                "}",
+                "print(%s);" % lo]
+    if k < 0.4 and lists:
+        # two variables that keep their distance through an `if` / `else`
+        l = R.choice(lists)[0]
+        a, b = c.fresh(), c.fresh()
+        d = R.randint(0, 3)
+        s1, s2 = R.randint(-3, 3), R.randint(-3, 3)
+        return ["int %s = %s;" % (a, int_expr(c, "int", 3)),
+                "if (%s < -1000 || %s > 1000) { %s = 0; }" % (a, a, a),
+                "int %s = %s + %d;" % (b, a, d),
+                "if (%s) { %s = %s + %d; %s = %s + %d; } else { %s = %s + %d; %s = %s + %d; }" % (
+                    cond(c, 2), a, a, s1, b, b, pick(s1, s1, s1, s1 + 1, s1 - 1), a, a, s2, b, b, pick(s2, s2, s2, s2 + 1)),
+                "if (len(%s) > %d) { print(%s[%s - %s]); }" % (l, d, l, b, a)]
+    if k < 0.65 and c.cur and c.ofs("K"):
+        o = R.choice(c.ofs("K"))[0]
+        j = R.random()
+        if j < 0.3: return ["print(%s.next());" % o]
+        if j < 0.45: return ["print(%s.peek());" % o]
+        if j < 0.6: return ["%s.back();" % o]
+        if j < 0.7: return ["%s.skip(%s);" % (o, int_expr(c, "int", 3))]
+        if j < 0.8: return ["%s.cut();" % o]
+        if j < 0.9 and len(c.ofs("K")) > 1: return ["%s.via(%s);" % (o, R.choice(c.ofs("K"))[0])]
+        if j < 0.95: return ["%s.pos = %s;" % (o, int_expr(c, "int", 3))]
+        return ["print(%s.pos);" % o]
+    if k < 0.75 and c.cur:
+        name = c.fresh()
+        c.vars.append((name, "K", False))
+        return ["fixed %s = K{%s};" % (name, pick("", "", "", "pos: %s" % int_expr(c, "int", 3)))]
+    if c.opt and lists:
+        l = R.choice(lists)[0]
+        os = c.ofs("int?")
+        j = R.random()
+        if j < 0.3 or not os:
+            name = c.fresh()
+            c.vars.append((name, "int?", True))
+            return ["int? %s = %s;" % (name, pick("fnd(%s, %s)" % (l, int_expr(c, "int", 3)), "fnd(%s, %s)" % (l, int_expr(c, "int", 3)), "none", int_expr(c, "int", 3)))]
+        o = R.choice(os)[0]
+        l2 = R.choice(lists)[0]
+        if j < 0.5: return ["if (%s != none) { print(%s[%s%s]); }" % (o, l2, o, pick("", "", "", " + 1", " - 1"))]
+        if j < 0.6: return ["if (%s == none) { print(-1); } else { print(%s[%s]); }" % (o, l2, o)]
+        if j < 0.7: return ["if (%s != none && %s < len(%s)) { print(%s[%s]); }" % (o, o, l2, l2, o)]
+        if j < 0.8: return ["%s = fnd(%s, %s);" % (o, l2, int_expr(c, "int", 3))]
+        if j < 0.9: return ["%s = %s;" % (o, pick("none", int_expr(c, "int", 3)))]
+        return ["print(%s ?? -7);" % o]
+    return []
+
+# A class whose invariant ties a position to a list, with methods that keep it and
+# (in some programs) methods that do not.
+def cursor_class():
+    inv = pick("0 <= pos && pos <= len(data)", "0 <= pos && pos <= len(data)", "0 <= pos && pos < len(data)", "pos >= 0", "pos <= len(data)")
+    out = ["class K {", "    int pos = 0;", "    int[] data = [3, 1, 4, 1, 5];", "    invariant %s;" % inv,
+           "    int next() { if (pos %s len(data)) { pos++; return data[pos - 1]; } return -1; }" % pick("<", "<", "<", "<="),
+           "    int peek() { return data[pos%s]; }" % pick("", "", " - 1"),
+           "    void back() { if (%s) { pos--; } }" % pick("pos > 0", "pos > 0", "pos >= 0", "pos > -9"),
+           "    void skip(int by) { if (%s) { pos = pos + by; } }" % pick("by >= 0 && by <= len(data) - pos", "by >= 0 && by <= len(data) - pos", "-9 < by && by < 9", "by >= 0 && by < 9"),
+           "    void cut() { if (%s) { data.pop(); } }" % pick("pos < len(data)", "pos < len(data)", "len(data) > 0")]
+    out.append("    void via(K other) { %s }" % pick("print(other.peek());", "other.back();", "other.pos = other.pos + 1;", "pos = 0; print(other.next());",
+                                                     "pos = pos - 1; print(other.next()); pos = pos + 1;"))
+    out.append("}")
+    return out
+
 def block(c, depth, n=None):
     saved = list(c.vars)
     out = []
@@ -155,6 +242,9 @@ def ind(lines):
     return ["    " + l for l in lines]
 
 def stmt(c, depth):
+    if not c.pure and not c.in_gen and R.random() < 0.14:
+        out = shaped(c, depth)
+        if out: return out
     r = R.random()
     if r < 0.18 or depth > 2:
         t = R.choice(["int", "int", "int", "int[]", "int[]"] + INTS + (["C"] if c.cls else []))
@@ -164,7 +254,7 @@ def stmt(c, depth):
         c.vars.append((name, t, mut))
         return [line]
     if r < 0.32:
-        vs = [v for v in c.vars if v[2] and v[1] != "C"]
+        vs = [v for v in c.vars if v[2] and v[1] not in ("C", "K", "int?")]
         if not vs: return stmt(c, depth + 1)
         n, t, _ = R.choice(vs)
         if t == "int[]":
@@ -294,6 +384,12 @@ def program():
         c.ret = "void"
         out += ind(ind(block(c, 2, 2)))
         out += ["    }", "}"]
+    cur = R.random() < 0.45
+    if cur: out += cursor_class()
+    opt = R.random() < 0.5
+    if opt:
+        out += ["int? fnd(int[] l, int key)", "    ensures result == none || (0 <= result && result %s len(l))" % pick("<", "<", "<", "<="), "{",
+                "    for i, x in l { if (x == key) { return i%s; } }" % pick("", "", "", "", " + 1", " - 1"), "    return none;", "}", ""]
     nf = R.randint(1, 4)
     for i in range(nf):
         params = []
@@ -307,6 +403,7 @@ def program():
     bodies = []
     for f in fns:
         c = Ctx(fns, cls)
+        c.cur, c.opt = cur, opt
         c.vars = [(p[0], p[1], p[2]) for p in f.params]
         c.ret = f.ret
         c.in_gen = f.gen
@@ -321,6 +418,7 @@ def program():
         bodies += [head] + ["    " + x for x in cs] + ["{"] + ind(body) + ["}", ""]
     out += bodies
     c = Ctx(fns, cls)
+    c.cur, c.opt = cur, opt
     c.ret = "int"
     out += ["int main() {"] + ind(block(c, 0, R.randint(2, 8))) + ["    return 0;", "}"]
     return "\n".join(out) + "\n"

@@ -160,6 +160,8 @@ What it proves today: list and string indexes, list slices, division by zero, ov
 
 It also works out what simple functions need from their callers, so a helper such as `get(xs, i)` needs no written `requires`.
 
+Where the branches of an `if` meet it keeps what holds on both sides, so a binary search written as a loop is proved. A class `invariant` is known at the start of every method, and for a class that only changes its own fields the test there is proved away. It knows the values of `fixed` globals, the fields an object was created with, and whether an optional holds a value: after `ensures result == none || (0 <= result && result < len(xs))`, a caller that has tested the result may index with it.
+
 What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and what a function's result satisfies when it has no `ensures`.
 
 Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, and `--no-prove` turns the prover off.

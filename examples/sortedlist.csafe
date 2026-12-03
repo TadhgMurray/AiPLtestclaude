@@ -9,8 +9,8 @@
 //           every function, `main` included, reports all its obligations proved.
 
 // Binary search on the half-open window [lo, hi): the first position in it where
-// `target` could go. Written as a recursion because the prover follows each
-// branch of an `if` separately but cannot yet merge them at the end of a loop body.
+// `target` could go. Written as a recursion with `decreases`; the same search as
+// a loop is proved too (tests/prove/search_loop.csafe).
 strict int search(T[] xs, T target, int lo, int hi) where T: Ordered
     requires 0 <= lo <= hi <= len(xs)
     ensures lo <= result <= hi

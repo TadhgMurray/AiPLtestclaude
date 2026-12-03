@@ -1,0 +1,26 @@
+// A quantifier met inside a loop inside a loop. The prover looks at loops more than
+// once and records what it finds only on the last look; a quantifier used to end that
+// too early, and after it nothing was recorded any more: the `requires` test of `at`
+// below was left out and the program read past the end of the list.
+int at(int[] xs, int i) requires 0 <= i < len(xs) { // STOP
+    return xs[i];
+}
+
+int scan(int[] xs, int n) {
+    var k = n;
+    while (k > 0) {
+        var j = k;
+        while (j > 0) {
+            check (exists (q in 0..len(xs)) xs[q] != 5);
+            j = j - 1;
+        }
+        k = k - 1;
+    }
+    return k;
+}
+
+void main() {
+    fixed xs = [1, 2, 3];
+    print(scan(xs, 2));
+    print(at(xs, 7));
+}

@@ -1,0 +1,84 @@
+// The binary search of examples/sortedlist.csafe written as a loop. Every function is
+// `strict`: the program is refused unless each obligation is proved. The bounds `lo` and
+// `hi` change in the two branches of an `if`; what is known of them where the branches
+// meet again carries the invariant round the loop, and shows that `hi - lo` shrinks (11.5).
+
+// The first position where `target` could go and keep the list in order.
+strict int lower_bound(int[] xs, int target)
+    ensures 0 <= result <= len(xs)
+{
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi)
+        invariant 0 <= lo && lo <= hi && hi <= len(xs)
+        decreases hi - lo
+    {
+        fixed mid = lo + (hi - lo) / 2;
+        if (xs[mid] < target) { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo;
+}
+
+// The same with an early way round the loop.
+strict int lower_bound_skip(int[] xs, int target)
+    ensures 0 <= result <= len(xs)
+{
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi)
+        invariant 0 <= lo && lo <= hi && hi <= len(xs)
+        decreases hi - lo
+    {
+        fixed mid = lo + (hi - lo) / 2;
+        if (xs[mid] == target && (mid == 0 || xs[mid - 1] < target)) { return mid; }
+        if (xs[mid] < target) { lo = mid + 1; continue; }
+        hi = mid;
+    }
+    return lo;
+}
+
+// Counter-case (not `strict`): with `lo = mid` the window need not shrink, so the
+// `decreases` stays a run-time test, and the index is still proved.
+int lower_bound_stuck(int[] xs, int target)
+    ensures 0 <= result <= len(xs)
+{
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi)
+        invariant 0 <= lo && lo <= hi && hi <= len(xs)
+        decreases hi - lo
+    {
+        fixed mid = lo + (hi - lo) / 2;
+        if (xs[mid] < target) { lo = mid; } else { hi = mid; }
+    }
+    return lo;
+}
+
+// Where `target` is, or none. The caller may index with what it gets.
+strict int? find(int[] xs, int target)
+    ensures result == none || (0 <= result && result < len(xs))
+{
+    fixed i = lower_bound(xs, target);
+    if (i < len(xs) && xs[i] == target) { return i; }
+    return none;
+}
+
+strict void insert_sorted(ref int[] xs, int v)
+    ensures len(xs) == old(len(xs)) + 1
+{
+    fixed i = lower_bound(xs, v);
+    xs.insert(i, v);
+}
+
+strict void main() {
+    int[] xs = [];
+    for v in [5, 3, 9, 1, 7, 3] { insert_sorted(ref xs, v); }
+    print(xs);
+    print(lower_bound(xs, 4));
+    print(lower_bound_skip(xs, 7));
+    print(lower_bound_skip(xs, 100));
+    fixed at = find(xs, 9);
+    if (at != none) { print(xs[at]); }
+    print(find(xs, 4));
+    print(lower_bound_stuck(xs, 0));
+}

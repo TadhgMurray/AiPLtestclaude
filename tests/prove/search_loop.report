@@ -1,0 +1,9 @@
+search_loop.csafe
+  lower_bound               11 obligations  11 proved
+  lower_bound_skip          15 obligations  15 proved
+  lower_bound_stuck         10 obligations   9 proved    1 checked  line 49: decreases
+  find                       3 obligations   3 proved
+  insert_sorted              3 obligations   3 proved
+  main                       1 obligation    1 proved
+foreign code: none
+total: 43 obligations, 42 proved, 1 checked at run time
