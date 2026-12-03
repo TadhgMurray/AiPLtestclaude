@@ -85,7 +85,7 @@ The specification describes eight build stages. This table says where the implem
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
-| 8 | The compiler again in assembly | Done: all 19 parts (21,024 lines of C) are also written by hand in x86-64 assembly (83,212 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 362 test and benchmark programs; see `asm/README.md` |
+| 8 | The compiler again in assembly | Done: all 19 parts (21,438 lines of C) are also written by hand in x86-64 assembly (84,804 lines). `build/csafe-asm` contains no compiled C of ours, and gives the same messages, proof reports, generated C and native executables as `build/csafe`, byte for byte, on all 374 test and benchmark programs; see `asm/README.md` |
 
 ### Messages
 
@@ -156,9 +156,9 @@ The native generator is there for independence and for comparison, not for speed
 
 ### The compiler in assembly
 
-`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file in `src/`, 83,212 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
+`asm/` holds the whole compiler a second time, written by hand in x86-64 assembly: 19 files, one for each C file in `src/`, 84,804 lines in all. `make asm` builds `build/csafe-asm` from them; nothing from `src/` is compiled into it. It uses the C library (`malloc`, `fopen`, `snprintf`) and nothing else.
 
-The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 362 programs agree, and the 355 conformance tests pass with either compiler.
+The two compilers must behave identically, and `make compare` checks it: for every program in `tests/` and `bench/`, in plain, `--checked` and `--no-prove` modes, it compares the messages, the exit status, the proof report, the generated C and the executable written by the native code generator, byte for byte. All 374 programs agree, and the 367 conformance tests pass with either compiler.
 
 Further checks made on it: the same comparison over 1,400 more programs written while the parts were translated, over random programs (`make fuzz`), and over 1,500 test programs broken on purpose (a misspelled word, a dropped or doubled token), where the messages are what is compared, found no difference; valgrind reports nothing when it compiles the test suite; and the output of the C version does not depend on which C compiler builds it (gcc and clang at three optimization levels give identical results). The two compilers take the same time to compile the test suite; the assembly one is about two thirds the size.
 
