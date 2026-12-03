@@ -620,7 +620,7 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
     else if (to->kind == TY_ARRAY && from->kind == TY_ARRAY && from->elem == to->elem) hint = "\nnote: the length is part of an array's type";
     else if (to->kind == TY_LIST && to->elem == from) hint = "\nhelp: a list with one element is written `[value]`";
     else if (type_has_cond(to) && type_erase(from) == type_erase(to))
-        hint = xfmt("\nnote: the parts of a `%s` are not known to meet the condition that `%s` asks of them\nhelp: build the new value a part at a time: each part is tested as it is converted", type_str(from), type_str(to));
+        hint = xfmt("\nnote: nothing says the parts of this `%s` meet the condition that `%s` asks of them\nhelp: build the new value a part at a time: each part is tested as it is converted", type_str(from), type_str(to));
     if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
     else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
     return ce_error(loc);
@@ -875,7 +875,20 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
 
 // ---------------------------------------------------------------- places
 
+// "a `Pos`", "an `Index`": a type named in a sentence.
+const char *a_type(Type *t) {
+    const char *s = type_str(t);
+    return xfmt("%s `%s`", strchr("AEIOUaeiou", s[0]) && s[0] ? "an" : "a", s);
+}
+
 bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool direct) {
+    // a value of a type with a condition is only ever replaced whole, and the new one is tested
+    Type *nt = p->full ? p->full : p->type;
+    if (!direct && nt && nt->cdecl && nt->kind != TY_ERROR) {
+        error_at(loc, "cannot %s this: %s cannot be changed in place, only given a whole new value\nnote: `%s` is `%s where %s`, and the condition is tested on each whole new value\nhelp: work out the new value in a variable of type `%s`, then assign all of it",
+                 what, a_type(nt), type_str(nt), type_str(nt->base), nt->cdecl->cond_text, type_str(type_strip(nt)));
+        return false;
+    }
     switch (p->kind) {
     case CE_VAR: {
         CVar *v = p->var;

@@ -178,11 +178,17 @@ void check_foreign_signature(Func *f) {
     for (int i = 0; i < f->nparams; i++) {
         CVar *p = f->params[i];
         if (p->type->kind == TY_ERROR) continue;
-        if (!crossable(p->type, d->foreign, p->is_ref, false))
+        if (p->is_ref && type_has_cond(p->type)) {
+            // what foreign code leaves in the variable is not tested
+            error_at(p->loc, "a `ref` parameter of type `%s` cannot be handed to %s\nnote: %s could leave a value there that does not meet the condition of `%s`\nhelp: take the plain `%s`, and convert it after the call",
+                     type_str(p->type), lang, lang, type_str(p->type), type_str(type_erase(p->type)));
+            continue;
+        }
+        if (!crossable(type_erase(p->type), d->foreign, p->is_ref, false))
             error_at(p->loc, "a %s%s parameter cannot be handed to %s\nnote: numbers, `bool`, `string`, lists of numbers and the import's own types can",
                      p->is_ref ? "`ref` " : "", type_str(p->type), lang);
     }
-    if (f->ret != t_void && f->ret->kind != TY_ERROR && !crossable(f->ret, d->foreign, false, true))
+    if (f->ret != t_void && f->ret->kind != TY_ERROR && !crossable(type_erase(f->ret), d->foreign, false, true))
         error_at(d->loc, "a foreign function cannot give back a `%s` from %s\nnote: numbers, `bool`, `string` and the import's own types can", type_str(f->ret), lang);
     if (d->tmpl) {
         // every $n in the expression must name a parameter
@@ -224,6 +230,7 @@ CExpr *py_from(FnCtx *ctx, CExpr *e, Loc loc) {
 
 CExpr *py_coerce(FnCtx *ctx, CExpr *e, Type *to) {
     if (to->kind == TY_PY) return py_from(ctx, e, e->loc);
+    if (type_has_cond(to)) return NULL;         // a condition is tested on the way in: only a whole value converts (see try_coerce)
     if (e->type->kind == TY_PY && py_convertible(to)) return ce_intr(I_PY_TO, to, e->loc, 1, e);
     return NULL;
 }

@@ -184,7 +184,8 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc);
 Type *user_operand_type(Type *lt, int tok);                // the type the right side of `lt tok ...` must have, when `lt` is a user's type that provides the operator
 bool user_index_target(FnCtx *ctx, Expr *target, CExpr **recv, CExpr **key, Expr **rest);
 CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to);
-bool cond_free(Type *from, Type *to);       // a `from` is a `to` as it is (SPEC 5.6)
+bool cond_free(Type *from, Type *to);
+const char *a_type(Type *t);                // "a `Pos`", "an `Index`"       // a `from` is a `to` as it is (SPEC 5.6)
 CExpr *strip_cond(CExpr *e);                // looked at as the type its condition is on
 bool require_writable(FnCtx *ctx, CExpr *place, Loc loc, const char *what, bool direct);
 CExpr *place_expr(FnCtx *ctx, Expr *e, bool final);

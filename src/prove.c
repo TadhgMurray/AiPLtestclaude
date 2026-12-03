@@ -3028,6 +3028,18 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             bind_set(st, &k, val.lin, seq_like(v->type), false);
         }
         if (s->e->type == v->type) { bind_made(st, &k, s->e, false); bind_opt(st, &k, s->e, false); }
+        else if (s->e->kind == CE_STRUCT && v->type->kind == TY_STRUCT) {
+            // a struct made right here: its fields hold what it was made from (a type's condition on them can then be shown)
+            TypeInfo *ti = type_info(v->type);
+            for (int i = 0; i < s->e->nargs && i < ti->nfields; i++) {
+                Type *ft = ti->fields[i].type;
+                if (!int_like(ft) && !seq_like(ft)) continue;
+                Val fv = ev(st, s->e->args[i], false);
+                if (!fv.has) continue;
+                Key fk = { v, 1, { i } };
+                bind_set(st, &fk, fv.lin, seq_like(ft), false);
+            }
+        }
         // (tuples, and structs written inside the struct, part by part)
         if ((s->e->kind == CE_STRUCT || s->e->kind == CE_TUPLE) && !v->is_global && !v->alias && lit_simple(s->e)) bind_parts(st, k, s->e);
         return;

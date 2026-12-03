@@ -486,7 +486,7 @@ static Type *alias_of_args(TypeDecl *d, Type **args, int n, Loc loc) {
         SB b = {0};
         int from = 0;
         for (int i = 0; i < alias_depth; i++) if (alias_stack[i] == d) from = i;
-        for (int i = from; i < alias_depth; i++) sb_printf(&b, "`%s`, which is ", alias_stack[i]->name);
+        for (int i = from; i < alias_depth; i++) sb_printf(&b, i == from ? "`%s` uses " : "`%s`, which uses ", alias_stack[i]->name);
         sb_printf(&b, "`%s` again", d->name);
         error_at(d->loc, "the type `%s` is defined in terms of itself\nnote: %s\nhelp: a type can hold itself only inside a struct, class or enum", d->name, sb_str(&b));
         for (int i = from; i < alias_depth; i++) alias_stack[i]->alias_bad = true;
@@ -682,7 +682,7 @@ static void cc_stmts(CStmt **ss, int n) {
 static void cc_func(Func *f, Loc loc) {
     if (!f || cc_bad) return;
     if (f == cc_root) {
-        error_at(loc, "the condition of `%s` needs itself to be worked out\nnote: making a `%s` tests its condition, so the condition cannot make one, or call a function that does",
+        error_at(loc, "the condition of `%s` needs itself to be worked out\nnote: every new `%s` is tested against this condition, so the condition cannot make one, or call a function that does",
                  cc_root->cond_of->cdecl->name, type_str(cc_root->cond_of));
         cc_bad = true;
         return;

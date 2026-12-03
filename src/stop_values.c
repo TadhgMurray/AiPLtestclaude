@@ -65,10 +65,32 @@ static const char *read_name(CExpr *e) {
 
 typedef struct { StopValue *out; int n; const char **names; } Found;
 
+// The condition of a type, with its parameter `value` replaced by the place being tested.
+static CExpr *rebase(CExpr *e, CVar *param, CExpr *arg) {
+    if (!e) return NULL;
+    if (e->kind == CE_VAR && e->var == param) return arg;
+    if (e->kind == CE_BLOCK || e->kind == CE_CLOSURE) return e;
+    CExpr *c = xalloc(sizeof *c);
+    *c = *e;
+    c->a = rebase(e->a, param, arg);
+    c->b = rebase(e->b, param, arg);
+    c->c = rebase(e->c, param, arg);
+    if (e->nargs) {
+        c->args = xalloc(sizeof(CExpr *) * (size_t)e->nargs);
+        for (int i = 0; i < e->nargs; i++) c->args[i] = rebase(e->args[i], param, arg);
+    }
+    return c;
+}
+
 static void walk(CExpr *e, Found *f) {
     if (!e || f->n == STOP_VALUES_MAX) return;
     // a block (`forall`, `exists`) and a lambda have variables of their own, which are gone by the stop
     if (e->kind == CE_BLOCK || e->kind == CE_CLOSURE) return;
+    // a value becoming a type with a condition (SPEC 5.6): the reads in the condition, of that value
+    if (e->kind == CE_CALL && e->fn && e->fn->cond_of && e->fn->cond_expr && e->nargs == 1 && e->args[0]->kind == CE_VAR) {
+        walk(rebase(e->fn->cond_expr, e->fn->params[0], e->args[0]), f);
+        return;
+    }
     const char *name = read_name(e);
     if (name) {
         if (!showable(e->type)) return;

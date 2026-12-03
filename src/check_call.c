@@ -74,14 +74,14 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
     } else {
         bool ok = true;
         for (int i = 0; i < nparams; i++)
-            if (pre[i] && !unify(ptypes[i], pre[i]->type, tps, bound, ntps)) ok = false;
+            if (pre[i] && !unify(ptypes[i], pre[i]->full ? pre[i]->full : pre[i]->type, tps, bound, ntps)) ok = false;
         for (int i = 0; i < nparams; i++) {
             if (pre[i] || !items[i] || needs_context(items[i])) continue;
             Type *pt = type_subst(ptypes[i], tps, bound, ntps);
             if (!type_has_param(pt)) continue;
             pre[i] = (prefs && prefs[i]) ? check_place(ctx, items[i], true, "pass with `ref`") : check_expr(ctx, items[i], NULL);
             if (pre[i]->type->kind == TY_ERROR) return false;
-            if (!unify(ptypes[i], pre[i]->type, tps, bound, ntps)) {
+            if (!unify(ptypes[i], pre[i]->full ? pre[i]->full : pre[i]->type, tps, bound, ntps)) {
                 error_at(items[i]->loc, "this argument is `%s`, which does not fit with the other arguments of `%s`", type_str(pre[i]->type), name);
                 return false;
             }
@@ -97,7 +97,7 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
                 pre[i] = check_expr(ctx, items[i], NULL);
             }
             if (pre[i]->type->kind == TY_ERROR) return false;
-            if (!unify(ptypes[i], pre[i]->type, tps, bound, ntps)) ok = false;
+            if (!unify(ptypes[i], pre[i]->full ? pre[i]->full : pre[i]->type, tps, bound, ntps)) ok = false;
         }
         if (expected && ret_templ) {
             Type *ex = expected;
@@ -478,7 +478,7 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
     if (strcmp(name, "__foreign") == 0 && ctx->fn && ctx->fn->decl && ctx->fn->decl->foreign) {
         // the body of a foreign function's wrapper: the call itself
         Func *f = ctx->fn;
-        CExpr *e = ce_new(CE_INTR, f->ret, loc);
+        CExpr *e = ce_new(CE_INTR, type_erase(f->ret), loc);   // what foreign code gives back is tested as it becomes the result
         e->op = I_FOREIGN;
         e->fn = f;
         e->nargs = f->nparams;
@@ -936,8 +936,21 @@ static CExpr *check_struct_update(FnCtx *ctx, Expr *e, Type *expected) {
 
 static CExpr *struct_lit_of(FnCtx *ctx, Expr *e, TypeDecl *d, Type *T, CExpr **pre);
 
+static Type *lit_via;
+static CExpr *struct_lit(FnCtx *ctx, Expr *e, Type *expected);
 CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     if (e->a) return check_struct_update(ctx, e, expected);
+    Type *save = lit_via;
+    lit_via = NULL;
+    CExpr *c = struct_lit(ctx, e, expected);
+    Type *via = lit_via;
+    lit_via = save;
+    // `Date{...}` where `type Date = YMD where ...;`: the new value is tested as it becomes a `Date`
+    if (via && via->cdecl && c->type->kind != TY_ERROR) c = coerce(ctx, c, via, e->loc, NULL);
+    return c;
+}
+
+static CExpr *struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     Loc loc = e->loc;
     TypeExpr *te = e->texpr;
     Sym *s;
@@ -958,6 +971,18 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         return ce_error(loc);
     }
     TypeDecl *d = s->type;
+    Type *via = NULL;       // `P{...}` where `type P = Point ...;`: the type P names
+    if (d->kind == D_ALIAS) {
+        via = resolve_type(ctx->mod, ctx->tbinds, te);
+        if (via->kind == TY_ERROR) return ce_error(loc);
+        Type *b = type_strip(via);
+        if (b->kind != TY_STRUCT && b->kind != TY_CLASS) {
+            error_at(loc, "`%s{...}` creates a struct or class, but `%s` is `%s`", d->name, d->name, type_str(b));
+            return ce_error(loc);
+        }
+        d = b->decl;
+        lit_via = via;
+    }
     if (d->kind != D_STRUCT && d->kind != D_CLASS) {
         error_at(loc, "`%s{...}` creates a struct or class, but `%s` is %s", d->name, d->name, d->kind == D_ENUM ? "an enum" : "an interface");
         return ce_error(loc);
@@ -965,7 +990,9 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     int n = e->nitems;
     CExpr **pre = xalloc(sizeof(CExpr *) * (size_t)(n + 1));
     Type *T;
-    if (d->ntparams && te->nargs == 0) {
+    if (via) {
+        T = type_strip(via);
+    } else if (d->ntparams && te->nargs == 0) {
         Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
         if (exp && exp->decl == d && !type_has_param(exp)) T = exp;
         else {
@@ -1096,6 +1123,33 @@ static const char *fields_to_name(FnCtx *ctx, Type *T, bool need) {
         sb_printf(&b, "%s%s: ...", b.len ? ", " : "", f->name);
     }
     return b.len ? sb_str(&b) : "";
+}
+
+static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int ntargs, Expr *call, Type *expected);
+
+// `Index(x)`: x made into the type `type Index = ...` names. With a condition, x is tested
+// (unless the prover shows it meets it); without one, it is only another name.
+static CExpr *alias_call(FnCtx *ctx, TypeDecl *d, Module *m, const char *qual, TypeExpr **targs, int ntargs, Expr *e, Expr *callee) {
+    Loc loc = e->loc;
+    TypeExpr te = { 0 };
+    te.kind = TE_NAME;
+    te.loc = callee->loc;
+    te.name = d->name;
+    te.qual = qual;
+    te.args = targs;
+    te.nargs = ntargs;
+    Type *T = resolve_type(m, ctx->tbinds, &te);
+    if (T->kind == TY_ERROR) { check_refused_args(ctx, e->items, e->nitems); return ce_error(loc); }
+    Type *S = type_strip(T);
+    if (S->kind == TY_CLASS && !T->cdecl) return construct_class(ctx, S->decl, NULL, 0, e, T);
+    if (e->nitems != 1) {
+        error_at(loc, "`%s(...)` takes one value, the one to make a `%s`", d->name, type_str(T));
+        check_refused_args(ctx, e->items, e->nitems);
+        return ce_error(loc);
+    }
+    if (e->refs && e->refs[0]) error_at(e->items[0]->loc, "`ref` cannot be used when creating a value");
+    CExpr *v = check_expr(ctx, e->items[0], T);
+    return coerce(ctx, v, T, e->items[0]->loc, xfmt("`%s(...)`", d->name));
 }
 
 static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int ntargs, Expr *call, Type *expected) {
@@ -1349,6 +1403,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 return ce_intr(I_CPP_NEW, type_foreign(s->type), loc, 0);
             }
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
+            if (s->type->kind == D_ALIAS) return alias_call(ctx, s->type, ctx->mod, NULL, callee->targs, callee->ntargs, e, callee);
             if (s->type->kind == D_STRUCT) {
                 // the fields to write, when the struct is not generic
                 const char *fs = "...";
@@ -1423,6 +1478,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 }
                 if (s && s->kind == SYM_GLOBAL) return call_closure(ctx, read_var(ctx, s->global, NULL, loc), e);
                 if (s && s->kind == SYM_TYPE && s->type->kind == D_CLASS) return construct_class(ctx, s->type, NULL, 0, e, expected);
+                if (s && s->kind == SYM_TYPE && s->type->kind == D_ALIAS) return alias_call(ctx, s->type, ctx->mod, base->name, callee->targs, callee->ntargs, e, callee);
                 if (callee->op == 1) return construct_case(ctx, name, base->name, NULL, 0, e->items, e->nitems, true, expected, loc);
                 near_start(name);
                 near_syms(ms->module, 1, true);

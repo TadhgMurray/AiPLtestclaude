@@ -1328,6 +1328,8 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             if (t) init = coerce(ctx, init, t, s->init->loc, xfmt("`%s`", s->name));
             else {
                 t = init->type;
+                // `var` and `fixed` take the type of the value, with its condition (SPEC 5.6)
+                if (init->full) { t = init->full; init = coerce(ctx, init, t, s->init->loc, NULL); }
                 if (t->kind == TY_NONE || t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) {
                     error_at(s->init->loc, "cannot work out the type of `%s` from this value\nhelp: write the type instead of `%s`", s->name, s->is_fixed ? "fixed" : "var");
                     t = t_error;
@@ -1865,12 +1867,13 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
         // `type Name = T where c;`: the function returns c, which may use what a contract may
         ctx.in_contract = true;
         ctx.allow_quant = true;
+        int errs = error_count;
         CExpr *c = check_cond(&ctx, d->cond_of->cond, xfmt("the condition of `%s`", d->cond_of->name));
         ctx.in_contract = false;
         ctx.allow_quant = false;
         note_contract_cond(c, xfmt("type %s", d->cond_of->name));
-        if (c->type == t_bool && !cexpr_uses_var(c, f->params[0]))
-            error_at(d->cond_of->cond->loc, "the condition of `%s` does not use `value`\nnote: the condition says which values of `%s` a `%s` may hold, and `value` names the one being tested\nhelp: write it in terms of `value`, as in `type %s = %s where value >= 0;`",
+        if (errs == error_count && !cexpr_uses_var(c, f->params[0]))
+            error_at(d->cond_of->cond->loc, "the condition of `%s` does not use `value`\nnote: the condition says which values of `%s` belong to `%s`, and `value` names the one being tested\nhelp: write it in terms of `value`, as in `type %s = %s where value >= 0;`",
                      d->cond_of->name, type_str(f->params[0]->type), d->cond_of->name, d->cond_of->name, type_str(f->params[0]->type));
         f->cond_expr = c;
         CStmt *r = cs_new(CS_RETURN, d->cond_of->cond->loc);
