@@ -737,11 +737,12 @@ static void explain_missing(SB *m, bool say_need, const char *otherwise) {
             }
         }
         if (need) {
-            // a fact about parameters alone can be asked of the callers
+            // a fact about parameters alone (or the fields of a struct parameter) can be asked of the callers
             bool params = !cur_fn->is_lambda && !cur_fn->is_task;
             for (int i = 0; i < missing.goal.n && params; i++) {
                 Bind *b = sym_bind(st, missing.goal.sym[i]);
-                params = b && b->key.nf == 0 && b->key.root->is_param && !b->key.root->is_ref && b->key.root->fn == cur_fn;
+                params = b && (b->key.nf == 0 || b->key.root->type->kind == TY_STRUCT) &&
+                         b->key.root->is_param && !b->key.root->is_ref && b->key.root->fn == cur_fn;
             }
             if (params) sb_printf(m, "\nhelp: add `requires %s` to `%s`, or test it first with `if (%s)`", need, cur_fn->name, need);
             else sb_printf(m, "\nhelp: test it first with `if (%s)`, or state it where it becomes true: a loop's `invariant`, or the `ensures` of the function that makes the value", need);
