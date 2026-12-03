@@ -1,0 +1,15 @@
+// Breaks 8.9: a generator cannot `yield` inside `using`: whoever reads the stream may stop asking, and the block would never be left.
+class Res : Closable {
+    void close() { print("closed"); }
+}
+
+stream[int] numbers() {
+    using (Res r = Res{}) {
+        yield 1; // ERROR
+    }
+}
+
+int main() {
+    for n in numbers() { print(n); }
+    return 0;
+}

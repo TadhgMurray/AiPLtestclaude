@@ -1,0 +1,16 @@
+Ok(Output{status: 0, out: "hello two words *\n", err: ""})
+Ok(Output{status: 0, out: "\n", err: ""})
+Ok(Output{status: 0, out: "fed in\nas input\n", err: ""})
+Ok(Output{status: 3, out: "", err: "to err\n"})
+Err("cannot run `no-such-program-anywhere`: No such file or directory")
+cat gave back 208890 bytes, the same: true
+first
+cat: second
+cat: third
+cat ended with 0
+quince
+pear
+apple
+
+bye
+Ok(0)

@@ -1,0 +1,27 @@
+written up to 38
+Ok(0)
+one
+then two
+t, now at 9
+line: hree
+line: naïve café
+line: no line end
+line: appended
+at the end: none, , 
+47 bytes, 6 lines
+na
+16
+ï
+one
+one
+TWO
+thr
+Ok(0)
+Ok(["one", "TWO", "three", "naïve café", "no line end", "appended"])
+cannot open `DIR/missing.txt`: No such file or directory
+cannot open `DIR`: Is a directory
+cannot open `DIR/notes.txt`: the mode `rw` is not r, w, a, r+, w+ or a+
+cannot make the directory `DIR`: File exists
+Ok(true)
+Ok(true)
+files left open: 0

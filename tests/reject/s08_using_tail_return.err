@@ -1,0 +1,8 @@
+s08_using_tail_return.csafe:9:9: error: `tail return` cannot be used inside `using`
+  |
+9 |         tail return count(n - 1); // ERROR
+  |         ^^^^
+  = note: `r` is closed after the call comes back, so the call is not the last thing the function does
+  = help: write `return`; the call is then an ordinary one
+
+csafe: 1 error

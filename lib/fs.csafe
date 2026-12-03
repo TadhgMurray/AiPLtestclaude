@@ -83,7 +83,8 @@ Result[File, string] open(string path, string mode = "r") {
 // Reading goes through a buffer of its own; writing goes to the system at once.
 // A failure to read ends the reading as the end of the file does; `failure()` then says why.
 class File : Closable {
-    private int fd;                 // the system's number for the open file, or -1 once it is closed
+    private int open = 1;           // 1 while the file is open, 0 once it is closed
+    private int fd;                 // the system's number for the open file
     private string name;            // the path it was opened with, for messages
     private byte[] ahead = [];      // bytes read and not given out yet ...
     private int at = 0;             // ... starting at this position in `ahead`
@@ -123,7 +124,7 @@ class File : Closable {
     }
 
     // The next line, without its "\n"; none at the end of the file.
-    string? read_line() requires fd >= 0 {
+    string? read_line() requires open == 1 {
         int i = at;
         while (true) {
             while (i < len(ahead)) {
@@ -146,7 +147,7 @@ class File : Closable {
     }
 
     // The lines that are left, one at a time.
-    stream[string] lines() requires fd >= 0 {
+    stream[string] lines() requires open == 1 {
         while (true) {
             fixed line = read_line();
             if (line == none) { return; }
@@ -155,7 +156,7 @@ class File : Closable {
     }
 
     // Up to n bytes; fewer only at the end of the file.
-    byte[] read_bytes(int n) requires fd >= 0 {
+    byte[] read_bytes(int n) requires open == 1 {
         while (len(ahead) - at < n) {
             if (!more()) { break; }
         }
@@ -166,7 +167,7 @@ class File : Closable {
     }
 
     // Up to n bytes of text, never ending inside a character (unless the file does).
-    string read(int n) requires fd >= 0 {
+    string read(int n) requires open == 1 {
         byte[] part = read_bytes(n);
         // a character cut at the end: give its bytes back, or, if it is all there is, finish it
         int start = len(part) - 1;
@@ -188,7 +189,7 @@ class File : Closable {
     }
 
     // Everything that is left, as bytes.
-    byte[] read_all_bytes() requires fd >= 0 {
+    byte[] read_all_bytes() requires open == 1 {
         byte[] rest = ahead[at..];
         ahead = [];
         at = 0;
@@ -205,30 +206,30 @@ class File : Closable {
     }
 
     // Everything that is left, as text.
-    string read_all() requires fd >= 0 {
+    string read_all() requires open == 1 {
         return __str_from_bytes(read_all_bytes());
     }
 
     // Writes the text; gives how many bytes were written.
-    Result[int, string] write(string text) requires fd >= 0 {
+    Result[int, string] write(string text) requires open == 1 {
         if (!give_back() || !__fd_write_text(fd, text)) { return Err(fail("write")); }
         return Ok(len(text));
     }
 
     // Writes the bytes; gives how many were written.
-    Result[int, string] write_bytes(byte[] data) requires fd >= 0 {
+    Result[int, string] write_bytes(byte[] data) requires open == 1 {
         if (!give_back() || !__fd_write(fd, data)) { return Err(fail("write")); }
         return Ok(len(data));
     }
 
     // Asks the system to put what was written on the disk.
-    Result[bool, string] flush() requires fd >= 0 {
+    Result[bool, string] flush() requires open == 1 {
         if (!__fd_sync(fd)) { return Err(fail("write")); }
         return Ok(true);
     }
 
     // Moves to this byte position, counted from the start of the file.
-    Result[int, string] seek(int pos) requires fd >= 0 {
+    Result[int, string] seek(int pos) requires open == 1 {
         ahead = [];
         at = 0;
         fixed got = __fd_seek(fd, pos);
@@ -237,19 +238,19 @@ class File : Closable {
     }
 
     // The byte position the next read or write starts at; -1 where there is none (a pipe).
-    int position() requires fd >= 0 {
+    int position() requires open == 1 {
         fixed here = __fd_tell(fd);
         if (here < 0) { return -1; }
         return here - (len(ahead) - at);
     }
 
     // Why the last read or write failed, or none.
-    string? failure() requires fd >= 0 { return failed; }
+    string? failure() requires open == 1 { return failed; }
 
     // Closes the file; after that it cannot be used. Closing it again does nothing.
-    void close() ensures fd < 0 {
-        if (fd >= 0) { __fd_close(fd); }
-        fd = -1;
+    void close() ensures open == 0 {
+        if (open == 1) { __fd_close(fd); }
+        open = 0;
         ahead = [];
     }
 

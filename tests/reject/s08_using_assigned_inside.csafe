@@ -1,0 +1,11 @@
+// Breaks 8.9: the name `using` declares is fixed inside the block, so what is closed is what it was given.
+class Res : Closable {
+    void close() { print("closed"); }
+}
+
+int main() {
+    using (Res r = Res{}) {
+        r = Res{}; // ERROR
+    }
+    return 0;
+}

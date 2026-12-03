@@ -1,0 +1,125 @@
+// 8.9: `using` closes what it declares on every way out of its block, innermost first.
+
+class Res : Closable {
+    fixed string name;
+    void use() { print("  use {name}"); }
+    void close() { print("  close {name}"); }
+}
+
+Result[Res, string] get(string name) {
+    if (name == "bad") { return Err("cannot get {name}"); }
+    print("  get {name}");
+    return Ok(Res{name: name});
+}
+
+int by_return(bool early) {
+    using (Res r = Res{name: "r"}) {
+        if (early) { return 1; }
+        r.use();
+    }
+    return 2;
+}
+
+void in_loop() {
+    for i in 0..4 {
+        using (Res r = Res{name: "pass {i}"}) {
+            if (i == 1) { continue; }
+            if (i == 3) { break; }
+            r.use();
+        }
+    }
+    // a loop inside the block: leaving the loop does not close it
+    using (Res outer = Res{name: "outer"}) {
+        for i in 0..3 {
+            if (i == 1) { break; }
+            outer.use();
+        }
+        print("  after the loop");
+    }
+}
+
+Result[int, string] passes_up(string second) {
+    using (Res a = try get("a"), Res b = try get(second)) {
+        a.use();
+        b.use();
+        describe(try get(second));
+    }
+    return Ok(0);
+}
+
+Result[int, string] fails_inside() {
+    using (Res a = try get("first")) {
+        using (Res b = try get("second")) {
+            describe(try get("bad"));
+        }
+    }
+    return Ok(0);
+}
+
+// a recursive call inside `using` is an ordinary call: the closes run after it comes back
+int depth(int n) {
+    using (Res r = Res{name: "level {n}"}) {
+        if (n == 0) { return 0; }
+        return 1 + depth(n - 1);
+    }
+}
+
+// the value returned is worked out before anything is closed
+string read_then_close() {
+    using (Res r = Res{name: "source"}) {
+        return describe(r);
+    }
+}
+string describe(Res r) {
+    print("  describing {r.name}");
+    return "described {r.name}";
+}
+
+struct Tally : Closable {
+    int n;
+    void close() { print("  tally closed at {n}"); }
+}
+
+enum Door : Closable {
+    Front,
+    Back
+
+    void close() { print("  {this} door shut"); }
+}
+
+class Base : Closable {
+    void close() { print("  base close"); }
+}
+class Derived : Base {
+    override void close() {
+        print("  derived close");
+        super.close();
+    }
+}
+
+void main() {
+    print("return:");
+    print(by_return(true));
+    print(by_return(false));
+    print("loops:");
+    in_loop();
+    print("try in the second resource:");
+    print(passes_up("bad"));
+    print("try in the body:");
+    print(passes_up("b"));
+    print("nested:");
+    print(fails_inside());
+    print("recursion:");
+    print(depth(2));
+    print("value first:");
+    print(read_then_close());
+    print("other kinds of type:");
+    using (Tally t = Tally{n: 3}, Door d = Front, Closable x = Derived{}) {
+        using (var b = Back) {
+            print("  inside");
+        }
+    }
+    using (Base y = Derived{}) {
+        print("  through the parent class");
+    }
+}

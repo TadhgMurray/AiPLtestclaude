@@ -1,0 +1,41 @@
+// 16: process.run starts a program with no shell in between and collects what it wrote;
+// process.start gives a Process to talk to while it runs, closed by `using`.
+import process;
+
+Result[int, string] talk() {
+    using (process.Process p = try process.start("/bin/cat")) {
+        try p.write("first\n");
+        print(p.read_line());           // cat answers each line as it comes
+        try p.write("second\nthird\n");
+        p.close_input();
+        for line in p.lines() { print("cat: {line}"); }
+        print("cat ended with {p.wait()}");
+    }
+    using (process.Process p = try process.start("sort", ["-r"])) {
+        try p.write("pear\napple\nquince\n");
+        p.close_input();
+        print(p.read_all());
+    }
+    // closed without waiting: `using` waits for it
+    using (process.Process p = try process.start("/bin/echo", ["bye"])) {
+        print(p.read_line());
+    }
+    return Ok(0);
+}
+
+void main() {
+    // the arguments arrive exactly as given: spaces and `*` are not taken apart by a shell
+    print(process.run("/bin/echo", ["hello", "two words", "*"]));
+    print(process.run("/bin/echo"));
+    print(process.run("/bin/cat", [], "fed in\nas input\n"));
+    print(process.run("/bin/sh", ["-c", "echo to err >&2; exit 3"]));
+    print(process.run("no-such-program-anywhere"));
+    // a program with more output than a pipe holds, while its input is still being given
+    string many = "";
+    for i in 0..20_000 { many += "line {i}\n"; }
+    case (process.run("/bin/cat", [], many)) {
+        | Ok(o) => print("cat gave back {len(o.out)} bytes, the same: {o.out == many}");
+        | Err(e) => print(e);
+    }
+    print(talk());
+}

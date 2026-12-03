@@ -1,0 +1,7 @@
+s08_using_assigned_inside.csafe:8:9: error: cannot assign to `r` inside its `using` block
+  |
+8 |         r = Res{}; // ERROR
+  |         ^
+  = note: `using` closes the value it was given, so the name keeps that value to the end of the block
+
+csafe: 1 error

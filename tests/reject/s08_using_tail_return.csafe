@@ -1,0 +1,16 @@
+// Breaks 8.9 and 7.3: inside `using` the close comes after the call, so the call is not a tail call.
+class Res : Closable {
+    void close() { print("closed"); }
+}
+
+int count(int n) {
+    using (Res r = Res{}) {
+        if (n == 0) { return 0; }
+        tail return count(n - 1); // ERROR
+    }
+}
+
+int main() {
+    print(count(3));
+    return 0;
+}

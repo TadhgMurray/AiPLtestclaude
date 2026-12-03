@@ -1,0 +1,40 @@
+// A local of a Closable type that nothing closes, returns, stores or passes on is warned about.
+import fs;
+
+class Res : Closable {
+    fixed string name;
+    void use() { print("use {name}"); }
+    void close() { print("close {name}"); }
+}
+
+Res make(string name) { return Res{name: name}; }
+void keep(Res r) { r.use(); }
+
+Result[int, string] files() {
+    fixed log = try fs.open("log.txt", "a");        // warned: only used
+    try log.write("started\n");
+    using (fs.File f = try fs.open("data.txt")) {   // closed by `using`
+        print(f.read_line());
+    }
+    return Ok(0);
+}
+
+Res handed_back() {
+    fixed r = make("returned");                    // returned: the caller closes it
+    r.use();
+    return r;
+}
+
+void main() {
+    fixed lost = make("lost");                     // warned
+    lost.use();
+    fixed closed = make("closed by hand");         // closed by hand
+    closed.close();
+    fixed passed = make("passed on");              // passed on
+    keep(passed);
+    Res[] kept = [];
+    fixed stored = make("stored");                 // stored
+    kept.push(stored);
+    print(files());
+    handed_back().close();
+}

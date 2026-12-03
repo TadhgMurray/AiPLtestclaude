@@ -1,0 +1,85 @@
+// 16: fs.open gives a File that stays open until `using` closes it. Text written is read back
+// by lines, by size and whole; seek and position move about in it. It works in a directory
+// of its own, which it removes at the end (tests run side by side).
+import fs;
+import random;
+
+int open_count() {
+    case (fs.list_dir("/proc/self/fd")) {
+        | Ok(names) => return len(names);
+        | Err(_) => return -1;
+    }
+}
+
+Result[int, string] write_some(string path) {
+    using (fs.File f = try fs.open(path, "w")) {
+        try f.write("one\ntwo\nthr");
+        try f.write("ee\nnaïve café\nno line end");
+        print("written up to {f.position()}");
+        try f.flush();
+    }
+    using (fs.File f = try fs.open(path, "a")) {
+        try f.write("\nappended");
+    }
+    return Ok(0);
+}
+
+Result[int, string] read_back(string path) {
+    using (fs.File f = try fs.open(path)) {
+        print(f.read_line());
+        print("then {f.read(5)}, now at {f.position()}");
+        for line in f.lines() { print("line: {line}"); }
+        print("at the end: {f.read_line()}, {f.read(3)}, {f.read_all()}");
+        try f.seek(0);
+        fixed all = f.read_all();
+        print("{len(all)} bytes, {len(all.split("\n"))} lines");
+        // "naïve": the ï takes two bytes; a read of 3 from the n does not cut it in half
+        try f.seek(14);
+        print(f.read(3));
+        print(f.position());
+        // a read of 1 from the start of the ï finishes the character
+        try f.seek(16);
+        print(f.read(1));
+    }
+    using (fs.File f = try fs.open(path, "r+")) {
+        print(f.read_line());
+        try f.write("TWO");           // written where the reading had got to
+        try f.seek(0);
+        print(f.read(11));
+    }
+    return Ok(0);
+}
+
+string failure(Result[fs.File, string] r, string dir) {
+    case (r) {
+        | Ok(f) => {
+            f.close();
+            return "opened";
+        }
+        | Err(e) => return e.replace(dir, "DIR");
+    }
+}
+
+void main() {
+    fixed dir = "/tmp/csafe-s16-file-text-{random.rand_int(0, 1_000_000_000)}";
+    fixed before = open_count();
+    case (fs.make_dir(dir)) {
+        | Ok(_) => {}
+        | Err(e) => { print(e); return; }
+    }
+    fixed path = dir + "/notes.txt";
+    print(write_some(path));
+    print(read_back(path));
+    print(fs.read_lines(path));
+    // what fails says why, in the system's words
+    print(failure(fs.open(dir + "/missing.txt"), dir));
+    print(failure(fs.open(dir), dir));
+    print(failure(fs.open(path, "rw"), dir));
+    case (fs.make_dir(dir)) {
+        | Ok(_) => print("made it twice?");
+        | Err(e) => print(e.replace(dir, "DIR"));
+    }
+    print(fs.remove(path));
+    print(fs.remove(dir));
+    print("files left open: {open_count() - before}");
+}

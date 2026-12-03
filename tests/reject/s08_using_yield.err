@@ -1,0 +1,8 @@
+s08_using_yield.csafe:8:9: error: `yield` cannot be used inside `using`
+  |
+8 |         yield 1; // ERROR
+  |         ^^^^^
+  = note: whoever reads the stream may never ask for the next value, and then `r` would never be closed
+  = help: collect the values in a list inside the block, and `yield` them after it
+
+csafe: 1 error

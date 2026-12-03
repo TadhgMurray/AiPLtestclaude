@@ -1,0 +1,6 @@
+s11_stop_used_after_close.csafe:8:40: stop: requires failed
+  |
+8 |     void add(int amount) requires open == 1 { entries.push(amount); }    // STOP
+  |                                   ~~~~~^^~~
+  = note: `open` is 0
+  = help: build with `--trace` to see the calls that led here

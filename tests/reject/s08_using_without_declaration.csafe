@@ -1,0 +1,12 @@
+// Breaks 8.9: `using` declares what it closes; a value that already has a name is not enough.
+class Res : Closable {
+    void close() { print("closed"); }
+}
+
+int main() {
+    fixed r = Res{};
+    using (r) { // ERROR
+        print("inside");
+    }
+    return 0;
+}

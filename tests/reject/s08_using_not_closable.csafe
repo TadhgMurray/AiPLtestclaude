@@ -1,0 +1,11 @@
+// Breaks 8.9: `using` closes what it declares, so its type must provide `Closable`.
+class Log {
+    string[] lines = [];
+}
+
+int main() {
+    using (Log log = Log{}) { // ERROR
+        log.lines.push("started");
+    }
+    return 0;
+}

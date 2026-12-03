@@ -1,0 +1,6 @@
+s08_using_without_declaration.csafe:8:12: error: `using` declares what it closes: write `using (File f = ...) { ... }`
+  |
+8 |     using (r) { // ERROR
+  |            ^
+
+csafe: 1 error

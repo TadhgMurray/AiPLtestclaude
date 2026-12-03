@@ -1,0 +1,55 @@
+return:
+  close r
+1
+  use r
+  close r
+2
+loops:
+  use pass 0
+  close pass 0
+  close pass 1
+  use pass 2
+  close pass 2
+  close pass 3
+  use outer
+  after the loop
+  close outer
+try in the second resource:
+  get a
+  close a
+Err("cannot get bad")
+try in the body:
+  get a
+  get b
+  use a
+  use b
+  get b
+  describing b
+  close b
+  close a
+Ok(0)
+nested:
+  get first
+  get second
+  close second
+  close first
+Err("cannot get bad")
+recursion:
+  close level 0
+  close level 1
+  close level 2
+2
+value first:
+  describing source
+  close source
+described source
+other kinds of type:
+  inside
+  Back door shut
+  derived close
+  base close
+  Front door shut
+  tally closed at 3
+  through the parent class
+  derived close
+  base close

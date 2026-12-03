@@ -1,0 +1,51 @@
+// 16: bytes go through files unchanged, whole (fs.read_bytes, fs.write_bytes) or in parts
+// (File.read_bytes, File.write_bytes). It works in a directory of its own, removed at the end.
+import fs;
+import random;
+
+Result[int, string] parts(string path) {
+    byte[] all = [];
+    for i in 0..256 { all.push(byte(i)); }
+    using (fs.File f = try fs.open(path, "w+")) {
+        print(f.write_bytes(all));
+        print(f.write_bytes([13, 10, 0]));
+        print(f.position());
+        try f.seek(250);
+        print(f.read_bytes(4));
+        print(f.position());
+        print(f.read_bytes(100));
+        print(f.read_bytes(1));
+        try f.seek(0);
+        fixed back = f.read_all_bytes();
+        print("{len(back)} bytes, the first 256 the same: {back[..256] == all}");
+    }
+    return Ok(0);
+}
+
+void main() {
+    fixed dir = "/tmp/csafe-s16-file-bytes-{random.rand_int(0, 1_000_000_000)}";
+    case (fs.make_dir(dir)) {
+        | Ok(_) => {}
+        | Err(e) => { print(e); return; }
+    }
+    fixed path = dir + "/data.bin";
+    print(fs.write_bytes(path, [0, 1, 2, 127, 128, 255]));
+    print(fs.read_bytes(path));
+    print(fs.write_bytes(path, []));
+    print(fs.read_bytes(path));
+    // larger than one read: 200,000 bytes
+    byte[] big = [];
+    for i in 0..200_000 { big.push(byte(i * 7 % 251)); }
+    print(fs.write_bytes(path, big));
+    case (fs.read_bytes(path)) {
+        | Ok(b) => print("read {len(b)} bytes, the same: {b == big}");
+        | Err(e) => print(e);
+    }
+    print(parts(path));
+    case (fs.read_bytes(dir + "/missing.bin")) {
+        | Ok(_) => print("read a missing file?");
+        | Err(e) => print(e.replace(dir, "DIR"));
+    }
+    print(fs.remove(path));
+    print(fs.remove(dir));
+}

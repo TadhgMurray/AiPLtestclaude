@@ -1,0 +1,18 @@
+Ok(6)
+Ok([0, 1, 2, 127, 128, 255])
+Ok(0)
+Ok([])
+Ok(200000)
+read 200000 bytes, the same: true
+Ok(256)
+Ok(3)
+259
+[250, 251, 252, 253]
+254
+[254, 255, 13, 10, 0]
+[]
+259 bytes, the first 256 the same: true
+Ok(0)
+cannot open `DIR/missing.bin`: No such file or directory
+Ok(true)
+Ok(true)

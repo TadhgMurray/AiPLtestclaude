@@ -1,0 +1,9 @@
+using_never_closed.csafe:14:11: warning: `log` is never closed; declare it in `using`
+   |
+14 |     fixed log = try fs.open("log.txt", "a");        // warned: only used
+   |           ^^^
+
+using_never_closed.csafe:29:11: warning: `lost` is never closed; declare it in `using`
+   |
+29 |     fixed lost = make("lost");                     // warned
+   |           ^^^^
