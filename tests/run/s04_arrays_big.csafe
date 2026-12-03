@@ -32,7 +32,7 @@ int main() {
     int s = 0;
     for x in bytes { s += int(x); }
     print(s);
-    int[wide_n] wide = [1, 2] * (wide_n / 2);      // a megabyte
+    fixed int[wide_n] wide = [1, 2] * (wide_n / 2);      // a megabyte
     print(wide[0] + wide[wide_n - 1]);
     fixed Field f = Field();
     f.cells[999][999] = 2.5;

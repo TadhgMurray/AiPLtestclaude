@@ -89,7 +89,7 @@ int main() {
     Pair[float[3], int] tagged = Pair[float[3], int] { first: [1.0, 2.0, 3.0], second: 7 };
     tagged.first[0] = 4.0;
     print(tagged);
-    Pair[int[2], string[2]] names = Pair[int[2], string[2]] { first: [1, 2], second: ["one", "two"] };
+    fixed Pair[int[2], string[2]] names = Pair[int[2], string[2]] { first: [1, 2], second: ["one", "two"] };
     print(names.second[names.first[0]]);
 
     // in a class: the object holds the arrays
@@ -106,7 +106,7 @@ int main() {
     print(snapshot[0]);
 
     // tuples and maybe-nothing
-    var (lo, hi) = bounds([[1.0, 5.0], [-2.0, 3.0], [4.0, 4.0]]);
+    fixed (lo, hi) = bounds([[1.0, 5.0], [-2.0, 3.0], [4.0, 4.0]]);
     print(lo);
     print(hi);
     fixed int[][2] steps = [[1, 10], [2, 20], [3, 30]];

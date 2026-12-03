@@ -56,7 +56,7 @@ int main() {
     scale(ref a, 0.5);
     print(total(a));
     print(a[0] + a[15] + a[-1]);
-    float[rows][cols] m = [[1.0, 2.0, 3.0]] * rows;
+    fixed float[rows][cols] m = [[1.0, 2.0, 3.0]] * rows;
     print(turned(m)[2][3]);
     print(smooth(a));
     Body[] bodies = [Body { pos: [0.0] * 3, vel: [1.0, 2.0, 3.0] }];
