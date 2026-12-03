@@ -14,16 +14,51 @@
 ; - A Loc passed by value travels in two registers: the first holds file and line
 ;   (bytes 0-7), the second holds col (bytes 8-11).
 ; - perr reports a syntax error: when speculating (p->spec > 0) it longjmps to
-;   p->spec_jmp, otherwise it prints the message and exits. Its format arguments
-;   are passed in r8, r9, r10, r11 (see perr).
+;   p->spec_jmp, otherwise it prints the message (vsay) and jumps to the innermost
+;   recovery point, p->rec (pfail; see guarded). psoft reports and returns. Their
+;   format arguments are passed in r8, r9, r10, r11 and rax (see perr).
 
 %include "layouts.inc"
 %include "parser_macros.inc"
 
-extern lex, tok_name, decode_char
+; struct Parser, the fields for going on after a syntax error (see guarded); they
+; follow the ones parser_macros.inc gives:
+;   jmp_buf *rec, *member_rec, *top_rec; int quiet, resume, item_start;
+;   bool eof_err; FuncDecl *cur_fn;
+%define P.rec           64          ; the statement, arm, member or declaration being read
+%define P.member_rec    72          ; the member of a type being read, if any
+%define P.top_rec       80          ; the declaration of the file being read
+%define P.quiet         88          ; 1 or 2: errors in the next members / declarations are not reported
+%define P.resume        92          ; for a jump with the value 2: the token to go on at
+%define P.item_start    96          ; the first token of the member or declaration being read
+%define P.eof_err       100         ; an error at the end of the file was reported already
+%define P.cur_fn        104         ; the function whose body is being read
+%undef  P_size
+%define P_size          112
+
+; Members: the members of a type as they are read (member_item, parse_members)
+;   TypeDecl *d; VEC(FieldDecl) fields; VEC(FuncDecl *) methods, ctors; VEC(Expr *) invs;
+%define MS.d            0
+%define MS.fields       8
+%define MS.methods      24
+%define MS.ctors        40
+%define MS.invs         56
+%define MS_size         72
+
+; Tops: the declarations of a file as they are read (top_item, parse_file)
+;   Module *m; ImportVec imports; VEC(FuncDecl *) funcs; VEC(TypeDecl *) types;
+;   VEC(GlobalDecl *) globals;
+%define TP.m            0
+%define TP.imports      8
+%define TP.funcs        24
+%define TP.types        40
+%define TP.globals      56
+%define TP_size         72
+
+extern lex, lex_errors, tok_name, decode_char
 extern xalloc, xgrow, xstrndup, xfmt, intern
 extern sb_putc, sb_puts, sb_printf, sb_str
-extern src_text, src_path, error_at, near_start, near_try, near_help
+extern src_text, src_path, error_at, note_at, span_note, near_start, near_try, near_help
 extern _setjmp, longjmp, snprintf, exit, strcmp, strncmp, strstr, strchr, strlen, memchr, memcpy, strtoull
 
 global parse_file
@@ -35,6 +70,12 @@ s_plural:       db "s", 0
 s_pct_s:        db "%s", 0
 s_pct_star_s:   db "%.*s", 0
 s_pct_s_s:      db "%s%s", 0
+s_expected_semi: db "expected `;` %s", 0
+s_starts_here:  db "`%s` starts here", 0
+s_type:         db "type", 0
+s_method:       db "method", 0
+s_function:     db "function", 0
+s_ctor_of:      db "constructor of", 0
 
 ; habit_help: words that are habits from other languages, and what to write here.
 hw_new:      db "new", 0
@@ -121,6 +162,11 @@ bin_levels:
     dd T_SHL, T_SHR, 0, 0, 0
     dd T_PLUS, T_MINUS, T_PLUSW, T_MINUSW, 0
     dd T_STAR, T_SLASH, T_PERCENT, T_STARW, 0
+
+section .data
+; static Loc said: the last syntax error that was reported
+align 4
+said:           dd -1, 0, 0
 
 section .text
 
@@ -373,35 +419,61 @@ habit_help:
     mov rax, empty_str
     FLEAVE
 
-; _Noreturn void perr(Parser *p, Loc loc, const char *fmt, a1, a2, a3, a4)
-;   rdi = p, rsi:rdx = loc, rcx = printf format, r8..r11 = up to four arguments.
-; While speculating it longjmps to p->spec_jmp; otherwise it formats the message
-; into a 512-byte buffer (as vsnprintf does in the C), reports it with
-; error_at(loc, "%s%s", buf, help) and exits with status 1. help is "" when the
-; message has a second line of its own, otherwise habit_help(p, lost), where lost
-; (r14d) says that the message starts "expected " or holds " is not a type".
-perr:
-    cmp dword [rdi + P.spec], 0
-    jle .report
-    mov rdi, [rdi + P.spec_jmp]
-    mov esi, 1
-    and rsp, -16
-    call longjmp
-.report:
-    push rbp
-    mov rbp, rsp
-    and rsp, -16
-    sub rsp, 528                    ; [rsp] = 7th argument of snprintf, buffer at rsp+16
-    mov rbx, rdi                    ; rbx = p (this function never returns)
-    mov r12, rsi                    ; r12:r13 = loc
-    mov r13, rdx
-    mov [rsp], r11
-    mov rdx, rcx                    ; snprintf(buf, 512, fmt, a1, a2, a3, a4)
-    mov rcx, r8
-    mov r8, r9
-    mov r9, r10
+; void vsay(Parser *p, Loc loc, const char *fmt, const uint64_t args[5])
+;   rdi = p, rsi:rdx = loc, rcx = printf format, r8 = its arguments (the va_list of
+;   the C: five 8-byte values, of which the format uses the first few).
+;   rbx = p, r12:r13d = loc, r14 = fmt, then lost; r15 = args; buffer at rsp+16.
+; Reports a syntax error, unless it follows from one that was reported already: a
+; second error on the same line or at the end of the file, or an error in the member
+; or declaration after one that could not be read. Whether to keep quiet is decided
+; before anything is formatted. Otherwise the message is formatted into a 512-byte
+; buffer (as vsnprintf does in the C) and reported with error_at(loc, "%s%s", buf,
+; help). help is "" when the message has a second line of its own, otherwise
+; habit_help(p, lost), where lost (r14d) says that the message starts "expected " or
+; holds " is not a type".
+vsay:
+    FENTER 528                      ; [rsp], [rsp+8] = 7th and 8th argument of snprintf
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, edx
+    mov r14, rcx
+    mov r15, r8
+    CUR rbx
+    cmp dword [rax + Token.kind], T_EOF
+    jne .not_end
+    movzx eax, byte [rbx + P.eof_err]
+    mov byte [rbx + P.eof_err], 1
+    test eax, eax
+    jnz .quiet                      ; at the end, and an error was reported there
+.not_end:
+    cmp r12, [said]                 ; the same file and line as the last one
+    je .quiet
+    mov eax, [rbx + P.quiet]
+    cmp eax, 2
+    jne .not_top
+    mov rcx, [rbx + P.rec]
+    cmp rcx, [rbx + P.top_rec]
+    je .quiet
+    jmp .say
+.not_top:
+    cmp eax, 1
+    jne .say
+    mov rcx, [rbx + P.rec]
+    cmp rcx, [rbx + P.member_rec]
+    je .quiet
+.say:
+    mov [said], r12
+    mov [said + Loc.col], r13d
+    mov rax, [r15 + 24]             ; snprintf(buf, 512, fmt, a1, a2, a3, a4, a5)
+    mov [rsp], rax
+    mov rax, [r15 + 32]
+    mov [rsp + 8], rax
     lea rdi, [rsp + 16]
     mov esi, 512
+    mov rdx, r14
+    mov rcx, [r15]
+    mov r8, [r15 + 8]
+    mov r9, [r15 + 16]
     xor eax, eax
     call snprintf
     mov r14d, 1
@@ -430,13 +502,77 @@ perr:
     mov r8, rax
 .have_help:
     mov rdi, r12
-    mov rsi, r13
+    mov esi, r13d
     mov rdx, s_pct_s_s
     lea rcx, [rsp + 16]
     xor eax, eax
     call error_at
+.quiet:
+    FLEAVE
+
+; _Noreturn void pfail(Parser *p)
+;   rdi = p. Gives up on what is being read. While trying something out, that is
+; all (a jump to p->spec_jmp); otherwise the parser goes on with the next statement,
+; member or declaration: a jump to p->rec with the value 1 (see guarded). With no
+; recovery point it exits with status 1.
+pfail:
+    sub rsp, 8
+    cmp dword [rdi + P.spec], 0
+    jle .recover
+    mov rdi, [rdi + P.spec_jmp]
+    mov esi, 1
+    call longjmp
+.recover:
+    mov rdi, [rdi + P.rec]
+    test rdi, rdi
+    jz .exit
+    mov esi, 1
+    call longjmp
+.exit:
     mov edi, 1
     call exit
+
+; _Noreturn void perr(Parser *p, Loc loc, const char *fmt, a1, a2, a3, a4, a5)
+;   rdi = p, rsi:rdx = loc, rcx = printf format, r8..r11 and rax = up to five
+;   arguments (a caller whose format takes fewer leaves the others as they are).
+; While speculating it longjmps to p->spec_jmp; otherwise it reports the message
+; with vsay and gives up with pfail. It never returns, so it keeps p in rbx without
+; saving it; [rsp] = the five arguments.
+perr:
+    cmp dword [rdi + P.spec], 0
+    jle .report
+    mov rdi, [rdi + P.spec_jmp]
+    mov esi, 1
+    and rsp, -16
+    call longjmp
+.report:
+    and rsp, -16
+    sub rsp, 48
+    mov [rsp], r8
+    mov [rsp + 8], r9
+    mov [rsp + 16], r10
+    mov [rsp + 24], r11
+    mov [rsp + 32], rax
+    mov rbx, rdi
+    mov r8, rsp
+    call vsay
+    mov rdi, rbx
+    call pfail
+
+; void psoft(Parser *p, Loc loc, const char *fmt, a1, a2, a3, a4, a5)
+;   The same registers as perr. A syntax error the parser can read past as if it
+; were not there: it is reported with vsay, and psoft returns. [rsp] = the arguments.
+psoft:
+    sub rsp, 56
+    mov [rsp], r8
+    mov [rsp + 8], r9
+    mov [rsp + 16], r10
+    mov [rsp + 24], r11
+    mov [rsp + 32], rax
+    mov r8, rsp
+    call vsay
+    add rsp, 56
+    ret
 
 ; bool accept(Parser *p, Tok k)
 ;   rdi = p, esi = k. Leaf. If the current token is k, steps over it and returns 1.
@@ -453,7 +589,9 @@ accept:
 
 ; Token *expect(Parser *p, Tok k, const char *where)
 ;   rbx = p, r12d = k, r13 = where, r14 = current token, r15 = text of what was found
-; Returns the token of kind k and steps over it, or reports what was expected.
+; Returns the token of kind k and steps over it, or reports what was expected. A
+; missing `;` before a new line is reported and read past: the token before it is
+; returned (r15 = that token meanwhile).
 expect:
     FENTER 0
     mov rbx, rdi
@@ -491,8 +629,37 @@ expect:
     jne .semi_report
     add edx, 2
 .semi_report:
+    ; what comes next starts on a new line, or is a `}` that ends its line: read on
+    ; as if the `;` were there (not while trying something out)
+    cmp dword [rbx + P.spec], 0
+    jne .semi_hard
+    cmp qword [rbx + P.rec], 0
+    je .semi_hard
+    mov ecx, [r14 + Token.kind]
+    cmp ecx, T_EOF
+    je .semi_soft
+    mov r8d, [r14 + Token.loc + Loc.line]
+    cmp r8d, [rax + Token.loc + Loc.line]
+    jg .semi_soft
+    cmp ecx, T_RBRACE
+    jne .semi_hard
+    cmp dword [r14 + Token_size + Token.kind], T_EOF
+    je .semi_soft
+    cmp [r14 + Token_size + Token.loc + Loc.line], r8d
+    jle .semi_hard
+.semi_soft:
+    mov r15, rax                    ; prev
     mov r8, r13
-    PERR "expected `;` %s"
+    mov rcx, s_expected_semi
+    mov rdi, rbx
+    call psoft
+    mov rax, r15
+    FLEAVE
+.semi_hard:
+    mov r8, r13
+    mov rcx, s_expected_semi
+    mov rdi, rbx
+    call perr
 .not_semi:
     mov eax, [r14 + Token.kind]
     cmp eax, T_IDENT
@@ -554,6 +721,375 @@ rewind_to:
     jmp .loop
 .done:
     mov [rdi + P.pos], esi
+    ret
+
+; bool before_value_brace(Tok k)    edi = k. Leaf.
+;   Whether a `{` after this token holds a value (`Point{x: 1}`, `{"a": 1}`), not
+; statements or arms.
+before_value_brace:
+    mov eax, 1
+    cmp edi, T_TYPENAME
+    je .yes
+    cmp edi, T_GT
+    je .yes
+    cmp edi, T_ASSIGN
+    je .yes
+    cmp edi, T_LPAREN
+    je .yes
+    cmp edi, T_COMMA
+    je .yes
+    cmp edi, T_LBRACKET
+    je .yes
+    cmp edi, T_COLON
+    je .yes
+    cmp edi, K_RETURN
+    je .yes
+    xor eax, eax
+.yes:
+    ret
+
+; void skip_item(Parser *p, int start, int level)
+;   rbx = p, r12d = i (from start), r13d = level, r14 = p->toks, r15d = p->pos (where
+;   the error was noticed); in the main loop rsi = t = &toks[i], ecx = next->kind,
+;   r8d = past (at the error or after it), r9d = done (the next item cannot start
+;   before the error), r10d = line_end.
+; After a syntax error in the statement, arm, member or declaration that starts at
+; token `start`: moves on to where the next one starts.
+;   - after a `;` outside every bracket the item opened, or one that ends its line.
+;     Inside a `{` the item opened before the error, only a `;` that ends its line
+;     counts, and only if that `{` holds a value: then its `}` is what is missing;
+;   - after the `}` that closes the last `{` the item opened, if that ends its line
+;     and no `else` follows; a `{ ... }` that starts after the error is stepped over
+;     whole. A `{` in the middle of a line that ends with `;` and does not close it
+;     is taken for a slip;
+;   - before a `}` that closes what the item is in (at level 2 nothing is around it:
+;     after). Such a `}` starts or ends its line, or is on the line of its `{`; any
+;     other is taken for a slip in the item and stepped over;
+;   - at the end of the file.
+%define SK_OPEN    0        ; int open: `{` of the item before the error that are not closed yet
+%define SK_INNER   4        ; int inner: `{` after the error that are not closed yet
+%define SK_PARENS  8        ; int parens: `(` and `[` that are not closed yet
+%define SK_AROUND  12       ; int around: the line of the `{` the item is in
+%define SK_VALUE   16       ; bool value: the last `{` the item opened before the error holds a value
+skip_item:
+    FENTER 24
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13d, edx
+    mov r14, [rbx + P.toks]
+    mov r15d, [rbx + P.pos]
+    xor eax, eax
+    mov [rsp + SK_OPEN], rax        ; open and inner
+    mov [rsp + SK_PARENS], rax      ; parens and around
+    mov [rsp + SK_VALUE], eax
+    ; the `{` the item is in: ecx = j, edx = depth
+    lea ecx, [r12 - 1]
+    xor edx, edx
+.around_loop:
+    test ecx, ecx
+    js .around_done
+    movsxd rax, ecx
+    imul rax, rax, Token_size
+    mov esi, [r14 + rax + Token.kind]
+    cmp esi, T_RBRACE
+    jne .around_not_close
+    inc edx
+    jmp .around_next
+.around_not_close:
+    cmp esi, T_LBRACE
+    jne .around_next
+    mov esi, edx
+    dec edx
+    test esi, esi
+    jnz .around_next
+    mov eax, [r14 + rax + Token.loc + Loc.line]
+    mov [rsp + SK_AROUND], eax
+    jmp .around_done
+.around_next:
+    dec ecx
+    jmp .around_loop
+.around_done:
+    ; the last `{` the item opened before the error: ecx = j, edx = depth
+    lea ecx, [r15 - 1]
+    xor edx, edx
+.value_loop:
+    cmp ecx, r12d
+    jle .value_done
+    cmp ecx, [rbx + P.ntoks]
+    jge .value_done
+    movsxd rax, ecx
+    imul rax, rax, Token_size
+    mov esi, [r14 + rax + Token.kind]
+    cmp esi, T_RBRACE
+    jne .value_not_close
+    inc edx
+    jmp .value_next
+.value_not_close:
+    cmp esi, T_LBRACE
+    jne .value_next
+    mov esi, edx
+    dec edx
+    test esi, esi
+    jnz .value_next
+    mov edi, [r14 + rax - Token_size + Token.kind]
+    call before_value_brace
+    mov [rsp + SK_VALUE], eax
+    jmp .value_done
+.value_next:
+    dec ecx
+    jmp .value_loop
+.value_done:
+.loop:
+    movsxd rax, r12d
+    imul rax, rax, Token_size
+    lea rsi, [r14 + rax]
+    mov eax, [rsi + Token.kind]
+    cmp eax, T_EOF
+    je .out
+    xor r8d, r8d
+    cmp r12d, r15d
+    setge r8b
+    xor r9d, r9d
+    lea ecx, [r12 + 1]
+    cmp ecx, r15d
+    setge r9b
+    mov r10d, 1
+    mov ecx, [rsi + Token_size + Token.kind]
+    cmp ecx, T_EOF
+    je .have_line_end
+    cmp ecx, T_RBRACE
+    je .have_line_end
+    mov edx, [rsi + Token_size + Token.loc + Loc.line]
+    cmp edx, [rsi + Token.loc + Loc.line]
+    jg .have_line_end
+    xor r10d, r10d
+.have_line_end:
+    cmp eax, T_LPAREN
+    je .open_paren
+    cmp eax, T_LBRACKET
+    je .open_paren
+    cmp eax, T_RPAREN
+    je .close_paren
+    cmp eax, T_RBRACKET
+    je .close_paren
+    cmp eax, T_LBRACE
+    je .lbrace
+    cmp eax, T_RBRACE
+    je .rbrace
+    cmp eax, T_SEMI
+    jne .next
+    ; a `;`
+    cmp dword [rsp + SK_INNER], 0
+    jne .next
+    test r9d, r9d
+    jz .next
+    cmp dword [rsp + SK_OPEN], 0
+    jne .semi_inside
+    test r10d, r10d
+    jnz .after
+    cmp dword [rsp + SK_PARENS], 0
+    jle .after
+    jmp .next
+.semi_inside:
+    cmp dword [rsp + SK_VALUE], 0
+    je .next
+    test r10d, r10d
+    jnz .after
+    jmp .next
+.open_paren:
+    inc dword [rsp + SK_PARENS]
+    jmp .next
+.close_paren:
+    dec dword [rsp + SK_PARENS]
+    jmp .next
+.lbrace:
+    test r8d, r8d
+    jnz .lbrace_past
+    inc dword [rsp + SK_OPEN]
+    jmp .next
+.lbrace_past:
+    ; the braces on the rest of this line: rdi = &toks[j], edx = net, ecx = the line
+    mov rdi, rsi
+    xor edx, edx
+    mov ecx, [rsi + Token.loc + Loc.line]
+.net_loop:
+    mov eax, [rdi + Token.kind]
+    cmp eax, T_EOF
+    je .net_done
+    cmp [rdi + Token.loc + Loc.line], ecx
+    jne .net_done
+    cmp eax, T_LBRACE
+    jne .net_not_open
+    inc edx
+    jmp .net_next
+.net_not_open:
+    cmp eax, T_RBRACE
+    jne .net_next
+    dec edx
+.net_next:
+    add rdi, Token_size
+    jmp .net_loop
+.net_done:
+    test edx, edx
+    jle .count_inner
+    cmp dword [rdi - Token_size + Token.kind], T_SEMI
+    je .next                        ; a `{` left open on a line that ends with `;`: a slip
+.count_inner:
+    inc dword [rsp + SK_INNER]
+    jmp .next
+.rbrace:
+    cmp dword [rsp + SK_INNER], 0
+    jle .rbrace_open
+    dec dword [rsp + SK_INNER]
+    jmp .rbrace_closed
+.rbrace_open:
+    cmp dword [rsp + SK_OPEN], 0
+    jle .rbrace_around
+    dec dword [rsp + SK_OPEN]
+    jmp .rbrace_closed
+.rbrace_around:
+    ; a `}` the item did not open
+    test r8d, r8d
+    jz .next
+    cmp r13d, 2
+    je .after
+    mov eax, [rsi + Token.loc + Loc.line]
+    cmp eax, [rsp + SK_AROUND]
+    je .out
+    test r12d, r12d
+    jz .out
+    cmp [rsi - Token_size + Token.loc + Loc.line], eax
+    jl .out
+    cmp ecx, T_EOF
+    je .out
+    cmp [rsi + Token_size + Token.loc + Loc.line], eax
+    jg .out
+    jmp .next
+.rbrace_closed:
+    cmp dword [rsp + SK_INNER], 0
+    jne .next
+    cmp dword [rsp + SK_OPEN], 0
+    jne .next
+    test r9d, r9d
+    jz .next
+    test r10d, r10d
+    jz .next
+    cmp ecx, K_ELSE
+    je .next
+.after:
+    inc r12d
+    jmp .out
+.next:
+    inc r12d
+    jmp .loop
+.out:
+    mov [rbx + P.pos], r12d
+    FLEAVE
+
+; void guarded(Parser *p, int level, ItemFn *item, void *arg)
+;   rbx = p, r12d = level, r13 = item, r14 = arg, r15d = start (the first token of
+;   the item); [rsp] = the jmp_buf, then what p held before. All of these are set
+;   before _setjmp and not changed after it, so they are still right after a jump.
+; Reads one statement, arm, member or declaration with item(p, arg). After a syntax
+; error in it (a jump here with the value 1) the parser goes on with the next one,
+; found by skip_item, so that one run reports more than one mistake; after a jump
+; with the value 2 (a declaration was found where it cannot be) it goes on at
+; p->resume. level: 0 a statement or an arm, 1 a member of a type, 2 a declaration
+; of the file. While trying something out there is no recovery point: an error ends
+; the try.
+%define GD_REC      JMPBUF_SIZE + 0     ; jmp_buf *rec, as it was
+%define GD_MREC     JMPBUF_SIZE + 8     ; jmp_buf *member_rec
+%define GD_TREC     JMPBUF_SIZE + 16    ; jmp_buf *top_rec
+%define GD_ISTART   JMPBUF_SIZE + 24    ; int item_start
+%define GD_NSL      JMPBUF_SIZE + 28    ; bool no_struct_lit
+guarded:
+    FENTER JMPBUF_SIZE + 32
+    mov rbx, rdi
+    mov r12d, esi
+    mov r13, rdx
+    mov r14, rcx
+    cmp dword [rbx + P.spec], 0
+    jle .guard
+    mov rsi, r14
+    call r13
+    FLEAVE
+.guard:
+    mov rax, [rbx + P.rec]
+    mov [rsp + GD_REC], rax
+    mov rax, [rbx + P.member_rec]
+    mov [rsp + GD_MREC], rax
+    mov rax, [rbx + P.top_rec]
+    mov [rsp + GD_TREC], rax
+    mov r15d, [rbx + P.pos]
+    mov eax, [rbx + P.item_start]
+    mov [rsp + GD_ISTART], eax
+    mov al, [rbx + P.no_struct_lit]
+    mov [rsp + GD_NSL], al
+    mov [rbx + P.rec], rsp
+    cmp r12d, 1
+    jne .not_member
+    mov [rbx + P.member_rec], rsp
+.not_member:
+    cmp r12d, 2
+    jne .not_top
+    mov [rbx + P.top_rec], rsp
+.not_top:
+    test r12d, r12d
+    jz .set
+    mov [rbx + P.item_start], r15d
+.set:
+    mov rdi, rsp
+    call _setjmp
+    test eax, eax
+    jnz .jumped
+    mov rdi, rbx
+    mov rsi, r14
+    call r13
+    jmp .restore
+.jumped:
+    mov cl, [rsp + GD_NSL]
+    mov [rbx + P.no_struct_lit], cl
+    cmp eax, 2
+    jne .skip
+    ; a declaration was found where it cannot be: go on from it
+    mov qword [rbx + P.cur_fn], 0
+    mov eax, [rbx + P.resume]
+    mov [rbx + P.pos], eax
+    jmp .restore
+.skip:
+    test r12d, r12d
+    jz .skip_now
+    mov qword [rbx + P.cur_fn], 0
+    mov [rbx + P.quiet], r12d
+.skip_now:
+    mov rdi, rbx
+    mov esi, r15d
+    mov edx, r12d
+    call skip_item
+.restore:
+    mov rax, [rsp + GD_REC]
+    mov [rbx + P.rec], rax
+    mov rax, [rsp + GD_MREC]
+    mov [rbx + P.member_rec], rax
+    mov rax, [rsp + GD_TREC]
+    mov [rbx + P.top_rec], rax
+    mov eax, [rsp + GD_ISTART]
+    mov [rbx + P.item_start], eax
+    FLEAVE
+
+; bool is_type_keyword(Tok k)       edi = k. Leaf. `struct`, `class`, `enum`, `interface`.
+is_type_keyword:
+    mov eax, 1
+    cmp edi, K_STRUCT
+    je .yes
+    cmp edi, K_CLASS
+    je .yes
+    cmp edi, K_ENUM
+    je .yes
+    cmp edi, K_INTERFACE
+    je .yes
+    xor eax, eax
+.yes:
     ret
 
 ; bool is_ident(Parser *p, const char *word)
@@ -713,6 +1249,46 @@ mk_expr:
     mov edi, Expr_size
     call new_node
     add rsp, 8
+    ret
+
+; Expr *spanned(Parser *p, Expr *e, int first)
+;   rdi = p, rsi = e, edx = first; rbx = e (the result).
+; Tells the message printer how far the expression e reaches: from the token `first`
+; to the last one read. A message about e then marks all of it, not only the word at
+; e->loc. Nothing is noted while trying something out, for a single token, or for a
+; lambda: its place is its first parameter, which gets messages of its own.
+; span_note(e->loc, p->toks[first].loc, p->toks[p->pos - 1].loc) takes its three
+; Locs in rdi:esi, rdx:ecx and r8:r9d.
+spanned:
+    push rbx
+    mov rbx, rsi
+    cmp dword [rdi + P.spec], 0
+    jne .done
+    mov eax, [rdi + P.pos]
+    mov ecx, eax
+    sub ecx, edx
+    cmp ecx, 1
+    jle .done
+    cmp dword [rbx + Expr.kind], E_LAMBDA
+    je .done
+    mov r9, [rdi + P.toks]
+    movsxd rdx, edx
+    imul rdx, rdx, Token_size
+    add rdx, r9                     ; &p->toks[first]
+    dec eax
+    movsxd rax, eax
+    imul rax, rax, Token_size
+    add rax, r9                     ; &p->toks[p->pos - 1]
+    mov rdi, [rbx + Expr.loc]
+    mov esi, [rbx + Expr.loc + 8]
+    mov ecx, [rdx + Token.loc + 8]
+    mov rdx, [rdx + Token.loc]
+    mov r8, [rax + Token.loc]
+    mov r9d, [rax + Token.loc + 8]
+    call span_note
+.done:
+    mov rax, rbx
+    pop rbx
     ret
 
 ; Stmt *mk_stmt(SKind k, Loc loc)           edi = k, rsi:rdx = loc
@@ -2011,10 +2587,11 @@ push_text_part:
 %define PSR_A       44      ; int a
 %define PSR_BYTE    48      ; bool is_byte
 %define PSR_CLOSE   56      ; const char *close
-%define PSR_SUB     64      ; Parser sp_ (64 bytes)
-%define PSR_PART    128     ; StrPart part (40 bytes)
+%define PSR_SUB     64      ; Parser sp_ (112 bytes)
+%define PSR_PART    176     ; StrPart part (40 bytes)
+%define PSR_LEXB    216     ; int lex_before
 parse_string:
-    FENTER 168
+    FENTER 224
     mov rbx, rdi
     mov r12, rsi
     mov edi, E_STR
@@ -2058,6 +2635,8 @@ parse_string:
     call push_text_part
     mov qword [rsp + PSR_LIT + SB.len], 0
 .no_pending_text:
+    mov eax, [lex_errors]
+    mov [rsp + PSR_LEXB], eax
     ; sub = lex(t->loc.file, s + 1, close - s - 1, t->loc.line, col + 1)
     mov edi, [r12 + Token.loc + Loc.file]
     lea rsi, [r13 + 1]
@@ -2068,7 +2647,14 @@ parse_string:
     mov r8d, [rsp + PSR_COL]
     inc r8d
     call lex
-    ; the sub-parser shares the speculation state, not the split log
+    mov ecx, [lex_errors]
+    cmp ecx, [rsp + PSR_LEXB]
+    je .lexed
+    mov rdi, rbx                    ; reported by the lexer
+    call pfail
+.lexed:
+    ; the sub-parser shares the speculation state and the recovery points, not the
+    ; split log
     mov [rsp + PSR_SUB + P.toks], rax
     mov [rsp + PSR_SUB + P.ntoks], edx
     mov dword [rsp + PSR_SUB + P.pos], 0
@@ -2080,8 +2666,19 @@ parse_string:
     mov [rsp + PSR_SUB + P.splits + V.data], rax
     mov [rsp + PSR_SUB + P.splits + V.len], rax
     mov [rsp + PSR_SUB + P.no_struct_lit], rax
+    mov [rsp + PSR_SUB + P.resume], eax
+    mov [rsp + PSR_SUB + P.item_start], rax     ; and eof_err
+    mov [rsp + PSR_SUB + P.cur_fn], rax
     mov rax, [rbx + P.mod]
     mov [rsp + PSR_SUB + P.mod], rax
+    mov rax, [rbx + P.rec]
+    mov [rsp + PSR_SUB + P.rec], rax
+    mov rax, [rbx + P.member_rec]
+    mov [rsp + PSR_SUB + P.member_rec], rax
+    mov rax, [rbx + P.top_rec]
+    mov [rsp + PSR_SUB + P.top_rec], rax
+    mov eax, [rbx + P.quiet]
+    mov [rsp + PSR_SUB + P.quiet], eax
     cmp edx, 1
     jg .not_empty
     mov rsi, [r12 + Token.loc]
@@ -2986,8 +3583,12 @@ parse_primary:
 ;   A primary expression followed by calls, indexing, slices and `.member`s.
 ;   rbx = p, r12 = e (the expression so far), r13:r14d = loc of the suffix,
 ;   r15 = the token after `.` / the new node
+;   After the primary expression and after each suffix the expression so far is
+;   given its extent (spanned): .step is the step of the C loop, so it also runs
+;   where the C says `continue`.
 %define PF_SAVE   0        ; bool saved no_struct_lit
 %define PF_SLICE  1        ; bool is_slice
+%define PF_FIRST  4        ; int first: the first token of the expression
 %define PF_LO     8        ; Expr *lo
 %define PF_HI     16       ; Expr *hi
 %define PF_DOT    24       ; const char *: the `.` inside a float token
@@ -2995,8 +3596,15 @@ parse_primary:
 parse_postfix:
     FENTER 40
     mov rbx, rdi
+    mov eax, [rbx + P.pos]
+    mov [rsp + PF_FIRST], eax
     call parse_primary
     mov r12, rax
+.step:
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [rsp + PF_FIRST]
+    call spanned
 .suffix:
     LOC_HERE
     mov r13, rsi
@@ -3021,7 +3629,7 @@ parse_postfix:
     mov rdi, rbx
     mov rsi, r12
     call parse_args
-    jmp .suffix
+    jmp .step
 
 .index:
     NEXT
@@ -3083,7 +3691,7 @@ parse_postfix:
     sete byte [rax + Expr.open_hi]
 .index_done:
     mov r12, rax
-    jmp .suffix
+    jmp .step
 
 .member:
     NEXT
@@ -3102,7 +3710,7 @@ parse_postfix:
     mov rcx, [r15 + Token.ival]
     mov [rax + Expr.ival], rcx
     mov r12, rax
-    jmp .suffix
+    jmp .step
 .not_int:
     cmp eax, T_FLOAT
     jne .not_float
@@ -3161,7 +3769,7 @@ parse_postfix:
     mov edx, 10
     call strtoull
     mov [r12 + Expr.ival], rax
-    jmp .suffix
+    jmp .step
 .not_float:
     mov eax, [r15 + Token.kind]
     cmp eax, T_IDENT
@@ -3218,7 +3826,7 @@ parse_postfix:
     mov ecx, [r12 + Expr.loc + 8]
     call parse_struct_lit
     mov r12, rax
-    jmp .suffix
+    jmp .step
 .lower_member:
     AT T_LT
     jne .member_done
@@ -3231,19 +3839,21 @@ parse_postfix:
     call try_targs
 .member_done:
     mov r12, r13
-    jmp .suffix
+    jmp .step
 .bad_member:
     mov rsi, [r15 + Token.loc]
     mov edx, [r15 + Token.loc + 8]
     PERR "expected a name after `.`"
 
 ; Expr *parse_unary(Parser *p)
-;   rbx = p, r12 = t, r13 = the node. `-x`, `!x`, `~x`, `try x`, or a postfix expression.
+;   rbx = p, r12 = t, r13 = the node, r14d = first (the first token).
+;   `-x`, `!x`, `~x`, `try x`, or a postfix expression.
 parse_unary:
     FENTER 0
     mov rbx, rdi
     CUR rbx
     mov r12, rax
+    mov r14d, [rbx + P.pos]
     mov eax, [r12 + Token.kind]
     cmp eax, T_MINUS
     je .unary
@@ -3277,13 +3887,16 @@ parse_unary:
     mov rdi, rbx
     call parse_unary
     mov [r13 + Expr.a], rax
-    mov rax, r13
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, r14d
+    call spanned
     FLEAVE
 
 ; Expr *parse_bin(Parser *p, int level)
 ;   The left-associative operators of bin_levels[level] and tighter.
 ;   rbx = p, r12d = level, r13 = left operand, r14d = operator, r15 = loc (file, line);
-;   [rsp] = loc col
+;   [rsp] = loc col, [rsp+4] = first (the first token of the expression)
 parse_bin:
     FENTER 8
     mov rbx, rdi
@@ -3293,6 +3906,8 @@ parse_bin:
     call parse_unary
     FLEAVE
 .level:
+    mov eax, [rbx + P.pos]
+    mov [rsp + 4], eax
     lea esi, [r12 + 1]
     call parse_bin
     mov r13, rax
@@ -3327,6 +3942,10 @@ parse_bin:
     mov rcx, r15
     mov r8d, [rsp]
     call mk_binary
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rsp + 4]
+    call spanned
     mov r13, rax
     jmp .loop
 .done:
@@ -3334,10 +3953,12 @@ parse_bin:
     FLEAVE
 
 ; Expr *parse_range(Parser *p)
-;   rbx = p, r12 = the left side, r13 = the E_RANGE node. `a..b`, or `a..` before `]`.
+;   rbx = p, r12 = the left side, r13 = the E_RANGE node, r14d = first (the first
+;   token). `a..b`, or `a..` before `]`.
 parse_range:
     FENTER 0
     mov rbx, rdi
+    mov r14d, [rbx + P.pos]
     xor esi, esi
     call parse_bin
     mov r12, rax
@@ -3356,7 +3977,11 @@ parse_range:
     call parse_bin
     mov [r13 + Expr.b], rax
 .open:
-    mov r12, r13
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, r14d
+    call spanned
+    mov r12, rax
 .plain:
     mov rax, r12
     FLEAVE
@@ -3385,10 +4010,12 @@ is_cmp_tok:
 ; Expr *parse_compare(Parser *p)
 ;   One comparison (E_BINARY) or a chain of them (E_CMPCHAIN).
 ;   rbx = p, r12 = the first operand, r13:r14d = loc of the first operator;
-;   [rsp] Vec operands, [rsp+16] Vec ops
+;   [rsp] Vec operands, [rsp+16] Vec ops, [rsp+32] = start (the first token)
 parse_compare:
-    FENTER 32
+    FENTER 40
     mov rbx, rdi
+    mov eax, [rbx + P.pos]
+    mov [rsp + 32], eax
     call parse_range
     mov r12, rax
     CURKIND
@@ -3434,7 +4061,7 @@ parse_compare:
     mov rcx, r13
     mov r8d, r14d
     call mk_binary
-    FLEAVE
+    jmp .span
 .many:
     mov edi, E_CMPCHAIN
     mov rsi, r13
@@ -3446,18 +4073,25 @@ parse_compare:
     mov [rax + Expr.nitems], ecx
     mov rcx, [rsp + 16 + V.data]
     mov [rax + Expr.ops], rcx
+.span:
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rsp + 32]
+    call spanned
     FLEAVE
 
 ; Expr *parse_left_assoc(Parser *p, Tok op, Expr *(*operand)(Parser *))
 ;   operand (op operand)*, grouped to the left: parse_and, parse_or and
 ;   parse_fallback of the C are this with `&&`, `||` and `??`.
 ;   rbx = p, r12d = op, r13 = operand, r14 = left side, r15 = loc (file, line);
-;   [rsp] = loc col
+;   [rsp] = loc col, [rsp+4] = first (the first token of the expression)
 parse_left_assoc:
     FENTER 8
     mov rbx, rdi
     mov r12d, esi
     mov r13, rdx
+    mov eax, [rbx + P.pos]
+    mov [rsp + 4], eax
     call r13
     mov r14, rax
 .loop:
@@ -3476,6 +4110,10 @@ parse_left_assoc:
     mov rcx, r15
     mov r8d, [rsp]
     call mk_binary
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rsp + 4]
+    call spanned
     mov r14, rax
     jmp .loop
 .done:
@@ -3510,7 +4148,7 @@ parse_fallback:
     ret
 
 ; Expr *parse_expr(Parser *p)
-;   rbx = p, r12 = the condition, r13 = the E_COND node.
+;   rbx = p, r12 = the condition, r13 = the E_COND node, r14d = first (the first token).
 ;   A lambda, or `c ? a : b`, or a `??` expression.
 parse_expr:
     FENTER 0
@@ -3522,6 +4160,7 @@ parse_expr:
     call parse_lambda
     FLEAVE
 .not_lambda:
+    mov r14d, [rbx + P.pos]
     mov rdi, rbx
     call parse_fallback
     mov r12, rax
@@ -3540,7 +4179,11 @@ parse_expr:
     mov rdi, rbx
     call parse_expr
     mov [r13 + Expr.c], rax
-    mov r12, r13
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, r14d
+    call spanned
+    mov r12, rax
 .plain:
     mov rax, r12
     FLEAVE
@@ -3934,22 +4577,16 @@ parse_loop_clauses:
     mov [r12 + Stmt.ninvariants], eax
     FLEAVE
 
-; Arm *parse_arms(Parser *p, int *n)
-;   `| pattern | pattern if (guard) => statement` arms of a case.
-;   rbx = p, r12 = n
-%define AR_V     0        ; Vec of Arm
-%define AR_PATS  16       ; Vec of Pat *
-%define AR_A     32       ; Arm a (48 bytes)
-parse_arms:
-    FENTER 80
+; void arm_item(Parser *p, void *arg)
+;   One arm, `| pattern | pattern if (guard) => statement`, appended to the Vec of
+;   Arm that arg points to.
+;   rbx = p, r12 = arms
+%define AR_PATS  0        ; Vec of Pat *
+%define AR_A     16       ; Arm a (48 bytes)
+arm_item:
+    FENTER 64
     mov rbx, rdi
     mov r12, rsi
-    xor eax, eax
-    mov [rsp + AR_V + V.data], rax
-    mov [rsp + AR_V + V.len], rax
-.arm:
-    AT T_PIPE
-    jne .done
     xor eax, eax
     mov [rsp + AR_A + Arm.pats], rax
     mov [rsp + AR_A + Arm.npats], rax
@@ -3993,20 +4630,405 @@ parse_arms:
     mov edx, [rax + Stmt.loc + 8]
     PERR "a declaration cannot be the whole arm; put it in `{ }`"
 .push:
-    lea rdi, [rsp + AR_V]
+    mov rdi, r12
     lea rsi, [rsp + AR_A]
     mov edx, Arm_size
     call vec_push_n
+    FLEAVE
+
+; Arm *parse_arms(Parser *p, int *n)
+;   The arms of a case, each read by arm_item under guarded.
+;   rbx = p, r12 = n; [rsp] = Vec of Arm
+parse_arms:
+    FENTER V_size
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+.arm:
+    AT T_PIPE
+    jne .done
+    mov rdi, rbx
+    xor esi, esi
+    mov rdx, arm_item
+    mov rcx, rsp
+    call guarded
     jmp .arm
 .done:
-    mov eax, [rsp + AR_V + V.len]
+    mov eax, [rsp + V.len]
     mov [r12], eax
-    mov rax, [rsp + AR_V + V.data]
+    mov rax, [rsp + V.data]
+    FLEAVE
+
+; void misplaced_decl(Parser *p)
+;   rbx = p, r12 = f (the function whose body is being read), r13d = save (the
+;   position), r14d = slog (split log length), r15 = name (the token with the name
+;   of what is declared, or NULL); [rsp] = is_type.
+; A function or a type where a statement should be. If it is indented further than
+; the function it is in, it was meant to be there, which cannot be. Otherwise the
+; `}` of what is before it is missing: the parser says so and goes on from here with
+; the members of the type or the declarations of the file (a jump with the value 2
+; to p->member_rec or p->top_rec), so that the rest is read as what it is.
+%define MD_ISTYPE  0        ; bool is_type
+misplaced_decl:
+    FENTER 8
+    mov rbx, rdi
+    mov r12, [rbx + P.cur_fn]
+    cmp dword [rbx + P.spec], 0
+    jg .return
+    test r12, r12
+    jz .return
+    cmp qword [rbx + P.top_rec], 0
+    je .return
+    mov r13d, [rbx + P.pos]
+    mov r14d, [rbx + P.splits + V.len]
+    xor r15d, r15d
+    mov byte [rsp + MD_ISTYPE], 0
+.modifier:
+    CURKIND
+    cmp eax, K_PRIVATE
+    je .skip_modifier
+    cmp eax, K_STRICT
+    je .skip_modifier
+    cmp eax, K_OVERRIDE
+    jne .modifiers_done
+.skip_modifier:
+    NEXT
+    jmp .modifier
+.modifiers_done:
+    mov edi, eax
+    call is_type_keyword
+    test eax, eax
+    jz .not_type
+    PEEKN rbx, 1
+    cmp dword [rax + Token.kind], T_TYPENAME
+    jne .not_type
+    mov byte [rsp + MD_ISTYPE], 1
+    mov r15, rax
+    jmp .looked
+.not_type:
+    CURKIND
+    cmp eax, T_TYPENAME
+    je .maybe_function
+    mov edi, eax
+    call is_basic_type_tok
+    test eax, eax
+    jz .looked
+.maybe_function:
+    mov rdi, rbx
+    call try_type
+    test rax, rax
+    jz .looked
+    AT T_IDENT
+    jne .looked
+    PEEKKIND 1
+    cmp eax, T_LPAREN
+    jne .looked
+    ; `type name (...)` and then a body or a contract: a function.
+    ; ecx = i, edx = depth, rsi = &toks[i], edi = ntoks
+    mov ecx, [rbx + P.pos]
+    inc ecx
+    xor edx, edx
+    mov edi, [rbx + P.ntoks]
+    movsxd rsi, ecx
+    imul rsi, rsi, Token_size
+    add rsi, [rbx + P.toks]
+.paren_loop:
+    cmp ecx, edi
+    jge .paren_done
+    mov eax, [rsi + Token.kind]
+    cmp eax, T_LPAREN
+    jne .paren_not_open
+    inc edx
+    jmp .paren_next
+.paren_not_open:
+    cmp eax, T_RPAREN
+    jne .paren_not_close
+    dec edx
+    jz .paren_done
+    jmp .paren_next
+.paren_not_close:
+    cmp eax, T_SEMI
+    je .paren_done
+    cmp eax, T_LBRACE
+    je .paren_done
+    cmp eax, T_RBRACE
+    je .paren_done
+    cmp eax, T_EOF
+    je .paren_done
+.paren_next:
+    inc ecx
+    add rsi, Token_size
+    jmp .paren_loop
+.paren_done:
+    ; after = the token after the `)`, if there is one
+    inc ecx
+    cmp ecx, edi
+    jge .looked
+    cmp dword [rsi + Token.kind], T_RPAREN
+    jne .looked
+    mov eax, [rsi + Token_size + Token.kind]
+    cmp eax, T_LBRACE
+    je .is_function
+    cmp eax, K_REQUIRES
+    je .is_function
+    cmp eax, K_ENSURES
+    je .is_function
+    cmp eax, K_DECREASES
+    jne .looked
+.is_function:
+    CUR rbx
+    mov r15, rax
+.looked:
+    mov rdi, rbx
+    mov esi, r13d
+    mov edx, r14d
+    call rewind_to
+    test r15, r15
+    jz .return
+    ; r8 = what, r9 = name->text, r10 = in, r11 = rax = f->name
+    mov r8, s_type
+    cmp byte [rsp + MD_ISTYPE], 0
+    jne .have_what
+    mov r8, s_method
+    cmp qword [r12 + FuncDecl.owner], 0
+    jne .have_what
+    mov r8, s_function
+.have_what:
+    mov r10, s_ctor_of
+    cmp byte [r12 + FuncDecl.is_ctor], 0
+    jne .have_in
+    mov r10, s_method
+    cmp qword [r12 + FuncDecl.owner], 0
+    jne .have_in
+    mov r10, s_function
+.have_in:
+    mov r9, [r15 + Token.text]
+    mov r11, [r12 + FuncDecl.name]
+    mov rsi, [r15 + Token.loc]
+    mov edx, [r15 + Token.loc + 8]
+    CUR rbx
+    mov eax, [rax + Token.loc + Loc.col]
+    movsxd rcx, dword [rbx + P.item_start]
+    imul rcx, rcx, Token_size
+    add rcx, [rbx + P.toks]
+    cmp eax, [rcx + Token.loc + Loc.col]
+    jle .not_inside
+    mov rax, r11
+    STRLIT rcx, {"the %s `%s` is declared inside the %s `%s`", 10, "help: declare it outside `%s`: a function cannot hold a type or another function"}
+    mov rdi, rbx
+    call perr
+.not_inside:
+    mov rax, r11
+    STRLIT rcx, {"the %s `%s` starts inside the %s `%s`", 10, "help: a `}` is missing above this line: `%s` is not closed yet"}
+    mov rdi, rbx
+    call psoft
+    mov rdi, [r12 + FuncDecl.loc]
+    mov esi, [r12 + FuncDecl.loc + 8]
+    mov rdx, s_starts_here
+    mov rcx, [r12 + FuncDecl.name]
+    xor eax, eax
+    call note_at
+    mov [rbx + P.resume], r13d
+    mov rdi, [rbx + P.top_rec]
+    cmp byte [rsp + MD_ISTYPE], 0
+    jne .jump
+    mov rax, [rbx + P.member_rec]
+    test rax, rax
+    jz .jump
+    mov rdi, rax
+.jump:
+    mov esi, 2
+    call longjmp
+.return:
+    FLEAVE
+
+; void block_item(Parser *p, void *arg)
+;   One statement, appended to the Vec of Stmt * that arg points to. A function or
+;   a type that starts here is not a statement (misplaced_decl).
+;   rbx = p, r12 = v
+block_item:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    call misplaced_decl
+    mov rdi, rbx
+    call parse_stmt
+    mov rdi, r12
+    mov rsi, rax
+    call vec_push8
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; bool at_stmt(Parser *p)
+;   rdi = p. Leaf. Whether a statement starts here that cannot be a declaration of
+;   the file or a member of a type.
+;   esi = k (the kind of the current token), edx = n (the kind of the one after it);
+;   in the loop edx = i, r8d = depth, r9 = &toks[i], esi = ntoks - 1
+at_stmt:
+    CUR rdi
+    mov esi, [rax + Token.kind]
+    PEEKN rdi, 1
+    mov edx, [rax + Token.kind]
+    cmp esi, K_IF
+    je .yes
+    cmp esi, K_ELSE
+    je .yes
+    cmp esi, K_WHILE
+    je .yes
+    cmp esi, K_FOR
+    je .yes
+    cmp esi, K_RETURN
+    je .yes
+    cmp esi, K_CASE
+    je .yes
+    cmp esi, K_BREAK
+    je .yes
+    cmp esi, K_CONTINUE
+    je .yes
+    cmp esi, K_PARALLEL
+    je .yes
+    cmp esi, K_ASSERT
+    je .yes
+    cmp esi, K_CHECK
+    je .yes
+    cmp esi, K_YIELD
+    je .yes
+    cmp esi, K_LOCK
+    je .yes
+    cmp esi, K_TAIL
+    je .yes
+    cmp esi, K_THIS
+    jne .not_this
+    cmp edx, T_DOT
+    je .yes
+.not_this:
+    cmp esi, T_IDENT
+    jne .no
+    cmp edx, T_DOT
+    jne .not_dot
+    ; `module.Type name` starts a declaration
+    PEEKN rdi, 2
+    cmp dword [rax + Token.kind], T_TYPENAME
+    jne .yes
+    jmp .no
+.not_dot:
+    cmp edx, T_ASSIGN               ; is_assign_op(n)
+    jl .not_assign
+    cmp edx, T_SHREQ
+    jle .yes
+.not_assign:
+    cmp edx, T_LBRACKET
+    je .yes
+    cmp edx, T_INC
+    je .yes
+    cmp edx, T_DEC
+    je .yes
+    cmp edx, T_LPAREN
+    jne .no
+    ; `name(...)` is a call, unless a body follows: then it is a function without its type
+    mov edx, [rdi + P.pos]
+    inc edx
+    xor r8d, r8d
+    mov esi, [rdi + P.ntoks]
+    dec esi
+    movsxd r9, edx
+    imul r9, r9, Token_size
+    add r9, [rdi + P.toks]
+.paren_loop:
+    cmp edx, esi
+    jge .yes
+    mov eax, [r9 + Token.kind]
+    cmp eax, T_LPAREN
+    jne .paren_not_open
+    inc r8d
+    jmp .paren_next
+.paren_not_open:
+    cmp eax, T_RPAREN
+    jne .paren_next
+    dec r8d
+    jz .paren_done
+.paren_next:
+    inc edx
+    add r9, Token_size
+    jmp .paren_loop
+.paren_done:
+    cmp dword [r9 + Token_size + Token.kind], T_LBRACE
+    je .no
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; void stray_stmts(Parser *p, bool after)
+;   rbx = p, r12d = after, r13d = save, r14d = slog, r15 = the type try_decl_start
+;   found, if any; [rsp] = Vec of Stmt * (the statements are read and dropped).
+; Statements where a declaration or a member should be. Says so once and reads them
+; as statements. With a function before them (`after`), that function has one `}`
+; too many, so the `}` they end at is the one that was meant to close it: reading
+; goes on after it.
+stray_stmts:
+    FENTER V_size
+    mov rbx, rdi
+    movzx r12d, sil
+    LOC_HERE
+    STRLIT rcx, {"a statement must be inside a function", 10, "help: if this belongs to the function above it, that function has one `}` too many"}
+    test r12d, r12d
+    jnz .say
+    STRLIT rcx, {"a statement must be inside a function", 10, "help: a program starts in `main`: write `void main() { ... }` and put the statements in it"}
+.say:
+    mov rdi, rbx
+    call psoft
+    xor eax, eax
+    mov [rsp + V.data], rax
+    mov [rsp + V.len], rax
+.stmt:
+    mov rdi, rbx
+    call at_stmt
+    test eax, eax
+    jnz .local
+    CURKIND
+    cmp eax, K_VAR
+    je .local
+    cmp eax, K_FIXED
+    je .local
+    cmp eax, T_LBRACE
+    je .local
+    mov r13d, [rbx + P.pos]
+    mov r14d, [rbx + P.splits + V.len]
+    mov rdi, rbx
+    call try_decl_start
+    mov r15, rax
+    mov rdi, rbx
+    mov esi, r13d
+    mov edx, r14d
+    call rewind_to
+    test r15, r15
+    jz .done
+.local:
+    mov rdi, rbx
+    xor esi, esi
+    mov rdx, block_item
+    mov rcx, rsp
+    call guarded
+    jmp .stmt
+.done:
+    test r12d, r12d
+    jz .return
+    ACCEPT T_RBRACE
+.return:
     FLEAVE
 
 ; Stmt *parse_block(Parser *p)
-;   `{ statements }`. rbx = p, r12:r13d = loc of `{`, r14 = the S_BLOCK node;
-;   [rsp] = Vec of statements
+;   `{ statements }`, each statement read by block_item under guarded.
+;   rbx = p, r12:r13d = loc of `{`, r14 = the S_BLOCK node; [rsp] = Vec of statements
 parse_block:
     FENTER V_size
     mov rbx, rdi
@@ -4032,8 +5054,10 @@ parse_block:
     PERR "this `{` is never closed"
 .not_eof:
     mov rdi, rbx
-    call parse_stmt
-    VPUSH rsp, rax
+    xor esi, esi
+    mov rdx, block_item
+    mov rcx, rsp
+    call guarded
     jmp .stmt
 .end:
     LOC_HERE
@@ -4655,7 +5679,8 @@ parse_contracts:
     FLEAVE
 
 ; void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only)
-;   Parameters, contracts and the body (a block, or arms) of a function.
+;   Parameters, contracts and the body (a block, or arms) of a function. While the
+;   body is read, p->cur_fn is the function.
 ;   rbx = p, r12 = f, r13d = sig_only
 parse_func_tail:
     FENTER 0
@@ -4680,6 +5705,7 @@ parse_func_tail:
     mov r8, [r12 + FuncDecl.name]
     PERR_HERE "expected `{` to start the body of `%s`"
 .have_brace:
+    mov [rbx + P.cur_fn], r12
     PEEKKIND 1
     cmp eax, T_PIPE
     jne .block
@@ -4693,7 +5719,7 @@ parse_func_tail:
     mov [r12 + FuncDecl.end_loc], rsi
     mov [r12 + FuncDecl.end_loc + 8], edx
     EXPECT T_RBRACE, "to close the function"
-    FLEAVE
+    jmp .read
 .block:
     mov rdi, rbx
     call parse_block
@@ -4702,6 +5728,10 @@ parse_func_tail:
     mov [r12 + FuncDecl.end_loc], rcx
     mov ecx, [rax + Stmt.end_loc + 8]
     mov [r12 + FuncDecl.end_loc + 8], ecx
+.read:
+    ; the function was read whole: errors after it are reported again
+    mov qword [rbx + P.cur_fn], 0
+    mov dword [rbx + P.quiet], 0
     FLEAVE
 
 ; FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner)
@@ -4729,48 +5759,80 @@ new_func:
     mov [rax + FuncDecl.is_lib], cl
     FLEAVE
 
-; void parse_members(Parser *p, TypeDecl *d)
-;   The body of a struct, class or interface: fields, methods, constructors and
-;   invariants, up to `}` and an optional `;`.
-;   rbx = p, r12 = d, r13:r14d = loc of the member, r15 = function / name token
-%define MB_FIELDS   0       ; Vec of FieldDecl
-%define MB_METHODS  16      ; Vec of FuncDecl *
-%define MB_CTORS    32      ; Vec of FuncDecl *
-%define MB_INVS     48      ; Vec of Expr *
-%define MB_PRIVATE  64      ; bool flags
-%define MB_FIXED    65
-%define MB_WEAK     66
-%define MB_OVERRIDE 67
-%define MB_STRICT   68
-%define MB_TYPE     72      ; TypeExpr *t
-%define MB_FD       80      ; FieldDecl fd (40 bytes)
-parse_members:
-    FENTER 120
+; void member_item(Parser *p, void *arg)
+;   One member of a type: a field, a method, a constructor or an invariant, appended
+;   to its vector in the Members that arg points to. A type that starts here means
+;   the `}` of this one is missing: reading goes on with the declarations of the
+;   file (a jump with the value 2 to p->top_rec). Statements here are read by
+;   stray_stmts.
+;   rbx = p, r12 = d, r13:r14d = loc of the member, r15 = tk (the token after
+;   `private`), then function / name token
+%define MB_MS       0       ; Members *ms
+%define MB_PRIVATE  8       ; bool flags
+%define MB_FIXED    9
+%define MB_WEAK     10
+%define MB_OVERRIDE 11
+%define MB_STRICT   12
+%define MB_TYPE     16      ; TypeExpr *t
+%define MB_FD       24      ; FieldDecl fd (40 bytes)
+member_item:
+    FENTER 64
     mov rbx, rdi
-    mov r12, rsi
-    xor eax, eax
-    mov [rsp + MB_FIELDS + V.data], rax
-    mov [rsp + MB_FIELDS + V.len], rax
-    mov [rsp + MB_METHODS + V.data], rax
-    mov [rsp + MB_METHODS + V.len], rax
-    mov [rsp + MB_CTORS + V.data], rax
-    mov [rsp + MB_CTORS + V.len], rax
-    mov [rsp + MB_INVS + V.data], rax
-    mov [rsp + MB_INVS + V.len], rax
-    EXPECT T_LBRACE, "to start the body"
-.member:
-    AT T_RBRACE
-    je .end
-    cmp dword [rax + Token.kind], T_EOF
-    jne .not_eof
-    mov r8, [r12 + TypeDecl.name]
-    mov rsi, [r12 + TypeDecl.loc]
-    mov edx, [r12 + TypeDecl.loc + 8]
-    PERR "`%s` is never closed with `}`"
-.not_eof:
+    mov [rsp + MB_MS], rsi
+    mov r12, [rsi + MS.d]
     LOC_HERE
     mov r13, rsi
     mov r14d, edx
+    cmp dword [rax + Token.kind], K_PRIVATE
+    jne .have_tk
+    PEEKN rbx, 1
+.have_tk:
+    mov r15, rax
+    mov edi, [r15 + Token.kind]
+    call is_type_keyword
+    test eax, eax
+    jz .not_type
+    cmp dword [r15 + Token_size + Token.kind], T_TYPENAME
+    jne .not_type
+    cmp qword [rbx + P.top_rec], 0
+    je .not_type
+    cmp dword [rbx + P.spec], 0
+    jne .not_type
+    ; a type where a member should be: the `}` of this one is missing
+    mov rsi, [r15 + Token_size + Token.loc]
+    mov edx, [r15 + Token_size + Token.loc + 8]
+    mov r8, [r15 + Token_size + Token.text]
+    mov r9, [r12 + TypeDecl.name]
+    mov r10, r9
+    STRLIT rcx, {"the type `%s` starts inside the type `%s`", 10, "help: a `}` is missing above this line: `%s` is not closed yet"}
+    mov rdi, rbx
+    call psoft
+    mov rdi, [r12 + TypeDecl.loc]
+    mov esi, [r12 + TypeDecl.loc + 8]
+    mov rdx, s_starts_here
+    mov rcx, [r12 + TypeDecl.name]
+    xor eax, eax
+    call note_at
+    mov eax, [rbx + P.pos]
+    mov [rbx + P.resume], eax
+    mov rdi, [rbx + P.top_rec]
+    mov esi, 2
+    call longjmp
+.not_type:
+    mov rdi, rbx
+    call at_stmt
+    test eax, eax
+    jz .not_stmt
+    mov rax, [rsp + MB_MS]
+    mov ecx, [rax + MS.methods + V.len]
+    add ecx, [rax + MS.ctors + V.len]
+    xor esi, esi
+    test ecx, ecx
+    setg sil
+    mov rdi, rbx
+    call stray_stmts
+    FLEAVE
+.not_stmt:
     AT K_INVARIANT
     jne .not_invariant
     cmp dword [r12 + TypeDecl.kind], D_CLASS
@@ -4782,9 +5844,12 @@ parse_members:
     NEXT
     mov rdi, rbx
     call parse_expr
-    VPUSH rsp + MB_INVS, rax
+    mov rsi, rax
+    mov rdi, [rsp + MB_MS]
+    add rdi, MS.invs
+    call vec_push8
     EXPECT T_SEMI, "after the invariant"
-    jmp .member
+    FLEAVE
 .not_invariant:
     mov dword [rsp + MB_PRIVATE], 0
     mov byte [rsp + MB_STRICT], 0
@@ -4847,8 +5912,11 @@ parse_members:
     mov edx, [r15 + FuncDecl.loc + 8]
     PERR "a constructor cannot be written by cases"
 .ctor_ok:
-    VPUSH rsp + MB_CTORS, r15
-    jmp .member
+    mov rsi, r15
+    mov rdi, [rsp + MB_MS]
+    add rdi, MS.ctors
+    call vec_push8
+    FLEAVE
 .not_ctor:
     mov rdi, rbx
     call parse_type
@@ -4909,8 +5977,11 @@ parse_members:
     cmp dword [r12 + TypeDecl.kind], D_INTERFACE
     sete dl
     call parse_func_tail
-    VPUSH rsp + MB_METHODS, r15
-    jmp .member
+    mov rsi, r15
+    mov rdi, [rsp + MB_MS]
+    add rdi, MS.methods
+    call vec_push8
+    FLEAVE
 .field:
     cmp dword [r12 + TypeDecl.kind], D_INTERFACE
     jne .field_ok
@@ -4955,29 +6026,66 @@ parse_members:
     mov [rsp + MB_FD + FieldDecl.def], rax
 .field_semi:
     EXPECT T_SEMI, "after the field"
-    lea rdi, [rsp + MB_FIELDS]
+    mov rdi, [rsp + MB_MS]
+    add rdi, MS.fields
     lea rsi, [rsp + MB_FD]
     mov edx, FieldDecl_size
     call vec_push_n
+    FLEAVE
+
+; void parse_members(Parser *p, TypeDecl *d)
+;   The body of a struct, class or interface: its members, each read by member_item
+;   under guarded, up to `}` and an optional `;`.
+;   rbx = p, r12 = d; [rsp] = Members ms
+parse_members:
+    FENTER MS_size
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rsp + MS.d], r12
+    xor eax, eax
+    mov [rsp + MS.fields + V.data], rax
+    mov [rsp + MS.fields + V.len], rax
+    mov [rsp + MS.methods + V.data], rax
+    mov [rsp + MS.methods + V.len], rax
+    mov [rsp + MS.ctors + V.data], rax
+    mov [rsp + MS.ctors + V.len], rax
+    mov [rsp + MS.invs + V.data], rax
+    mov [rsp + MS.invs + V.len], rax
+    EXPECT T_LBRACE, "to start the body"
+.member:
+    AT T_RBRACE
+    je .end
+    cmp dword [rax + Token.kind], T_EOF
+    jne .not_eof
+    mov r8, [r12 + TypeDecl.name]
+    mov rsi, [r12 + TypeDecl.loc]
+    mov edx, [r12 + TypeDecl.loc + 8]
+    PERR "`%s` is never closed with `}`"
+.not_eof:
+    mov rdi, rbx
+    mov esi, 1
+    mov rdx, member_item
+    mov rcx, rsp
+    call guarded
     jmp .member
 .end:
     NEXT
     ACCEPT T_SEMI
-    mov rax, [rsp + MB_FIELDS + V.data]
+    mov rax, [rsp + MS.fields + V.data]
     mov [r12 + TypeDecl.fields], rax
-    mov eax, [rsp + MB_FIELDS + V.len]
+    mov eax, [rsp + MS.fields + V.len]
     mov [r12 + TypeDecl.nfields], eax
-    mov rax, [rsp + MB_METHODS + V.data]
+    mov rax, [rsp + MS.methods + V.data]
     mov [r12 + TypeDecl.methods], rax
-    mov eax, [rsp + MB_METHODS + V.len]
+    mov eax, [rsp + MS.methods + V.len]
     mov [r12 + TypeDecl.nmethods], eax
-    mov rax, [rsp + MB_CTORS + V.data]
+    mov rax, [rsp + MS.ctors + V.data]
     mov [r12 + TypeDecl.ctors], rax
-    mov eax, [rsp + MB_CTORS + V.len]
+    mov eax, [rsp + MS.ctors + V.len]
     mov [r12 + TypeDecl.nctors], eax
-    mov rax, [rsp + MB_INVS + V.data]
+    mov rax, [rsp + MS.invs + V.data]
     mov [r12 + TypeDecl.invariants], rax
-    mov eax, [rsp + MB_INVS + V.len]
+    mov eax, [rsp + MS.invs + V.len]
     mov [r12 + TypeDecl.ninvariants], eax
     FLEAVE
 
@@ -5163,6 +6271,7 @@ parse_typedecl:
     mov edx, [r15 + TypeDecl.loc + 8]
     PERR "an enum needs at least one case"
 .done:
+    mov dword [rbx + P.quiet], 0    ; the type was read whole
     mov rax, r15
     FLEAVE
 
@@ -5634,81 +6743,65 @@ parse_import:
     call vec_push_n
     FLEAVE
 
-; Module *parse_file(int file, const char *name, bool is_lib)
-;   The parser's entry point: lexes the source of `file` and parses the whole module.
-;   rbx = p (the Parser, in this frame), r12 = m, r13:r14d = loc of the declaration,
-;   r15 = function / name token / global
-%define FL_P        0                ; Parser P (64 bytes)
-%define FL_IMPORTS  64               ; Vec of ImportDecl
-%define FL_FUNCS    80               ; Vec of FuncDecl *
-%define FL_TYPES    96               ; Vec of TypeDecl *
-%define FL_GLOBALS  112              ; Vec of GlobalDecl *
-%define FL_PRIVATE  128              ; bool flags
-%define FL_STRICT   129
-%define FL_FIXED    130
-%define FL_TYPE     136              ; TypeExpr *t
-%define FL_FILE     144              ; int file
-%define FL_ISLIB    148              ; bool is_lib
-%define FL_NAME     152              ; const char *name
-%define FL_TEXT     160              ; const char *text
-parse_file:
-    FENTER 168
-    mov [rsp + FL_FILE], edi
-    mov [rsp + FL_NAME], rsi
-    mov [rsp + FL_ISLIB], dl
-    call src_text
-    mov [rsp + FL_TEXT], rax
-    mov rdi, rax
-    call strlen
-    mov edi, [rsp + FL_FILE]
-    mov rsi, [rsp + FL_TEXT]
-    mov rdx, rax
-    mov ecx, 1
-    mov r8d, 1
-    call lex
-    lea rbx, [rsp + FL_P]
-    mov [rbx + P.toks], rax
-    mov [rbx + P.ntoks], edx
-    xor eax, eax
-    mov [rbx + P.pos], eax
-    mov [rbx + P.spec], eax
-    mov [rbx + P.spec_jmp], rax
-    mov [rbx + P.splits + V.data], rax
-    mov [rbx + P.splits + V.len], rax
-    mov [rbx + P.no_struct_lit], rax
-    mov edi, Module_size
-    call xalloc
-    mov r12, rax
-    mov [rbx + P.mod], r12
-    mov rdi, [rsp + FL_NAME]
-    call intern
-    mov [r12 + Module.name], rax
-    mov edi, [rsp + FL_FILE]
-    call src_path
-    mov [r12 + Module.path], rax
-    mov eax, [rsp + FL_FILE]
-    mov [r12 + Module.file], eax
-    mov al, [rsp + FL_ISLIB]
-    mov [r12 + Module.is_lib], al
-    xor eax, eax
-    mov [rsp + FL_IMPORTS + V.data], rax
-    mov [rsp + FL_IMPORTS + V.len], rax
-    mov [rsp + FL_FUNCS + V.data], rax
-    mov [rsp + FL_FUNCS + V.len], rax
-    mov [rsp + FL_TYPES + V.data], rax
-    mov [rsp + FL_TYPES + V.len], rax
-    mov [rsp + FL_GLOBALS + V.data], rax
-    mov [rsp + FL_GLOBALS + V.len], rax
-.decl:
-    AT T_EOF
-    je .end
-    mov r13, [rax + Token.loc]
-    mov r14d, [rax + Token.loc + 8]
-    cmp dword [rax + Token.kind], K_IMPORT
+; void top_item(Parser *p, void *arg)
+;   One declaration of the file: an import, a type, a function or a global variable,
+;   appended to its vector in the Tops that arg points to. Statements here are read
+;   by stray_stmts.
+;   rbx = p, r12 = m, r13:r14d = loc of the declaration, r15 = tops, then
+;   function / name token / global
+%define FL_TOPS     0                ; Tops *tops
+%define FL_PRIVATE  8                ; bool flags
+%define FL_STRICT   9
+%define FL_FIXED    10
+%define FL_K        12               ; Tok k: the kind of the first token
+%define FL_TYPE     16               ; TypeExpr *t
+top_item:
+    FENTER 24
+    mov rbx, rdi
+    mov r15, rsi
+    mov [rsp + FL_TOPS], r15
+    mov r12, [r15 + TP.m]
+    LOC_HERE
+    mov r13, rsi
+    mov r14d, edx
+    mov eax, [rax + Token.kind]
+    mov [rsp + FL_K], eax
+    cmp eax, T_RBRACE
+    jne .not_rbrace
+    PERR "this `}` closes nothing: every `{` above it is closed already"
+.not_rbrace:
+    mov rdi, rbx
+    call at_stmt
+    test eax, eax
+    jz .not_stmt
+    mov ecx, [r15 + TP.funcs + V.len]
+    add ecx, [r15 + TP.types + V.len]
+    xor esi, esi
+    test ecx, ecx
+    setg sil
+    mov rdi, rbx
+    call stray_stmts
+    FLEAVE
+.not_stmt:
+    cmp dword [rsp + FL_K], T_IDENT
+    jne .not_call
+    PEEKKIND 1
+    cmp eax, T_LPAREN
+    jne .not_call
+    CUR rbx
+    mov r8, [rax + Token.text]
+    mov r9, r8
+    mov rsi, r13
+    mov edx, r14d
+    STRLIT rcx, {"expected a type, but found `%s`", 10, "help: a function starts with the type it returns, as in `void %s() { ... }`"}
+    mov rdi, rbx
+    call perr
+.not_call:
+    AT K_IMPORT
     jne .not_import
-    mov eax, [rsp + FL_FUNCS + V.len]
-    or eax, [rsp + FL_TYPES + V.len]
-    or eax, [rsp + FL_GLOBALS + V.len]
+    mov eax, [r15 + TP.funcs + V.len]
+    or eax, [r15 + TP.types + V.len]
+    or eax, [r15 + TP.globals + V.len]
     jz .import
     mov rsi, r13
     mov edx, r14d
@@ -5716,9 +6809,9 @@ parse_file:
 .import:
     mov rdi, rbx
     mov rsi, r12
-    lea rdx, [rsp + FL_IMPORTS]
+    lea rdx, [r15 + TP.imports]
     call parse_import
-    jmp .decl
+    FLEAVE
 .not_import:
     mov dword [rsp + FL_PRIVATE], 0
 .modifier:
@@ -5769,8 +6862,11 @@ parse_file:
     mov rdi, rbx
     movzx esi, byte [rsp + FL_PRIVATE]
     call parse_typedecl
-    VPUSH rsp + FL_TYPES, rax
-    jmp .decl
+    mov rsi, rax
+    mov rdi, [rsp + FL_TOPS]
+    add rdi, TP.types
+    call vec_push8
+    FLEAVE
 .not_var:
     mov rdi, rbx
     call parse_type
@@ -5819,8 +6915,11 @@ parse_file:
     mov rsi, r15
     xor edx, edx
     call parse_func_tail
-    VPUSH rsp + FL_FUNCS, r15
-    jmp .decl
+    mov rsi, r15
+    mov rdi, [rsp + FL_TOPS]
+    add rdi, TP.funcs
+    call vec_push8
+    FLEAVE
 .global:
     mov edi, GlobalDecl_size
     call xalloc
@@ -5853,24 +6952,111 @@ parse_file:
     call parse_expr
     mov [r15 + GlobalDecl.init], rax
     EXPECT T_SEMI, "after the global variable"
-    VPUSH rsp + FL_GLOBALS, r15
+    mov rsi, r15
+    mov rdi, [rsp + FL_TOPS]
+    add rdi, TP.globals
+    call vec_push8
+    FLEAVE
+
+; Module *parse_file(int file, const char *name, bool is_lib)
+;   The parser's entry point: lexes the source of `file` and parses the whole module,
+;   each declaration read by top_item under guarded. Syntax errors are reported, as
+;   many as can be told apart, and what could be read is returned; the caller must
+;   not go on to check a program in which there were any. A file with a mistake in
+;   its characters (lex_errors went up) is not parsed: its tokens cannot be trusted.
+;   rbx = p (the Parser, in this frame), r12 = m
+%define FI_P        0                ; Parser P (112 bytes)
+%define FI_TOPS     112              ; Tops tops (72 bytes)
+%define FI_FILE     184              ; int file
+%define FI_ISLIB    188              ; bool is_lib
+%define FI_NAME     192              ; const char *name
+%define FI_TEXT     200              ; const char *text
+%define FI_LEXB     208              ; int lex_before
+parse_file:
+    FENTER 216
+    mov [rsp + FI_FILE], edi
+    mov [rsp + FI_NAME], rsi
+    mov [rsp + FI_ISLIB], dl
+    call src_text
+    mov [rsp + FI_TEXT], rax
+    mov eax, [lex_errors]
+    mov [rsp + FI_LEXB], eax
+    mov rdi, [rsp + FI_TEXT]
+    call strlen
+    mov edi, [rsp + FI_FILE]
+    mov rsi, [rsp + FI_TEXT]
+    mov rdx, rax
+    mov ecx, 1
+    mov r8d, 1
+    call lex
+    lea rbx, [rsp + FI_P]
+    mov [rbx + P.toks], rax
+    mov [rbx + P.ntoks], edx
+    xor eax, eax
+    mov [rbx + P.pos], eax
+    mov [rbx + P.spec], eax
+    mov [rbx + P.spec_jmp], rax
+    mov [rbx + P.splits + V.data], rax
+    mov [rbx + P.splits + V.len], rax
+    mov [rbx + P.no_struct_lit], rax
+    mov [rbx + P.rec], rax
+    mov [rbx + P.member_rec], rax
+    mov [rbx + P.top_rec], rax
+    mov [rbx + P.quiet], rax        ; and resume
+    mov [rbx + P.item_start], rax   ; and eof_err
+    mov [rbx + P.cur_fn], rax
+    mov edi, Module_size
+    call xalloc
+    mov r12, rax
+    mov [rbx + P.mod], r12
+    mov rdi, [rsp + FI_NAME]
+    call intern
+    mov [r12 + Module.name], rax
+    mov edi, [rsp + FI_FILE]
+    call src_path
+    mov [r12 + Module.path], rax
+    mov eax, [rsp + FI_FILE]
+    mov [r12 + Module.file], eax
+    mov al, [rsp + FI_ISLIB]
+    mov [r12 + Module.is_lib], al
+    mov [rsp + FI_TOPS + TP.m], r12
+    xor eax, eax
+    mov [rsp + FI_TOPS + TP.imports + V.data], rax
+    mov [rsp + FI_TOPS + TP.imports + V.len], rax
+    mov [rsp + FI_TOPS + TP.funcs + V.data], rax
+    mov [rsp + FI_TOPS + TP.funcs + V.len], rax
+    mov [rsp + FI_TOPS + TP.types + V.data], rax
+    mov [rsp + FI_TOPS + TP.types + V.len], rax
+    mov [rsp + FI_TOPS + TP.globals + V.data], rax
+    mov [rsp + FI_TOPS + TP.globals + V.len], rax
+    mov eax, [lex_errors]
+    cmp eax, [rsp + FI_LEXB]
+    jne .end
+.decl:
+    AT T_EOF
+    je .end
+    mov rdi, rbx
+    mov esi, 2
+    mov rdx, top_item
+    lea rcx, [rsp + FI_TOPS]
+    call guarded
     jmp .decl
 .end:
-    mov rax, [rsp + FL_IMPORTS + V.data]
+    mov rax, [rsp + FI_TOPS + TP.imports + V.data]
     mov [r12 + Module.imports], rax
-    mov eax, [rsp + FL_IMPORTS + V.len]
+    mov eax, [rsp + FI_TOPS + TP.imports + V.len]
     mov [r12 + Module.nimports], eax
-    mov rax, [rsp + FL_FUNCS + V.data]
+    mov rax, [rsp + FI_TOPS + TP.funcs + V.data]
     mov [r12 + Module.funcs], rax
-    mov eax, [rsp + FL_FUNCS + V.len]
+    mov eax, [rsp + FI_TOPS + TP.funcs + V.len]
     mov [r12 + Module.nfuncs], eax
-    mov rax, [rsp + FL_TYPES + V.data]
+    mov rax, [rsp + FI_TOPS + TP.types + V.data]
     mov [r12 + Module.types], rax
-    mov eax, [rsp + FL_TYPES + V.len]
+    mov eax, [rsp + FI_TOPS + TP.types + V.len]
     mov [r12 + Module.ntypes], eax
-    mov rax, [rsp + FL_GLOBALS + V.data]
+    mov rax, [rsp + FI_TOPS + TP.globals + V.data]
     mov [r12 + Module.globals], rax
-    mov eax, [rsp + FL_GLOBALS + V.len]
+    mov eax, [rsp + FI_TOPS + TP.globals + V.len]
     mov [r12 + Module.nglobals], eax
     mov rax, r12
     FLEAVE
