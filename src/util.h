@@ -56,5 +56,6 @@ extern bool message_json;                     // one JSON object per message ins
 // "" or an extra line for the message that suggests the closest one.
 void near_start(const char *name);
 void near_try(const char *candidate);
+void near_word(const char *word);             // a reserved word: offered only as another language's name for it
 const char *near_help(void);
 #endif

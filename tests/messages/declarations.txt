@@ -1,0 +1,11 @@
+declarations.csafe:8:5: error: `twice` is already declared in this file
+  |
+8 | int twice(float n) {
+  |     ^^^^^
+  = help: there is no overloading: every function, type and global needs its own name
+declarations.csafe:4:5: note: `twice` is first declared here
+  |
+4 | int twice(int n) {
+  |     ^^^^^
+
+csafe: 1 error

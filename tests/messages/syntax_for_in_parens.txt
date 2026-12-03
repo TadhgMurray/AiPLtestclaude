@@ -1,0 +1,7 @@
+syntax_for_in_parens.csafe:4:17: error: expected `;` after the first part of `for`
+  |
+4 |     for (x in xs) { print(x); }
+  |                 ^
+  = help: going through a list is written without parentheses: `for x in xs { ... }`
+
+csafe: 1 error

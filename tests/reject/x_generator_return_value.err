@@ -1,0 +1,6 @@
+x_generator_return_value.csafe:4:5: error: a generator hands back values with `yield`; its `return` cannot have a value
+  |
+4 |     return 2; // ERROR
+  |     ^^^^^^
+
+csafe: 1 error

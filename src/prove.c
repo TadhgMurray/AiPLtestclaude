@@ -403,7 +403,20 @@ static bool entails_raw(State *st, const Lin *goal, bool use_diseq) {
     free(w.v);
     return r;
 }
-static bool entails(State *st, const Lin *goal) { return entails_raw(st, goal, true); }
+// The last question the facts could not answer: `goal >= 0`, or `goal != 0`. It is kept
+// from the question to the obligation it was asked for, so that a message about the
+// obligation can say what was missing. Finishing any expression forgets it.
+typedef struct { bool set, ne; Lin goal; State *st; } Missing;
+static Missing missing;
+
+static bool entails(State *st, const Lin *goal) {
+    if (entails_raw(st, goal, true)) return true;
+    missing.set = true;
+    missing.ne = false;
+    missing.goal = *goal;
+    missing.st = st;
+    return false;
+}
 
 // a - b >= k ?
 static bool ent_ge(State *st, const Lin *a, const Lin *b, i128 k) {
@@ -422,7 +435,12 @@ static bool prove_ne0(State *st, const Lin *d) {
     if (!lin_scale(&m, d, -1)) return false;
     for (FactNode *q = st->diseq; q; q = q->next) if (lin_same(&q->l, d) || lin_same(&q->l, &m)) return true;
     if (ent_ge_c(st, d, 1)) return true;
-    return ent_ge_c(st, &m, 1);
+    if (ent_ge_c(st, &m, 1)) return true;
+    missing.set = true;
+    missing.ne = true;
+    missing.goal = *d;
+    missing.st = st;
+    return false;
 }
 
 // ---------------------------------------------------------------- joining two ways of getting here
@@ -557,14 +575,211 @@ static const char *owner_name(Func *f) {
     return f->name;
 }
 
+// ---------------------------------------------------------------- saying what was missing
+
+// The entry of the state that holds exactly this value under a name the programmer wrote.
+static Bind *sym_bind(State *st, int sym) {
+    for (int i = 0; i < st->nenv; i++) {
+        Bind *b = &st->env[i];
+        const char *n = b->key.root->name;
+        if (b->val.n != 1 || b->val.sym[0] != sym || b->val.coef[0] != 1 || b->val.c != 0) continue;
+        if (b->key.root->is_tmp || !n || !((n[0] >= 'a' && n[0] <= 'z') || (n[0] >= 'A' && n[0] <= 'Z'))) continue;
+        return b;
+    }
+    return NULL;
+}
+
+// How the source writes a value the prover follows: `i`, `p.x`, `len(xs)`. NULL if it has no name here.
+static const char *sym_text(State *st, int sym) {
+    Bind *b = sym_bind(st, sym);
+    if (!b) return NULL;
+    CVar *v = b->key.root;
+    const char *s = v->is_this ? NULL : v->name;
+    Type *t = v->type;
+    for (int i = 0; i < b->key.nf; i++) {
+        int f = b->key.f[i];
+        if (!t) return NULL;
+        if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
+        while (t->kind == TY_OPT) t = t->elem;
+        if (f >= 1000) {
+            if (t->kind != TY_TUPLE || f - 1000 >= t->nargs) return NULL;
+            s = xfmt("%s.%d", s ? s : "this", f - 1000);
+            t = t->args[f - 1000];
+            continue;
+        }
+        if (t->kind != TY_CLASS && t->kind != TY_STRUCT) return NULL;
+        TypeInfo *ti = type_info(t);
+        if (f < 0 || f >= ti->nfields) return NULL;
+        s = s ? xfmt("%s.%s", s, ti->fields[f].name) : ti->fields[f].name;
+        t = ti->fields[f].type;
+    }
+    if (!s) s = "this";
+    return b->is_len ? xfmt("len(%s)", s) : s;
+}
+
+// One side of a comparison: the terms of `g` whose sign is `sign`, and a constant if there is one.
+static const char *side_text(State *st, const Lin *g, int sign, i128 c) {
+    const char *s = NULL;
+    for (int i = 0; i < g->n; i++) {
+        int64_t k = g->coef[i] * sign;
+        if (k <= 0) continue;
+        const char *n = sym_text(st, g->sym[i]);
+        const char *t = k == 1 ? n : xfmt("%lld * %s", (long long)k, n);
+        s = s ? xfmt("%s + %s", s, t) : t;
+    }
+    if (c > 0 || !s) s = s ? xfmt("%s + %lld", s, (long long)c) : xfmt("%lld", (long long)c);
+    return s;
+}
+
+// `goal >= 0` (or `goal != 0`) the way a programmer would write it: `i < len(xs)`.
+// NULL if a value in it has no name, or a number in it is too large to be worth showing.
+static const char *goal_text(State *st, const Lin *g, bool ne) {
+    i128 big = (i128)1 << 40, c = g->c;
+    if (c >= big || c <= -big) return NULL;
+    bool right = false;
+    for (int i = 0; i < g->n; i++) {
+        if (!sym_text(st, g->sym[i]) || g->coef[i] >= big || g->coef[i] <= -big) return NULL;
+        if (g->coef[i] < 0) right = true;
+    }
+    if (ne) return xfmt("%s != %s", side_text(st, g, 1, c > 0 ? c : 0), side_text(st, g, -1, c < 0 ? -c : 0));
+    // left + c >= right
+    if (c == -1 && !right) return xfmt("%s > 0", side_text(st, g, 1, 0));
+    if (c == -1) return xfmt("%s < %s", side_text(st, g, -1, 0), side_text(st, g, 1, 0));
+    if (!right) return xfmt("%s >= %s", side_text(st, g, 1, 0), side_text(st, g, -1, -c));
+    if (c < 0) return xfmt("%s >= %s", side_text(st, g, 1, 0), side_text(st, g, -1, -c));
+    return xfmt("%s <= %s", side_text(st, g, -1, 0), side_text(st, g, 1, c));
+}
+
+static i128 lin_value(const Lin *l, const int *syms, const i128 *vals, int n) {
+    i128 r = l->c;
+    for (int i = 0; i < l->n; i++)
+        for (int k = 0; k < n; k++) if (syms[k] == l->sym[i]) r += (i128)l->coef[i] * vals[k];
+    return r;
+}
+
+// Looks for values that fit every fact known about them and still break the goal. Only
+// tried when few values are involved; false when none is found.
+#define EX_SYMS 5
+static bool find_example(State *st, const Lin *goal, bool ne, int *syms, i128 *vals, int *count) {
+    static const i128 tries[] = {
+        0, 1, -1, 2, 3, -2, 10, 100, 255, 256, 65535, 65536, INT32_MAX, (i128)INT32_MAX + 1, INT32_MIN,
+        UINT32_MAX, INT64_MAX, INT64_MIN, UINT64_MAX };
+    int ntries = (int)(sizeof tries / sizeof tries[0]);
+    int n = 0;
+    for (int i = 0; i < goal->n; i++) {
+        if (n == EX_SYMS || goal->coef[i] > CMAX >> 30 || goal->coef[i] < -(CMAX >> 30)) return false;
+        syms[n++] = goal->sym[i];
+    }
+    // every fact that shares a value with the goal, directly or through another fact, must hold too
+    FactNode *rows[64];
+    int nrows = 0, ndis = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (bool grew = true; grew; ) {
+            grew = false;
+            for (FactNode *f = pass == 0 ? st->facts : st->diseq; f; f = f->next) {
+                bool hit = false, have = false;
+                for (int k = 0; k < f->l.n && !hit; k++)
+                    for (int q = 0; q < n; q++) if (syms[q] == f->l.sym[k]) { hit = true; break; }
+                if (!hit) continue;
+                for (int q = 0; q < nrows && !have; q++) have = rows[q] == f;
+                if (have) continue;
+                if (nrows == 64) return false;
+                for (int k = 0; k < f->l.n; k++) {
+                    bool known = false;
+                    for (int q = 0; q < n; q++) if (syms[q] == f->l.sym[k]) known = true;
+                    if (known) continue;
+                    if (n == EX_SYMS || f->l.coef[k] > CMAX >> 30 || f->l.coef[k] < -(CMAX >> 30)) return false;
+                    syms[n++] = f->l.sym[k];
+                }
+                rows[nrows++] = f;
+                grew = true;
+            }
+        }
+        if (pass == 0) ndis = nrows;        // rows before this are facts, rows after it are "not equal" facts
+    }
+    if (n > 3) ntries = 8;
+    int at[EX_SYMS] = {0};
+    for (;;) {
+        for (int i = 0; i < n; i++) vals[i] = tries[at[i]];
+        i128 g = lin_value(goal, syms, vals, n);
+        bool fits = ne ? g == 0 : g < 0;
+        for (int q = 0; q < nrows && fits; q++) {
+            i128 v = lin_value(&rows[q]->l, syms, vals, n);
+            fits = q < ndis ? v >= 0 : v != 0;
+        }
+        if (fits) { *count = n; return true; }
+        int i = 0;
+        while (i < n && ++at[i] == ntries) at[i++] = 0;
+        if (i == n) return false;
+    }
+}
+
+// Adds to a message what the compiler was missing: the fact itself, written as source
+// (when `say_need`), an example of values it cannot rule out, and what to do about it.
+static void explain_missing(SB *m, bool say_need, const char *otherwise) {
+    const char *need = NULL;
+    if (missing.set && missing.goal.n == 0) {
+        sb_puts(m, "\nnote: with the values known at this point, it is certainly false");
+    } else if (missing.set) {
+        State *st = missing.st;
+        if (say_need) need = goal_text(st, &missing.goal, missing.ne);
+        if (need) sb_printf(m, "\nnote: what could not be shown: `%s`", need);
+        int syms[EX_SYMS], count = 0, said = 0;
+        i128 vals[EX_SYMS];
+        if (find_example(st, &missing.goal, missing.ne, syms, vals, &count)) {
+            for (int i = 0; i < count; i++) {
+                const char *n = sym_text(st, syms[i]);
+                if (!n || !lin_has_sym(&missing.goal, syms[i])) continue;
+                sb_printf(m, "%s`%s` = ", said ? " and " : "\nnote: for example, nothing here rules out ", n);
+                if (vals[i] > INT64_MAX) sb_printf(m, "%llu", (unsigned long long)vals[i]);
+                else sb_printf(m, "%lld", (long long)vals[i]);
+                said++;
+            }
+        }
+        if (need) {
+            // a fact about parameters alone can be asked of the callers
+            bool params = !cur_fn->is_lambda && !cur_fn->is_task;
+            for (int i = 0; i < missing.goal.n && params; i++) {
+                Bind *b = sym_bind(st, missing.goal.sym[i]);
+                params = b && b->key.nf == 0 && b->key.root->is_param && !b->key.root->is_ref && b->key.root->fn == cur_fn;
+            }
+            if (params) sb_printf(m, "\nhelp: add `requires %s` to `%s`, or test it first with `if (%s)`", need, cur_fn->name, need);
+            else sb_printf(m, "\nhelp: test it first with `if (%s)`, or state it where it becomes true: a loop's `invariant`, or the `ensures` of the function that makes the value", need);
+        }
+    }
+    if (!need) sb_printf(m, "\nhelp: %s", otherwise);
+    missing.set = false;
+}
+
+// A condition made only of comparisons joined by `&&`: when it cannot be proved, the
+// question that failed last is the part that is missing.
+static bool plain_cond(CExpr *c) {
+    return c && (c->kind == CE_CMP || (c->kind == CE_AND && plain_cond(c->a) && plain_cond(c->b)));
+}
+
+// The message for an obligation that had to be proved and was not.
+static void strict_error(Loc loc, const char *what, const char *detail) {
+    bool own = false;
+    for (Func *g = cur_fn; g; g = g->is_lambda ? g->outer : NULL) if (g->is_strict) own = true;
+    SB m = {0};
+    if (own) sb_printf(&m, "%s\nnote: `%s` is strict, so this must be proved when compiling", detail, owner_name(cur_fn));
+    else sb_printf(&m, "%s\nnote: the program is built with `--strict`, so this must be proved when compiling", detail);
+    // for an overflow the limit itself is not worth showing: the choices are
+    if (strcmp(what, "overflow") == 0)
+        explain_missing(&m, false, "if wrapping around is what is meant, use `+%`, `-%` or `*%`; if not, bound the values with a test or a `requires`");
+    else explain_missing(&m, true, "add a test, a `requires`, or an `invariant` that settles it");
+    error_at(loc, "%s", sb_str(&m));
+    free(m.data);
+}
+
 static void oblige_at(Loc loc, bool proved, const char *what, const char *detail) {
     if (recording_off) return;
     cur_total++;
-    if (proved) { cur_proved++; return; }
+    if (proved) { cur_proved++; missing.set = false; return; }
     Left l = { loc, what };
     vec_push(cur_left, l);
-    if (cur_strict)
-        error_at(loc, "%s; `%s` is strict, so this must be proved. Add a test, a `requires`, or an `invariant` that settles it", detail, owner_name(cur_fn));
+    if (cur_strict) strict_error(loc, what, detail);
+    missing.set = false;
 }
 
 static void oblige(CExpr *e, bool proved, const char *what, const char *detail) {
@@ -794,15 +1009,22 @@ static Val ev_call(State *st, CExpr *e) {
         if (f->nreq) {
             recording_off++;
             bool all = true;
+            int bad = -1;
+            Missing why = {0};
             for (int i = 0; i < f->nreq; i++) {
                 ev(&sc, f->req[i]->e, true);
-                if (!prove(&sc, f->req[i]->e)) all = false;
+                if (!prove(&sc, f->req[i]->e)) {
+                    all = false;
+                    if (bad < 0) { bad = i; if (plain_cond(f->req[i]->e)) why = missing; }
+                }
                 assume(&sc, f->req[i]->e, true);       // it holds once the call has returned: proved here, or tested there
             }
             recording_off--;
             if (!recording_off) {
                 if (!all) f->caller_unproved = true;
+                missing = why;
                 oblige_at(e->loc, all, xfmt("requires of %s", f->name), xfmt("cannot show that the `requires` of `%s` holds here", f->name));
+                if (!all && cur_strict) note_at(f->req[bad]->loc, "`%s` requires this", f->name);
             }
         }
         res = fresh_val(&sc, e->type);
@@ -864,7 +1086,8 @@ static void par_oblige(State *st, CExpr *e, Val i) {
     e->par_proved = ok;
     cur_total++;
     if (ok) cur_proved++;
-    else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the list: this index must be at least `%s` times the stripe's width, and less than one width more", e->var->name);
+    else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the list\nnote: this index must be at least `%s` times the stripe's width, and less than one width more", e->var->name);
+    missing.set = false;
 }
 
 static Val ev_intr(State *st, CExpr *e) {
@@ -1072,7 +1295,15 @@ static Val ev_binop(State *st, CExpr *e) {
     }
 }
 
+static Val ev_node(State *st, CExpr *e, bool run);
+
 static Val ev(State *st, CExpr *e, bool run) {
+    Val v = ev_node(st, e, run);
+    missing.set = false;
+    return v;
+}
+
+static Val ev_node(State *st, CExpr *e, bool run) {
     if (!e) return NOVAL;
     Type *t = e->type;
     switch (e->kind) {
@@ -1723,6 +1954,8 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         ev(st, s->e, true);
         if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
         bool ok = prove(st, s->e);
+        Missing why = {0};
+        if (!ok && plain_cond(s->e)) why = missing;
         // a test whose condition does something (prints, changes a variable) still has to run, proved or not
         if (ok && !st->dead && expr_effects(s->e)) ok = false;
         if (s->msg) {
@@ -1735,13 +1968,21 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
             if (s->stop == STOP_ASSERT) {
                 cur_total++;
                 if (ok) cur_proved++;
-                else error_at(s->loc, "cannot prove this `assert`. An `assert` must be shown true when compiling; use `check` to test it while running instead");
+                else {
+                    SB m = {0};
+                    sb_puts(&m, "cannot prove this `assert`\nnote: an `assert` must be shown true when compiling");
+                    missing = why;
+                    explain_missing(&m, true, "add a test, a `requires` or an `invariant` that settles it");
+                    sb_puts(&m, "\nhelp: or use `check` instead, which tests it while the program runs");
+                    error_at(s->loc, "%s", sb_str(&m));
+                    free(m.data);
+                }
             } else {
                 const char *what = s->stop == STOP_ENSURES ? "ensures" : s->stop == STOP_INVARIANT ? "invariant" : s->stop == STOP_DECREASES ? "decreases" : "check";
                 if (!ok && s->stop != STOP_CHECK && s->e->kind == CE_BLOCK && (s->e->index == QUANT_ALL || s->e->index == QUANT_ANY))
                     warn_at(s->loc, "this `%s` could not be proved, so the program tests it with a loop every time it gets here", s->e->index == QUANT_ALL ? "forall" : "exists");
                 if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }
-                else oblige_at(s->loc, ok, what, xfmt("cannot show that this `%s` holds", what));
+                else { missing = why; oblige_at(s->loc, ok, what, xfmt("cannot show that this `%s` holds", what)); }
             }
         }
         assume(st, s->e, true);
@@ -1877,7 +2118,7 @@ void prove_program(void) {
                 r->proved++;
                 gone[nd->left_idx] = true;
             } else if (nd->strict) {
-                error_at(nd->loc, "%s; `%s` is strict, so this must be proved. Add a test, a `requires`, or an `invariant` that settles it", nd->detail, f->name);
+                error_at(nd->loc, "%s\nnote: `%s` is strict, so this must be proved when compiling\nhelp: add a test, a `requires`, or an `invariant` that settles it", nd->detail, f->name);
             }
         }
         int m = 0;

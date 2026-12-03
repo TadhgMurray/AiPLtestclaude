@@ -1,0 +1,29 @@
+// Parallel code: what two tasks could change at the same moment, and where.
+int counter_g = 0;
+
+void bump() { counter_g += 1; }
+
+int main() {
+    int[] xs = [1, 2, 3, 4];
+    int total = 0;
+    parallel for x in xs {
+        total += x;
+    }
+    int[] out = [0, 0, 0, 0];
+    parallel for i, x in xs {
+        out[0] = x;
+    }
+    parallel for i in 1..4 {
+        out[i] = out[i - 1] + 1;
+    }
+    parallel for x in xs {
+        bump();
+    }
+    int n = 0;
+    parallel {
+        xs = [1, 2, 3];
+        n = len(xs);
+    }
+    print(total + n);
+    return 0;
+}

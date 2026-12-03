@@ -1,0 +1,11 @@
+x_parallel_block_shared.csafe:7:17: error: `xs` is changed by one statement of this `parallel` block and used by another
+  |
+7 |         n = len(xs); // ERROR
+  |                 ^^
+  = note: the statements run at the same time, so they must use different variables
+x_parallel_block_shared.csafe:6:9: note: `xs` is changed here
+  |
+6 |         xs = [1, 2, 3];
+  |         ^^
+
+csafe: 1 error

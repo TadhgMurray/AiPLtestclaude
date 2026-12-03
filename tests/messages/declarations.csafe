@@ -1,0 +1,36 @@
+// Rules about names and values: each message points at the earlier declaration it is about.
+int limit_g = 10;
+
+int twice(int n) {
+    return n * 2;
+}
+
+int twice(float n) {
+    return 2;
+}
+
+int bump(int n) {
+    n += 1;
+    return n;
+}
+
+int sign(int n) {
+    if (n > 0) { return 1; }
+}
+
+int main() {
+    int total = 0;
+    for i in 0..3 {
+        int total = i;
+        print(total);
+    }
+    fixed int limit = 10;
+    limit = 20;
+    int x;
+    if (total > 3) { x = 1; }
+    print(x);
+    int twice = 4;
+    int limit_g = 5;
+    1 + 2;
+    return 0;
+}

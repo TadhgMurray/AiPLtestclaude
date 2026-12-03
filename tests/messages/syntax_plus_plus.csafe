@@ -1,0 +1,6 @@
+// A habit from another language, or a slip: the message says what to write here.
+int main() {
+    int i = 0;
+    int j = i++;
+    return j;
+}

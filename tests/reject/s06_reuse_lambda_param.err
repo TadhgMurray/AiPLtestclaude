@@ -1,0 +1,12 @@
+s06_reuse_lambda_param.csafe:4:20: error: `k` is already declared
+  |
+4 |     fixed f = (int k) => k + 1; // ERROR
+  |                    ^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s06_reuse_lambda_param.csafe:3:15: note: `k` is declared here
+  |
+3 |     fixed int k = 2;
+  |               ^
+
+csafe: 1 error

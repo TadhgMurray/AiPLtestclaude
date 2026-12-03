@@ -1,0 +1,6 @@
+syntax_unclosed_text.csafe:3:11: error: this text is not closed before the end of the line
+  |
+3 |     print("hello);
+  |           ^^^^^^^^
+
+csafe: 1 error

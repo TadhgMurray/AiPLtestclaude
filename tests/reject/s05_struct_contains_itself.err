@@ -1,0 +1,7 @@
+s05_struct_contains_itself.csafe:2:8: error: the struct `Node` contains itself directly, which would need endless space
+  |
+2 | struct Node { int value; Node next; } // ERROR
+  |        ^^^^
+  = help: hold it in a list, or make it a class
+
+csafe: 1 error

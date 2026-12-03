@@ -238,7 +238,13 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
         ReduceVar *r = &rv[k];
         FnCtx *owner = NULL;
         CVar *v = lookup_local(ctx, r->name, &owner);
-        if (!v) { error_at(r->loc, "there is no variable named `%s` to combine into; declare it before the loop", r->name); return NULL; }
+        if (!v) {
+            near_start(r->name);
+            near_locals(ctx);
+            const char *near = near_help();
+            error_at(r->loc, "there is no variable named `%s` to combine into%s", r->name, near[0] ? near : "\nhelp: declare it before the loop");
+            return NULL;
+        }
         for (int q = 0; q < nred; q++)
             if (reds[q].place->var->name == v->name) { error_at(r->loc, "`%s` is listed twice in `reduce`", r->name); return NULL; }
         CExpr *place = read_var(ctx, v, owner, r->loc);
@@ -403,7 +409,7 @@ static CVar *par_loop(FnCtx *ctx, ForVars *fv, Expr *iter_ast, Loc loc, ReduceVa
 }
 
 void check_parallel_for(FnCtx *ctx, Stmt *s) {
-    if (s->is_ref) { error_at(s->loc, "`parallel for` cannot be `for ref`; change the list by position instead: `for i, x in xs { xs[i] = ...; }`"); return; }
+    if (s->is_ref) { error_at(s->loc, "`parallel for` cannot be `for ref`\nhelp: change the list by position instead: `for i, x in xs { xs[i] = ...; }`"); return; }
     push_scope(ctx);
     par_loop(ctx, &s->fv, s->iter, s->loc, s->reduces, s->nreduces, s, NULL, NULL);
     pop_scope(ctx);
@@ -883,11 +889,14 @@ static void analyze_region(Region *r) {
             if (w->kind != 1) continue;
             if (!w->own || !width_ok(w->width)) {
                 if (w->nsteps == 0)
-                    error_at(w->loc, "every pass of this parallel loop would change `%s`; give each pass its own variable inside the loop, or combine results with `reduce (%s: ...)`", w->outer->name, w->outer->name);
+                {
+                    error_at(w->loc, "every pass of this parallel loop would change `%s`\nnote: the passes run at the same time, so they cannot share a variable that changes\nhelp: give each pass its own variable inside the loop, or combine results with `reduce (%s: ...)`", w->outer->name, w->outer->name);
+                    note_at(w->outer->loc, "`%s` is declared outside the loop, here", w->outer->name);
+                }
                 else if (w->nstatic < w->nsteps && w->steps[w->nstatic]->kind == CE_MAP_GET)
-                    error_at(w->loc, "two passes of this parallel loop could change the map `%s` at the same time; build a list by position instead, or keep the map in a `Mutex`", w->outer->name);
+                    error_at(w->loc, "two passes of this parallel loop could change the map `%s` at the same time\nhelp: build a list by position instead, or keep the map in a `Mutex`", w->outer->name);
                 else
-                    error_at(w->loc, "two passes of this parallel loop could change the same part of `%s`; a pass may change only the element at its own position, as in `%s[i]` with `for i, x in ...`", w->outer->name, w->outer->name);
+                    error_at(w->loc, "two passes of this parallel loop could change the same part of `%s`\nnote: a pass may change only the element at its own position, as in `%s[i]` with `for i, x in ...`", w->outer->name, w->outer->name);
                 return;
             }
         }
@@ -900,9 +909,10 @@ static void analyze_region(Region *r) {
                 if (a->kind == 2 && a->nsteps == a->nstatic && a->nsteps <= w->nstatic) continue;     // the length does not change
                 if (same_own(a, w)) continue;
                 if (a->kind == 1)
-                    error_at(a->loc, "two passes of this parallel loop could change the same part of `%s`: it is reached here by a different index than on line %d", a->outer->name, w->loc.line);
+                    error_at(a->loc, "two passes of this parallel loop could change the same part of `%s`\nnote: it is reached here by a different index than in the other place", a->outer->name);
                 else
-                    error_at(a->loc, "this uses `%s` while other passes of the parallel loop are changing it (line %d); a pass may only use the element at its own position", a->outer->name, w->loc.line);
+                    error_at(a->loc, "this uses `%s` while other passes of the parallel loop are changing it\nnote: a pass may only use the element at its own position", a->outer->name);
+                note_at(w->loc, "`%s` is changed here", a->outer->name);
                 return;
             }
         }
@@ -914,8 +924,9 @@ static void analyze_region(Region *r) {
                 Access *a = &accs.data[k];
                 if (a->outer != w->outer || a->task == w->task || diverge(a, w)) continue;
                 if (a->kind == 1 && k < i) continue;      // reported from the other side
-                error_at(a->loc, "`%s` is changed by one statement of this `parallel` block (line %d) and %s by another; the statements run at the same time, so they must use different variables",
-                         a->outer->name, w->loc.line, a->kind == 1 ? "changed" : "used");
+                error_at(a->loc, "`%s` is changed by one statement of this `parallel` block and %s by another\nnote: the statements run at the same time, so they must use different variables",
+                         a->outer->name, a->kind == 1 ? "changed" : "used");
+                note_at(w->loc, "`%s` is changed here", a->outer->name);
                 return;
             }
         }
@@ -972,7 +983,7 @@ void note_contract_cond(CExpr *c, const char *what) {
 static void cond_fail(Loc loc, const char *why) {
     if (cond_bad) return;
     cond_bad = true;
-    error_at(loc, "a contract must not change anything, but this %s. The compiler leaves a proved `%s` out of the program, so its condition must have no effect", why, cond_kind);
+    error_at(loc, "a contract must not change anything, but this %s\nnote: the compiler leaves a proved `%s` out of the program, so its condition must have no effect", why, cond_kind);
 }
 
 static void cond_locals_in(CStmt **ss, int n);
@@ -1170,7 +1181,7 @@ void check_parallel_regions(void) {
         for (int k = 0; k < r->ntasks && !bad; k++) {
             Func *t = r->tasks[k];
             if (t->effects & (EFF_GLOBAL | EFF_HEAP)) {
-                error_at(t->eff_loc, "in parallel code, this %s; two tasks could do that at the same moment", t->eff_what);
+                error_at(t->eff_loc, "in parallel code, this %s\nnote: two tasks could do that at the same moment", t->eff_what);
                 bad = true;
             }
         }

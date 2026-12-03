@@ -1,0 +1,7 @@
+s06_global_uses_later_global.csafe:2:21: error: the global `second_g` is used here before its own starting value is set
+  |
+2 | fixed int first_g = second_g + 1; // ERROR
+  |                     ^^^^^^^^
+  = note: a global's starting value may use only the globals declared before it
+
+csafe: 1 error

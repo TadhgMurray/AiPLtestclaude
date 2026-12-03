@@ -1,0 +1,2 @@
+// A program needs a place to start.
+int helper() { return 1; }

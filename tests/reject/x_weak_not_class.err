@@ -1,0 +1,7 @@
+x_weak_not_class.csafe:3:15: error: the type of a `weak` field must be `SomeClass?`, not `int?`
+  |
+3 |     weak int? count; // ERROR
+  |               ^^^^^
+  = note: a `weak` field refers to a class instance that may be gone, and reads as `none` once it is
+
+csafe: 1 error

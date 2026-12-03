@@ -1,0 +1,6 @@
+s03_name_uppercase_variable.csafe:3:15: error: the name `Count` must start with a lowercase letter; only types and enum cases are capitalized
+  |
+3 |     fixed int Count = 0; // ERROR
+  |               ^^^^^
+
+csafe: 1 error

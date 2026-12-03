@@ -1,0 +1,6 @@
+s05_class_fixed_field_assign.csafe:9:7: error: cannot assign to the field `owner`: it is fixed
+  |
+9 |     a.owner = "bob"; // ERROR
+  |       ^^^^^
+
+csafe: 1 error

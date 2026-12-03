@@ -166,11 +166,11 @@ void check_foreign_signature(Func *f) {
         CVar *p = f->params[i];
         if (p->type->kind == TY_ERROR) continue;
         if (!crossable(p->type, d->foreign, p->is_ref, false))
-            error_at(p->loc, "a %s%s parameter cannot be handed to %s; numbers, `bool`, `string`, lists of numbers and the import's own types can",
+            error_at(p->loc, "a %s%s parameter cannot be handed to %s\nnote: numbers, `bool`, `string`, lists of numbers and the import's own types can",
                      p->is_ref ? "`ref` " : "", type_str(p->type), lang);
     }
     if (f->ret != t_void && f->ret->kind != TY_ERROR && !crossable(f->ret, d->foreign, false, true))
-        error_at(d->loc, "a foreign function cannot give back a `%s` from %s; numbers, `bool`, `string` and the import's own types can", type_str(f->ret), lang);
+        error_at(d->loc, "a foreign function cannot give back a `%s` from %s\nnote: numbers, `bool`, `string` and the import's own types can", type_str(f->ret), lang);
     if (d->tmpl) {
         // every $n in the expression must name a parameter
         int first = d->recv_type ? 0 : 1, last = d->recv_type ? f->nparams - 1 : f->nparams;
@@ -219,7 +219,7 @@ static CExpr *py_arg(FnCtx *ctx, Expr *a) {
     CExpr *v = check_expr(ctx, a, NULL);
     if (v->type->kind == TY_ERROR) return v;
     CExpr *p = py_from(ctx, v, a->loc);
-    if (!p) { error_at(a->loc, "a `%s` cannot be handed to Python; numbers, `bool`, text, lists, maps, tuples and `none` can", type_str(v->type)); return v; }
+    if (!p) { error_at(a->loc, "a `%s` cannot be handed to Python\nnote: numbers, `bool`, text, lists, maps, tuples and `none` can", type_str(v->type)); return v; }
     return p;
 }
 
@@ -271,7 +271,7 @@ CExpr *py_binary(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     default: break;
     }
     if (op < 0) {
-        error_at(loc, "`%s` cannot be used on Python values; convert them first, as in `int(x)`", tok_name((Tok)tok));
+        error_at(loc, "`%s` cannot be used on Python values\nhelp: convert them first, as in `int(x)`", tok_name((Tok)tok));
         return ce_new(CE_INT, t_error, loc);
     }
     CExpr *e = ce_intr(cmp ? I_PY_CMP : I_PY_BINOP, cmp ? t_bool : t_py, loc, 2, a, b);

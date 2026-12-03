@@ -1,0 +1,11 @@
+s05_class_override_missing.csafe:9:12: error: `sound` replaces a method inherited from `Animal`
+  |
+9 |     string sound() { return "woof"; } // ERROR
+  |            ^^^^^
+  = help: if that is meant, mark it `override`; if not, give it another name
+s05_class_override_missing.csafe:3:12: note: the inherited method is declared here
+  |
+3 |     string sound() {
+  |            ^^^^^
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+syntax_unclosed_brace.csafe:2:12: error: this `{` is never closed
+  |
+2 | int main() {
+  |            ^
+
+csafe: 1 error

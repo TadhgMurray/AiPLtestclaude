@@ -1,0 +1,7 @@
+s07_ref_global.csafe:9:14: error: the global `counter` cannot be passed with `ref`
+  |
+9 |     bump(ref counter); // ERROR
+  |              ^^^^^^^
+  = help: copy it into a local variable first
+
+csafe: 1 error

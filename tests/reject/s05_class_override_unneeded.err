@@ -1,0 +1,6 @@
+s05_class_override_unneeded.csafe:9:21: error: `fetch` is marked `override` but no parent class has a method with that name
+  |
+9 |     override string fetch() { return "ball"; } // ERROR
+  |                     ^^^^^
+
+csafe: 1 error

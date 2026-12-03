@@ -1,0 +1,7 @@
+syntax_switch.csafe:4:15: error: expected `;` at the end of the statement
+  |
+4 |     switch (x) {
+  |               ^
+  = help: choosing between cases is written `case (value) { | pattern => ... }`
+
+csafe: 1 error

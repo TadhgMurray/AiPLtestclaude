@@ -1,0 +1,6 @@
+s07_void_returns_value.csafe:3:5: error: this function returns nothing (`void`), so `return` cannot have a value
+  |
+3 |     return 1; // ERROR
+  |     ^^^^^^
+
+csafe: 1 error

@@ -68,6 +68,13 @@ typedef struct FnCtx {
 extern Module *prelude;
 
 // ---- check_decl.c
+// Names to offer when one is not found (between near_start and near_help, see util.h).
+void near_syms(Module *m, int kinds, bool own);     // kinds: bit 0 functions, 1 types, 2 globals, 3 modules
+void near_cases(Module *m);
+void near_members(Type *t, int what);               // what: bit 0 fields, bit 1 methods
+void near_builtin_methods(const char *kind);
+void near_locals(FnCtx *ctx);
+const char *member_help(Type *t, const char *name);     // ends the search: the closest name, or `len(...)`
 Sym *mod_lookup(Module *m, const char *name);
 Sym *mod_lookup_own(Module *m, const char *name);
 Type *resolve_type(Module *m, TBind *tb, TypeExpr *te);

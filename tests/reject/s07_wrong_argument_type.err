@@ -1,0 +1,10 @@
+s07_wrong_argument_type.csafe:7:18: error: the argument for `b` needs `int`, but this is `string`
+  |
+7 |     print(add(1, "2")); // ERROR
+  |                  ^^^
+s07_wrong_argument_type.csafe:2:20: note: the parameter `b` is declared here
+  |
+2 | int add(int a, int b) {
+  |                    ^
+
+csafe: 1 error

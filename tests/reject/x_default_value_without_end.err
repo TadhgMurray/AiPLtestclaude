@@ -1,0 +1,7 @@
+x_default_value_without_end.csafe:3:8: error: the default value of the field `s` makes another `S`, which needs that default again, without end
+  |
+3 |     S? s = S{}; // ERROR
+  |        ^
+  = help: make the field a `S?` that starts as `none`, or give it a value where the `S` is made
+
+csafe: 1 error

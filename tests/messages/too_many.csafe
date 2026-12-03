@@ -1,0 +1,28 @@
+// After twenty errors the compiler stops.
+int main() {
+    print(missing_01);
+    print(missing_02);
+    print(missing_03);
+    print(missing_04);
+    print(missing_05);
+    print(missing_06);
+    print(missing_07);
+    print(missing_08);
+    print(missing_09);
+    print(missing_10);
+    print(missing_11);
+    print(missing_12);
+    print(missing_13);
+    print(missing_14);
+    print(missing_15);
+    print(missing_16);
+    print(missing_17);
+    print(missing_18);
+    print(missing_19);
+    print(missing_20);
+    print(missing_21);
+    print(missing_22);
+    print(missing_23);
+    print(missing_24);
+    return 0;
+}

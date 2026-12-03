@@ -370,10 +370,15 @@ CExpr *coerce(FnCtx *ctx, CExpr *e, Type *to, Loc loc, const char *what) {
         error_at(loc, "%lld does not fit in `%s`", (long long)e->ival, type_str(to));
         return ce_error(loc);
     }
-    if (type_is_number(from) && type_is_number(to)) hint = xfmt("; convert it with `%s(...)`", type_str(to));
-    else if (from->kind == TY_OPT && from->elem == to) hint = "; it may be `none`, so test it first or give a fallback with `??`";
-    else if (from->kind == TY_NONE) hint = xfmt("; only a `%s?` can be `none`", type_str(to));
-    else if (to == t_string) hint = "; convert it with `string(...)`";
+    if (type_is_number(from) && type_is_number(to)) hint = xfmt("\nhelp: convert it with `%s(...)`", type_str(to));
+    else if (from->kind == TY_OPT && from->elem == to) hint = "\nnote: it may be `none`\nhelp: test it against `none` first, or give a fallback with `??`";
+    else if (from->kind == TY_NONE) hint = xfmt("\nnote: only a `%s?` can be `none`", type_str(to));
+    else if (from == t_void) hint = "\nnote: this gives no value";
+    else if (from->kind == TY_FUNC && from->nargs == 0 && from->ret == to) hint = "\nhelp: this is a function; call it with `()` to get its value";
+    else if (from == t_string && to == t_char) hint = "\nhelp: a character is written between single quotes, as in `'a'`";
+    else if (from == t_string && type_is_number(to) && e->kind != CE_STR) hint = xfmt("\nhelp: `parse_%s(...)` reads a number from text, and gives `none` when the text is not a number", type_is_float(to) ? "float" : "int");
+    else if (to == t_string) hint = "\nhelp: convert it with `string(...)`, or put it in text, as in `\"{value}\"`";
+    else if (to->kind == TY_LIST && to->elem == from) hint = "\nhelp: a list with one element is written `[value]`";
     if (what) error_at(loc, "%s needs `%s`, but this is `%s`%s", what, type_str(to), type_str(from), hint);
     else error_at(loc, "expected `%s`, but this is `%s`%s", type_str(to), type_str(from), hint);
     return ce_error(loc);
@@ -388,8 +393,8 @@ CExpr *check_cond(FnCtx *ctx, Expr *e, const char *what) {
     CExpr *c = check_expr(ctx, e, t_bool);
     if (c->type == t_bool || c->type->kind == TY_ERROR) return c;
     if (c->type->kind == TY_PY) return py_coerce(ctx, c, t_bool);       // Python's own idea of true and false
-    if (type_is_number(c->type)) error_at(e->loc, "%s must be a `bool`, but this is `%s`; a number is not a truth value, so compare it, as in `x != 0`", what, type_str(c->type));
-    else if (c->type->kind == TY_OPT) error_at(e->loc, "%s must be a `bool`, but this is `%s`; compare it with `none`", what, type_str(c->type));
+    if (type_is_number(c->type)) error_at(e->loc, "%s must be a `bool`, but this is `%s`\nhelp: a number is not a truth value, so compare it, as in `x != 0`", what, type_str(c->type));
+    else if (c->type->kind == TY_OPT) error_at(e->loc, "%s must be a `bool`, but this is `%s`\nhelp: compare it with `none`, as in `x != none`", what, type_str(c->type));
     else error_at(e->loc, "%s must be a `bool`, but this is `%s`", what, type_str(c->type));
     return ce_bool(true, e->loc);
 }
@@ -471,13 +476,14 @@ CExpr *read_var(FnCtx *ctx, CVar *v, FnCtx *owner, Loc loc) {
     }
 own:
     if (v->is_global && ctx->in_global_init && !v->ginit) {
-        error_at(loc, "the global `%s` is used here before its own starting value is set; a global's starting value may use only earlier globals", v->name);
+        error_at(loc, "the global `%s` is used here before its own starting value is set\nnote: a global's starting value may use only the globals declared before it", v->name);
         return ce_error(loc);
     }
     if (v->da >= 0 && v->fn == ctx->fn && !ctx->flow.dead) {
         uint64_t bit = 1ull << (v->da % 64);
         if (!(ctx->flow.assigned[v->da / 64] & bit)) {
-            error_at(loc, "`%s` may not have a value yet here; it must be assigned on every path before it is used", v->name);
+            error_at(loc, "`%s` may not have a value yet here\nnote: a variable must be given a value on every path before it is used", v->name);
+            note_at(v->loc, "`%s` is declared here without a value", v->name);
             ctx->flow.assigned[v->da / 64] |= bit;
         }
     }
@@ -505,7 +511,7 @@ void ctor_this_used(FnCtx *ctx, Loc loc) {
         for (int i = 0; i < c->nfield_proxy; i++) {
             CVar *p = c->field_proxy[i];
             if (p->da >= 0 && !(c->flow.assigned[p->da / 64] & (1ull << (p->da % 64)))) {
-                error_at(loc, "the object cannot be used here: its field `%s` has no value yet. A constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", p->name);
+                error_at(loc, "the object cannot be used here: its field `%s` has no value yet\nnote: a constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it", p->name);
                 return;
             }
         }
@@ -570,7 +576,7 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
             return read_var(ctx, s->global, NULL, loc);
         case SYM_FUNC: {
             if (s->func->ntparams) {
-                error_at(loc, "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", name);
+                error_at(loc, "`%s` works for any type, so it cannot be used as a value directly\nhelp: wrap it in a lambda", name);
                 return ce_error(loc);
             }
             Func *fn = func_instance(s->func, NULL, 0);
@@ -584,19 +590,24 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
             return r;
         }
         case SYM_MODULE:
-            error_at(loc, "`%s` is a module; use something from it, as in `%s.name`", name, name);
+            error_at(loc, "`%s` is a module, not a value\nhelp: use something from it, as in `%s.name`", name, name);
             return ce_error(loc);
         default: break;
         }
     }
     for (FnCtx *c = ctx; c; c = c->outer)
         if (c->this_type && find_method(c->this_type, name)) {
-            error_at(loc, "`%s` is a method; call it with `(...)`, or wrap it in a lambda to use it as a value", name);
+            error_at(loc, "`%s` is a method, not a value\nhelp: call it with `(...)`, or wrap it in a lambda to use it as a value", name);
             return ce_error(loc);
         }
     if (strcmp(name, "print") == 0 || strcmp(name, "len") == 0 || strcmp(name, "write") == 0)
-        error_at(loc, "`%s` is built in and can only be called; wrap it in a lambda to use it as a value", name);
-    else error_at(loc, "there is no variable or function named `%s` here", name);
+        error_at(loc, "`%s` is built in and can only be called\nhelp: wrap it in a lambda to use it as a value", name);
+    else {
+        near_start(name);
+        near_locals(ctx);
+        near_syms(ctx->mod, 13, false);
+        error_at(loc, "there is no variable or function named `%s` here%s", name, near_help());
+    }
     return ce_error(loc);
 }
 
@@ -619,16 +630,17 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         for (int i = 0; i < ctx->cap_inner.len; i++)
             if (ctx->cap_inner.data[i] == v && !v->is_ref) {
                 if (ctx->is_task) error_at(loc, "cannot %s `%s` in a parallel task: it was narrowed or copied in from outside", what, v->name);
-                else error_at(loc, "cannot %s `%s`: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
+                else error_at(loc, "cannot %s `%s` inside a lambda\nnote: a lambda gets its own copy of the variables around it and cannot change them", what, v->name);
                 return false;
             }
         if (v->locked) { error_at(loc, "cannot %s `%s` while a `for` loop is going through it", what, v->name); return false; }
         if (v->is_param && !v->is_ref) {
-            error_at(loc, "cannot %s `%s`: a parameter is fixed. Copy it into a local variable, or declare it `ref` to change the caller's variable", what, v->name);
+            error_at(loc, "cannot %s `%s`: a parameter is fixed\nhelp: copy it into a local variable, or declare the parameter `ref` to change the caller's variable", what, v->name);
             return false;
         }
         if (v->is_fixed && !(direct && v->da >= 0)) {
             error_at(loc, "cannot %s `%s`: it is fixed", what, v->name);
+            note_at(v->loc, "`%s` is declared here, and keeps the first value it is given", v->name);
             return false;
         }
         if (v->is_tmp && !v->is_global && !v->alias) { /* compiler temporaries are private */ }
@@ -651,7 +663,7 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         return require_writable(ctx, p->a, loc, what, false);
     }
     case CE_INDEX:
-        if (p->a->type == t_string) { error_at(loc, "text cannot be changed in place; build a new string instead"); return false; }
+        if (p->a->type == t_string) { error_at(loc, "text cannot be changed in place\nhelp: build a new string instead"); return false; }
         return require_writable(ctx, p->a, loc, what, false);
     case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
         return require_writable(ctx, p->a, loc, what, false);
@@ -659,6 +671,18 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
         if (p->type->kind != TY_ERROR) error_at(loc, "cannot %s this: it is a temporary value, not a variable", what);
         return false;
     }
+}
+
+// The extra line for a field or method that does not exist: `len(...)` when the name is
+// another language's word for the length of a list, string, map or set, and otherwise the
+// closest of the names offered since near_start.
+const char *member_help(Type *t, const char *name) {
+    const char *near = near_help();
+    if ((t->kind == TY_LIST || t->kind == TY_EMPTY_LIST || t->kind == TY_STRING || t->kind == TY_MAP || t->kind == TY_SET) &&
+        (strcmp(name, "length") == 0 || strcmp(name, "size") == 0 || strcmp(name, "count") == 0 || strcmp(name, "len") == 0))
+        return "\nhelp: the number of elements is `len(...)`, as in `len(xs)`";
+    if (t->kind == TY_ENUM) return "\nhelp: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`";
+    return near;
 }
 
 CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
@@ -676,18 +700,24 @@ CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
             return field_read(base, idx, f->type, loc);
         }
         if (find_method(bt, name)) {
-            error_at(loc, "`%s` is a method of `%s`; call it with `(...)`", name, type_str(bt));
+            error_at(loc, "`%s` is a method of `%s`, not a field\nhelp: call it with `(...)`", name, type_str(bt));
             return ce_error(loc);
         }
-        error_at(loc, "`%s` has no field named `%s`", type_str(bt), name);
+        near_start(name);
+        near_members(bt, 3);
+        error_at(loc, "`%s` has no field named `%s`%s", type_str(bt), name, near_help());
+        note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
         return ce_error(loc);
     }
     if (bt->kind == TY_OPT && (bt->elem->kind == TY_STRUCT || bt->elem->kind == TY_CLASS)) {
-        error_at(loc, "this `%s` may be `none`; test it against `none` before using `.%s`", type_str(bt), name);
+        error_at(loc, "this `%s` may be `none`, so `.%s` cannot be used on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt), name);
         return ce_error(loc);
     }
     if (bt->kind == TY_INTERFACE) error_at(loc, "an interface has methods only; `%s` has no field `%s`", type_str(bt), name);
-    else error_at(loc, "a `%s` has no field named `%s`", type_str(bt), name);
+    else {
+        near_start(name);
+        error_at(loc, "a `%s` has no field named `%s`%s", type_str(bt), name, member_help(bt, name));
+    }
     return ce_error(loc);
 }
 
@@ -738,7 +768,12 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             if (e->a->kind == E_IDENT && is_module_name(ctx, e->a) && e->op != 1) {
                 Sym *ms = mod_lookup(ctx->mod, e->a->name);
                 Sym *s = mod_lookup_own(ms->module, e->name);
-                if (!s || s->imported || s->kind == SYM_MODULE) { error_at(loc, "the module `%s` has nothing named `%s`", e->a->name, e->name); return ce_error(loc); }
+                if (!s || s->imported || s->kind == SYM_MODULE) {
+                    near_start(e->name);
+                    near_syms(ms->module, 15, true);
+                    error_at(loc, "the module `%s` has nothing named `%s`%s", e->a->name, e->name, near_help());
+                    return ce_error(loc);
+                }
                 if (s->is_private) { error_at(loc, "`%s` is private to the module `%s`", e->name, e->a->name); return ce_error(loc); }
                 if (s->kind == SYM_GLOBAL) return read_var(ctx, s->global, NULL, loc);
                 if (s->kind == SYM_FUNC) {
@@ -812,9 +847,9 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
             return g;
         }
         check_expr(ctx, e->b, NULL);
-        if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`; test it against `none` before indexing", type_str(bt));
-        else if (bt->kind == TY_SET) error_at(loc, "a set has no positions; use `x in s` to test membership");
-        else if (bt->kind == TY_TUPLE) error_at(loc, "use `.0`, `.1`, ... to pick a part of a tuple");
+        if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`, so it cannot be indexed yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt));
+        else if (bt->kind == TY_SET) error_at(loc, "a set has no positions, so it cannot be indexed\nhelp: use `x in s` to test whether a value is in it");
+        else if (bt->kind == TY_TUPLE) error_at(loc, "a tuple is not indexed with `[...]`\nhelp: use `.0`, `.1`, ... to pick a part of a tuple");
         else error_at(loc, "a `%s` cannot be indexed", type_str(bt));
         return ce_error(loc);
     }
@@ -889,7 +924,7 @@ static CExpr *equality(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     r = adapt_literal(ctx, r, l->type);
     Type *u = unify_types(l->type, r->type);
     if (!u) {
-        error_at(loc, "cannot compare `%s` with `%s`", type_str(l->type), type_str(r->type));
+        error_at(loc, "cannot compare `%s` with `%s`\nnote: only two values of the same type can be compared", type_str(l->type), type_str(r->type));
         return ce_bool(false, loc);
     }
     if (u->kind == TY_EMPTY_LIST || u->kind == TY_EMPTY_BRACES) return ce_bool(!ne, loc);
@@ -905,7 +940,7 @@ static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     if (!u || !type_is_ordered(u) || u->kind == TY_PARAM) {
         if (l->type->kind != TY_ERROR && r->type->kind != TY_ERROR) {
             if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order", op_text(tok), type_str(u));
-            else error_at(loc, "cannot compare `%s` with `%s`", type_str(l->type), type_str(r->type));
+            else error_at(loc, "cannot compare `%s` with `%s`\nnote: only two values of the same type can be compared", type_str(l->type), type_str(r->type));
         }
         return ce_bool(false, loc);
     }
@@ -955,7 +990,7 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     if (tok == T_PLUS) {
         if (lt == t_string && rt == t_string) return ce_intr(I_STR_CONCAT, t_string, loc, 2, l, r);
         if (lt == t_string || rt == t_string) {
-            error_at(loc, "`+` joins two strings, but the other side is `%s`; use `\"...{value}...\"` or `string(value)`", type_str(lt == t_string ? rt : lt));
+            error_at(loc, "`+` joins two strings, but the other side is `%s`\nhelp: put the value in the text, as in `\"total: {value}\"`, or convert it with `string(value)`", type_str(lt == t_string ? rt : lt));
             return ce_error(loc);
         }
         if ((lt->kind == TY_LIST || lt->kind == TY_EMPTY_LIST) && (rt->kind == TY_LIST || rt->kind == TY_EMPTY_LIST)) {
@@ -982,14 +1017,18 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     bool wrapping = tok == T_PLUSW || tok == T_MINUSW || tok == T_STARW;
     bool bitop = tok == T_AMP || tok == T_PIPE || tok == T_CARET;
     if (!type_is_number(lt) || !type_is_number(rt)) {
-        error_at(loc, "`%s` cannot be used on `%s` and `%s`", op_text(tok), type_str(lt), type_str(rt));
+        Type *opt = lt->kind == TY_OPT && type_is_number(lt->elem) ? lt : rt->kind == TY_OPT && type_is_number(rt->elem) ? rt : NULL;
+        if (opt)
+            error_at(loc, "`%s` cannot be used on a value that may be `none`\nnote: the %s side is `%s`: a number, or `none`\nhelp: test it against `none` first, or give a fallback, as in `(x ?? 0)`",
+                     op_text(tok), opt == lt ? "left" : "right", type_str(opt));
+        else error_at(loc, "`%s` cannot be used on `%s` and `%s`\nnote: it works on two numbers of the same kind", op_text(tok), type_str(lt), type_str(rt));
         return ce_error(loc);
     }
     l = adapt_literal(ctx, l, rt);
     r = adapt_literal(ctx, r, l->type);
     Type *u = unify_types(l->type, r->type);
     if (!u) {
-        error_at(loc, "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`; convert one, as in `%s(...)`",
+        error_at(loc, "`%s` needs both sides to be the same kind of number, but they are `%s` and `%s`\nhelp: convert one, as in `%s(...)`",
                  op_text(tok), type_str(lt), type_str(rt), type_str(lt));
         return ce_error(loc);
     }
@@ -1052,7 +1091,7 @@ static CExpr *check_binary(FnCtx *ctx, Expr *e, Type *expected) {
         if (l->type->kind == TY_ERROR) { check_expr(ctx, e->b, NULL); return l; }
         if (l->type->kind == TY_NONE) return check_expr(ctx, e->b, expected);
         if (l->type->kind != TY_OPT) {
-            error_at(loc, "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`", type_str(l->type));
+            error_at(loc, "`??` gives a fallback for a value that may be `none`, but the left side is a plain `%s`\nhelp: a plain value is never `none`, so the fallback can be removed", type_str(l->type));
             check_expr(ctx, e->b, NULL);
             return ce_error(loc);
         }
@@ -1168,7 +1207,7 @@ static bool fmt_ok(const char *f, Type *t, Loc loc) {
         has_prec = true;
     }
     if (*p == 'x') { p++; has_x = true; }
-    if (*p) { error_at(loc, "`%s` is not a format; use a width like `8`, decimal places like `.2`, or `x` for hexadecimal", f); return false; }
+    if (*p) { error_at(loc, "`%s` is not a format\nhelp: use a width like `8`, decimal places like `.2`, or `x` for hexadecimal", f); return false; }
     if (has_prec && !type_is_number(t)) { error_at(loc, "the format `%s` sets decimal places, which needs a number, but this is `%s`", f, type_str(t)); return false; }
     if (has_x && !type_is_int(t)) { error_at(loc, "the format `x` needs a whole number, but this is `%s`", type_str(t)); return false; }
     return true;
@@ -1212,7 +1251,7 @@ static CExpr *check_list_lit(FnCtx *ctx, Expr *e, Type *expected) {
         if (!want) {
             Type *n = i == 0 ? l->args[0]->type : unify_types(u, l->args[i]->type);
             if (!n) {
-                error_at(e->items[i]->loc, "this element is `%s`, but the ones before it are `%s`; a list holds one type", type_str(l->args[i]->type), type_str(u));
+                error_at(e->items[i]->loc, "this element is `%s`, but the ones before it are `%s`\nnote: a list holds values of one type", type_str(l->args[i]->type), type_str(u));
                 l->type = t_error;
                 return l;
             }
@@ -1221,7 +1260,7 @@ static CExpr *check_list_lit(FnCtx *ctx, Expr *e, Type *expected) {
     }
     if (!u || u->kind == TY_NONE || u->kind == TY_EMPTY_LIST || u->kind == TY_EMPTY_BRACES) {
         if (u && u->kind == TY_ERROR) { l->type = t_error; return l; }
-        error_at(loc, "cannot work out what this list holds; write the variable's type");
+        error_at(loc, "cannot work out what this list holds\nhelp: write the variable's type, as in `int[] xs = [];`");
         l->type = t_error;
         return l;
     }
@@ -1269,7 +1308,7 @@ static CExpr *check_braces(FnCtx *ctx, Expr *e, Type *expected) {
     if (uk->kind == TY_ERROR || (is_map && uv->kind == TY_ERROR)) { m->type = t_error; return m; }
     if (uk->kind == TY_NONE || uk->kind == TY_EMPTY_LIST || uk->kind == TY_EMPTY_BRACES || uk == t_void ||
         (is_map && (uv->kind == TY_NONE || uv->kind == TY_EMPTY_LIST || uv->kind == TY_EMPTY_BRACES || uv == t_void))) {
-        error_at(loc, "cannot work out what this %s holds; write the variable's type", is_map ? "map" : "set");
+        error_at(loc, "cannot work out what this %s holds\nhelp: write the variable's type", is_map ? "map" : "set");
         m->type = t_error;
         return m;
     }

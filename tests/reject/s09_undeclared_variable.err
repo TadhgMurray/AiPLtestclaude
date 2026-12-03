@@ -1,0 +1,6 @@
+s09_undeclared_variable.csafe:3:11: error: there is no variable or function named `nope` here
+  |
+3 |     print(nope); // ERROR
+  |           ^^^^
+
+csafe: 1 error

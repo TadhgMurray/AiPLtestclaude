@@ -1,0 +1,10 @@
+s04_push_on_fixed_list.csafe:4:5: error: cannot call `push` on `xs`: it is fixed
+  |
+4 |     xs.push(2); // ERROR
+  |     ^^
+s04_push_on_fixed_list.csafe:3:17: note: `xs` is declared here, and keeps the first value it is given
+  |
+3 |     fixed int[] xs = [1];
+  |                 ^^
+
+csafe: 1 error

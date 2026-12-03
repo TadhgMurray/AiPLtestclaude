@@ -1,0 +1,7 @@
+syntax_let.csafe:3:5: error: `let` is not a type
+  |
+3 |     let x = 5;
+  |     ^^^
+  = help: a variable starts with its type, as in `int x = 5;`, or with `var` to take the type from the value
+
+csafe: 1 error

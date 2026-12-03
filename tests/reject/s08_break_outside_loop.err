@@ -1,0 +1,6 @@
+s08_break_outside_loop.csafe:3:5: error: `break` outside a loop
+  |
+3 |     break; // ERROR
+  |     ^^^^^
+
+csafe: 1 error

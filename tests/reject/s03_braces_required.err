@@ -1,0 +1,6 @@
+s03_braces_required.csafe:4:16: error: the body of `if` must be in `{ }`
+  |
+4 |     if (n > 0) print("positive"); // ERROR
+  |                ^^^^^
+
+csafe: 1 error

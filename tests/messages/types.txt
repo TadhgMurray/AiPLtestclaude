@@ -1,0 +1,124 @@
+types.csafe:13:25: error: the returned value needs `string`, but this is `int`
+   |
+13 |     if (n > 0) { return n; }
+   |                         ^
+   = help: convert it with `string(...)`, or put it in text, as in `"{value}"`
+types.csafe:12:1: note: `name` is declared to return `string`
+   |
+12 | string name(int n) {
+   | ^^^^^^
+
+types.csafe:23:17: error: `count` needs `int`, but this is `string`
+   |
+23 |     int count = "three";
+   |                 ^^^^^^^
+
+types.csafe:24:14: error: `c` needs `char`, but this is `string`
+   |
+24 |     char c = "x";
+   |              ^^^
+   = help: a character is written between single quotes, as in `'a'`
+
+types.csafe:26:17: error: `whole` needs `int`, but this is `float`
+   |
+26 |     int whole = ratio;
+   |                 ^^^^^
+   = help: convert it with `int(...)`
+
+types.csafe:28:16: error: `sure` needs `int`, but this is `int?`
+   |
+28 |     int sure = maybe;
+   |                ^^^^^
+   = note: it may be `none`
+   = help: test it against `none` first, or give a fallback with `??`
+
+types.csafe:29:17: error: `plain` needs `int`, but this is `none`
+   |
+29 |     int plain = none;
+   |                 ^^^^
+   = note: only a `int?` can be `none`
+
+types.csafe:30:19: error: `nothing` needs `int`, but this is `void`
+   |
+30 |     int nothing = hello();
+   |                   ^^^^^
+   = note: this gives no value
+
+types.csafe:31:17: error: `later` needs `int`, but this is `() => int`
+   |
+31 |     int later = now;
+   |                 ^^^
+   = help: this is a function; call it with `()` to get its value
+
+types.csafe:32:18: error: `many` needs `int[]`, but this is `int`
+   |
+32 |     int[] many = 4;
+   |                  ^
+   = help: a list with one element is written `[value]`
+
+types.csafe:33:19: error: `text` needs `string`, but this is `int`
+   |
+33 |     string text = 12;
+   |                   ^^
+   = help: convert it with `string(...)`, or put it in text, as in `"{value}"`
+
+types.csafe:34:11: error: `add` takes 2 arguments, but 1 was given
+   |
+34 |     print(add(1));
+   |           ^^^
+types.csafe:4:5: note: `add` is declared here
+  |
+4 | int add(int a, int b) {
+  |     ^^^
+
+types.csafe:35:18: error: the argument for `b` needs `int`, but this is `string`
+   |
+35 |     print(add(1, "two"));
+   |                  ^^^^^
+types.csafe:4:20: note: the parameter `b` is declared here
+  |
+4 | int add(int a, int b) {
+  |                    ^
+
+types.csafe:36:25: error: the argument for `label` needs `string`, but this is `int`
+   |
+36 |     print(first([1, 2], 3));
+   |                         ^
+   = help: convert it with `string(...)`, or put it in text, as in `"{value}"`
+types.csafe:17:28: note: the parameter `label` is declared here
+   |
+17 | int first(int[] xs, string label) requires len(xs) > 0 {
+   |                            ^^^^^
+
+types.csafe:37:17: error: `+` cannot be used on a value that may be `none`
+   |
+37 |     print(maybe + 1);
+   |                 ^
+   = note: the left side is `int?`: a number, or `none`
+   = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
+
+types.csafe:38:19: error: `+` joins two strings, but the other side is `int`
+   |
+38 |     print("n is " + count);
+   |                   ^
+   = help: put the value in the text, as in `"total: {value}"`, or convert it with `string(value)`
+
+types.csafe:39:9: error: the condition of `if` must be a `bool`, but this is `int`
+   |
+39 |     if (count) { print(count); }
+   |         ^^^^^
+   = help: a number is not a truth value, so compare it, as in `x != 0`
+
+types.csafe:40:9: error: the condition of `if` must be a `bool`, but this is `int?`
+   |
+40 |     if (maybe) { print(1); }
+   |         ^^^^^
+   = help: compare it with `none`, as in `x != none`
+
+types.csafe:41:17: error: cannot compare `int` with `string`
+   |
+41 |     print(count == "three");
+   |                 ^^
+   = note: only two values of the same type can be compared
+
+csafe: 18 errors

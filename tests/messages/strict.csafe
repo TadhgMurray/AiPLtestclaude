@@ -1,0 +1,48 @@
+// What the prover could not show: the missing fact in the program's own words,
+// values it cannot rule out, and what to write to settle it.
+strict int pick(int[] xs, int i) {
+    return xs[i];
+}
+
+int average(int[] xs) requires len(xs) > 0 {
+    int total = 0;
+    for x in xs { total = total +% x; }
+    return total / len(xs);
+}
+
+struct Box { int[] items; int at; }
+
+strict int current(Box b) {
+    return b.items[b.at];
+}
+
+strict int last(int[] xs) {
+    return xs[len(xs) - 1];
+}
+
+strict int half(int a, int b) requires a >= 0 && b >= 0 {
+    assert (a + b >= 1);
+    return (a +% b) / 2;
+}
+
+strict int twice(i32 a) ensures result > a {
+    return int(a) * 2;
+}
+
+strict int share(int total, int people) {
+    return total / people;
+}
+
+strict int sum(int[] xs) {
+    int total = 0;
+    for x in xs { total += x; }
+    return total;
+}
+
+strict int main() {
+    int[] empty = [];
+    print(average(empty));
+    int[] one = [1];
+    print(pick(one, 1));
+    return 0;
+}

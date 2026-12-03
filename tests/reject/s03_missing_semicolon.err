@@ -1,0 +1,6 @@
+s03_missing_semicolon.csafe:3:20: error: expected `;` after the declaration
+  |
+3 |     fixed int x = 5 } // ERROR
+  |                    ^
+
+csafe: 1 error

@@ -1,0 +1,64 @@
+classes.csafe:7:7: error: `Square` says it provides `HasArea` but has no method `label`
+  |
+7 | class Square : HasArea {
+  |       ^^^^^^
+classes.csafe:4:12: note: the interface lists `label` here
+  |
+4 |     string label(int width);
+  |            ^^^^^
+
+classes.csafe:15:12: error: the method `label` does not match the one listed in the interface `HasArea`
+   |
+15 |     string label() { return "disc"; }
+   |            ^^^^^
+   = help: it must take the same parameters and return the same type
+classes.csafe:4:12: note: the interface lists it here
+  |
+4 |     string label(int width);
+  |            ^^^^^
+
+classes.csafe:25:12: error: `sound` replaces a method inherited from `Animal`
+   |
+25 |     string sound() { return "woof"; }
+   |            ^^^^^
+   = help: if that is meant, mark it `override`; if not, give it another name
+classes.csafe:20:12: note: the inherited method is declared here
+   |
+20 |     string sound() { return "..."; }
+   |            ^^^^^
+
+classes.csafe:26:18: error: `leggs` is marked `override` but no parent class has a method with that name
+   |
+26 |     override int leggs() { return 4; }
+   |                  ^^^^^
+   = help: did you mean `legs`?
+
+classes.csafe:27:20: error: `legs` must take the same parameters and return the same type as the method it overrides
+   |
+27 |     override float legs() { return 4.0; }
+   |                    ^^^^
+classes.csafe:21:9: note: the method it overrides is declared here
+   |
+21 |     int legs() { return 4; }
+   |         ^^^^
+
+classes.csafe:33:13: error: `Dog` has no method named `bark`
+   |
+33 |     print(d.bark());
+   |             ^^^^
+classes.csafe:24:7: note: `Dog` is declared here
+   |
+24 | class Dog : Animal {
+   |       ^^^
+
+classes.csafe:34:7: error: `Dog` has no field named `nmae`
+   |
+34 |     d.nmae = "max";
+   |       ^^^^
+   = help: did you mean `name`?
+classes.csafe:24:7: note: `Dog` is declared here
+   |
+24 | class Dog : Animal {
+   |       ^^^
+
+csafe: 7 errors

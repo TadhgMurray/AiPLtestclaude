@@ -46,11 +46,27 @@ CVar *lookup_local(FnCtx *ctx, const char *name, FnCtx **owner) {
     return NULL;
 }
 
+// Every variable visible here, the fields and methods of the type being written, and the
+// values that are reserved words: what a name in an expression could have been.
+void near_locals(FnCtx *ctx) {
+    bool in_type = false;
+    for (FnCtx *c = ctx; c; c = c->outer) {
+        for (Scope *s = c->scope; s; s = s->parent)
+            for (int i = 0; i < s->vars.len; i++) near_try(s->vars.data[i]->name);
+        if (c->this_type) { near_members(c->this_type, 3); in_type = true; }
+    }
+    near_word("none");
+    near_word("true");
+    near_word("false");
+    if (in_type) near_word("this");
+}
+
 void check_name_free(FnCtx *ctx, const char *name, Loc loc) {
     if (strcmp(name, "_") == 0) return;
     CVar *v = lookup_local(ctx, name, NULL);
     if (v) {
-        error_at(loc, "`%s` is already declared (line %d); a name that is visible cannot be declared again", name, v->loc.line);
+        error_at(loc, "`%s` is already declared\nnote: a name that is visible cannot be declared again, not even in an inner block\nhelp: give this one another name", name);
+        note_at(v->loc, "`%s` is declared here", name);
         return;
     }
     for (FnCtx *c = ctx; c; c = c->outer) {
@@ -69,7 +85,7 @@ void check_name_free(FnCtx *ctx, const char *name, Loc loc) {
     if (s) {
         const char *what = s->kind == SYM_FUNC ? "a function" : s->kind == SYM_GLOBAL ? "a global variable" :
                            s->kind == SYM_MODULE ? "an imported module" : "a type";
-        error_at(loc, "`%s` is already the name of %s; a name that is visible cannot be declared again", name, what);
+        error_at(loc, "`%s` is already the name of %s\nnote: a name that is visible cannot be declared again\nhelp: give this one another name", name, what);
     }
 }
 
@@ -752,7 +768,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
     }
     if (ctx->ret_unknown) {
         if (e->type->kind == TY_NONE || e->type->kind == TY_EMPTY_LIST || e->type->kind == TY_EMPTY_BRACES)
-            error_at(loc, "cannot work out what this lambda returns; give its parameters and use types");
+            error_at(loc, "cannot work out what this lambda returns\nhelp: write the types of its parameters, as in `(int x) => ...`");
         ctx->ret_type = e->type;
         ctx->ret_unknown = false;
     }
@@ -795,7 +811,9 @@ static void check_return(FnCtx *ctx, Stmt *s) {
             }
         }
     }
+    int nerr = error_count;
     e = coerce(ctx, e, ctx->ret_type, s->expr->loc, "the returned value");
+    if (error_count != nerr && f->decl && f->decl->ret) note_at(f->decl->ret->loc, "`%s` is declared to return `%s`", f->name, type_str(ctx->ret_type));
     if (nens) {
         CVar *r = new_tmp(ctx, ctx->ret_type);
         emit(ctx, cs_let(r, e, loc));
@@ -833,7 +851,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             else {
                 t = init->type;
                 if (t->kind == TY_NONE || t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) {
-                    error_at(s->init->loc, "cannot work out the type of `%s` from this value; write the type instead of `%s`", s->name, s->is_fixed ? "fixed" : "var");
+                    error_at(s->init->loc, "cannot work out the type of `%s` from this value\nhelp: write the type instead of `%s`", s->name, s->is_fixed ? "fixed" : "var");
                     t = t_error;
                 } else if (t == t_void) {
                     error_at(s->init->loc, "this gives no value, so `%s` cannot be set from it", s->name);
@@ -1022,7 +1040,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
             error_at(loc, "`yield` can only be used in a function whose return type is `stream<T>`");
             return;
         }
-        if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`: the lock would stay held while the generator is paused"); return; }
+        if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
         y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
         f->nyields++;
@@ -1049,7 +1067,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         if (e->type->kind == TY_ERROR) return;
         bool ok = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE || e->kind == CE_CALL_CLOSURE ||
                   e->kind == CE_INTR || e->kind == CE_BLOCK;
-        if (!ok) { error_at(loc, "this expression's value is not used; a statement must do something"); return; }
+        if (!ok) { error_at(loc, "the value of this expression is not used\nhelp: a statement must do something: keep the value in a variable, pass it on, or remove the line"); return; }
         emit(ctx, cs_expr(e));
         return;
     }
@@ -1088,7 +1106,7 @@ static void ctor_prologue(FnCtx *ctx, Func *f) {
         if (pi->nctors > 0) {
             Func *pc = pi->ctors[0];
             if (pc->nparams > 0) {
-                error_at(d->loc, "this constructor must start with `super(...);` because `%s` has a constructor that takes arguments", type_str(parent));
+                error_at(d->loc, "this constructor must start with `super(...);`\nnote: `%s` has a constructor that takes arguments", type_str(parent));
             } else {
                 CExpr *call = ce_new(CE_CALL, t_void, d->loc);
                 call->fn = pc;
@@ -1178,7 +1196,7 @@ void check_func(Func *f) {
         ctx.ret_type = t_void;
         if (d->nensures) error_at(d->ensures[0]->loc, "a generator has no single result, so it cannot have `ensures`");
         for (int i = 0; i < f->nparams; i++)
-            if (f->params[i]->is_ref) error_at(f->params[i]->loc, "a generator cannot take a `ref` parameter: it keeps running after the call returns");
+            if (f->params[i]->is_ref) error_at(f->params[i]->loc, "a generator cannot take a `ref` parameter\nnote: it keeps running after the call returns");
     }
     f->is_strict = d->is_strict;
     if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
@@ -1269,7 +1287,7 @@ void check_func(Func *f) {
     } else if (f->is_generator) {
         if (f->mutates_this) error_at(d->loc, "a generator cannot change the struct it is called on: it works on its own copy");
     } else if (f->ret != t_void && f->ret->kind != TY_ERROR && !ctx.flow.dead) {
-        error_at(d->end_loc, "`%s` returns `%s`, but this point can be reached without returning a value", f->name, type_str(f->ret));
+        error_at(d->end_loc, "`%s` returns `%s`, but its end can be reached without returning a value\nhelp: add a `return` here, or make sure every path before it returns", f->name, type_str(f->ret));
     } else if (f->ret == t_void && !ctx.flow.dead) {
         if (d->nensures) emit_contract_checks(&ctx, d->ensures, d->nensures, STOP_ENSURES);
         emit_class_invariants(&ctx);

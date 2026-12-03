@@ -1,0 +1,12 @@
+// The marker covers the whole word, number, text or operator, and lines up after tabs
+// and after letters that take more than one byte.
+int main() {
+	int tabbed = "after a tab";
+    string e = "é"; int after_wide = "ünïcödé";
+    int big = 12.75;
+    bool both = 1 <= "x";
+    int shifted = 1 << "x";
+    int esc = "quote \" inside";
+    int far = 1 +% "x";
+    return 0;
+}

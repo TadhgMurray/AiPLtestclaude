@@ -1,0 +1,7 @@
+s04_increment_as_expression.csafe:4:20: error: expected `;` after the declaration
+  |
+4 |     fixed int y = i++; // ERROR
+  |                    ^^
+  = help: `++` is a statement of its own and gives no value; write it on a line of its own
+
+csafe: 1 error

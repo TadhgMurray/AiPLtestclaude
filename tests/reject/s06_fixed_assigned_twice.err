@@ -1,0 +1,6 @@
+s06_fixed_assigned_twice.csafe:5:11: error: the fixed variable `label` may already have a value here
+  |
+5 |     label = "b"; // ERROR
+  |           ^
+
+csafe: 1 error

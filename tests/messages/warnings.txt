@@ -1,0 +1,9 @@
+warnings.csafe:3:11: warning: `xs` never changes; declare it `fixed`
+  |
+3 |     int[] xs = [4, 8, 15];
+  |           ^^
+
+warnings.csafe:4:9: warning: `n` never changes; declare it `fixed`
+  |
+4 |     int n = len(xs);
+  |         ^

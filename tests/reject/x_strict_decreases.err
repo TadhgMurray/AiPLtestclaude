@@ -1,0 +1,9 @@
+x_strict_decreases.csafe:5:30: error: cannot show that this `decreases` holds
+  |
+5 |     while (n != 1) decreases n { // ERROR
+  |                              ^
+  = note: `halvings` is strict, so this must be proved when compiling
+  = note: for example, nothing here rules out `n` = 0
+  = help: add a test, a `requires`, or an `invariant` that settles it
+
+csafe: 1 error

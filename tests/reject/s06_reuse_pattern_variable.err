@@ -1,0 +1,12 @@
+s06_reuse_pattern_variable.csafe:5:12: error: `n` is already declared
+  |
+5 |         | (n, _) => print("x"); // ERROR
+  |            ^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s06_reuse_pattern_variable.csafe:3:15: note: `n` is declared here
+  |
+3 |     fixed int n = 1;
+  |               ^
+
+csafe: 1 error

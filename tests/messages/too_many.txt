@@ -1,0 +1,103 @@
+too_many.csafe:3:11: error: there is no variable or function named `missing_01` here
+  |
+3 |     print(missing_01);
+  |           ^^^^^^^^^^
+
+too_many.csafe:4:11: error: there is no variable or function named `missing_02` here
+  |
+4 |     print(missing_02);
+  |           ^^^^^^^^^^
+
+too_many.csafe:5:11: error: there is no variable or function named `missing_03` here
+  |
+5 |     print(missing_03);
+  |           ^^^^^^^^^^
+
+too_many.csafe:6:11: error: there is no variable or function named `missing_04` here
+  |
+6 |     print(missing_04);
+  |           ^^^^^^^^^^
+
+too_many.csafe:7:11: error: there is no variable or function named `missing_05` here
+  |
+7 |     print(missing_05);
+  |           ^^^^^^^^^^
+
+too_many.csafe:8:11: error: there is no variable or function named `missing_06` here
+  |
+8 |     print(missing_06);
+  |           ^^^^^^^^^^
+
+too_many.csafe:9:11: error: there is no variable or function named `missing_07` here
+  |
+9 |     print(missing_07);
+  |           ^^^^^^^^^^
+
+too_many.csafe:10:11: error: there is no variable or function named `missing_08` here
+   |
+10 |     print(missing_08);
+   |           ^^^^^^^^^^
+
+too_many.csafe:11:11: error: there is no variable or function named `missing_09` here
+   |
+11 |     print(missing_09);
+   |           ^^^^^^^^^^
+
+too_many.csafe:12:11: error: there is no variable or function named `missing_10` here
+   |
+12 |     print(missing_10);
+   |           ^^^^^^^^^^
+
+too_many.csafe:13:11: error: there is no variable or function named `missing_11` here
+   |
+13 |     print(missing_11);
+   |           ^^^^^^^^^^
+
+too_many.csafe:14:11: error: there is no variable or function named `missing_12` here
+   |
+14 |     print(missing_12);
+   |           ^^^^^^^^^^
+
+too_many.csafe:15:11: error: there is no variable or function named `missing_13` here
+   |
+15 |     print(missing_13);
+   |           ^^^^^^^^^^
+
+too_many.csafe:16:11: error: there is no variable or function named `missing_14` here
+   |
+16 |     print(missing_14);
+   |           ^^^^^^^^^^
+
+too_many.csafe:17:11: error: there is no variable or function named `missing_15` here
+   |
+17 |     print(missing_15);
+   |           ^^^^^^^^^^
+
+too_many.csafe:18:11: error: there is no variable or function named `missing_16` here
+   |
+18 |     print(missing_16);
+   |           ^^^^^^^^^^
+
+too_many.csafe:19:11: error: there is no variable or function named `missing_17` here
+   |
+19 |     print(missing_17);
+   |           ^^^^^^^^^^
+
+too_many.csafe:20:11: error: there is no variable or function named `missing_18` here
+   |
+20 |     print(missing_18);
+   |           ^^^^^^^^^^
+
+too_many.csafe:21:11: error: there is no variable or function named `missing_19` here
+   |
+21 |     print(missing_19);
+   |           ^^^^^^^^^^
+
+too_many.csafe:22:11: error: there is no variable or function named `missing_20` here
+   |
+22 |     print(missing_20);
+   |           ^^^^^^^^^^
+
+csafe: too many errors, giving up
+
+csafe: 20 errors

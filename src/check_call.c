@@ -109,7 +109,7 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
     }
     for (int i = 0; i < ntps; i++) {
         if (!bound[i]) {
-            error_at(loc, "cannot work out the type for `%s` in `%s` from this use; write it out, as in `%s<...>`", tdecls[i].name, name, name);
+            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s<...>(...)`", tdecls[i].name, name, name);
             return false;
         }
         if (!check_constraint(bound[i], tdecls[i].constraint, dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
@@ -126,7 +126,7 @@ static void check_ref_exclusive(FnCtx *ctx, Expr *call, CExpr **args, bool *refs
         CVar *root = place_root(args[i]);
         if (!root) continue;
         if (root->is_global) {
-            error_at(args[i]->loc, "the global `%s` cannot be passed with `ref`; copy it into a local variable first", root->name);
+            error_at(args[i]->loc, "the global `%s` cannot be passed with `ref`\nhelp: copy it into a local variable first", root->name);
             continue;
         }
         if (root->is_tmp || !*root->name) continue;
@@ -150,19 +150,28 @@ static void check_ref_exclusive(FnCtx *ctx, Expr *call, CExpr **args, bool *refs
     }
 }
 
+// Fits an argument to its parameter. When it does not fit, the message is followed by
+// where the parameter is declared.
+static CExpr *arg_fit(FnCtx *ctx, FuncDecl *d, int i, CExpr *v, Type *pt, Loc loc, const char *pname) {
+    int nerr = error_count;
+    CExpr *r = coerce(ctx, v, pt, loc, xfmt("the argument for `%s`", pname));
+    if (error_count != nerr && d) note_at(d->params[i].loc, "the parameter `%s` is declared here", pname);
+    return r;
+}
+
 static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, Expr *ast, bool given_ref, CExpr *pre, Loc loc) {
     const char *pname = d ? d->params[i].name : "the parameter";
     if (ast && isref && !given_ref)
-        error_at(ast->loc, "`%s` is a `ref` parameter, so write `ref` before this argument to show it may be changed", pname);
+        error_at(ast->loc, "`%s` is a `ref` parameter\nhelp: write `ref` before this argument, to show at the call that it may be changed", pname);
     if (ast && !isref && given_ref)
-        error_at(ast->loc, "`%s` is not a `ref` parameter; remove `ref`", pname);
+        error_at(ast->loc, "`%s` is not a `ref` parameter\nhelp: remove `ref`", pname);
     if (pre) {
         if (isref) {
             if (pre->type != pt && pre->type->kind != TY_ERROR)
                 error_at(pre->loc, "a `ref` argument must be exactly `%s`, but this is `%s`", type_str(pt), type_str(pre->type));
             return pre;
         }
-        return coerce(ctx, pre, pt, pre->loc, xfmt("the argument for `%s`", pname));
+        return arg_fit(ctx, d, i, pre, pt, pre->loc, pname);
     }
     if (ast) {
         if (isref) {
@@ -172,7 +181,7 @@ static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, E
                 error_at(ast->loc, "a `ref` argument must be exactly `%s`, but this is `%s`", type_str(pt), type_str(p->type));
             return p;
         }
-        return check_expr_to(ctx, ast, pt, xfmt("the argument for `%s`", pname));
+        return arg_fit(ctx, d, i, check_expr(ctx, ast, pt), pt, ast->loc, pname);
     }
     if (d && d->params[i].def) {
         Module *save = ctx->mod;
@@ -208,6 +217,7 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
         int want = np - shift, have = call->nitems;
         if (required == np) error_at(loc, "`%s` takes %d argument%s, but %d %s given", d->name, want, want == 1 ? "" : "s", have, have == 1 ? "was" : "were");
         else error_at(loc, "`%s` takes %d to %d arguments, but %d %s given", d->name, required - shift, want, have, have == 1 ? "was" : "were");
+        note_at(d->loc, "`%s` is declared here", d->name);
         for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
         return ce_error(loc);
     }
@@ -591,9 +601,11 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
             (void)save;
             return call_function(ctx, pf, NULL, recv, recv_ast, false, call, expected, NULL, 0);
         }
-        error_at(loc, "a %s has no method named `%s`", kind, name);
+        near_start(name);
+        near_builtin_methods(kind);
+        error_at(loc, "a %s has no method named `%s`%s", kind, name, member_help(t, name));
     } else if (t->kind == TY_OPT) {
-        error_at(loc, "this `%s` may be `none`; test it against `none` before calling `%s` on it", type_str(t), name);
+        error_at(loc, "this `%s` may be `none`, so `%s` cannot be called on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(t), name);
     } else {
         error_at(loc, "a `%s` has no method named `%s`", type_str(t), name);
     }
@@ -613,11 +625,11 @@ static CExpr *construct_case(FnCtx *ctx, const char *name, const char *qual, Typ
     }
     CaseDecl *cd = &ed->cases[idx];
     if (!has_parens && cd->nfields) {
-        error_at(loc, "the case `%s` carries data; write `%s(...)`", name, name);
+        error_at(loc, "the case `%s` carries data\nhelp: write `%s(...)` with its values", name, name);
         return ce_error(loc);
     }
     if (has_parens && cd->nfields == 0) {
-        error_at(loc, "the case `%s` carries no data; write it without parentheses", name);
+        error_at(loc, "the case `%s` carries no data\nhelp: write it without parentheses", name);
         return ce_error(loc);
     }
     if (nargs != cd->nfields) {
@@ -680,8 +692,8 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
             TypeDecl *ed;
             int idx;
             if (!find_case(ctx->mod, name, NULL, expected, &ed, &idx, loc, true)) {
-                if (s->type->kind == D_STRUCT) error_at(loc, "`%s` is a type; create one with `%s{...}`", name, name);
-                else if (s->type->kind == D_CLASS) error_at(loc, "`%s` is a type; create one with `%s{...}` or `%s(...)`", name, name, name);
+                if (s->type->kind == D_STRUCT) error_at(loc, "`%s` is a type, not a value\nhelp: create one with `%s{...}`", name, name);
+                else if (s->type->kind == D_CLASS) error_at(loc, "`%s` is a type, not a value\nhelp: create one with `%s{...}` or `%s(...)`", name, name, name);
                 else error_at(loc, "`%s` is an interface, not a value", name);
                 return ce_error(loc);
             }
@@ -689,7 +701,7 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
             TypeDecl *ed;
             int idx;
             if (!find_case(ctx->mod, name, NULL, expected, &ed, &idx, loc, true)) {
-                error_at(loc, "`%s` is an enum, not a value; name one of its cases, as in `%s.%s`", name, name, s->type->cases[0].name);
+                error_at(loc, "`%s` is an enum, not a value\nhelp: name one of its cases, as in `%s.%s`", name, name, s->type->cases[0].name);
                 return ce_error(loc);
             }
         }
@@ -717,7 +729,12 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         for (TBind *b = ctx->tbinds; b; b = b->next) if (b->name == te->name) { error_at(loc, "cannot create a value of the type placeholder `%s`", te->name); return ce_error(loc); }
         s = mod_lookup(ctx->mod, te->name);
     }
-    if (!s || s->kind != SYM_TYPE) { error_at(loc, "there is no type named `%s`", te->name); return ce_error(loc); }
+    if (!s || s->kind != SYM_TYPE) {
+        near_start(te->name);
+        near_syms(ctx->mod, 2, false);
+        error_at(loc, "there is no type named `%s`%s", te->name, near_help());
+        return ce_error(loc);
+    }
     TypeDecl *d = s->type;
     if (d->kind != D_STRUCT && d->kind != D_CLASS) {
         error_at(loc, "`%s{...}` creates a struct or class, but `%s` is %s", d->name, d->name, d->kind == D_ENUM ? "an enum" : "an interface");
@@ -751,7 +768,7 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     TypeInfo *ti = type_info(T);
     Type *ctor_class;
     if (T->kind == TY_CLASS && class_needs_ctor(T, &ctor_class)) {
-        if (ctor_class == T) error_at(loc, "`%s` has a constructor; create it with `%s(...)`", d->name, d->name);
+        if (ctor_class == T) error_at(loc, "`%s` has a constructor, so it cannot be created by naming its fields\nhelp: create it with `%s(...)`", d->name, d->name);
         else error_at(loc, "`%s` cannot be created by naming its fields, because its parent `%s` has a constructor; give `%s` a constructor", d->name, type_str(ctor_class), d->name);
         for (int i = 0; i < n; i++) if (!pre[i]) check_expr(ctx, e->vals[i], NULL);
         return ce_error(loc);
@@ -760,15 +777,19 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
     c->nargs = ti->nfields;
     c->args = xalloc(sizeof(CExpr *) * (size_t)(ti->nfields + 1));
     int *where = xalloc(sizeof(int) * (size_t)(n + 1));
-    bool in_order = true, bad = false;
+    bool in_order = true, bad = false, misnamed = false;
     int last = -1;
     for (int i = 0; i < n; i++) {
         int idx;
         Field *f = find_field(T, e->names[i], &idx);
         if (!f) {
-            error_at(e->vals[i]->loc, "`%s` has no field named `%s`", type_str(T), e->names[i]);
+            near_start(e->names[i]);
+            near_members(T, 1);
+            error_at(e->vals[i]->loc, "`%s` has no field named `%s`%s", type_str(T), e->names[i], near_help());
+            note_at(d->loc, "`%s` is declared here", d->name);
             if (!pre[i]) check_expr(ctx, e->vals[i], NULL);
             bad = true;
+            misnamed = true;
             where[i] = -1;
             continue;
         }
@@ -790,7 +811,7 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
             bool again = false;
             for (int k = 0; k < filling.len; k++) if (filling.data[k] == T) again = true;
             if (again) {
-                error_at(f->decl->loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end; make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made",
+                error_at(f->decl->loc, "the default value of the field `%s` makes another `%s`, which needs that default again, without end\nhelp: make the field a `%s?` that starts as `none`, or give it a value where the `%s` is made",
                          f->name, type_str(T), type_str(f->type->kind == TY_OPT ? f->type->elem : f->type), type_str(T));
                 c->args[i] = ce_error(loc);
                 bad = true;
@@ -811,7 +832,8 @@ CExpr *check_struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         }
     }
     if (missing.len) {
-        error_at(loc, "`%s{...}` must give a value for every field that has no default; missing: %s", d->name, sb_str(&missing));
+        // after a field name that does not exist, the field it was meant to be is of course missing
+        if (!misnamed) error_at(loc, "`%s{...}` does not give every field a value\nnote: missing: %s\nhelp: give each a value here, or a default where the field is declared", d->name, sb_str(&missing));
         return ce_error(loc);
     }
     if (bad) return ce_error(loc);
@@ -843,7 +865,7 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
     } else {
         Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
         if (exp && exp->decl == d && !type_has_param(exp)) T = exp;
-        else if (d->nctors == 0) { error_at(loc, "`%s` has no constructor; create it with `%s{...}`", d->name, d->name); return ce_error(loc); }
+        else if (d->nctors == 0) { error_at(loc, "`%s` has no constructor\nhelp: create it by naming its fields: `%s{...}`", d->name, d->name); return ce_error(loc); }
         else {
             FuncDecl *cd = d->ctors[0];
             Type **tps;
@@ -877,7 +899,7 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
     }
     TypeInfo *ti = type_info(T);
     if (ti->nctors == 0) {
-        error_at(loc, "`%s` has no constructor; create it with `%s{...}`", d->name, d->name);
+        error_at(loc, "`%s` has no constructor\nhelp: create it by naming its fields: `%s{...}`", d->name, d->name);
         for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
         return ce_error(loc);
     }
@@ -906,7 +928,10 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
         int idx;
         Field *f = find_field(bt, name, &idx);
         if (f && f->type->kind == TY_FUNC) return call_closure(ctx, field_access(ctx, recv, name, loc), call);
-        error_at(loc, "`%s` has no method named `%s`", type_str(bt), name);
+        near_start(name);
+        near_members(bt, 2);
+        error_at(loc, "`%s` has no method named `%s`%s", type_str(bt), name, near_help());
+        note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
         for (int i = 0; i < call->nitems; i++) check_expr(ctx, call->items[i], NULL);
         return ce_error(loc);
     }
@@ -948,13 +973,18 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         }
         if (s && s->kind == SYM_FUNC) return call_function(ctx, s->func, NULL, NULL, NULL, false, e, expected, callee->targs, callee->ntargs);
         if (s && s->kind == SYM_GLOBAL) return call_closure(ctx, read_var(ctx, s->global, NULL, callee->loc), e);
-        if (s && s->kind == SYM_MODULE) error_at(loc, "`%s` is a module, not a function; call something from it, as in `%s.name(...)`", name, name);
+        if (s && s->kind == SYM_MODULE) error_at(loc, "`%s` is a module, not a function\nhelp: call something from it, as in `%s.name(...)`", name, name);
         else if (strcmp(name, "old") == 0 && ctx->in_contract) {
             // the value on entry was saved when the function started
             for (int i = 0; i < ctx->nold; i++) if (ctx->old_exprs[i] == e) return ce_var(ctx->old_vars[i], loc);
             error_at(loc, "`old(...)` can only be used in a function's `ensures`");
         }
-        else error_at(loc, "there is no function named `%s`", name);
+        else {
+            near_start(name);
+            near_locals(ctx);
+            near_syms(ctx->mod, 9, false);
+            error_at(loc, "there is no function named `%s`%s", name, near_help());
+        }
         for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
         return ce_error(loc);
     }
@@ -975,7 +1005,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             Type *vt = v->type;
             if (vt->kind == TY_ERROR) return ce_error(loc);
             if (vt->kind == TY_NONE || vt->kind == TY_EMPTY_LIST || vt->kind == TY_EMPTY_BRACES || vt == t_void) {
-                error_at(loc, "cannot work out what this `%s` holds; write the variable's type, as in `Mutex<int[]> m = Mutex([]);`", callee->name);
+                error_at(loc, "cannot work out what this `%s` holds\nhelp: write the variable's type, as in `Mutex<int[]> m = Mutex([]);`", callee->name);
                 return ce_error(loc);
             }
             if (!is_mutex && vt != t_int) { error_at(loc, "an `Atomic` holds an `int`"); return ce_error(loc); }
@@ -987,11 +1017,11 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (s->type->kind == D_FOREIGN) {
                 for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
                 if (s->type->foreign != FOREIGN_CPP) { error_at(loc, "a `%s` comes from C; it can only be made by a function of the import", callee->name); return ce_error(loc); }
-                if (e->nitems) { error_at(loc, "`%s()` makes an empty `%s`; to build one from values, declare a function for it in the import", callee->name, callee->name); return ce_error(loc); }
+                if (e->nitems) { error_at(loc, "`%s()` makes an empty `%s` and takes no arguments\nhelp: to build one from values, declare a function for it in the import", callee->name, callee->name); return ce_error(loc); }
                 return ce_intr(I_CPP_NEW, type_foreign(s->type), loc, 0);
             }
             if (s->type->kind == D_CLASS) return construct_class(ctx, s->type, callee->targs, callee->ntargs, e, expected);
-            if (s->type->kind == D_STRUCT) error_at(loc, "a struct is created by naming its fields: `%s{...}`", callee->name);
+            if (s->type->kind == D_STRUCT) error_at(loc, "a struct is not created with `(...)`\nhelp: name its fields: `%s{...}`", callee->name);
             else error_at(loc, "`%s` cannot be called", callee->name);
             for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
             return ce_error(loc);
@@ -1031,7 +1061,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             Type *parent = mc && mc->this_type->kind == TY_CLASS ? type_info(mc->this_type)->parent : NULL;
             if (!self || !parent) { error_at(loc, "`super` can only be used in a method of a class that has a parent class"); return ce_error(loc); }
             Method *m = find_method(parent, name);
-            if (!m) { error_at(loc, "`%s` has no method named `%s`", type_str(parent), name); return ce_error(loc); }
+            if (!m) {
+            near_start(name);
+            near_members(parent, 2);
+            error_at(loc, "`%s` has no method named `%s`%s", type_str(parent), name, near_help());
+            return ce_error(loc);
+        }
             return call_function(ctx, m->decl, m->owner, self, NULL, true, e, expected, callee->targs, callee->ntargs);
         }
         if (base->kind == E_TYPENAME && callee->op == 1) {
@@ -1049,7 +1084,9 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 if (s && s->kind == SYM_GLOBAL) return call_closure(ctx, read_var(ctx, s->global, NULL, loc), e);
                 if (s && s->kind == SYM_TYPE && s->type->kind == D_CLASS) return construct_class(ctx, s->type, NULL, 0, e, expected);
                 if (callee->op == 1) return construct_case(ctx, name, base->name, NULL, 0, e->items, e->nitems, true, expected, loc);
-                error_at(loc, "the module `%s` has no function named `%s`", base->name, name);
+                near_start(name);
+                near_syms(ms->module, 1, true);
+                error_at(loc, "the module `%s` has no function named `%s`%s", base->name, name, near_help());
                 for (int i = 0; i < e->nitems; i++) check_expr(ctx, e->items[i], NULL);
                 return ce_error(loc);
             }
@@ -1089,7 +1126,7 @@ CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected) {
         if (p->type) pt = resolve_type(ctx->mod, ctx->tbinds, p->type);
         else if (ft && !type_has_param(ft->args[i])) pt = ft->args[i];
         else {
-            error_at(p->loc, "cannot work out the type of the parameter `%s`; write it, as in `(int %s) => ...`", p->name, p->name);
+            error_at(p->loc, "cannot work out the type of the parameter `%s`\nhelp: write it, as in `(int %s) => ...`", p->name, p->name);
             pt = t_error;
             bad = true;
         }
@@ -1126,7 +1163,7 @@ CExpr *check_lambda(FnCtx *ctx, Expr *e, Type *expected) {
             if (want_ret) v = coerce(&lc, v, want_ret, e->body_expr->loc, "the lambda's result");
             else {
                 if (v->type->kind == TY_NONE || v->type->kind == TY_EMPTY_LIST || v->type->kind == TY_EMPTY_BRACES) {
-                    error_at(e->body_expr->loc, "cannot work out what this lambda gives back; write out the types where it is used");
+                    error_at(e->body_expr->loc, "cannot work out what this lambda gives back\nhelp: write out the types where it is used");
                     v = ce_error(loc);
                 }
                 lc.ret_type = v->type;
@@ -1203,7 +1240,7 @@ void comp_body(FnCtx *ctx, void *arg) {
         bool unknown = kt->kind == TY_NONE || kt->kind == TY_EMPTY_LIST || kt->kind == TY_EMPTY_BRACES || kt == t_void ||
                        (vt && (vt->kind == TY_NONE || vt->kind == TY_EMPTY_LIST || vt->kind == TY_EMPTY_BRACES || vt == t_void));
         if (kt->kind == TY_ERROR || (vt && vt->kind == TY_ERROR)) st->failed = true;
-        else if (unknown) { error_at(e->a->loc, "cannot work out what this comprehension holds; write the variable's type"); st->failed = true; }
+        else if (unknown) { error_at(e->a->loc, "cannot work out what this comprehension holds\nhelp: write the variable's type"); st->failed = true; }
         else if (e->brace_kind != 0 && !type_is_hashable(kt)) { error_at(e->a->loc, "`%s` cannot be a %s", type_str(kt), e->brace_kind == 1 ? "map key" : "set element"); st->failed = true; }
         if (!st->failed) {
             Type *rt = e->brace_kind == 0 ? type_list(kt) : e->brace_kind == 1 ? type_map(kt, vt) : type_set(kt);
@@ -1276,7 +1313,7 @@ CExpr *check_try(FnCtx *ctx, Expr *e) {
     }
     Type *rt = ctx->ret_type;
     if (ctx->ret_unknown || !rt || rt->kind != TY_ENUM || rt->decl != rs->type) {
-        error_at(loc, "`try` passes a failure back to the caller, so the enclosing function must return a `Result`");
+        error_at(loc, "`try` can only be used in a function that returns a `Result`\nnote: `try` passes a failure back to the caller\nhelp: make this function return a `Result`, or take the value apart with `case`");
         return ce_error(loc);
     }
     if (rt->args[1] != v->type->args[1]) {
@@ -1332,7 +1369,7 @@ CExpr *check_conv(FnCtx *ctx, Expr *e) {
     else if (to == t_char) ok = type_is_int(from);
     if (!ok) {
         if (from == t_string && type_is_number(to))
-            error_at(loc, "`%s(...)` does not read text; use `parse_%s(...)`, which gives `none` when the text is not a number", type_str(to), type_is_float(to) ? "float" : "int");
+            error_at(loc, "`%s(...)` does not read text\nhelp: use `parse_%s(...)`, which gives `none` when the text is not a number", type_str(to), type_is_float(to) ? "float" : "int");
         else error_at(loc, "a `%s` cannot be converted to `%s`", type_str(from), type_str(to));
         return ce_error(loc);
     }

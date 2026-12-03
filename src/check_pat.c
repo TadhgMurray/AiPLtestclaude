@@ -103,7 +103,7 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
     case P_INT: case P_CHAR: case P_RANGE: {
         bool want_char = p->is_char;
         if (want_char ? (t != t_char && t != t_byte) : !type_is_int(t)) {
-            if (type_is_float(t)) error_at(loc, "a `float` cannot be matched against exact numbers; use a condition, as in `| x if (x < 1.0) => ...`");
+            if (type_is_float(t)) error_at(loc, "a `float` cannot be matched against exact numbers\nhelp: use a condition, as in `| x if (x < 1.0) => ...`");
             else error_at(loc, "this pattern is a %s, but the value being matched is `%s`", want_char ? "character" : "whole number", type_str(t));
             return fail_pat(t, loc);
         }
@@ -154,7 +154,13 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         }
         int idx = -1;
         for (int i = 0; i < d->ncases; i++) if (d->cases[i].name == p->name) idx = i;
-        if (idx < 0) { error_at(loc, "the enum `%s` has no case `%s`", d->name, p->name); return fail_pat(t, loc); }
+        if (idx < 0) {
+            near_start(p->name);
+            for (int i = 0; i < d->ncases; i++) near_try(d->cases[i].name);
+            error_at(loc, "the enum `%s` has no case `%s`%s", d->name, p->name, near_help());
+            note_at(d->loc, "`%s` is declared here", d->name);
+            return fail_pat(t, loc);
+        }
         TypeInfo *ti = type_info(t);
         Case *c = &ti->cases[idx];
         if (p->nsubs != c->nfields) {
@@ -185,7 +191,12 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
                 Sym *ms = mod_lookup(ctx->mod, p->qual);
                 s = ms && ms->kind == SYM_MODULE ? mod_lookup_own(ms->module, p->name) : NULL;
             } else s = mod_lookup(ctx->mod, p->name);
-            if (!s || s->kind != SYM_TYPE) { error_at(loc, "there is no type named `%s`", p->name); return fail_pat(t, loc); }
+            if (!s || s->kind != SYM_TYPE) {
+            near_start(p->name);
+            near_syms(ctx->mod, 2, false);
+            error_at(loc, "there is no type named `%s`%s", p->name, near_help());
+            return fail_pat(t, loc);
+        }
             if (s->type == t->decl) target = t;
             else {
                 if (s->type->kind != D_CLASS || t->kind != TY_CLASS || s->type->ntparams) {
@@ -213,7 +224,13 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         for (int i = 0; i < p->nsubs; i++) {
             int idx;
             Field *f = find_field(target, p->fields[i], &idx);
-            if (!f) { error_at(p->subs[i]->loc, "`%s` has no field named `%s`", type_str(target), p->fields[i]); s->failed = true; continue; }
+            if (!f) {
+                near_start(p->fields[i]);
+                near_members(target, 1);
+                error_at(p->subs[i]->loc, "`%s` has no field named `%s`%s", type_str(target), p->fields[i], near_help());
+                s->failed = true;
+                continue;
+            }
             if (f->is_private && !inside_type(ctx, f->owner)) { error_at(p->subs[i]->loc, "the field `%s` is private to `%s`", f->name, type_str(f->owner)); s->failed = true; continue; }
             if (s->subs[idx]->loc.line) { error_at(p->subs[i]->loc, "the field `%s` appears twice in the pattern", f->name); s->failed = true; continue; }
             s->subs[idx] = lower_pat(ctx, p->subs[i], f->type, false);
@@ -781,7 +798,7 @@ void check_arms(FnCtx *ctx, CExpr *subject, Arm *arms, int narms, Loc loc, const
         }
         if (arm_failed) failed = true;
         if (!arm_failed && !arm_useful && !failed)
-            error_at(arm->loc, "this arm can never be reached: the arms above it already match everything it would");
+            error_at(arm->loc, "this arm can never be reached\nnote: the arms above it already match everything it would");
         ctx->flow = f0;
         push_scope(ctx);
         StmtVec inner = {0}, bodyv = {0};
@@ -960,8 +977,12 @@ arm_done:
             cur.nrows++;
         }
         if (count) {
-            error_at(loc, "%s do%s not cover every value; missing: %s", what, strncmp(what, "the cases", 9) == 0 ? "" : "es", sb_str(&missing));
-            ctx->flow.dead = false;
+            if (strcmp(sb_str(&missing), "_") == 0)
+                error_at(loc, "%s do%s not cover every value\nnote: some values match none of the arms (an arm with an `if` covers only what its condition accepts)\nhelp: end with `| _ => ...` to take everything else",
+                         what, strncmp(what, "the cases", 9) == 0 ? "" : "es");
+            else
+                error_at(loc, "%s do%s not cover every value\nnote: nothing matches: %s\nhelp: add an arm for each, or end with `| _ => ...` to take everything else",
+                         what, strncmp(what, "the cases", 9) == 0 ? "" : "es", sb_str(&missing));
         }
     }
     if (ctx->flow.dead || true) {
@@ -989,8 +1010,8 @@ void bind_pattern(FnCtx *ctx, Pat *p, CExpr *value, bool fixed) {
         Matrix m = { rs, 1, 1 };
         char **w = witness(&m, 0);
         if (w) {
-            error_at(p->loc, "this pattern does not match every value (for example `%s`), so it cannot be used here; use `case`", w[0]);
-            return;
+            // the names are declared all the same, so that the code using them is not reported too
+            error_at(p->loc, "this pattern does not match every value, so it cannot be used here\nnote: for example, it does not match `%s`\nhelp: use `case`, which can say what to do with the rest", w[0]);
         }
     }
     if (!has_names(tp)) return;

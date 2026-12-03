@@ -57,11 +57,20 @@ static Module *load_module(const char *path, const char *name, bool is_lib) {
     return m;
 }
 
+// Where a name of a module was declared.
+static Loc sym_loc(Sym *s) {
+    if (s->kind == SYM_FUNC && s->func) return s->func->loc;
+    if (s->kind == SYM_TYPE && s->type) return s->type->loc;
+    if (s->kind == SYM_GLOBAL && s->global) return s->global->loc;
+    return (Loc){ 0, 0, 0 };
+}
+
 static void declare_sym(Module *m, Sym s, Loc loc) {
     ModScope *sc = m->scope;
     for (int i = 0; i < sc->syms.len; i++) {
         if (sc->syms.data[i].name == s.name) {
-            error_at(loc, "`%s` is already declared in this file", s.name);
+            error_at(loc, "`%s` is already declared in this file\nhelp: there is no overloading: every function, type and global needs its own name", s.name);
+            note_at(sym_loc(&sc->syms.data[i]), "`%s` is first declared here", s.name);
             return;
         }
     }
@@ -104,6 +113,77 @@ static void build_scope(Module *m) {
     m->nfuncs = all_funcs_n;
 }
 
+// ---- names to offer when one is not found (see near_start in util.h) ----
+
+// Every name visible in module `m` of the kinds wanted (bit 0 functions, bit 1 types,
+// bit 2 globals, bit 3 modules), and the built-in ones. With `own`, only what the module
+// offers to the files that import it.
+void near_syms(Module *m, int kinds, bool own) {
+    static const char *const funcs[] = { "print", "write", "len", "abs", "parse_int", "parse_float", "read_line", NULL };
+    static const char *const types[] = {
+        "int", "float", "bool", "string", "char", "byte", "void", "map", "set", "stream",
+        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", NULL };
+    for (int pass = 0; pass < 2; pass++) {
+        Module *mm = pass == 0 ? m : prelude;
+        if (!mm || (pass == 1 && (own || m == prelude))) continue;
+        ModScope *sc = mm->scope;
+        for (int i = 0; i < sc->syms.len; i++) {
+            Sym *s = &sc->syms.data[i];
+            if (!((kinds >> s->kind) & 1)) continue;
+            if ((own || pass == 1) && (s->is_private || s->imported)) continue;
+            near_try(s->name);
+        }
+    }
+    if (own) return;
+    if (kinds & 1) for (int i = 0; funcs[i]; i++) near_try(funcs[i]);
+    if (kinds & 2) for (int i = 0; types[i]; i++) near_try(types[i]);
+}
+
+// The cases of every enum visible in module `m`.
+void near_cases(Module *m) {
+    for (int pass = 0; pass < 2; pass++) {
+        Module *mm = pass == 0 ? m : prelude;
+        if (!mm || (pass == 1 && m == prelude)) continue;
+        ModScope *sc = mm->scope;
+        for (int i = 0; i < sc->syms.len; i++) {
+            Sym *s = &sc->syms.data[i];
+            if (s->kind != SYM_TYPE || s->type->kind != D_ENUM || (pass == 1 && s->is_private)) continue;
+            for (int k = 0; k < s->type->ncases; k++) near_try(s->type->cases[k].name);
+        }
+    }
+}
+
+// The fields (`what` & 1) and methods (`what` & 2) of a struct, class or interface.
+void near_members(Type *t, int what) {
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE) return;
+    TypeInfo *ti = type_info(t);
+    if (what & 1) for (int i = 0; i < ti->nfields; i++) near_try(ti->fields[i].name);
+    if (what & 2) for (int i = 0; i < ti->nmethods; i++) near_try(ti->methods[i].name);
+}
+
+// The methods of a built-in kind of value ("list", "string", "map", "set", ...): the ones
+// the compiler knows itself, and the prelude's functions named `kind_...`.
+void near_builtin_methods(const char *kind) {
+    static const char *const known[][8] = {
+        { "list", "push", "pop", "insert", "remove_at", "clear", "contains", NULL },
+        { "string", "contains", NULL },
+        { "map", "get", "remove", "clear", "contains", NULL },
+        { "set", "add", "remove", "clear", "contains", NULL },
+        { "stream", "next", NULL },
+        { "Atomic", "get", "add", "set", NULL },
+    };
+    for (size_t r = 0; r < sizeof known / sizeof known[0]; r++)
+        if (strcmp(known[r][0], kind) == 0)
+            for (int k = 1; known[r][k]; k++) near_try(known[r][k]);
+    if (!prelude) return;
+    size_t n = strlen(kind);
+    ModScope *sc = prelude->scope;
+    for (int i = 0; i < sc->syms.len; i++) {
+        Sym *s = &sc->syms.data[i];
+        if (s->kind == SYM_FUNC && !s->is_private && strncmp(s->name, kind, n) == 0 && s->name[n] == '_') near_try(s->name + n + 1);
+    }
+}
+
 Sym *mod_lookup_own(Module *m, const char *name) {
     ModScope *sc = m->scope;
     for (int i = 0; i < sc->syms.len; i++)
@@ -130,7 +210,9 @@ static void resolve_imports(Module *m) {
             for (int k = 0; k < im->nnames; k++) {
                 Sym *s = mod_lookup_own(t, im->names[k]);
                 if (!s || s->imported || s->kind == SYM_MODULE) {
-                    error_at(im->loc, "the module `%s` has nothing named `%s`", t->name, im->names[k]);
+                    near_start(im->names[k]);
+                    near_syms(t, 15, true);
+                    error_at(im->loc, "the module `%s` has nothing named `%s`%s", t->name, im->names[k], near_help());
                     continue;
                 }
                 if (s->is_private) {
@@ -284,7 +366,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         Type *k = resolve_type(m, tb, te->args[0]);
         if (k->kind == TY_ERROR) return k;
         if (!type_is_hashable(k)) {
-            error_at(te->args[0]->loc, "`%s` cannot be a %s: only numbers, bool, char, string and tuples, structs or enums made of those can",
+            error_at(te->args[0]->loc, "`%s` cannot be a %s\nnote: only numbers, bool, char, string and tuples, structs or enums made of those can",
                      type_str(k), te->tok == K_MAP ? "map key" : "set element");
             return t_error;
         }
@@ -335,7 +417,10 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         return is_mutex ? type_mutex(e) : type_atomic(e);
     }
     if (!s || s->kind != SYM_TYPE) {
-        error_at(te->loc, "there is no type named `%s`", te->name);
+        near_start(te->name);
+        near_syms(m, 2, false);
+        for (TBind *b = tb; b; b = b->next) near_try(b->name);
+        error_at(te->loc, "there is no type named `%s`%s", te->name, near_help());
         return t_error;
     }
     TypeDecl *d = s->type;
@@ -567,7 +652,7 @@ static void resolve_fields(Type *t, TypeInfo *ti, Field *inherited, int ninherit
         if (fd->is_weak && f.type->kind != TY_ERROR) {
             if (d->kind != D_CLASS) error_at(fd->loc, "only a class can have `weak` fields");
             else if (f.type->kind != TY_OPT || f.type->elem->kind != TY_CLASS)
-                error_at(fd->loc, "a `weak` field refers to a class instance that may be gone, so its type must be `SomeClass?`, not `%s`", type_str(f.type));
+                error_at(fd->loc, "the type of a `weak` field must be `SomeClass?`, not `%s`\nnote: a `weak` field refers to a class instance that may be gone, and reads as `none` once it is", type_str(f.type));
             else {
                 // stored as a cell that is emptied when the object is released; reading it gives the declared C?
                 f.type = type_weak(f.type->elem);
@@ -603,7 +688,7 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
         for (int i = 0; i < ti->nfields; i++) {
             Type *ft = ti->fields[i].type;
             if (ft == root) {
-                error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space; hold it in a list, or make it a class", root->decl->name);
+                error_at(root->decl->loc, "the struct `%s` contains itself directly, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name);
                 ti->fields[i].type = t_error;
                 return;
             }
@@ -619,7 +704,7 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
         }
     } else if (t->kind == TY_OPT && !type_opt_is_pointer(t)) {
         if (t->elem == root) {
-            error_at(root->decl->loc, "the struct `%s` contains `%s?` directly, which would need endless space; hold it in a list, or make it a class", root->decl->name, root->decl->name);
+            error_at(root->decl->loc, "the struct `%s` contains `%s?` directly, which would need endless space\nhelp: hold it in a list, or make it a class", root->decl->name, root->decl->name);
             return;
         }
         check_value_cycle(root, t->elem, depth + 1);
@@ -636,13 +721,17 @@ static void check_iface_conformance(Type *t, TypeInfo *ti) {
             Method *m = find_method(t, sig->name);
             if (!m || !m->impl) {
                 error_at(t->decl->loc, "`%s` says it provides `%s` but has no method `%s`", t->decl->name, type_str(it), sig->name);
+                note_at(sig->loc, "the interface lists `%s` here", sig->name);
                 continue;
             }
             bool ok = m->impl->nparams == sig->nparams && m->impl->ret == resolve_type(sig->module, tb, sig->ret);
             for (int a = 0; ok && a < sig->nparams; a++)
                 if (m->impl->params[a]->type != resolve_type(sig->module, tb, sig->params[a].type) ||
                     m->impl->params[a]->is_ref != sig->params[a].is_ref) ok = false;
-            if (!ok) error_at(m->decl->loc, "the method `%s` does not match the one listed in the interface `%s`", sig->name, type_str(it));
+            if (!ok) {
+                error_at(m->decl->loc, "the method `%s` does not match the one listed in the interface `%s`\nhelp: it must take the same parameters and return the same type", sig->name, type_str(it));
+                note_at(sig->loc, "the interface lists it here");
+            }
         }
     }
 }
@@ -750,15 +839,21 @@ TypeInfo *type_info(Type *t) {
             int found = -1;
             for (int k = 0; k < ninh; k++) if (ti->methods[k].name == m->name) found = k;
             if (found >= 0) {
-                if (!m->is_override)
-                    error_at(m->loc, "`%s` replaces a method inherited from `%s`; mark it `override`", m->name, type_str(ti->methods[found].owner));
+                if (!m->is_override) {
+                    error_at(m->loc, "`%s` replaces a method inherited from `%s`\nhelp: if that is meant, mark it `override`; if not, give it another name", m->name, type_str(ti->methods[found].owner));
+                    note_at(ti->methods[found].decl->loc, "the inherited method is declared here");
+                }
                 if (ti->methods[found].slot < 0)
                     error_at(m->loc, "the inherited method `%s` is private or generic and cannot be replaced", m->name);
                 ti->methods[found].decl = m;
                 ti->methods[found].owner = t;
                 ti->methods[found].impl = NULL;
             } else {
-                if (m->is_override) error_at(m->loc, "`%s` is marked `override` but no parent class has a method with that name", m->name);
+                if (m->is_override) {
+                    near_start(m->name);
+                    for (int k = 0; k < ninh; k++) near_try(ti->methods[k].name);
+                    error_at(m->loc, "`%s` is marked `override` but no parent class has a method with that name%s", m->name, near_help());
+                }
                 int slot = (m->ntparams == 0 && !m->is_private) ? ti->nvtable++ : -1;
                 ti->methods[ti->nmethods++] = (Method){ m->name, m, t, slot, NULL };
             }
@@ -783,8 +878,10 @@ TypeInfo *type_info(Type *t) {
                     if (base) {
                         m->impl->overridden = base;
                         for (Func *b = base; b; b = b->overridden) b->has_overrides = true;
-                        if (!sig_matches(m->impl, base))
+                        if (!sig_matches(m->impl, base)) {
                             error_at(m->decl->loc, "`%s` must take the same parameters and return the same type as the method it overrides", m->name);
+                            if (base->decl) note_at(base->decl->loc, "the method it overrides is declared here");
+                        }
                     }
                     ti->vtable[m->slot] = m->impl;
                     m->impl->slot = m->slot;
@@ -832,7 +929,12 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
         if (s && s->kind == SYM_TYPE && s->type->kind == D_ENUM) {
             for (int i = 0; i < s->type->ncases; i++)
                 if (s->type->cases[i].name == name) { *decl = s->type; *idx = i; return true; }
-            if (!quiet) error_at(loc, "the enum `%s` has no case `%s`", qual, name);
+            if (!quiet) {
+                near_start(name);
+                for (int i = 0; i < s->type->ncases; i++) near_try(s->type->cases[i].name);
+                error_at(loc, "the enum `%s` has no case `%s`%s", qual, name, near_help());
+                note_at(s->type->loc, "`%s` is declared here", qual);
+            }
             return false;
         }
         if (s && s->kind == SYM_MODULE) {
@@ -874,8 +976,14 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
     }
     if (count == 1) { *decl = found; *idx = fidx; return true; }
     if (!quiet) {
-        if (count > 1) error_at(loc, "more than one enum has a case `%s`; write it as `%s.%s`", name, found->name, name);
-        else error_at(loc, "there is no enum case or type named `%s`", name);
+        if (count > 1) error_at(loc, "more than one enum has a case `%s`\nhelp: say which enum is meant, as in `%s.%s`", name, found->name, name);
+        else {
+            near_start(name);
+            near_cases(m);
+            near_syms(m, 2, false);
+            near_word("none"); near_word("true"); near_word("false");
+            error_at(loc, "there is no enum case or type named `%s`%s", name, near_help());
+        }
     }
     return false;
 }
@@ -936,7 +1044,7 @@ void check_program(const char *main_path) {
 
     Sym *ms = mod_lookup_own(mainm, intern("main"));
     if (!ms || ms->kind != SYM_FUNC || ms->imported) {
-        error_at((Loc){ mainm->file, 0, 0 }, "the program has no `main` function");
+        error_at((Loc){ mainm->file, 0, 0 }, "the program has no `main` function\nhelp: a program starts at `int main() { ... }`");
     } else if (ms->func->ntparams) {
         error_at(ms->func->loc, "`main` cannot have type placeholders");
     } else {

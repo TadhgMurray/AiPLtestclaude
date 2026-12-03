@@ -1,0 +1,6 @@
+s03_name_lowercase_type.csafe:2:8: error: the type name `point` must start with a capital letter
+  |
+2 | struct point { // ERROR
+  |        ^^^^^
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+x_contract_side_effect.csafe:9:26: error: a contract must not change anything, but this calls `counted`, which changes the global variable `calls`
+  |
+9 | int half(int x) requires counted(x) { // ERROR
+  |                          ^^^^^^^
+  = note: the compiler leaves a proved `requires` out of the program, so its condition must have no effect
+
+csafe: 1 error

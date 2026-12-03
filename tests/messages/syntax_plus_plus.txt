@@ -1,0 +1,7 @@
+syntax_plus_plus.csafe:4:14: error: expected `;` after the declaration
+  |
+4 |     int j = i++;
+  |              ^^
+  = help: `++` is a statement of its own and gives no value; write it on a line of its own
+
+csafe: 1 error

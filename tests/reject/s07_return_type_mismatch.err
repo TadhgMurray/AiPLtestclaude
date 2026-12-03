@@ -1,0 +1,10 @@
+s07_return_type_mismatch.csafe:3:12: error: the returned value needs `int`, but this is `string`
+  |
+3 |     return "a"; // ERROR
+  |            ^^^
+s07_return_type_mismatch.csafe:2:1: note: `f` is declared to return `int`
+  |
+2 | int f() {
+  | ^^^
+
+csafe: 1 error

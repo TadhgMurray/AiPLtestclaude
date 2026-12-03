@@ -1,0 +1,6 @@
+s05_try_wrong_error_type.csafe:11:15: error: `try` would pass on a failure of type `string`, but this function's failures are `int`
+   |
+11 |     fixed v = try parse_pos(s); // ERROR
+   |               ^^^
+
+csafe: 1 error

@@ -1,0 +1,84 @@
+strict.csafe:4:14: error: cannot show that the index is inside the list
+  |
+4 |     return xs[i];
+  |              ^
+  = note: `pick` is strict, so this must be proved when compiling
+  = note: what could not be shown: `i >= 0`
+  = note: for example, nothing here rules out `i` = -1
+  = help: add `requires i >= 0` to `pick`, or test it first with `if (i >= 0)`
+
+strict.csafe:16:19: error: cannot show that the index is inside the list
+   |
+16 |     return b.items[b.at];
+   |                   ^
+   = note: `current` is strict, so this must be proved when compiling
+   = note: what could not be shown: `b.at >= 0`
+   = note: for example, nothing here rules out `b.at` = -1
+   = help: test it first with `if (b.at >= 0)`, or state it where it becomes true: a loop's `invariant`, or the `ensures` of the function that makes the value
+
+strict.csafe:20:14: error: cannot show that the index is inside the list
+   |
+20 |     return xs[len(xs) - 1];
+   |              ^
+   = note: `last` is strict, so this must be proved when compiling
+   = note: what could not be shown: `len(xs) > 0`
+   = note: for example, nothing here rules out `len(xs)` = 0
+   = help: add `requires len(xs) > 0` to `last`, or test it first with `if (len(xs) > 0)`
+
+strict.csafe:24:15: error: cannot show that this calculation does not overflow
+   |
+24 |     assert (a + b >= 1);
+   |               ^
+   = note: `half` is strict, so this must be proved when compiling
+   = note: for example, nothing here rules out `a` = 9223372036854775807 and `b` = 1
+   = help: if wrapping around is what is meant, use `+%`, `-%` or `*%`; if not, bound the values with a test or a `requires`
+
+strict.csafe:24:5: error: cannot prove this `assert`
+   |
+24 |     assert (a + b >= 1);
+   |     ^^^^^^
+   = note: an `assert` must be shown true when compiling
+   = note: what could not be shown: `a + b > 0`
+   = note: for example, nothing here rules out `a` = 0 and `b` = 0
+   = help: add `requires a + b > 0` to `half`, or test it first with `if (a + b > 0)`
+   = help: or use `check` instead, which tests it while the program runs
+
+strict.csafe:28:40: error: cannot show that this `ensures` holds
+   |
+28 | strict int twice(i32 a) ensures result > a {
+   |                                        ^
+   = note: `twice` is strict, so this must be proved when compiling
+   = note: what could not be shown: `a > 0`
+   = note: for example, nothing here rules out `a` = 0
+   = help: add `requires a > 0` to `twice`, or test it first with `if (a > 0)`
+
+strict.csafe:33:18: error: cannot show that the divisor is not zero
+   |
+33 |     return total / people;
+   |                  ^
+   = note: `share` is strict, so this must be proved when compiling
+   = note: what could not be shown: `people != 0`
+   = note: for example, nothing here rules out `people` = 0
+   = help: add `requires people != 0` to `share`, or test it first with `if (people != 0)`
+
+strict.csafe:38:25: error: cannot show that this calculation does not overflow
+   |
+38 |     for x in xs { total += x; }
+   |                         ^^
+   = note: `sum` is strict, so this must be proved when compiling
+   = note: for example, nothing here rules out `total` = -9223372036854775808 and `x` = -1
+   = help: if wrapping around is what is meant, use `+%`, `-%` or `*%`; if not, bound the values with a test or a `requires`
+
+strict.csafe:44:11: error: cannot show that the `requires` of `average` holds here
+   |
+44 |     print(average(empty));
+   |           ^^^^^^^
+   = note: `main` is strict, so this must be proved when compiling
+   = note: with the values known at this point, it is certainly false
+   = help: add a test, a `requires`, or an `invariant` that settles it
+strict.csafe:7:40: note: `average` requires this
+  |
+7 | int average(int[] xs) requires len(xs) > 0 {
+  |                                        ^
+
+csafe: 9 errors

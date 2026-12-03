@@ -1,0 +1,8 @@
+s04_optional_used_as_value.csafe:4:21: error: `+` cannot be used on a value that may be `none`
+  |
+4 |     fixed int b = a + 1; // ERROR
+  |                     ^
+  = note: the left side is `int?`: a number, or `none`
+  = help: test it against `none` first, or give a fallback, as in `(x ?? 0)`
+
+csafe: 1 error

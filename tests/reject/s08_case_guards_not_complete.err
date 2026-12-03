@@ -1,0 +1,8 @@
+s08_case_guards_not_complete.csafe:4:5: error: this `case` does not cover every value
+  |
+4 |     case (n) { | v if (v > 0) => print("pos"); | w if (w <= 0) => print("nonpos"); } // ERROR
+  |     ^^^^
+  = note: some values match none of the arms (an arm with an `if` covers only what its condition accepts)
+  = help: end with `| _ => ...` to take everything else
+
+csafe: 1 error

@@ -1,0 +1,39 @@
+marker.csafe:4:15: error: `tabbed` needs `int`, but this is `string`
+  |
+4 | 	int tabbed = "after a tab";
+  | 	             ^^^^^^^^^^^^^
+
+marker.csafe:5:38: error: `after_wide` needs `int`, but this is `string`
+  |
+5 |     string e = "é"; int after_wide = "ünïcödé";
+  |                                      ^^^^^^^^^
+
+marker.csafe:6:15: error: `big` needs `int`, but this is `float`
+  |
+6 |     int big = 12.75;
+  |               ^^^^^
+  = help: convert it with `int(...)`
+
+marker.csafe:7:19: error: cannot compare `int` with `string`
+  |
+7 |     bool both = 1 <= "x";
+  |                   ^^
+  = note: only two values of the same type can be compared
+
+marker.csafe:8:21: error: `<<` works on whole numbers, not `int` and `string`
+  |
+8 |     int shifted = 1 << "x";
+  |                     ^^
+
+marker.csafe:9:15: error: `esc` needs `int`, but this is `string`
+  |
+9 |     int esc = "quote \" inside";
+  |               ^^^^^^^^^^^^^^^^^
+
+marker.csafe:10:17: error: `+%` cannot be used on `int` and `string`
+   |
+10 |     int far = 1 +% "x";
+   |                 ^^
+   = note: it works on two numbers of the same kind
+
+csafe: 7 errors

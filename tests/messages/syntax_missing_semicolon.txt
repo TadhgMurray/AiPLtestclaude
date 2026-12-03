@@ -1,0 +1,6 @@
+syntax_missing_semicolon.csafe:3:14: error: expected `;` after the declaration
+  |
+3 |     int x = 1
+  |              ^
+
+csafe: 1 error

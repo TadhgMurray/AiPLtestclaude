@@ -1,0 +1,44 @@
+parallel.csafe:10:9: error: every pass of this parallel loop would change `total`
+   |
+10 |         total += x;
+   |         ^^^^^
+   = note: the passes run at the same time, so they cannot share a variable that changes
+   = help: give each pass its own variable inside the loop, or combine results with `reduce (total: ...)`
+parallel.csafe:8:9: note: `total` is declared outside the loop, here
+  |
+8 |     int total = 0;
+  |         ^^^^^
+
+parallel.csafe:14:12: error: two passes of this parallel loop could change the same part of `out`
+   |
+14 |         out[0] = x;
+   |            ^
+   = note: a pass may change only the element at its own position, as in `out[i]` with `for i, x in ...`
+
+parallel.csafe:17:21: error: this uses `out` while other passes of the parallel loop are changing it
+   |
+17 |         out[i] = out[i - 1] + 1;
+   |                     ^
+   = note: a pass may only use the element at its own position
+parallel.csafe:17:12: note: `out` is changed here
+   |
+17 |         out[i] = out[i - 1] + 1;
+   |            ^
+
+parallel.csafe:20:9: error: in parallel code, this calls `bump`, which changes the global variable `counter_g`
+   |
+20 |         bump();
+   |         ^^^^
+   = note: two tasks could do that at the same moment
+
+parallel.csafe:25:17: error: `xs` is changed by one statement of this `parallel` block and used by another
+   |
+25 |         n = len(xs);
+   |                 ^^
+   = note: the statements run at the same time, so they must use different variables
+parallel.csafe:24:9: note: `xs` is changed here
+   |
+24 |         xs = [1, 2, 3];
+   |         ^^
+
+csafe: 5 errors

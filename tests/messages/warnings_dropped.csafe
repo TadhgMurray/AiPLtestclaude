@@ -1,0 +1,7 @@
+// With an error, the warnings would only be in the way, so they are left out.
+int main() {
+    int[] xs = [4, 8, 15];
+    int n = len(xs);
+    print(xs[0] + m);
+    return 0;
+}

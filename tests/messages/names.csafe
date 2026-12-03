@@ -1,0 +1,34 @@
+// Names that do not exist: each message suggests the closest one that does.
+import math;
+
+struct Point { float x; float y; }
+enum Color { Red, Green, Blue }
+
+class Counter {
+    int count = 0;
+    void bump() { cuont += 1; }
+}
+
+int main() {
+    int total = 3;
+    print(totl);
+    print(lenght("abc"));
+    println("done");
+    int? missing = null;
+    int? other = None;
+    String s = "a";
+    Pont q = Point{x: 1.0, y: 2.0};
+    Point p = Point{x: 1.0, yy: 2.0};
+    print(q.z);
+    print(q.xx);
+    Color c = Color.Gren;
+    Color d = Blu;
+    int[] xs = [1, 2];
+    print(xs.length());
+    print(xs.size);
+    xs.append(3);
+    xs.psuh(4);
+    print(math.sqroot(2.0));
+    print(maths.pi);
+    return 0;
+}

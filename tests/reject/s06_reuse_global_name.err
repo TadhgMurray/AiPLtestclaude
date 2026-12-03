@@ -1,0 +1,8 @@
+s06_reuse_global_name.csafe:5:15: error: `limit` is already the name of a global variable
+  |
+5 |     fixed int limit = 5; // ERROR
+  |               ^^^^^
+  = note: a name that is visible cannot be declared again
+  = help: give this one another name
+
+csafe: 1 error

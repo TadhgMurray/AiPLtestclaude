@@ -1,0 +1,8 @@
+s06_reuse_function_name.csafe:7:15: error: `helper` is already the name of a function
+  |
+7 |     fixed int helper = 3; // ERROR
+  |               ^^^^^^
+  = note: a name that is visible cannot be declared again
+  = help: give this one another name
+
+csafe: 1 error

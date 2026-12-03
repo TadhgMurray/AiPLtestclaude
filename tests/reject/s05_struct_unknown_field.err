@@ -1,0 +1,10 @@
+s05_struct_unknown_field.csafe:8:36: error: `Point` has no field named `z`
+  |
+8 |     fixed Point p = Point{x: 1, z: 2}; // ERROR
+  |                                    ^
+s05_struct_unknown_field.csafe:2:8: note: `Point` is declared here
+  |
+2 | struct Point {
+  |        ^^^^^
+
+csafe: 1 error

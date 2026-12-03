@@ -1,0 +1,7 @@
+s07_lambda_untyped_param.csafe:3:15: error: cannot work out the type of the parameter `x`
+  |
+3 |     fixed f = x => x * 2; // ERROR
+  |               ^
+  = help: write it, as in `(int x) => ...`
+
+csafe: 1 error

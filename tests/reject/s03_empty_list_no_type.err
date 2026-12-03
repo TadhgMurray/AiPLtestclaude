@@ -1,0 +1,7 @@
+s03_empty_list_no_type.csafe:3:16: error: cannot work out the type of `xs` from this value
+  |
+3 |     fixed xs = []; // ERROR
+  |                ^
+  = help: write the type instead of `fixed`
+
+csafe: 1 error

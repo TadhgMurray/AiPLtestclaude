@@ -1,0 +1,10 @@
+s07_ref_fixed_argument.csafe:8:14: error: cannot pass with `ref` `c`: it is fixed
+  |
+8 |     bump(ref c); // ERROR
+  |              ^
+s07_ref_fixed_argument.csafe:7:15: note: `c` is declared here, and keeps the first value it is given
+  |
+7 |     fixed int c = 0;
+  |               ^
+
+csafe: 1 error

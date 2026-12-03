@@ -1,0 +1,12 @@
+s06_reuse_nested_block.csafe:4:19: error: `n` is already declared
+  |
+4 |         fixed int n = 2; // ERROR
+  |                   ^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s06_reuse_nested_block.csafe:2:12: note: `n` is declared here
+  |
+2 | void f(int n) {
+  |            ^
+
+csafe: 1 error

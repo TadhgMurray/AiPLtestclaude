@@ -1,0 +1,8 @@
+s08_case_missing_enum_case.csafe:6:5: error: this `case` does not cover every value
+  |
+6 |     case (c) { | Red => print("r"); | Green => print("g"); } // ERROR
+  |     ^^^^
+  = note: nothing matches: Blue
+  = help: add an arm for each, or end with `| _ => ...` to take everything else
+
+csafe: 1 error

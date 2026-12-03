@@ -1,0 +1,8 @@
+s05_struct_missing_field.csafe:8:21: error: `Point{...}` does not give every field a value
+  |
+8 |     fixed Point p = Point{y: 1}; // ERROR
+  |                     ^^^^^
+  = note: missing: x
+  = help: give each a value here, or a default where the field is declared
+
+csafe: 1 error

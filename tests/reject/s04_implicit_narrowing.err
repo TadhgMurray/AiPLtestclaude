@@ -1,0 +1,7 @@
+s04_implicit_narrowing.csafe:4:19: error: `m` needs `i32`, but this is `int`
+  |
+4 |     fixed i32 m = n; // ERROR
+  |                   ^
+  = help: convert it with `i32(...)`
+
+csafe: 1 error

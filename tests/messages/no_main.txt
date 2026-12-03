@@ -1,0 +1,4 @@
+csafe: error: the program has no `main` function
+  = help: a program starts at `int main() { ... }`
+
+csafe: 1 error

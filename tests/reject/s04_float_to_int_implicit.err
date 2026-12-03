@@ -1,0 +1,7 @@
+s04_float_to_int_implicit.csafe:3:19: error: `n` needs `int`, but this is `float`
+  |
+3 |     fixed int n = 3.5; // ERROR
+  |                   ^^^
+  = help: convert it with `int(...)`
+
+csafe: 1 error

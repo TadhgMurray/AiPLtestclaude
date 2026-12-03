@@ -1,0 +1,6 @@
+s04_tuple_arity_mismatch.csafe:3:26: error: `t` needs `(int, int)`, but this is `(int, int, int)`
+  |
+3 |     fixed (int, int) t = (1, 2, 3); // ERROR
+  |                          ^
+
+csafe: 1 error

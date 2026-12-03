@@ -1,0 +1,7 @@
+s07_lambda_assigns_captured.csafe:4:28: error: cannot assign to `k` inside a lambda
+  |
+4 |     fixed f = (int x) => { k = x; }; // ERROR
+  |                            ^
+  = note: a lambda gets its own copy of the variables around it and cannot change them
+
+csafe: 1 error

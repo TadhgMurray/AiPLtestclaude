@@ -1,0 +1,6 @@
+s05_class_param_named_like_field.csafe:5:22: error: `balance` is already the name of a field of `Account`
+  |
+5 |     void deposit(int balance) { print(balance); } // ERROR
+  |                      ^^^^^^^
+
+csafe: 1 error

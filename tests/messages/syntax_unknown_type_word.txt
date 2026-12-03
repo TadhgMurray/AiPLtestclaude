@@ -1,0 +1,7 @@
+syntax_unknown_type_word.csafe:3:5: error: `money` is not a type
+  |
+3 |     money x = 3;
+  |     ^^^^^
+  = help: if `money` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter
+
+csafe: 1 error

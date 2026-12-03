@@ -1,0 +1,7 @@
+s07_missing_return_path.csafe:2:44: error: `sign` returns `int`, but its end can be reached without returning a value
+  |
+2 | int sign(int n) { if (n > 0) { return 1; } } // ERROR
+  |                                            ^
+  = help: add a `return` here, or make sure every path before it returns
+
+csafe: 1 error

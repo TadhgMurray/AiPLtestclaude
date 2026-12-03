@@ -3,7 +3,10 @@
 #   CSAFE_TEST_SKIP=pattern leaves out tests whose path matches (for example `python` where Python is not installed)
 #   CSAFE_FLAGS="--backend native" runs them through the native code generator (programs with foreign imports are left out)
 #   tests/run/NAME.csafe + NAME.out            must build, and print exactly NAME.out
-#   tests/reject/NAME.csafe                    must be refused, with the error on the line marked `// ERROR`
+#   tests/reject/NAME.csafe [+ NAME.err]       must be refused, with the error on the line marked `// ERROR`;
+#                                              with NAME.err, `csafe check` must print exactly that
+#   tests/messages/NAME.csafe + NAME.txt       `csafe check` must print exactly NAME.txt (and, with NAME.json,
+#                                              exactly that under `--messages json`). tests/update_messages.sh rewrites these.
 #   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
 #   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
 #                                              on the line marked `// STOP`
@@ -35,6 +38,18 @@ one() {
         got=$(grep -m1 -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$exe.err" | cut -d: -f2)
         if [ -z "$got" ]; then echo "FAIL $kind/$name (no error message: $(head -1 "$exe.err"))"; return; fi
         if [ "$got" != "$want" ]; then echo "FAIL $kind/$name (error on line $got, expected line $want: $(grep -m1 'error:' "$exe.err" | cut -d: -f4-))"; return; fi
+        if [ -f "$dir/$name.err" ]; then
+            ( cd "$dir" && "$CS" check --quiet "$name.csafe" ) >/dev/null 2>"$exe.msg"
+            if ! cmp -s "$exe.msg" "$dir/$name.err"; then echo "FAIL $kind/$name (the message changed: see tests/update_messages.sh)"; return; fi
+        fi
+        echo "PASS $kind/$name";;
+    messages)
+        ( cd "$dir" && "$CS" check "$name.csafe" ) >/dev/null 2>"$exe.msg"
+        if ! cmp -s "$exe.msg" "$dir/$name.txt"; then echo "FAIL $kind/$name (the messages changed: see tests/update_messages.sh)"; return; fi
+        if [ -f "$dir/$name.json" ]; then
+            ( cd "$dir" && "$CS" check --messages json "$name.csafe" ) >/dev/null 2>"$exe.msg"
+            if ! cmp -s "$exe.msg" "$dir/$name.json"; then echo "FAIL $kind/$name (the JSON messages changed: see tests/update_messages.sh)"; return; fi
+        fi
         echo "PASS $kind/$name";;
     prove)
         ( cd "$dir" && "$CS" check --quiet --explain "$name.csafe" ) >"$exe.out" 2>"$exe.err"
@@ -58,6 +73,7 @@ one() {
 export -f one
 
 { find "$ROOT/tests/run" "$ROOT/tests/reject" "$ROOT/tests/stop" "$ROOT/tests/prove" -maxdepth 1 -name '*.csafe' 2>/dev/null
+  for t in "$ROOT"/tests/messages/*.txt; do [ -f "$t" ] && echo "${t%.txt}.csafe"; done
   find "$ROOT/tests/run" -mindepth 2 -maxdepth 2 -name main.csafe 2>/dev/null; } | grep -- "$FILTER" | grep -v -E -- "${CSAFE_TEST_SKIP:-^$}" | sort |
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true

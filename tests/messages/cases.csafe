@@ -1,0 +1,29 @@
+// `case`: missing arms, arms that cannot be reached, and patterns that do not fit.
+enum Shape { Circle(float r), Square(float s), Dot }
+
+float area(Shape s) {
+    | Circle(r) => return 3.14 * r * r;
+    | Square(x) => return x * x;
+}
+
+string kind(int n) {
+    case (n) {
+        | 0 => { return "zero"; }
+        | v if (v > 0) => { return "positive"; }
+    }
+    return "?";
+}
+
+int main() {
+    Shape s = Shape.Dot;
+    case (s) {
+        | Circle(r) => print(r);
+        | Triangle(a) => print(a);
+        | _ => print("other");
+        | Dot => print("dot");
+    }
+    print(s.r);
+    print(area(s));
+    print(kind(1));
+    return 0;
+}

@@ -1,0 +1,6 @@
+x_lock_not_mutex.csafe:4:11: error: `lock` needs a `Mutex`, but this is `int`
+  |
+4 |     lock (x) as y { // ERROR
+  |           ^
+
+csafe: 1 error

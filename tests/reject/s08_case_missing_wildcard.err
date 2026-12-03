@@ -1,0 +1,8 @@
+s08_case_missing_wildcard.csafe:4:5: error: this `case` does not cover every value
+  |
+4 |     case (n) { | 0 => print("z"); | 1 => print("o"); } // ERROR
+  |     ^^^^
+  = note: some values match none of the arms (an arm with an `if` covers only what its condition accepts)
+  = help: end with `| _ => ...` to take everything else
+
+csafe: 1 error

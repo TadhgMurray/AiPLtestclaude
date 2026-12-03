@@ -1,0 +1,6 @@
+x_parallel_break.csafe:5:13: error: `break` cannot leave a `parallel for`: the other passes are already running
+  |
+5 |             break; // ERROR
+  |             ^^^^^
+
+csafe: 1 error

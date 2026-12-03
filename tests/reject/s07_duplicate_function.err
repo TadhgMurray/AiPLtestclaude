@@ -1,0 +1,11 @@
+s07_duplicate_function.csafe:6:5: error: `add` is already declared in this file
+  |
+6 | int add(int a, int b, int c) { // ERROR
+  |     ^^^
+  = help: there is no overloading: every function, type and global needs its own name
+s07_duplicate_function.csafe:2:5: note: `add` is first declared here
+  |
+2 | int add(int a, int b) {
+  |     ^^^
+
+csafe: 1 error

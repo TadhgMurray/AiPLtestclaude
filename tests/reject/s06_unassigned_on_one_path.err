@@ -1,0 +1,11 @@
+s06_unassigned_on_one_path.csafe:8:11: error: `label` may not have a value yet here
+  |
+8 |     print(label); // ERROR
+  |           ^^^^^
+  = note: a variable must be given a value on every path before it is used
+s06_unassigned_on_one_path.csafe:4:12: note: `label` is declared here without a value
+  |
+4 |     string label;
+  |            ^^^^^
+
+csafe: 1 error

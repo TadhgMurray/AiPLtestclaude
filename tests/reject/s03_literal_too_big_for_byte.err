@@ -1,0 +1,6 @@
+s03_literal_too_big_for_byte.csafe:3:20: error: 300 does not fit in `byte`
+  |
+3 |     fixed byte b = 300; // ERROR
+  |                    ^^^
+
+csafe: 1 error

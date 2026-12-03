@@ -1,0 +1,7 @@
+s05_enum_data_without_pattern.csafe:9:13: error: a `Shape` has no field named `r`
+  |
+9 |     print(s.r); // ERROR
+  |             ^
+  = help: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+s04_byte_is_not_char.csafe:4:21: error: `c` needs `char`, but this is `byte`
+  |
+4 |     fixed char c = s[0]; // ERROR
+  |                     ^
+
+csafe: 1 error

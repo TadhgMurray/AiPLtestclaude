@@ -1,0 +1,6 @@
+s07_ref_variable_twice.csafe:8:19: error: `t` is passed with `ref` in this call, so it cannot also be used elsewhere in the same call
+  |
+8 |     add_to(ref t, t); // ERROR
+  |                   ^
+
+csafe: 1 error

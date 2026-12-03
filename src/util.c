@@ -190,7 +190,9 @@ static int mark_width(const char *p, const char *e) {
     if (p >= e) return 1;
     const char *q = p;
     if (*p >= '0' && *p <= '9') {
-        while (q < e && (word_char(*q) || (*q == '.' && q + 1 < e && q[1] >= '0' && q[1] <= '9'))) q++;
+        // digits, a point with a digit after it, and the sign of an exponent, as in `1.5e-3`
+        while (q < e && (word_char(*q) || (q + 1 < e && q[1] >= '0' && q[1] <= '9' &&
+               (*q == '.' || ((*q == '-' || *q == '+') && (q[-1] == 'e' || q[-1] == 'E') && !(p[0] == '0' && p + 1 < e && (p[1] == 'x' || p[1] == 'X'))))))) q++;
     } else if (word_char(*p)) {
         while (q < e && word_char(*q)) q++;
     } else if (*p == '"' || *p == '\'') {
@@ -366,10 +368,10 @@ void error_at(Loc loc, const char *fmt, ...) {
     va_start(ap, fmt);
     last_hidden = !vreport(loc, "error", fmt, ap);
     va_end(ap);
-    if (!last_hidden) shown_errors++;
-    if (++error_count >= 20) {
-        if (message_json) json_end();
-        fprintf(stderr, "%scsafe: too many errors, giving up\n", message_json ? "" : "\n");
+    error_count++;
+    if (!last_hidden && ++shown_errors >= 20) {   // a message that was not shown again does not count
+        if (message_json) { json_end(); fputs("{\"kind\":\"stopped\",\"message\":\"too many errors, giving up\"}\n", stderr); }
+        else fputs("\ncsafe: too many errors, giving up\n", stderr);
         exit(1);
     }
 }
@@ -449,41 +451,56 @@ static const char *const other_names[][2] = {
 
 void near_start(const char *name) { near_name = name; near_best = NULL; near_best_d = 1000; near_other = false; }
 
-void near_try(const char *cand) {
-    if (!near_name || !cand || !cand[0] || cand[0] == '_' || strcmp(cand, near_name) == 0) return;
+// A reserved word: suggested only when the name is another language's word for it
+// (`null` for `none`), never for being spelled alike.
+void near_word(const char *cand) {
+    if (!near_name || near_other) return;   // the first name found this way stays
     for (size_t i = 0; i < sizeof other_names / sizeof other_names[0]; i++)
         if (strcmp(other_names[i][0], near_name) == 0 && strcmp(other_names[i][1], cand) == 0) {
             near_best = cand; near_best_d = -1; near_other = true;
             return;
         }
-    int n = (int)strlen(near_name), m = (int)strlen(cand);
-    if (n > 40 || m > 40) return;
-    int d;
-    if (strcasecmp(near_name, cand) == 0) d = 0;
-    else {
-        // edit distance, where swapping two neighbouring letters counts as one change
-        int back[42], prev[42], cur[42];
-        for (int j = 0; j <= m; j++) { prev[j] = j; back[j] = 0; }
-        for (int i = 1; i <= n; i++) {
-            cur[0] = i;
-            for (int j = 1; j <= m; j++) {
-                int v = prev[j - 1] + (near_name[i - 1] != cand[j - 1]);
-                if (prev[j] + 1 < v) v = prev[j] + 1;
-                if (cur[j - 1] + 1 < v) v = cur[j - 1] + 1;
-                if (i > 1 && j > 1 && near_name[i - 1] == cand[j - 2] && near_name[i - 2] == cand[j - 1] && back[j - 2] + 1 < v) v = back[j - 2] + 1;
-                cur[j] = v;
-            }
-            for (int j = 0; j <= m; j++) { back[j] = prev[j]; prev[j] = cur[j]; }
+}
+
+// How many single changes turn `a` into `b`: a letter added, dropped or replaced, or two
+// neighbours swapped. 99 when they are too far apart for one to be a slip of the hand.
+static int near_distance(const char *a, const char *b) {
+    int n = (int)strlen(a), m = (int)strlen(b);
+    if (n > 40 || m > 40) return 99;
+    if (strcasecmp(a, b) == 0) return 0;
+    int back[42], prev[42], cur[42];
+    for (int j = 0; j <= m; j++) { prev[j] = j; back[j] = 0; }
+    for (int i = 1; i <= n; i++) {
+        cur[0] = i;
+        for (int j = 1; j <= m; j++) {
+            int v = prev[j - 1] + (a[i - 1] != b[j - 1]);
+            if (prev[j] + 1 < v) v = prev[j] + 1;
+            if (cur[j - 1] + 1 < v) v = cur[j - 1] + 1;
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && back[j - 2] + 1 < v) v = back[j - 2] + 1;
+            cur[j] = v;
         }
-        d = prev[m];
-        if (d > (n > m ? n : m) / 3) return;        // too far apart to be a slip of the hand
+        for (int j = 0; j <= m; j++) { back[j] = prev[j]; prev[j] = cur[j]; }
     }
-    if (d < near_best_d) { near_best = cand; near_best_d = d; }
+    return prev[m] > (n > m ? n : m) / 3 ? 99 : prev[m];
+}
+
+void near_try(const char *cand) {
+    if (!near_name || !cand || !((cand[0] >= 'a' && cand[0] <= 'z') || (cand[0] >= 'A' && cand[0] <= 'Z')) || strcmp(cand, near_name) == 0) return;
+    near_word(cand);
+    if (near_best == cand) return;
+    int d = near_distance(near_name, cand);
+    // one slip away from another language's long word for it: `lenght` is `length`, which is `len`
+    for (size_t i = 0; i < sizeof other_names / sizeof other_names[0]; i++)
+        if (d > 1 && strlen(other_names[i][0]) >= 6 && strcmp(other_names[i][1], cand) == 0 && near_distance(near_name, other_names[i][0]) <= 1) d = 1;
+    if (d < 99 && d < near_best_d) { near_best = cand; near_best_d = d; }
 }
 
 // An extra line for the message, or nothing when no name was close.
 const char *near_help(void) {
+    const char *name = near_name, *best = near_best;
     near_name = NULL;
-    if (!near_best) return "";
-    return xfmt(near_other ? "\nhelp: in CSafe this is `%s`" : "\nhelp: did you mean `%s`?", near_best);
+    near_best = NULL;
+    if (!best) return "";
+    if (near_other) return xfmt("\nhelp: `%s` is called `%s` in CSafe", name, best);
+    return xfmt("\nhelp: did you mean `%s`?", best);
 }

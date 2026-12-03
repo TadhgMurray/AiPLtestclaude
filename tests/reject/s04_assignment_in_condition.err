@@ -1,0 +1,7 @@
+s04_assignment_in_condition.csafe:4:11: error: expected `)` to close the condition, but found `=`
+  |
+4 |     if (x = 5) { // ERROR
+  |           ^
+  = help: `=` gives a variable a value and is a statement of its own; to compare two values, write `==`
+
+csafe: 1 error

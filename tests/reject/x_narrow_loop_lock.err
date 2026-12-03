@@ -1,0 +1,7 @@
+x_narrow_loop_lock.csafe:8:21: error: this `Node?` may be `none`, so `.n` cannot be used on it yet
+  |
+8 |             print(v.n); // ERROR
+  |                     ^
+  = help: test it against `none` first, as in `if (x != none) { ... }`
+
+csafe: 1 error

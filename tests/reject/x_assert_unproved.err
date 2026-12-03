@@ -1,0 +1,11 @@
+x_assert_unproved.csafe:4:5: error: cannot prove this `assert`
+  |
+4 |     assert (len(line) > 3); // ERROR
+  |     ^^^^^^
+  = note: an `assert` must be shown true when compiling
+  = note: what could not be shown: `len(line) >= 4`
+  = note: for example, nothing here rules out `len(line)` = 0
+  = help: test it first with `if (len(line) >= 4)`, or state it where it becomes true: a loop's `invariant`, or the `ensures` of the function that makes the value
+  = help: or use `check` instead, which tests it while the program runs
+
+csafe: 1 error

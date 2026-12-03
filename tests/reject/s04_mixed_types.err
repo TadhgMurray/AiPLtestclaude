@@ -1,0 +1,7 @@
+s04_mixed_types.csafe:3:21: error: `+` joins two strings, but the other side is `int`
+  |
+3 |     fixed int n = 1 + "a"; // ERROR
+  |                     ^
+  = help: put the value in the text, as in `"total: {value}"`, or convert it with `string(value)`
+
+csafe: 1 error

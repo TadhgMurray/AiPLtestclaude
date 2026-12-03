@@ -1,0 +1,35 @@
+cases.csafe:4:7: error: the cases of `area` do not cover every value
+  |
+4 | float area(Shape s) {
+  |       ^^^^
+  = note: nothing matches: Dot
+  = help: add an arm for each, or end with `| _ => ...` to take everything else
+
+cases.csafe:10:5: error: this `case` does not cover every value
+   |
+10 |     case (n) {
+   |     ^^^^
+   = note: some values match none of the arms (an arm with an `if` covers only what its condition accepts)
+   = help: end with `| _ => ...` to take everything else
+
+cases.csafe:21:11: error: the enum `Shape` has no case `Triangle`
+   |
+21 |         | Triangle(a) => print(a);
+   |           ^^^^^^^^
+cases.csafe:2:6: note: `Shape` is declared here
+  |
+2 | enum Shape { Circle(float r), Square(float s), Dot }
+  |      ^^^^^
+
+cases.csafe:21:32: error: there is no variable or function named `a` here
+   |
+21 |         | Triangle(a) => print(a);
+   |                                ^
+
+cases.csafe:25:13: error: a `Shape` has no field named `r`
+   |
+25 |     print(s.r);
+   |             ^
+   = help: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`
+
+csafe: 5 errors

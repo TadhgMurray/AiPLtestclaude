@@ -1,0 +1,7 @@
+x_foreign_python_not_convertible.csafe:6:22: error: a `int => int` cannot be handed to Python
+  |
+6 |     print(json.dumps(f)); // ERROR
+  |                      ^
+  = note: numbers, `bool`, text, lists, maps, tuples and `none` can
+
+csafe: 1 error

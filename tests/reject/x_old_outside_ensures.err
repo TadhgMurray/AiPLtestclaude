@@ -1,0 +1,6 @@
+x_old_outside_ensures.csafe:2:27: error: `old(...)` can only be used in a function's `ensures`
+  |
+2 | int twice(int x) requires old(x) > 0 { // ERROR
+  |                           ^^^
+
+csafe: 1 error

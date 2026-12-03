@@ -1,0 +1,7 @@
+x_ctor_this_before_fields.csafe:5:9: error: the object cannot be used here: its field `name` has no value yet
+  |
+5 |         show(); // ERROR
+  |         ^^^^
+  = note: a constructor must give every field a value before it calls a method of the object, hands `this` on, or makes a function that uses it
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+syntax_const.csafe:3:10: error: expected `;` at the end of the statement
+  |
+3 |     const int x = 5;
+  |          ^
+  = help: a variable that never changes is declared `fixed`, as in `fixed int x = 5;`
+
+csafe: 1 error

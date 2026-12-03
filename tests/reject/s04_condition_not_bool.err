@@ -1,0 +1,7 @@
+s04_condition_not_bool.csafe:4:9: error: the condition of `if` must be a `bool`, but this is `int`
+  |
+4 |     if (n) { // ERROR
+  |         ^
+  = help: a number is not a truth value, so compare it, as in `x != 0`
+
+csafe: 1 error

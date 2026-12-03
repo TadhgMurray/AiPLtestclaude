@@ -1,0 +1,7 @@
+s07_ref_missing_at_call.csafe:8:10: error: `n` is a `ref` parameter
+  |
+8 |     bump(c); // ERROR
+  |          ^
+  = help: write `ref` before this argument, to show at the call that it may be changed
+
+csafe: 1 error

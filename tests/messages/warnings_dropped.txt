@@ -1,0 +1,6 @@
+warnings_dropped.csafe:5:19: error: there is no variable or function named `m` here
+  |
+5 |     print(xs[0] + m);
+  |                   ^
+
+csafe: 1 error

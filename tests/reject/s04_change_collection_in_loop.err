@@ -1,0 +1,6 @@
+s04_change_collection_in_loop.csafe:5:9: error: cannot call `push` on `xs` while a `for` loop is going through it
+  |
+5 |         xs.push(x); // ERROR
+  |         ^^
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+x_yield_outside_generator.csafe:3:5: error: `yield` can only be used in a function whose return type is `stream<T>`
+  |
+3 |     yield 1; // ERROR
+  |     ^^^^^
+
+csafe: 1 error

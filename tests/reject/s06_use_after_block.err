@@ -1,0 +1,6 @@
+s06_use_after_block.csafe:7:11: error: there is no variable or function named `inner` here
+  |
+7 |     print(inner); // ERROR
+  |           ^^^^^
+
+csafe: 1 error

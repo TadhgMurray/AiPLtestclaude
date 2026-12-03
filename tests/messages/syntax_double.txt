@@ -1,0 +1,7 @@
+syntax_double.csafe:3:5: error: `double` is not a type
+  |
+3 |     double x = 3.0;
+  |     ^^^^^^
+  = help: `double` is called `float` in CSafe
+
+csafe: 1 error

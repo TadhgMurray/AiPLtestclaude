@@ -1,0 +1,12 @@
+x_parallel_shared_total.csafe:5:9: error: every pass of this parallel loop would change `total`
+  |
+5 |         total += x; // ERROR
+  |         ^^^^^
+  = note: the passes run at the same time, so they cannot share a variable that changes
+  = help: give each pass its own variable inside the loop, or combine results with `reduce (total: ...)`
+x_parallel_shared_total.csafe:3:9: note: `total` is declared outside the loop, here
+  |
+3 |     int total = 0;
+  |         ^^^^^
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+s10_alternatives_different_variables.csafe:10:23: error: every alternative of an arm must name the same variables, with the same types
+   |
+10 |         | Circle(r) | Rect(w, h) => print("shape"); // ERROR
+   |                       ^^^^
+
+csafe: 1 error

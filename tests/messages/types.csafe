@@ -1,0 +1,43 @@
+// Values of the wrong type: each message says what was needed, what was found, and how to convert.
+struct Node { int v; }
+
+int add(int a, int b) {
+    return a + b;
+}
+
+int now() { return 7; }
+
+void hello() { print("hi"); }
+
+string name(int n) {
+    if (n > 0) { return n; }
+    return "zero";
+}
+
+int first(int[] xs, string label) requires len(xs) > 0 {
+    print(label);
+    return xs[0];
+}
+
+int main() {
+    int count = "three";
+    char c = "x";
+    float ratio = 1.5;
+    int whole = ratio;
+    int? maybe = none;
+    int sure = maybe;
+    int plain = none;
+    int nothing = hello();
+    int later = now;
+    int[] many = 4;
+    string text = 12;
+    print(add(1));
+    print(add(1, "two"));
+    print(first([1, 2], 3));
+    print(maybe + 1);
+    print("n is " + count);
+    if (count) { print(count); }
+    if (maybe) { print(1); }
+    print(count == "three");
+    return 0;
+}

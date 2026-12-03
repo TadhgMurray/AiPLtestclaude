@@ -1,0 +1,7 @@
+s07_assign_parameter.csafe:3:5: error: cannot assign to `n`: a parameter is fixed
+  |
+3 |     n = 5; // ERROR
+  |     ^
+  = help: copy it into a local variable, or declare the parameter `ref` to change the caller's variable
+
+csafe: 1 error

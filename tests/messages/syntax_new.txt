@@ -1,0 +1,7 @@
+syntax_new.csafe:4:14: error: expected `;` after the declaration
+  |
+4 |     P p = new P();
+  |              ^
+  = help: there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)`
+
+csafe: 1 error

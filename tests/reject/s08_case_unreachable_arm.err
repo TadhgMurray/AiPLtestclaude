@@ -1,0 +1,7 @@
+s08_case_unreachable_arm.csafe:6:9: error: this arm can never be reached
+  |
+6 |         | 0 => print("zero"); // ERROR
+  |         ^
+  = note: the arms above it already match everything it would
+
+csafe: 1 error

@@ -1,0 +1,8 @@
+s10_for_pattern_can_fail.csafe:4:9: error: this pattern does not match every value, so it cannot be used here
+  |
+4 |     for [a, b] in lists { // ERROR
+  |         ^
+  = note: for example, it does not match `[]`
+  = help: use `case`, which can say what to do with the rest
+
+csafe: 1 error

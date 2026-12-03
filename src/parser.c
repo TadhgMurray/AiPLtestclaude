@@ -25,6 +25,71 @@ static Token *peekn(Parser *p, int n) { int i = p->pos + n; return &p->toks[i < 
 static bool at(Parser *p, Tok k) { return cur(p)->kind == k; }
 static Loc loc_here(Parser *p) { return cur(p)->loc; }
 
+// A mistake that is a habit from another language gets an extra line saying what to
+// write here. Looks at the token the parser stopped at and the ones just before it.
+static const char *habit_help(Parser *p) {
+    static const char *const words[][2] = {
+        { "new", "there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)`" },
+        { "let", "a variable starts with its type, as in `int x = 5;`, or with `var` to take the type from the value" },
+        { "auto", "write `var` to take the type from the value, as in `var x = 5;`" },
+        { "const", "a variable that never changes is declared `fixed`, as in `fixed int x = 5;`" },
+        { "final", "a variable that never changes is declared `fixed`, as in `fixed int x = 5;`" },
+        { "def", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
+        { "fn", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
+        { "func", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
+        { "function", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
+        { "and", "`and` is written `&&`" }, { "or", "`or` is written `||`" }, { "not", "`not` is written `!`" },
+        { "elif", "write `else if`" }, { "elsif", "write `else if`" }, { "elseif", "write `else if`" },
+        { "switch", "choosing between cases is written `case (value) { | pattern => ... }`" },
+        { "match", "choosing between cases is written `case (value) { | pattern => ... }`" },
+        { "foreach", "going through a list is written `for x in xs { ... }`" },
+    };
+    static const char *const types[] = {
+        "int", "float", "bool", "string", "char", "byte", "void", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", NULL };
+    Token *t = cur(p);
+    Token *prev = p->pos > 0 ? &p->toks[p->pos - 1] : NULL;
+    const char *word = NULL;
+    if (t->kind == T_IDENT)
+        for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+            if (strcmp(words[i][0], t->text) == 0) word = t->text;
+    if (word) {}
+    else if (prev && prev->kind == T_IDENT) word = prev->text;
+    else if (prev && prev->kind == T_RPAREN) {
+        // `name ( ... )` just before: the word may be something like `elif` or `switch`
+        int depth = 0, i = p->pos - 1;
+        for (; i >= 0; i--) {
+            if (p->toks[i].kind == T_RPAREN) depth++;
+            else if (p->toks[i].kind == T_LPAREN && --depth == 0) break;
+        }
+        if (i > 0 && p->toks[i - 1].kind == T_IDENT) word = p->toks[i - 1].text;
+    }
+    if (word)
+        for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+            if (strcmp(words[i][0], word) == 0) return xfmt("\nhelp: %s", words[i][1]);
+    if (t->kind == T_INC || t->kind == T_DEC)
+        return xfmt("\nhelp: `%s` is a statement of its own and gives no value; write it on a line of its own", tok_name(t->kind));
+    if (t->kind == T_RPAREN) {
+        // `for (x in xs)`
+        int depth = 1, i = p->pos - 1;
+        for (; i >= 0; i--) {
+            if (p->toks[i].kind == T_RPAREN) depth++;
+            else if (p->toks[i].kind == T_LPAREN && --depth == 0) break;
+        }
+        if (i > 0 && p->toks[i - 1].kind == K_FOR && i + 2 < p->pos && p->toks[i + 2].kind == K_IN)
+            return "\nhelp: going through a list is written without parentheses: `for x in xs { ... }`";
+    }
+    if (t->kind == T_IDENT && ((prev && prev->kind == T_IDENT) || peekn(p, 1)->kind == T_IDENT)) {
+        // two names in a row: the first was probably meant as a type
+        if (!(prev && prev->kind == T_IDENT)) prev = t;
+        near_start(prev->text);
+        for (int i = 0; types[i]; i++) near_try(types[i]);
+        const char *h = near_help();
+        if (h[0]) return h;
+        return xfmt("\nhelp: if `%s` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter", prev->text);
+    }
+    return "";
+}
+
 static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
     if (p->spec > 0) longjmp(*p->spec_jmp, 1);
     char buf[512];
@@ -32,7 +97,7 @@ static _Noreturn void perr(Parser *p, Loc loc, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    error_at(loc, "%s", buf);
+    error_at(loc, "%s%s", buf, strchr(buf, '\n') ? "" : habit_help(p));
     exit(1);
 }
 
@@ -55,6 +120,8 @@ static Token *expect(Parser *p, Tok k, const char *where) {
         const char *found = t->kind == T_IDENT || t->kind == T_TYPENAME ? t->text : tok_name(t->kind);
         bool kw = t->kind >= K_AS && t->kind <= K_F64;
         if (k < K_AS) perr(p, t->loc, "expected %s %s, but found `%s`%s", tok_name(k), where, found, kw ? ", which is a reserved word" : "");
+        if (k == T_RPAREN && t->kind == T_ASSIGN)
+            perr(p, t->loc, "expected `)` %s, but found `=`\nhelp: `=` gives a variable a value and is a statement of its own; to compare two values, write `==`", where);
         perr(p, t->loc, "expected `%s` %s, but found `%s`", tok_name(k), where, found);
     }
     return &p->toks[p->pos++];
@@ -237,6 +304,8 @@ static TypeExpr *try_decl_start(Parser *p) {
     int save = p->pos, slog = p->splits.len;
     TypeExpr *t = try_type(p);
     if (t && at(p, T_IDENT) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI)) return t;
+    if (t && at(p, T_TYPENAME) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
+        perr(p, loc_here(p), "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", cur(p)->text);
     rewind_to(p, save, slog);
     return NULL;
 }
@@ -1161,6 +1230,10 @@ static Stmt *parse_simple(Parser *p, bool need_semi) {
     }
     Expr *e = parse_expr(p);
     Stmt *s;
+    // `word name = ...;` on one line: the word was meant as a type
+    if (e->kind == E_IDENT && at(p, T_IDENT) && cur(p)->loc.line == e->loc.line &&
+        (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
+        perr(p, e->loc, "`%s` is not a type", e->name);
     if (is_assign_op(cur(p)->kind) || at(p, T_COMMA)) {
         VEC(Expr *) targets = {0}, values = {0};
         vec_push(targets, e);

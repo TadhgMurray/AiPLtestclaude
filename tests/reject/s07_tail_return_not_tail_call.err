@@ -1,0 +1,6 @@
+s07_tail_return_not_tail_call.csafe:6:5: error: `tail return` must return a call directly, such as `tail return f(x);`
+  |
+6 |     tail return 1 + sum_to(n - 1); // ERROR
+  |     ^^^^
+
+csafe: 1 error

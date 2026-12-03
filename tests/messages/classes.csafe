@@ -1,0 +1,36 @@
+// Classes and interfaces: each message points at the declaration it disagrees with.
+interface HasArea {
+    float area();
+    string label(int width);
+}
+
+class Square : HasArea {
+    float side;
+    float area() { return side * side; }
+}
+
+class Disc : HasArea {
+    float r;
+    float area() { return 3.14 * r * r; }
+    string label() { return "disc"; }
+}
+
+class Animal {
+    string name;
+    string sound() { return "..."; }
+    int legs() { return 4; }
+}
+
+class Dog : Animal {
+    string sound() { return "woof"; }
+    override int leggs() { return 4; }
+    override float legs() { return 4.0; }
+}
+
+int main() {
+    Dog d = Dog{name: "rex"};
+    print(d.sound());
+    print(d.bark());
+    d.nmae = "max";
+    return 0;
+}

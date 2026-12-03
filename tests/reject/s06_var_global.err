@@ -1,0 +1,6 @@
+s06_var_global.csafe:2:1: error: `var` is only for local variables; a global needs its type written out
+  |
+2 | var g = 5; // ERROR
+  | ^^^
+
+csafe: 1 error

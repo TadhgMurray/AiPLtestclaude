@@ -1,0 +1,12 @@
+s06_reuse_comprehension_variable.csafe:4:18: error: `x` is already declared
+  |
+4 |     print([x for x in [1, 2]]); // ERROR
+  |                  ^
+  = note: a name that is visible cannot be declared again, not even in an inner block
+  = help: give this one another name
+s06_reuse_comprehension_variable.csafe:3:15: note: `x` is declared here
+  |
+3 |     fixed int x = 1;
+  |               ^
+
+csafe: 1 error

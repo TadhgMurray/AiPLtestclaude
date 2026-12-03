@@ -1,0 +1,6 @@
+s06_var_type_fixed_by_first_value.csafe:4:9: error: the assignment needs `int`, but this is `string`
+  |
+4 |     x = "five"; // ERROR
+  |         ^^^^^^
+
+csafe: 1 error

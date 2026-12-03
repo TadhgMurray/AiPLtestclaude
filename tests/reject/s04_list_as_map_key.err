@@ -1,0 +1,7 @@
+s04_list_as_map_key.csafe:3:12: error: `int[]` cannot be a map key
+  |
+3 |     map<int[], int> m = {}; // ERROR
+  |            ^
+  = note: only numbers, bool, char, string and tuples, structs or enums made of those can
+
+csafe: 1 error

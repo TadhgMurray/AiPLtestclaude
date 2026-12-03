@@ -1,0 +1,6 @@
+s06_use_before_declaration.csafe:3:11: error: there is no variable or function named `x` here
+  |
+3 |     print(x); // ERROR
+  |           ^
+
+csafe: 1 error
