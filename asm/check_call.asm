@@ -53,6 +53,7 @@ s_were:         db "were", 0
 section .bss
 align 8
 filling:        resq 2              ; TypeVec: the types whose default field values are being worked out
+refused_calls:  resd 1              ; int: how many refused calls are having their arguments checked
 
 section .text
 
@@ -709,7 +710,7 @@ infer_generic:
 ;   check_expr(ctx, items[i], NULL) for each item: the arguments of a call that went
 ;   wrong are still looked at, so that their errors are reported.
 ; static void check_call_items(FnCtx *ctx, Expr *call)        rdi, rsi
-;   the same for call->items[0 .. call->nitems - 1]
+;   check_refused_args(ctx, call->items, call->nitems), see below
 ; ---------------------------------------------------------------------------
 FRAME check_items
 LOCAL ctx
@@ -736,10 +737,21 @@ check_items:
 .done:
     LEAVE
 
+; static void check_refused_args(FnCtx *ctx, Expr **items, int n)     rdi, rsi, edx
+;   check_items for the arguments of a call that was refused. While they are checked,
+;   refused_calls is one higher: a lambda is then not asked for the parameter types the
+;   call would have given it. check_call_items (every use of it is a refused call) comes
+;   here with call->items and call->nitems.
 check_call_items:
     mov edx, [rsi+Expr.nitems]
     mov rsi, [rsi+Expr.items]
-    jmp check_items
+check_refused_args:
+    sub rsp, 8
+    inc dword [refused_calls]
+    call check_items
+    dec dword [refused_calls]
+    add rsp, 8
+    ret
 
 ; ---------------------------------------------------------------------------
 ; static void check_ref_exclusive(FnCtx *ctx, Expr *call, CExpr **args, bool *refs, int nargs,
@@ -1402,11 +1414,12 @@ call_function:
     call infer_generic
     test al, al
     jnz .inferred
-    mov dword V(i), 0                 ; the arguments not checked yet are looked at anyway
+    inc dword [refused_calls]         ; the arguments not checked yet are looked at anyway
+    mov dword V(i), 0
 .look:
     mov eax, V(i)
     cmp eax, V(np)
-    jge .error
+    jge .looked
     mov rdx, V(pre)
     cmp qword [rdx+rax*8], 0
     jne .look_next
@@ -1420,6 +1433,9 @@ call_function:
 .look_next:
     inc dword V(i)
     jmp .look
+.looked:
+    dec dword [refused_calls]
+    jmp .error
 .inferred:
     mov rsi, V(d)
     mov rdi, V(owner)
@@ -5710,10 +5726,13 @@ check_lambda:
     mov V(pt), rax
     jmp .have_pt
 .unknown_type:
+    cmp dword [refused_calls], 0      ; (not asked of a lambda in the arguments of a refused call)
+    jne .unknown_told
     mov rax, V(p)
     mov rcx, [rax+Param.name]
     mov r8, rcx
     ERR_AT rax+Param.loc, "cannot work out the type of the parameter `%s`", 10, "help: write it, as in `(int %s) => ...`"
+.unknown_told:
     mov rax, [t_error]
     mov V(pt), rax
     mov dword V(bad), 1
