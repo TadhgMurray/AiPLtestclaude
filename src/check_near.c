@@ -59,6 +59,8 @@ void near_builtin_methods(const char *kind) {
         { "set", "add", "remove", "clear", "contains", NULL },
         { "stream", "next", NULL },
         { "Atomic", "get", "add", "set", NULL },
+        { "Task", "join", NULL },
+        { "Channel", "send", "receive", "try_receive", "close", NULL },
     };
     for (size_t r = 0; r < sizeof known / sizeof known[0]; r++)
         if (strcmp(known[r][0], kind) == 0)

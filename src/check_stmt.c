@@ -467,7 +467,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             it = iter->type;
             if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         }
-        if (it->kind != TY_LIST && it->kind != TY_ARRAY && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY) {
+        if (it->kind != TY_LIST && it->kind != TY_ARRAY && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY && it->kind != TY_CHANNEL) {
             if (!bi_broken(it, BI_ITERABLE)) error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
             pop_scope(ctx);
             return;
@@ -485,8 +485,9 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             iter = ce_var(pit, loc);
             it = type_stream(t_py);
         }
-        if (it->kind == TY_STREAM) {
+        if (it->kind == TY_STREAM || it->kind == TY_CHANNEL) {
             // ask the stream for values until it has none left; the first name of two counts them
+            // (a channel: receive until it is closed and empty)
             CVar *sv = new_tmp(ctx, iter->type), *cnt = new_tmp(ctx, t_int), *nx = new_tmp(ctx, type_opt(it->elem));
             sv->fresh_stream = iter->kind == CE_CALL && iter->fn && iter->fn->is_generator;
             emit(ctx, cs_let(sv, iter, loc));
@@ -498,7 +499,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
             StmtVec *save = ctx->out;
             ctx->out = &body;
             push_scope(ctx);
-            emit(ctx, cs_let(nx, ce_intr(iter->type->kind == TY_PY ? I_PY_NEXT : I_STREAM_NEXT, nx->type, loc, 1, ce_var(sv, loc)), loc));
+            emit(ctx, cs_let(nx, ce_intr(iter->type->kind == TY_PY ? I_PY_NEXT : it->kind == TY_CHANNEL ? I_CHAN_RECEIVE : I_STREAM_NEXT, nx->type, loc, 1, ce_var(sv, loc)), loc));
             CStmt *stop = cs_new(CS_IF, loc);
             CExpr *has = ce_new(CE_OPT_HAS, t_bool, loc);
             has->a = ce_var(nx, loc);

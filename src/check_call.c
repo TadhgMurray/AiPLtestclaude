@@ -36,7 +36,7 @@ static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n) {
     if (t->kind == TY_ARRAY && (a->kind == TY_ARRAY || a->kind == TY_LIST)) return unify(t->elem, a->elem, tps, bound, n);
     if (t->kind != a->kind) return true;
     switch (t->kind) {
-    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
+    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC: case TY_TASK: case TY_CHANNEL:
         return unify(t->elem, a->elem, tps, bound, n);
     case TY_MAP:
         return unify(t->elem, a->elem, tps, bound, n) && unify(t->val, a->val, tps, bound, n);
@@ -637,6 +637,28 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         error_at(loc, "a `Mutex` is used through `lock (m) as name { ... }`");
         check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
+    case TY_TASK:
+        kind = "Task";
+        if (IS("join")) {
+            if (!arity(call, 0, name)) return ce_error(loc);
+            return ce_intr(I_TASK_JOIN, t->elem, loc, 1, recv);
+        }
+        break;
+    case TY_CHANNEL:
+        kind = "Channel";
+        if (IS("send")) {
+            if (!arity(call, 1, name)) return ce_error(loc);
+            return ce_intr(I_CHAN_SEND, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to send"));
+        }
+        if (IS("receive") || IS("try_receive")) {
+            if (!arity(call, 0, name)) return ce_error(loc);
+            return ce_intr(IS("receive") ? I_CHAN_RECEIVE : I_CHAN_TRY, type_opt(t->elem), loc, 1, recv);
+        }
+        if (IS("close")) {
+            if (!arity(call, 0, name)) return ce_error(loc);
+            return ce_intr(I_CHAN_CLOSE, t_void, loc, 1, recv);
+        }
+        break;
     case TY_STREAM:
         kind = "stream";
         if (IS("next")) {
@@ -750,11 +772,14 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         }
         near_start(name);
         near_builtin_methods(kind);
-        error_at(loc, "`%s` has no method named `%s`%s", type_str(t), name, member_help(t, name));
+        if (strcmp(name, "join") == 0 && t->kind != TY_TASK) error_at(loc, "`%s` has no method named `join`\nnote: `join` waits for a `Task`, the value that `spawn` gives", type_str(t));
+        else error_at(loc, "`%s` has no method named `%s`%s", type_str(t), name, member_help(t, name));
     } else if (t->kind == TY_OPT) {
         error_at(loc, "this `%s` may be `none`, so `%s` cannot be called on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(t), name);
     } else if (t->kind == TY_ARRAY) {
         error_at(loc, "`%s` has no method named `%s`\nnote: an array has no methods: its length never changes\nhelp: `list(...)` gives a list with the same elements", type_str(t), name);
+    } else if (strcmp(name, "join") == 0) {
+        error_at(loc, "`%s` has no method named `join`\nnote: `join` waits for a `Task`, the value that `spawn` gives", type_str(t));
     } else {
         error_at(loc, "`%s` has no method named `%s`", type_str(t), name);
     }
@@ -1393,6 +1418,33 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (!is_mutex && vt != t_int) { error_at(loc, "an `Atomic` holds an `int`"); return ce_error(loc); }
             program_uses_threads = true;
             return ce_intr(is_mutex ? I_MUTEX_NEW : I_ATOMIC_NEW, is_mutex ? type_mutex(vt) : type_atomic(vt), loc, 1, v);
+        }
+        if (!s && strcmp(callee->name, "Channel") == 0) {
+            // Channel(n): room for n values; what it carries comes from `Channel[T](n)` or from where it is used
+            if (e->nitems != 1) { error_at(loc, "`Channel(...)` takes how many values the channel has room for, as in `Channel(8)`"); check_refused_args(ctx, e->items, e->nitems); return ce_error(loc); }
+            Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;
+            Type *want = NULL;
+            if (callee->ntargs == 1) want = resolve_type(ctx->mod, ctx->tbinds, callee->targs[0]);
+            else if (exp && exp->kind == TY_CHANNEL) want = exp->elem;
+            CExpr *room = check_expr_to(ctx, e->items[0], t_int, "the room of the channel");
+            if (want && want->kind == TY_ERROR) return ce_error(loc);
+            if (!want || type_has_param(want)) {
+                error_at(loc, "cannot work out what this `Channel` carries\nhelp: write the variable's type, as in `Channel[string] ch = Channel(8);`");
+                return ce_error(loc);
+            }
+            if (want == t_void) { error_at(loc, "`void` cannot be a type argument"); return ce_error(loc); }
+            if (!type_sendable(want, loc, "a `Channel` cannot carry")) return ce_error(loc);
+            if (room->kind == CE_INT && room->ival < 1) {
+                error_at(e->items[0]->loc, "a channel needs room for at least one value");
+                return ce_error(loc);
+            }
+            program_uses_threads = true;
+            return ce_intr(I_CHAN_NEW, type_channel(want), loc, 1, room);
+        }
+        if (!s && strcmp(callee->name, "Task") == 0) {
+            error_at(loc, "a `Task` is not made directly: `spawn f(...)` gives one");
+            check_refused_args(ctx, e->items, e->nitems);
+            return ce_error(loc);
         }
         bool is_case = find_case(ctx->mod, callee->name, NULL, expected, &ed, &idx, loc, true);
         if (s && s->kind == SYM_TYPE && !is_case) {

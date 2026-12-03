@@ -384,6 +384,8 @@ static void release_rax(Type *t) {
     case TY_STREAM: xcall(rt("csn_gen_free")); break;
     case TY_MUTEX: xcall(rt("csn_mutex_free")); break;
     case TY_ATOMIC: xcall(rt("csn_atomic_free")); break;
+    case TY_TASK: xcall(rt("csn_task_free")); break;
+    case TY_CHANNEL: xcall(rt("csn_chan_free")); break;
     case TY_WEAK: xcall(rt("csn_weak_free")); break;
     default: xcall(rt("csn_obj_free")); break;     // classes, interface objects
     }
@@ -1365,6 +1367,8 @@ static const struct { Intr op; const char *fn; int flags; } simple_intrs[] = {
     { I_ATOMIC_ADD, "csn_atomic_add", 0 },
     { I_ATOMIC_GET, "csn_atomic_get", 0 },
     { I_ATOMIC_SET, "csn_atomic_set", 0 },
+    { I_SPAWN, "csn_spawn", XF_LOC },
+    { I_CHAN_CLOSE, "csn_chan_close", XF_LOC },
     { I_SLEEP, "csn_sleep", 0 },
     { I_NOW, "csn_now", 0 },
     { I_SEED, "csn_seed", 0 },
@@ -1448,7 +1452,7 @@ static void intr_x(CExpr *e, VL *dst) {
     for (size_t i = 0; i < sizeof simple_intrs / sizeof simple_intrs[0]; i++)
         if (simple_intrs[i].op == (Intr)e->op) {
             // tasks run on threads, and only a program generated with the tests of cs_par_active may run them
-            if ((e->op == I_PAR_FOR || e->op == I_PAR_RUN) && !program_uses_threads) fatal("internal error: native code generator: parallel code in a program that was not noted as having any");
+            if ((e->op == I_PAR_FOR || e->op == I_PAR_RUN || e->op == I_SPAWN) && !program_uses_threads) fatal("internal error: native code generator: parallel code in a program that was not noted as having any");
             simple_intr(e, simple_intrs[i].fn, simple_intrs[i].flags, dst);
             return;
         }
@@ -1564,6 +1568,87 @@ static void intr_x(CExpr *e, VL *dst) {
         arg_lab(&A, td_label(a[0]->type));
         arg_ptr(&A, v);
         call_rt("csn_mutex_new", &A, NULL);
+        return;
+    }
+    case I_TASK_NEW:
+        if (e->type->elem == t_void) arg_imm(&A, 0); else arg_lab(&A, td_label(e->type->elem));
+        call_rt("csn_task_new", &A, NULL);
+        return;
+    case I_TASK_PUT: {
+        // the task is the spawned function's own copy, which nothing changes; the result moves into it
+        borrow_all(a, 1, c, &q);
+        if (e->nargs == 1) {
+            arg_val(&A, a[0]->type, c[0]);
+            arg_imm(&A, 0);
+        } else {
+            VL v = ev_tmp(a[1]);
+            arg_val(&A, a[0]->type, c[0]);
+            arg_ptr(&A, v);
+        }
+        call_rt("csn_task_put", &A, NULL);
+        run_post(&q, NULL);
+        return;
+    }
+    case I_TASK_JOIN: {
+        Type *et = e->type;
+        borrow_all(a, 1, c, &q);
+        arg_val(&A, a[0]->type, c[0]);
+        if (et == t_void) {
+            arg_imm(&A, 0);
+            call_rt("csn_task_join", &A, NULL);
+            run_post(&q, NULL);
+            return;
+        }
+        VL r = dst ? *dst : tmp_for(et);
+        arg_ptr(&A, r);
+        call_rt("csn_task_join", &A, NULL);
+        if (vc(et) != VC_AGG) load_v(r, et);
+        run_post(&q, et);
+        return;
+    }
+    case I_CHAN_NEW:
+        borrow_all(a, 1, c, &q);
+        arg_val(&A, t_int, c[0]);
+        arg_lab(&A, td_label(e->type->elem));
+        arg_imm(&A, loc);
+        call_rt("csn_chan_new", &A, NULL);
+        run_post(&q, e->type);
+        return;
+    case I_CHAN_SEND: {
+        // the channel takes a holding of its own on the value
+        Type *et = a[1]->type;
+        borrow_all(a, 2, c, &q);
+        VL v = tmp_for(et);
+        copy_loc(v, in_mem(c[1], et), et);
+        retain_at(v, et);
+        arg_val(&A, a[0]->type, c[0]);
+        arg_ptr(&A, v);
+        arg_imm(&A, loc);
+        call_rt("csn_chan_send", &A, NULL);
+        run_post(&q, NULL);
+        return;
+    }
+    case I_CHAN_RECEIVE: case I_CHAN_TRY: {
+        Type *ot = e->type;
+        borrow_all(a, 1, c, &q);
+        if (type_opt_is_pointer(ot)) {
+            VL r = tmp8();
+            x_mov_mi(mb(RBP, r.off), 0, 8);
+            arg_val(&A, a[0]->type, c[0]);
+            arg_ptr(&A, r);
+            arg_imm(&A, e->op == I_CHAN_RECEIVE);
+            call_rt("csn_chan_receive", &A, t_bool);
+            load_int(RAX, r, t_int);
+        } else {
+            VL d = *dst;
+            zero_bytes(d, L(ot)->size);
+            arg_val(&A, a[0]->type, c[0]);
+            arg_ptr(&A, lplus(d, L(ot)->voff));
+            arg_imm(&A, e->op == I_CHAN_RECEIVE);
+            call_rt("csn_chan_receive", &A, t_bool);
+            x_store(lmem(d, R10), RAX, 1);
+        }
+        run_post(&q, ot);
         return;
     }
     case I_LIST_CLEAR: {

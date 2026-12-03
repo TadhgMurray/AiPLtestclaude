@@ -13,6 +13,11 @@
 //      element at its own position (`out[i]`, or its own stripe `m[i * w + j]`), and
 //      nothing may look at what another pass may be changing. The statements of a
 //      `parallel` block must use different variables.
+//
+// `spawn call` is here too. A spawned call runs on a thread of its own and nothing waits
+// for it, so it reaches nothing in place: its arguments are copied in, and what has to be
+// decided when compiling is that no object (class instance, stream) goes with them and
+// that the code it runs, through every call, leaves alone the globals that can change.
 #include "check.h"
 
 bool program_uses_threads;
@@ -591,9 +596,25 @@ static const char *intr_io(int op) {
     case I_PY_IMPORT: case I_PY_GETATTR: case I_PY_SETATTR: case I_PY_CALL: case I_PY_GETITEM: case I_PY_SETITEM:
     case I_PY_BINOP: case I_PY_CMP: case I_PY_LEN: case I_PY_ITER: case I_PY_NEXT: case I_PY_ATTEMPT: return "runs Python code";
     case I_PAR_FOR: case I_PAR_RUN: return NULL;
+    case I_SPAWN: return "starts a thread";
+    case I_TASK_JOIN: return "waits for a task";
+    case I_CHAN_SEND: return "sends on a channel";
+    case I_CHAN_RECEIVE: case I_CHAN_TRY: return "takes a value from a channel";
+    case I_CHAN_CLOSE: return "closes a channel";
     default: return NULL;
     }
 }
+
+// What only the first thread may do, noted once for each function: the first such place in its body.
+static void bar_note(int kind, CVar *v, Loc loc) {
+    extern Func *init_func;
+    if (cur->own_thread_bar || cur == init_func) return;
+    cur->own_thread_bar = kind == 2 ? "runs Python code" : xfmt("uses `%s`", v->name);
+    cur->own_thread_var = v;
+    cur->own_thread_loc = loc;
+}
+
+static Type *unsendable_part(Type *t);
 
 // Changing this place: does it change a global, or an object that others may hold?
 static void eff_write(CExpr *p) {
@@ -685,6 +706,12 @@ static void eff_expr(CExpr *e) {
             cur->heap_any = true;
         }
         if (intr_io(e->op)) eff_note(cur, EFF_IO, e->loc, intr_io(e->op));
+        if (e->op >= I_PY_IMPORT && e->op <= I_PY_ATTEMPT) bar_note(2, NULL, e->loc);
+        if (e->op == I_CHAN_NEW) type_sendable(e->type->elem, e->loc, "a `Channel` cannot carry");
+        break;
+    case CE_VAR:
+        // a global that can change belongs to the first thread; so does one that holds an object
+        if (e->var->is_global && (!e->var->is_fixed || unsendable_part(e->var->type))) bar_note(1, e->var, e->loc);
         break;
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
         for (int i = 0; i < e->nargs; i++) if (call_writes_arg(e, i)) eff_write(e->args[i]);
@@ -1344,12 +1371,292 @@ static void check_contract_conditions(void) {
     }
 }
 
+// ---------------------------------------------------------------- spawn
+
+bool program_uses_spawn;
+
+// What may be given to another thread: values with no object in them. Numbers, text, lists,
+// maps, sets, tuples, structs, enums and optionals of such values share their storage
+// safely (the counts are atomic once a thread is spawned, and a change makes a copy first);
+// a Mutex, an Atomic, a Channel and a Task are made to be shared. A class instance, a
+// stream or a function value is changed in place by whoever holds it, so it stays with the
+// thread that made it. This gives the part of `t` that cannot go, or NULL.
+static VEC(Type *) send_visiting;
+static Type *unsendable_part(Type *t) {
+    if (!t) return NULL;
+    switch (t->kind) {
+    case TY_CLASS: case TY_INTERFACE: case TY_STREAM: case TY_FUNC: case TY_PY: case TY_FOREIGN: case TY_WEAK:
+        return t;
+    case TY_LIST: case TY_ARRAY: case TY_SET: case TY_OPT: case TY_MUTEX: case TY_TASK: case TY_CHANNEL:
+        return unsendable_part(t->elem);
+    case TY_MAP: {
+        Type *p = unsendable_part(t->elem);
+        return p ? p : unsendable_part(t->val);
+    }
+    case TY_TUPLE:
+        for (int i = 0; i < t->nargs; i++) {
+            Type *p = unsendable_part(t->args[i]);
+            if (p) return p;
+        }
+        return NULL;
+    case TY_STRUCT: case TY_ENUM: {
+        for (int i = 0; i < send_visiting.len; i++) if (send_visiting.data[i] == t) return NULL;     // a type that holds itself
+        vec_push(send_visiting, t);
+        TypeInfo *ti = type_info(t);
+        Type *p = NULL;
+        for (int i = 0; i < ti->nfields && !p; i++) p = unsendable_part(ti->fields[i].type);
+        for (int i = 0; i < ti->ncases && !p; i++)
+            for (int k = 0; k < ti->cases[i].nfields && !p; k++) p = unsendable_part(ti->cases[i].fields[k].type);
+        send_visiting.len--;
+        return p;
+    }
+    default:
+        return NULL;
+    }
+}
+
+static const char *unsendable_why(Type *whole, Type *part) {
+    const char *kind, *rule;
+    switch (part->kind) {
+    case TY_CLASS: kind = "a class"; rule = "an object stays with the thread that made it"; break;
+    case TY_INTERFACE: kind = "an interface"; rule = "what it holds may be an object, and an object stays with the thread that made it"; break;
+    case TY_STREAM: kind = "a stream"; rule = "a stream runs in the thread that made it"; break;
+    case TY_FUNC: kind = "a function value"; rule = "it may carry an object with it"; break;
+    case TY_PY: kind = "a Python value"; rule = "Python values stay with the first thread"; break;
+    default: kind = "a type from foreign code"; rule = "CSafe cannot tell what it shares"; break;
+    }
+    if (whole == part) return xfmt("`%s` is %s: %s", type_str(part), kind, rule);
+    return xfmt("`%s` holds `%s`, %s: %s", type_str(whole), type_str(part), kind, rule);
+}
+
+bool type_sendable(Type *t, Loc loc, const char *what) {
+    if (!t || t->kind == TY_ERROR) return true;
+    Type *p = unsendable_part(t);
+    if (!p) return true;
+    error_at(loc, "%s `%s`\nnote: %s", what, type_str(t), unsendable_why(t, p));
+    return false;
+}
+
+typedef struct {
+    Func *clo;                  // the function made for the new thread: it makes the call and keeps the result
+    CExpr *call;                // the call, inside it
+    CExpr **vals;               // the arguments as they were written, evaluated by the thread that spawns
+    CExpr *callee;              // a call of a function value: the value as it was written
+    Loc loc;
+} Spawn;
+static VEC(Spawn) spawns;
+
+// `spawn f(a, b)` becomes
+//     ta = a; tb = b;                          (on this thread)
+//     task = a new Task;
+//     start a thread on  () => { put f(ta', tb') into task' }      (ta', tb', task': the thread's own copies)
+//     task
+CExpr *check_spawn(FnCtx *ctx, Expr *e) {
+    Loc loc = e->loc;
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->in_global_init) { error_at(loc, "`spawn` cannot be used in the starting value of a global"); return ce_error(loc); }
+    if (e->a->kind != E_CALL) {
+        error_at(e->a->loc, "`spawn` is followed by a call, as in `spawn work(x)`");
+        return ce_error(loc);
+    }
+    StmtVec sv = {0};
+    StmtVec *save = ctx->out;
+    ctx->out = &sv;
+    CExpr *c = check_expr(ctx, e->a, NULL);
+    if (c->type->kind == TY_ERROR) { ctx->out = save; return ce_error(loc); }
+    if (c->kind == CE_BLOCK && c->index == DEC_WRAP) {
+        // a function that spawns a call of itself: the `decreases` test is made here, before the thread starts
+        for (int i = 0; i < c->nstmts; i++) emit(ctx, c->stmts[i]);
+        c = c->a;
+    }
+    bool is_call = c->kind == CE_CALL || c->kind == CE_CALL_VIRT || c->kind == CE_CALL_IFACE || c->kind == CE_CALL_CLOSURE;
+    if (!is_call || (c->kind == CE_CALL && c->fn && c->fn->is_ctor)) {
+        error_at(e->a->loc, "`spawn` needs a call of a function, a method or a lambda\nhelp: put this in a function of its own, and spawn that");
+        ctx->out = save;
+        return ce_error(loc);
+    }
+    for (int i = 0; i < c->nargs; i++)
+        if (c->refs && c->refs[i]) {
+            error_at(c->args[i]->loc, "a `ref` argument cannot be given to `spawn`: the new thread would change the variable while this one goes on\nhelp: let the function give the new value back, and take it with `join()`");
+            ctx->out = save;
+            return ce_error(loc);
+        }
+    program_uses_threads = program_uses_spawn = true;
+    Spawn sp = { NULL, c, xalloc(sizeof(CExpr *) * (size_t)(c->nargs + 1)), NULL, loc };
+    CVar **tmps = xalloc(sizeof(CVar *) * (size_t)(c->nargs + 1));
+    CVar *fv = NULL;
+    if (c->kind == CE_CALL_CLOSURE) {
+        sp.callee = c->a;
+        fv = new_tmp(ctx, c->a->type);
+        emit(ctx, cs_let(fv, c->a, c->a->loc));
+    }
+    for (int i = 0; i < c->nargs; i++) {
+        sp.vals[i] = c->args[i];
+        tmps[i] = new_tmp(ctx, c->args[i]->type);
+        emit(ctx, cs_let(tmps[i], c->args[i], c->args[i]->loc));
+    }
+    Type *tt = type_task(c->type);
+    CVar *task = new_tmp(ctx, tt);
+    emit(ctx, cs_let(task, ce_intr(I_TASK_NEW, tt, loc, 0), loc));
+    TaskB t;
+    task_begin(ctx, &t);
+    if (fv) c->a = read_var(&t.tc, fv, ctx, loc);
+    for (int i = 0; i < c->nargs; i++) c->args[i] = read_var(&t.tc, tmps[i], ctx, c->args[i]->loc);
+    CExpr *tk = read_var(&t.tc, task, ctx, loc);
+    if (c->type == t_void) {
+        emit(&t.tc, cs_expr(c));
+        emit(&t.tc, cs_expr(ce_intr(I_TASK_PUT, t_void, loc, 1, tk)));
+    } else {
+        emit(&t.tc, cs_expr(ce_intr(I_TASK_PUT, t_void, loc, 2, tk, c)));
+    }
+    CExpr *clo = task_end(ctx, &t, loc);
+    t.f->is_task = false;           // one thread runs it, and nothing out here is reached in place
+    sp.clo = t.f;
+    vec_push(spawns, sp);
+    emit(ctx, cs_expr(ce_intr(I_SPAWN, t_void, c->loc, 1, clo)));
+    ctx->out = save;
+    return ce_block(sv, ce_var(task, loc), tt, loc);
+}
+
+// A function value takes the variables it captured with it. A lambda written right there is
+// looked at itself; any other value may be any lambda of that type whose value is taken
+// somewhere in the program. Gives a captured variable that cannot go, and the lambda it is in.
+static VEC(Type *) fn_visiting;
+static CVar *ftype_bad_capture(Type *ft, Func **lam);
+static CVar *lambda_bad_capture(Func *f, Func **lam) {
+    for (int i = 0; i < f->ncaptures; i++) {
+        CVar *c = f->captures[i];
+        if (c->type->kind == TY_FUNC) {
+            CVar *in = ftype_bad_capture(c->type, lam);
+            if (in) return in;
+        } else if (unsendable_part(c->type)) {
+            *lam = f;
+            return c;
+        }
+    }
+    return NULL;
+}
+static CVar *ftype_bad_capture(Type *ft, Func **lam) {
+    for (int i = 0; i < fn_visiting.len; i++) if (fn_visiting.data[i] == ft) return NULL;
+    vec_push(fn_visiting, ft);
+    CVar *bad = NULL;
+    for (int k = 0; k < all_funcs.len && !bad; k++) {
+        Func *g = all_funcs.data[k];
+        // (the functions made here for tasks are never the value of a variable)
+        if (g->state == 2 && g->is_lambda && g->address_taken && g->ftype == ft && strcmp(g->name, "parallel task") != 0) bad = lambda_bad_capture(g, lam);
+    }
+    fn_visiting.len--;
+    return bad;
+}
+
+static bool fn_value_ok(CExpr *v, const char *what) {
+    Func *lam = NULL;
+    CVar *bad = v->kind == CE_FUNCREF ? NULL : v->kind == CE_CLOSURE ? lambda_bad_capture(v->fn, &lam) : ftype_bad_capture(v->type, &lam);
+    if (!bad) return true;
+    const char *why = unsendable_why(bad->type, unsendable_part(bad->type));
+    const char *name = bad->is_this ? "this" : bad->name;
+    if (v->kind == CE_CLOSURE && lam == v->fn) {
+        error_at(v->loc, "this lambda cannot be given to the new thread: it uses `%s` from the code around it\nnote: %s", name, why);
+    } else {
+        error_at(v->loc, "%s cannot be given to the new thread: it may be a lambda that uses `%s` from the code around it\nnote: %s", what, name, why);
+        if (lam->lambda) note_at(lam->lambda->loc, "a lambda of this type that uses `%s` is here", name);
+    }
+    return false;
+}
+
+static const char *reach_name(Func *f) {
+    if (f->is_lambda) return *func_shown(f) ? xfmt("a lambda in `%s`", func_shown(f)) : "a lambda";
+    return xfmt("`%s`", func_shown(f));
+}
+
+// The code a spawned call runs, through every call it makes, must leave alone what belongs
+// to the first thread: the globals that can change, and Python.
+static int reach_stamp;
+static void reach(Func *g, Func *from, void *q_) {
+    VEC(Func *) *q = q_;
+    if (!g || g->reach_mark == reach_stamp) return;
+    g->reach_mark = reach_stamp;
+    g->reach_from = from;
+    vec_push(*q, g);
+}
+static void check_spawn_reach(Spawn *sp) {
+    VEC(Func *) q = {0};
+    reach_stamp++;
+    reach(sp->clo, NULL, &q);
+    for (int h = 0; h < q.len; h++) {
+        Func *f = q.data[h];
+        if (f->own_thread_bar) {
+            // how the spawned call gets there, first call first
+            VEC(Func *) path = {0};
+            for (Func *p = f; p && p != sp->clo; p = p->reach_from) vec_push(path, p);
+            const char *how = reach_name(path.data[path.len - 1]);
+            for (int i = path.len - 2; i >= 0; i--) how = xfmt("%s%s%s", how, i == path.len - 2 ? " calls " : ", which calls ", reach_name(path.data[i]));
+            how = xfmt("%s%s%s", how, path.len > 1 ? ", which " : " ", f->own_thread_bar);
+            CVar *v = f->own_thread_var;
+            if (!v)
+                error_at(sp->loc, "the spawned code would run Python code\nnote: %s\nnote: Python runs on the first thread only", how);
+            else if (!v->is_fixed)
+                error_at(sp->loc, "the spawned code would use the global variable `%s`, which is not `fixed`\nnote: %s\nnote: a global that can change belongs to the first thread: two threads could use it at the same moment\nhelp: give the value as an argument, or share it through a `Mutex`, an `Atomic` or a `Channel`", v->name, how);
+            else
+                error_at(sp->loc, "the spawned code would use the global `%s`, which holds an object\nnote: %s\nnote: %s", v->name, how, unsendable_why(v->type, unsendable_part(v->type)));
+            if (v) note_at(f->own_thread_loc, "`%s` is used here", v->name);
+            else note_at(f->own_thread_loc, "Python code is run here");
+            return;
+        }
+        for (int i = 0; i < edges.len; i++) {
+            Edge *e = &edges.data[i];
+            if (e->from != f) continue;
+            if (e->kind == 0) { reach(e->to, f, &q); continue; }
+            for (int k = 0; k < all_funcs.len; k++) {
+                Func *g = all_funcs.data[k];
+                if (g->state != 2) continue;
+                bool hit = e->kind == 1 ? overrides(g, e->to)
+                         : e->kind == 2 ? (g->is_method && g->decl && g->decl->name == e->name)
+                         : (g->address_taken && g->ftype == e->ftype);
+                if (hit) reach(g, f, &q);
+            }
+        }
+    }
+}
+
+static void check_spawn_site(Spawn *sp) {
+    CExpr *c = sp->call;
+    Func *fn = c->kind == CE_CALL || c->kind == CE_CALL_VIRT ? c->fn : NULL;
+    if (c->kind == CE_CALL && fn->is_method && fn->owner && fn->owner->kind == TY_STRUCT && fn->mutates_this) {
+        error_at(sp->loc, "`spawn` cannot call `%s`, which changes the struct it is called on: the new thread has a copy of the struct\nhelp: let the method give the new value back, and take it with `join()`", fn->name);
+        return;
+    }
+    int extra = fn ? c->nargs - fn->nparams : c->kind == CE_CALL_IFACE ? 1 : 0;
+    for (int i = 0; i < c->nargs; i++) {
+        CExpr *v = sp->vals[i];
+        const char *what = i < extra ? "the value the method is called on"
+                         : fn ? xfmt("the argument for `%s`", fn->params[i - extra]->name) : xfmt("argument %d", i - extra + 1);
+        if (v->type->kind == TY_FUNC) {
+            if (!fn_value_ok(v, what)) return;
+            continue;
+        }
+        Type *p = unsendable_part(v->type);
+        if (p) {
+            error_at(v->loc, "%s cannot be given to the new thread\nnote: %s\nhelp: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`", what, unsendable_why(v->type, p));
+            return;
+        }
+    }
+    if (sp->callee && !fn_value_ok(sp->callee, "this function value")) return;
+    Type *p = unsendable_part(c->type);
+    if (p) {
+        error_at(sp->loc, "a `Task` cannot bring back `%s`\nnote: %s", type_str(c->type), unsendable_why(c->type, p));
+        return;
+    }
+    check_spawn_reach(sp);
+}
+
 void check_parallel_regions(void) {
     check_ctor_this_uses();
     compute_effects();
     effects_known = true;
     check_builtin_methods();
     check_contract_conditions();
+    for (int i = 0; i < spawns.len; i++) check_spawn_site(&spawns.data[i]);
     for (int i = 0; i < regions.len; i++) {
         Region *r = &regions.data[i];
         bool bad = false;

@@ -41,23 +41,30 @@
 #define CS_TAIL
 #endif
 
-// Counts of users. While parallel tasks are running the counts are changed atomically;
-// the rest of the time, and in programs without parallel code, they are plain.
+// Counts of users. While parallel tasks are running, and from the program's first `spawn`
+// to its end, the counts are changed atomically; the rest of the time, and in programs
+// without parallel code, they are plain.
 #ifdef CS_PARALLEL
 #ifndef CS_PAR_STORAGE
 #define CS_PAR_STORAGE static
 #endif
-CS_PAR_STORAGE int cs_par_active;       // not zero while tasks are running
+// Not zero while more than one thread may be running the program's code:
+//   CS_PAR_FORM     a parallel form is running its tasks on the worker threads
+//   CS_PAR_SPAWNED  the program has spawned a thread (it stays set: the thread, or one it gave
+//                   a value to, may run until the program ends)
+CS_PAR_STORAGE int cs_par_active;
+enum { CS_PAR_FORM = 1, CS_PAR_SPAWNED = 2 };
+#define CS_PAR_ON __builtin_expect(__atomic_load_n(&cs_par_active, __ATOMIC_RELAXED), 0)
 // (The read is an acquire: a task that sees a count of one, and so changes storage in place,
 // is then ordered after the other tasks' last uses of that storage, which ended with their release.)
 // On x86 the acquire is the same instruction as a plain read, so the flag is not looked at there.
 #if defined(__x86_64__) || defined(__i386__)
 #define CS_RC(p) __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE)
 #else
-#define CS_RC(p) (__builtin_expect(cs_par_active, 0) ? __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE) : (p)->rc)
+#define CS_RC(p) (CS_PAR_ON ? __atomic_load_n(&(p)->rc, __ATOMIC_ACQUIRE) : (p)->rc)
 #endif
-#define CS_RC_INC(p) (__builtin_expect(cs_par_active, 0) ? (void)__atomic_fetch_add(&(p)->rc, 1, __ATOMIC_RELAXED) : (void)(p)->rc++)
-#define CS_RC_DEC0(p) (__builtin_expect(cs_par_active, 0) ? __atomic_sub_fetch(&(p)->rc, 1, __ATOMIC_ACQ_REL) == 0 : --(p)->rc == 0)
+#define CS_RC_INC(p) (CS_PAR_ON ? (void)__atomic_fetch_add(&(p)->rc, 1, __ATOMIC_RELAXED) : (void)(p)->rc++)
+#define CS_RC_DEC0(p) (CS_PAR_ON ? __atomic_sub_fetch(&(p)->rc, 1, __ATOMIC_ACQ_REL) == 0 : --(p)->rc == 0)
 #else
 #define CS_RC(p) ((p)->rc)
 #define CS_RC_INC(p) ((void)(p)->rc++)
@@ -161,8 +168,10 @@ static int cs_show_source(const cs_loc *l, const char *color) {
 // just before it stops (cs_note_val, further down), so a test that passes costs nothing more.
 #ifdef CS_PARALLEL
 static __thread struct { int n, len; char text[640]; } cs_note;
+static __thread int cs_spawned_at;      // in a spawned task: one more than the place of its `spawn`
 #else
 static struct { int n, len; char text[640]; } cs_note;
+#define cs_spawned_at 0
 #endif
 
 // What follows the first line of a stop: the line of source, the values in the note, then the
@@ -195,7 +204,9 @@ static void cs_stop_rest(const cs_loc *l) {
         uint64_t same = 1;
         while (i + same < kept && cs_tr.at[(depth - 1 - i - same) & (CS_TRACE_KEPT - 1)] == at) same++;
         const cs_loc *c = &cs_locp[at];
-        cs_errf("%s%s:%d:%d: %s%snote:%s called from ", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+        // a spawned task's calls start at the function it was given: its first call is the `spawn`
+        bool spawn = cs_spawned_at && i + same == depth;
+        cs_errf("%s%s:%d:%d: %s%snote:%s %s from ", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET, spawn ? "spawned" : "called");
         if (c->fn && *c->fn) { cs_errs("`"); cs_errs(c->fn); cs_errs("`"); }
         else cs_errs("here");
         if (same > 1) cs_errf(", %" PRIu64 " times in a row", same);
@@ -205,6 +216,15 @@ static void cs_stop_rest(const cs_loc *l) {
     }
     if (i < depth) cs_errf("%s%*s =%s %snote%s: and %" PRIu64 " call%s before %s\n", CS_C_EDGE, 1, "", CS_C_RESET, CS_C_NOTE, CS_C_RESET,
                            depth - i, depth - i == 1 ? "" : "s", i == 1 ? "it" : "these");
+    if (cs_spawned_at && (i < depth || depth == 0)) {
+        // the `spawn` is not among the calls shown
+        const cs_loc *c = &cs_locp[cs_spawned_at - 1];
+        cs_errf("%s%s:%d:%d: %s%snote:%s spawned from ", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+        if (c->fn && *c->fn) { cs_errs("`"); cs_errs(c->fn); cs_errs("`"); }
+        else cs_errs("here");
+        cs_errs("\n");
+        if (depth == 0) cs_show_source(c, CS_C_NOTE);
+    }
 }
 
 // The first task to stop reports; the rest wait for the exit. This takes no lock, so the
@@ -626,12 +646,13 @@ static inline uint64_t cs_hash_u64(uint64_t x) {
     x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; x ^= x >> 33;
     return x;
 }
+// (Two threads may work the hash of the same text out at the same moment: both write the same number.)
 static inline uint64_t cs_str_hash(cs_str *s) {
-    uint64_t h = s->hash;
+    uint64_t h = __atomic_load_n(&s->hash, __ATOMIC_RELAXED);
     if (__builtin_expect(h == 0, 0)) {
         h = cs_hash_bytes(s->d, s->len);
         if (h == 0) h = 1;
-        s->hash = h;
+        __atomic_store_n(&s->hash, h, __ATOMIC_RELAXED);
     }
     return h;
 }
@@ -1290,8 +1311,8 @@ typedef struct cs_weak { int64_t rc; struct cs_obj *obj; } cs_weak;
 typedef struct __attribute__((may_alias)) cs_obj { int64_t rc; const cs_class *cls; cs_weak *wk; } cs_obj;
 #ifdef CS_PARALLEL
 static pthread_mutex_t cs_weak_mu = PTHREAD_MUTEX_INITIALIZER;
-#define CS_WEAK_LOCK() do { if (cs_par_active) pthread_mutex_lock(&cs_weak_mu); } while (0)
-#define CS_WEAK_UNLOCK() do { if (cs_par_active) pthread_mutex_unlock(&cs_weak_mu); } while (0)
+#define CS_WEAK_LOCK() do { if (CS_PAR_ON) pthread_mutex_lock(&cs_weak_mu); } while (0)
+#define CS_WEAK_UNLOCK() do { if (CS_PAR_ON) pthread_mutex_unlock(&cs_weak_mu); } while (0)
 #else
 #define CS_WEAK_LOCK() ((void)0)
 #define CS_WEAK_UNLOCK() ((void)0)
@@ -1369,7 +1390,17 @@ static inline int64_t cs_range_len(cs_range r) { return r.hi > r.lo ? r.hi - r.l
 
 // ---------------------------------------------------------------- input, output, the outside world
 
+// (While several threads run, the text and its end of line go out together: lines of two threads do not mix.)
 static void cs_print(cs_str *s, bool newline) {
+#ifdef CS_PARALLEL
+    if (CS_PAR_ON && newline) {
+        flockfile(stdout);
+        fwrite_unlocked(s->d, 1, (size_t)s->len, stdout);
+        putc_unlocked('\n', stdout);
+        funlockfile(stdout);
+        return;
+    }
+#endif
     fwrite(s->d, 1, (size_t)s->len, stdout);
     if (newline) fputc('\n', stdout);
 }
@@ -1398,6 +1429,15 @@ static cs_str *cs_read_all(void) {
     cs_str *s = cs_str_new(buf, (int64_t)n);
     free(buf);
     return s;
+}
+// `exit(n)`: the program ends now, whatever its other threads are doing. One thread ends it.
+static __attribute__((noreturn)) void cs_exit(int64_t code) {
+#ifdef CS_PARALLEL
+    static int taken;
+    if (__atomic_exchange_n(&taken, 1, __ATOMIC_SEQ_CST)) for (;;) pause();
+#endif
+    fflush(stdout);
+    exit((int)code);
 }
 static cs_str *cs_read_line(void) {
     char *line = NULL;
@@ -1774,6 +1814,7 @@ typedef struct {
     int64_t next;                 // the next chunk nobody has taken yet
     int workers;                  // threads still inside this job
     const cs_trace *calls;        // with `--trace`: the calls that led to the parallel form
+    int spawned_at;               // and, when a spawned task started the form, where that task was spawned
 } cs_par_job;
 
 static void cs_par_work(cs_par_job *j) {
@@ -1795,22 +1836,41 @@ static pthread_cond_t cs_par_wake = PTHREAD_COND_INITIALIZER, cs_par_done = PTHR
 static cs_par_job *cs_par_cur;
 static int64_t cs_par_gen;
 static int cs_par_threads;        // 0 until the first parallel form runs
+static int cs_par_busy;           // a parallel form has the workers now
 static __thread int cs_in_task;
 
-// A worker's stack is 8 MB, as the main thread's usually is. Below it is a megabyte that
+// A thread's stack is 8 MB, as the main thread's usually is. Below it is a megabyte that
 // cannot be touched, as the system keeps below the main thread's: a call with a big frame
 // that runs out of stack faults there instead of landing in other memory.
 #define CS_PAR_STACK ((size_t)8 << 20)
 #define CS_PAR_GUARD ((size_t)1 << 20)
 
-// arg: the low end of the worker's memory (the part that cannot be touched, then the stack)
-static void *cs_par_worker(void *arg) {
-    // a worker stops cleanly when it runs out of stack, like the main thread
-    cs_stack_lo = (char *)arg + 65536;
-    cs_stack_hi = (char *)arg + CS_PAR_GUARD + CS_PAR_STACK;
+// Starts a thread that runs for the rest of the program: `run` is given the low end of the
+// thread's memory (the part that cannot be touched, then the stack). False if the system refuses.
+static bool cs_thread_start(void *(*run)(void *)) {
+    char *low = mmap(NULL, CS_PAR_GUARD + CS_PAR_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (low == MAP_FAILED) return false;
+    pthread_t th;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstack(&at, low + CS_PAR_GUARD, CS_PAR_STACK);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    bool ok = mprotect(low + CS_PAR_GUARD, CS_PAR_STACK, PROT_READ | PROT_WRITE) == 0 && pthread_create(&th, &at, run, low) == 0;
+    pthread_attr_destroy(&at);
+    if (!ok) munmap(low, CS_PAR_GUARD + CS_PAR_STACK);
+    return ok;
+}
+// The first thing such a thread does: it stops cleanly when it runs out of stack, like the main thread.
+static void cs_thread_enter(void *low) {
+    cs_stack_lo = (char *)low + 65536;
+    cs_stack_hi = (char *)low + CS_PAR_GUARD + CS_PAR_STACK;
     // (the handler's own stack comes from the system, not from malloc: it is never given back)
     stack_t ss = { mmap(NULL, 1 << 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), 0, 1 << 16 };
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
+}
+
+static void *cs_par_worker(void *arg) {
+    cs_thread_enter(arg);
     cs_in_task = 1;
     int64_t seen = 0;
     pthread_mutex_lock(&cs_par_mu);
@@ -1822,6 +1882,7 @@ static void *cs_par_worker(void *arg) {
         j->workers++;
         pthread_mutex_unlock(&cs_par_mu);
         if (j->calls) cs_tr = *j->calls;        // a stop in this task lists them after the task's own calls
+        cs_spawned_at = j->spawned_at;
         cs_par_work(j);
         pthread_mutex_lock(&cs_par_mu);
         if (--j->workers == 0) pthread_cond_broadcast(&cs_par_done);
@@ -1832,37 +1893,32 @@ static void *cs_par_worker(void *arg) {
 static void cs_par_go(cs_par_job *j) {
     if (j->nchunks <= 0) return;
     if (cs_in_task || j->nchunks == 1) { cs_par_work(j); return; }      // already in a task: its passes run here, in order
+    pthread_mutex_lock(&cs_par_mu);
+    // (a spawned thread may get here while another thread's parallel form has the workers: its passes run here too)
+    if (cs_par_busy) { pthread_mutex_unlock(&cs_par_mu); cs_par_work(j); return; }
     if (cs_par_threads == 0) {
         const char *e = getenv("CSAFE_THREADS");
         long nt = e ? strtol(e, NULL, 10) : sysconf(_SC_NPROCESSORS_ONLN);
         if (nt < 1) nt = 1;
         if (nt > 256) nt = 256;
         cs_par_threads = (int)nt;
-        for (long i = 1; i < nt; i++) {
-            char *low = mmap(NULL, CS_PAR_GUARD + CS_PAR_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-            if (low == MAP_FAILED) { cs_par_threads = (int)i; break; }
-            pthread_t th;
-            pthread_attr_t at;
-            pthread_attr_init(&at);
-            pthread_attr_setstack(&at, low + CS_PAR_GUARD, CS_PAR_STACK);
-            pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-            bool ok = mprotect(low + CS_PAR_GUARD, CS_PAR_STACK, PROT_READ | PROT_WRITE) == 0 && pthread_create(&th, &at, cs_par_worker, low) == 0;
-            pthread_attr_destroy(&at);
-            if (!ok) { munmap(low, CS_PAR_GUARD + CS_PAR_STACK); cs_par_threads = (int)i; break; }       // fewer workers than asked for
-        }
+        for (long i = 1; i < nt; i++)
+            if (!cs_thread_start(cs_par_worker)) { cs_par_threads = (int)i; break; }       // fewer workers than asked for
     }
-    if (cs_par_threads == 1) { cs_par_work(j); return; }
+    if (cs_par_threads == 1) { pthread_mutex_unlock(&cs_par_mu); cs_par_work(j); return; }
+    cs_par_busy = 1;
 #ifdef CS_PYTHON
-    PyThreadState *pyts = PyEval_SaveThread();
-    cs_py_shared = 1;
+    // (a spawned thread never holds Python: its code, and so its tasks, cannot use it)
+    PyThreadState *pyts = NULL;
+    if (!cs_spawned_at) { pyts = PyEval_SaveThread(); cs_py_shared = 1; }
 #endif
     cs_trace calls;
     if (cs_trace_on) { calls = cs_tr; j->calls = &calls; }
-    pthread_mutex_lock(&cs_par_mu);
+    j->spawned_at = cs_spawned_at;
     j->workers = 1;
     cs_par_cur = j;
     cs_par_gen++;
-    cs_par_active = 1;
+    __atomic_or_fetch(&cs_par_active, CS_PAR_FORM, __ATOMIC_SEQ_CST);
     pthread_cond_broadcast(&cs_par_wake);
     pthread_mutex_unlock(&cs_par_mu);
     cs_in_task = 1;
@@ -1872,23 +1928,23 @@ static void cs_par_go(cs_par_job *j) {
     cs_par_cur = NULL;
     j->workers--;
     while (j->workers > 0) pthread_cond_wait(&cs_par_done, &cs_par_mu);
-    cs_par_active = 0;
-    pthread_mutex_unlock(&cs_par_mu);
+    __atomic_and_fetch(&cs_par_active, ~CS_PAR_FORM, __ATOMIC_SEQ_CST);
 #ifdef CS_PYTHON
-    cs_py_shared = 0;
-    PyEval_RestoreThread(pyts);
+    if (pyts) { cs_py_shared = 0; PyEval_RestoreThread(pyts); }
 #endif
+    cs_par_busy = 0;
+    pthread_mutex_unlock(&cs_par_mu);
 }
 #else
 static void cs_par_go(cs_par_job *j) { cs_par_work(j); }
 #endif
 
 static void cs_parallel_for(int64_t n, cs_closure *task) {
-    cs_par_job j = { task, NULL, n, cs_par_chunks(n), 0, 0, NULL };
+    cs_par_job j = { task, NULL, n, cs_par_chunks(n), 0, 0, NULL, 0 };
     cs_par_go(&j);
 }
 static void cs_parallel_run(cs_list *tasks) {
-    cs_par_job j = { NULL, (cs_closure **)tasks->data, tasks->len, tasks->len, 0, 0, NULL };
+    cs_par_job j = { NULL, (cs_closure **)tasks->data, tasks->len, tasks->len, 0, 0, NULL, 0 };
     cs_par_go(&j);
 }
 
@@ -1921,6 +1977,189 @@ static inline void cs_atomic_release(cs_atomic *a) { if (a && CS_RC_DEC0(a)) fre
 static inline int64_t cs_atomic_add(cs_atomic *a, int64_t n) { return (int64_t)((uint64_t)__atomic_fetch_add(&a->v, n, __ATOMIC_SEQ_CST) + (uint64_t)n); }
 static inline int64_t cs_atomic_get(cs_atomic *a) { return __atomic_load_n(&a->v, __ATOMIC_SEQ_CST); }
 static inline void cs_atomic_set(cs_atomic *a, int64_t v) { __atomic_store_n(&a->v, v, __ATOMIC_SEQ_CST); }
+
+// ---------------------------------------------------------------- threads the program starts: spawn, Task, Channel
+
+// `spawn f(a, b)` starts f on a thread of its own and goes on. The compiler has made the call
+// into a function value that holds copies of the arguments and a Task for the result; here
+// it is handed to a thread. A thread that has finished its task waits for the next one, so
+// a program that spawns many short tasks makes few threads. Each thread has its own free
+// lists of small blocks (cs_small_alloc); a block may be freed by another thread than made it.
+//
+// From the first spawn on, counts of users are changed atomically for the rest of the run
+// (CS_PAR_SPAWNED): a value given to another thread shares its storage with the copy the
+// giver kept, until one of them changes it.
+typedef struct cs_spawned { cs_closure *run; int at; struct cs_spawned *next; } cs_spawned;
+static pthread_mutex_t cs_sp_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cs_sp_work = PTHREAD_COND_INITIALIZER, cs_sp_done = PTHREAD_COND_INITIALIZER;
+static cs_spawned *cs_sp_head, *cs_sp_tail;       // tasks no thread has taken yet
+static int64_t cs_sp_queued, cs_sp_idle;          // how many of those; threads waiting for one
+static int64_t cs_sp_running;                     // tasks spawned and not finished
+
+static void *cs_sp_thread(void *arg) {
+    cs_thread_enter(arg);
+    pthread_mutex_lock(&cs_sp_mu);
+    for (;;) {
+        while (!cs_sp_head) { cs_sp_idle++; pthread_cond_wait(&cs_sp_work, &cs_sp_mu); cs_sp_idle--; }
+        cs_spawned *s = cs_sp_head;
+        cs_sp_head = s->next;
+        if (!cs_sp_head) cs_sp_tail = NULL;
+        cs_sp_queued--;
+        pthread_mutex_unlock(&cs_sp_mu);
+        cs_closure *c = s->run;
+        cs_spawned_at = s->at + 1;
+        free(s);
+        cs_tr.depth = 0;                // its calls start here
+        ((cs_task_fn)c->fn)(c, 0, 1, 0);
+        cs_clo_release(c);              // the arguments, and this thread's hold on the Task
+        pthread_mutex_lock(&cs_sp_mu);
+        if (--cs_sp_running == 0) pthread_cond_broadcast(&cs_sp_done);
+    }
+    return NULL;
+}
+
+static void cs_spawn_task(cs_closure *run, int loc) {
+    __atomic_or_fetch(&cs_par_active, CS_PAR_SPAWNED, __ATOMIC_SEQ_CST);      // before another thread can reach anything
+    cs_spawned *s = cs_alloc(sizeof *s);
+    s->run = cs_clo_retain(run);
+    s->at = loc;
+    s->next = NULL;
+    pthread_mutex_lock(&cs_sp_mu);
+    if (cs_sp_tail) cs_sp_tail->next = s; else cs_sp_head = s;
+    cs_sp_tail = s;
+    cs_sp_running++;
+    // every task has a thread to itself: one that is waiting, or a new one
+    bool ok = true;
+    if (++cs_sp_queued <= cs_sp_idle) pthread_cond_signal(&cs_sp_work);
+    else ok = cs_thread_start(cs_sp_thread);
+    pthread_mutex_unlock(&cs_sp_mu);
+    if (__builtin_expect(!ok, 0)) cs_stopf(loc, "the system refused to start another thread");
+}
+
+// When `main` returns, the program waits for the tasks that are still running.
+static void cs_wait_tasks(void) {
+    pthread_mutex_lock(&cs_sp_mu);
+    while (cs_sp_running > 0) pthread_cond_wait(&cs_sp_done, &cs_sp_mu);
+    pthread_mutex_unlock(&cs_sp_mu);
+}
+
+// Task[T]: where a spawned call leaves its result. `join` waits for it and gives a copy,
+// as often as it is asked. td is NULL for a call that gives nothing.
+typedef struct cs_task { int64_t rc; pthread_mutex_t mu; pthread_cond_t cv; int done; const cs_tdesc *td; _Alignas(16) char val[]; } cs_task;
+static cs_task *cs_task_new(const cs_tdesc *td) {
+    cs_task *t = cs_alloc(sizeof(cs_task) + (size_t)(td ? td->size : 0));
+    t->rc = 1;
+    pthread_mutex_init(&t->mu, NULL);
+    pthread_cond_init(&t->cv, NULL);
+    t->done = 0;
+    t->td = td;
+    return t;
+}
+static inline cs_task *cs_task_retain(cs_task *t) { if (t) CS_RC_INC(t); return t; }
+static void cs_task_free(cs_task *t) {
+    if (t->done && t->td && t->td->release) t->td->release(t->val);
+    pthread_mutex_destroy(&t->mu);
+    pthread_cond_destroy(&t->cv);
+    free(t);
+}
+static inline void cs_task_release(cs_task *t) { if (t && CS_RC_DEC0(t)) cs_task_free(t); }
+// the result (owned by the task from here on; NULL for none) is in, and whoever waits may go on
+static void cs_task_put(cs_task *t, const void *value) {
+    pthread_mutex_lock(&t->mu);
+    if (value) memcpy(t->val, value, (size_t)t->td->size);
+    t->done = 1;
+    pthread_cond_broadcast(&t->cv);
+    pthread_mutex_unlock(&t->mu);
+}
+// waits for the result and writes a copy of it to `out` (the caller owns the copy)
+static void cs_task_join(cs_task *t, void *out) {
+    pthread_mutex_lock(&t->mu);
+    while (!t->done) pthread_cond_wait(&t->cv, &t->mu);
+    pthread_mutex_unlock(&t->mu);
+    if (out) {
+        memcpy(out, t->val, (size_t)t->td->size);
+        if (t->td->retain) t->td->retain(out);
+    }
+}
+
+// Channel[T]: a queue of at most `cap` values that any number of threads may send to and
+// receive from. Sending waits while it is full; receiving waits while it is empty and open.
+// The room for the values grows as it is needed, up to `cap`.
+typedef struct cs_chan {
+    int64_t rc;
+    pthread_mutex_t mu;
+    pthread_cond_t more, room;      // a value came in, or the channel was closed; a value went out
+    const cs_tdesc *td;
+    int64_t cap, have, head, n;     // have: how many values `buf` has room for; n of them are waiting, from `head` on
+    int closed;
+    char *buf;
+} cs_chan;
+static cs_chan *cs_chan_new(int64_t cap, const cs_tdesc *td, int loc) {
+    if (__builtin_expect(cap < 1, 0)) cs_stopf(loc, "a channel needs room for at least one value, but %" PRId64 " was asked for", cap);
+    cs_chan *c = cs_alloc0(sizeof *c);
+    c->rc = 1;
+    pthread_mutex_init(&c->mu, NULL);
+    pthread_cond_init(&c->more, NULL);
+    pthread_cond_init(&c->room, NULL);
+    c->td = td;
+    c->cap = cap;
+    return c;
+}
+static inline cs_chan *cs_chan_retain(cs_chan *c) { if (c) CS_RC_INC(c); return c; }
+static void cs_chan_free(cs_chan *c) {
+    // values nobody received are released with the channel
+    if (c->td->release)
+        for (int64_t i = 0; i < c->n; i++) c->td->release(c->buf + ((c->head + i) % c->have) * c->td->size);
+    free(c->buf);
+    pthread_mutex_destroy(&c->mu);
+    pthread_cond_destroy(&c->more);
+    pthread_cond_destroy(&c->room);
+    free(c);
+}
+static inline void cs_chan_release(cs_chan *c) { if (c && CS_RC_DEC0(c)) cs_chan_free(c); }
+// the value at `value` goes into the channel (which owns it from here on)
+static void cs_chan_send(cs_chan *c, const void *value, int loc) {
+    size_t sz = (size_t)c->td->size;
+    pthread_mutex_lock(&c->mu);
+    while (c->n == c->cap && !c->closed) pthread_cond_wait(&c->room, &c->mu);
+    if (__builtin_expect(c->closed, 0)) { pthread_mutex_unlock(&c->mu); cs_stopf(loc, "send on a closed channel"); }
+    if (c->n == c->have) {
+        int64_t more = c->have ? c->have * 2 : 4;
+        if (more > c->cap) more = c->cap;
+        char *nb = cs_alloc((size_t)more * (sz ? sz : 1));
+        for (int64_t i = 0; i < c->n; i++) memcpy(nb + (size_t)i * sz, c->buf + (size_t)((c->head + i) % c->have) * sz, sz);
+        free(c->buf);
+        c->buf = nb;
+        c->have = more;
+        c->head = 0;
+    }
+    memcpy(c->buf + (size_t)((c->head + c->n) % c->have) * sz, value, sz);
+    c->n++;
+    pthread_cond_signal(&c->more);
+    pthread_mutex_unlock(&c->mu);
+}
+// The next value into `out` (the caller owns it), waiting for one if `wait`. False when
+// there is none: the channel is closed and empty, or, without `wait`, just empty.
+static bool cs_chan_receive(cs_chan *c, void *out, bool wait) {
+    size_t sz = (size_t)c->td->size;
+    pthread_mutex_lock(&c->mu);
+    while (wait && c->n == 0 && !c->closed) pthread_cond_wait(&c->more, &c->mu);
+    if (c->n == 0) { pthread_mutex_unlock(&c->mu); return false; }
+    memcpy(out, c->buf + (size_t)c->head * sz, sz);
+    c->head = (c->head + 1) % c->have;
+    c->n--;
+    pthread_cond_signal(&c->room);
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}
+static void cs_chan_close(cs_chan *c, int loc) {
+    pthread_mutex_lock(&c->mu);
+    if (__builtin_expect(c->closed, 0)) { pthread_mutex_unlock(&c->mu); cs_stopf(loc, "this channel is closed already"); }
+    c->closed = 1;
+    pthread_cond_broadcast(&c->more);
+    pthread_cond_broadcast(&c->room);
+    pthread_mutex_unlock(&c->mu);
+}
 #endif
 
 // ---------------------------------------------------------------- foreign code

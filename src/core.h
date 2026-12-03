@@ -27,6 +27,8 @@ typedef enum {
     TY_PY,             // a value that lives in Python
     TY_WEAK,           // how a `weak C?` field is stored: a cell that forgets the object when it is gone
     TY_ARRAY,          // T[N]: exactly `alen` elements of `elem`, stored inline
+    TY_TASK,           // Task[T]: the result of a spawned call, to wait for (`elem` is void for a call that gives nothing)
+    TY_CHANNEL,        // Channel[T]: a queue of values between threads
 } TyKind;
 
 struct Type {
@@ -165,6 +167,15 @@ typedef enum {
     I_LIST_UNIQUE,         // (place): make the list's storage private before tasks write its elements
     I_LIST_EXTEND,         // (place, list): add all of the list's elements at the end
     I_MUTEX_NEW, I_ATOMIC_NEW, I_ATOMIC_ADD, I_ATOMIC_GET, I_ATOMIC_SET,
+    I_SPAWN,               // (task function): run it on a thread of its own, and go on
+    I_TASK_NEW,            // (): a Task of the expression's type, with no result yet
+    I_TASK_PUT,            // (task [, value]): the result is in; whoever waits for it may go on
+    I_TASK_JOIN,           // (task): wait for the result, and give a copy of it
+    I_CHAN_NEW,            // (room): a Channel of the expression's type
+    I_CHAN_SEND,           // (channel, value): waits while the channel is full
+    I_CHAN_RECEIVE,        // (channel): the next value as a T?, waiting for one; none when it is closed and empty
+    I_CHAN_TRY,            // (channel): the same without waiting; none when nothing is there
+    I_CHAN_CLOSE,          // (channel)
     I_SLEEP, I_NOW, I_SEED, I_LIST_DIR, I_APPEND_FILE, I_FILE_EXISTS, I_REMOVE_FILE,
     // files and programs, through the system's numbers for them (lib/fs.csafe, lib/process.csafe)
     I_FD_OPEN, I_FD_READ, I_FD_WRITE, I_FD_WRITE_TEXT, I_FD_SEEK, I_FD_TELL, I_FD_SYNC, I_FD_CLOSE,
@@ -303,6 +314,11 @@ struct Func {
     bool address_taken;       // used as a function value
     bool this_escapes;        // constructor: calls a method of the object it is building, or hands the object on
     bool is_generator;        // returns stream[T]: the body runs piece by piece, pausing at each `yield`
+    const char *own_thread_bar;   // what in the body only the first thread may do (use a global that can change), or NULL
+    Loc own_thread_loc;       // and where
+    CVar *own_thread_var;     // the global, if it is one
+    int reach_mark;           // spawn: the search for such a body from a spawned call has been here
+    Func *reach_from;         // and came from this function
     Type *yield_type;
     int nyields;
     Type *cond_of;            // the condition of this type, as a function of its one parameter `value`
@@ -325,6 +341,8 @@ Type *type_opt(Type *elem);
 Type *type_stream(Type *elem);
 Type *type_mutex(Type *elem);
 Type *type_atomic(Type *elem);
+Type *type_task(Type *result);
+Type *type_channel(Type *elem);
 Type *type_tuple(Type **parts, int n);
 Type *type_func(Type **params, int n, Type *ret);
 Type *type_nominal(TypeDecl *decl, Type **args, int n);
@@ -368,7 +386,8 @@ TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum o
 bool type_is_boxed_enum(Type *t);
 bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
-extern bool program_uses_threads;    // has parallel code, a Mutex or an Atomic
+extern bool program_uses_threads;    // has parallel code, `spawn`, a Mutex, an Atomic or a Channel
+extern bool program_uses_spawn;      // has a `spawn`: when `main` returns, the program waits for its tasks
 extern bool program_uses_python;
 extern bool program_uses_weak;       // some class has a `weak` field
 extern bool opt_leak_check;

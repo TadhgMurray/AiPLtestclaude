@@ -35,6 +35,7 @@ typedef enum {
     E_QUANT,
     E_CASE,                         // `case (a) { arms }` giving a value
     E_IS,                           // `a is pat`
+    E_SPAWN,                        // `spawn call`: `a` is the call
     E_CORE                          // checker only: an expression that is already checked (in `core`)
 } EKind;
 

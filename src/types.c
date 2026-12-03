@@ -138,6 +138,8 @@ Type *type_weak(Type *cls) { return intern_type(TY_WEAK, cls, NULL, NULL, 0, NUL
 Type *type_foreign(TypeDecl *d) { return intern_type(TY_FOREIGN, NULL, NULL, NULL, 0, NULL, d, NULL); }
 Type *type_mutex(Type *elem) { return intern_type(TY_MUTEX, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_atomic(Type *elem) { return intern_type(TY_ATOMIC, elem, NULL, NULL, 0, NULL, NULL, NULL); }
+Type *type_task(Type *result) { return intern_type(TY_TASK, result, NULL, NULL, 0, NULL, NULL, NULL); }
+Type *type_channel(Type *elem) { return intern_type(TY_CHANNEL, elem, NULL, NULL, 0, NULL, NULL, NULL); }
 Type *type_tuple(Type **parts, int n) { return intern_type(TY_TUPLE, NULL, NULL, parts, n, NULL, NULL, NULL); }
 Type *type_func(Type **params, int n, Type *ret) { return intern_type(TY_FUNC, NULL, NULL, params, n, ret, NULL, NULL); }
 Type *type_nominal(TypeDecl *decl, Type **args, int n) {
@@ -196,7 +198,7 @@ bool type_has_cond(Type *t) {
     if (!t) return false;
     if (t->cdecl) return true;
     switch (t->kind) {
-    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_WEAK: case TY_ATOMIC:
+    case TY_LIST: case TY_SET: case TY_OPT: case TY_STREAM: case TY_MUTEX: case TY_WEAK: case TY_ATOMIC: case TY_TASK: case TY_CHANNEL:
         return type_has_cond(t->elem);
     case TY_MAP: return type_has_cond(t->elem) || type_has_cond(t->val);
     case TY_TUPLE: case TY_FUNC:
@@ -223,6 +225,8 @@ Type *type_erase(Type *t) {
         case TY_MUTEX: r = type_mutex(type_erase(t->elem)); break;
         case TY_WEAK: r = type_weak(type_erase(t->elem)); break;
         case TY_ATOMIC: r = type_atomic(type_erase(t->elem)); break;
+        case TY_TASK: r = type_task(type_erase(t->elem)); break;
+        case TY_CHANNEL: r = type_channel(type_erase(t->elem)); break;
         case TY_MAP: r = type_map(type_erase(t->elem), type_erase(t->val)); break;
         case TY_TUPLE: r = type_tuple(args, na); break;
         case TY_FUNC: r = type_func(args, na, type_erase(t->ret)); break;
@@ -290,6 +294,8 @@ const char *type_str(Type *t) {
     case TY_STREAM: s = xfmt("stream[%s]", type_str(t->elem)); break;
     case TY_MUTEX: s = xfmt("Mutex[%s]", type_str(t->elem)); break;
     case TY_ATOMIC: s = xfmt("Atomic[%s]", type_str(t->elem)); break;
+    case TY_TASK: s = xfmt("Task[%s]", type_str(t->elem)); break;
+    case TY_CHANNEL: s = xfmt("Channel[%s]", type_str(t->elem)); break;
     case TY_TUPLE: {
         SB b = {0};
         sb_putc(&b, '(');
@@ -376,6 +382,8 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
     case TY_MUTEX: return type_mutex(type_subst(t->elem, from, to, n));
     case TY_WEAK: return type_weak(type_subst(t->elem, from, to, n));
     case TY_ATOMIC: return type_atomic(type_subst(t->elem, from, to, n));
+    case TY_TASK: return type_task(type_subst(t->elem, from, to, n));
+    case TY_CHANNEL: return type_channel(type_subst(t->elem, from, to, n));
     case TY_MAP: {
         Type *v = type_subst(t->val, from, to, n);
         Type *k = type_subst(t->elem, from, to, n);
@@ -393,7 +401,7 @@ bool type_is_managed(Type *t) {
     bool m = false;
     switch (t->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
-    case TY_CLASS: case TY_INTERFACE: case TY_PY: case TY_WEAK:
+    case TY_CLASS: case TY_INTERFACE: case TY_PY: case TY_WEAK: case TY_TASK: case TY_CHANNEL:
         m = true;
         break;
     case TY_FOREIGN:

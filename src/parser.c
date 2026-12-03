@@ -1649,6 +1649,13 @@ static Expr *parse_unary(Parser *p) {
         e->a = parse_unary(p);
         return spanned(p, e, first);
     }
+    if (t->kind == K_SPAWN) {
+        // `spawn f(a, b)`: the call that follows runs on a thread of its own
+        p->pos++;
+        Expr *e = mk_expr(E_SPAWN, t->loc);
+        e->a = parse_unary(p);
+        return spanned(p, e, first);
+    }
     return parse_postfix(p);
 }
 
@@ -2104,7 +2111,7 @@ static void block_item(Parser *p, void *arg) {
 static bool at_stmt(Parser *p) {
     Tok k = cur(p)->kind, n = peekn(p, 1)->kind;
     if (k == K_IF || k == K_ELSE || k == K_WHILE || k == K_FOR || k == K_RETURN || k == K_CASE || k == K_BREAK || k == K_CONTINUE ||
-        k == K_PARALLEL || k == K_ASSERT || k == K_CHECK || k == K_YIELD || k == K_LOCK || k == K_TAIL) return true;
+        k == K_PARALLEL || k == K_ASSERT || k == K_CHECK || k == K_YIELD || k == K_LOCK || k == K_TAIL || k == K_SPAWN) return true;
     if (k == K_THIS && n == T_DOT) return true;
     if (k != T_IDENT) return false;
     if (n == T_DOT) return peekn(p, 2)->kind != T_TYPENAME;        // `module.Type name` starts a declaration

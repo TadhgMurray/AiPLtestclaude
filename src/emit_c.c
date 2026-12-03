@@ -136,6 +136,8 @@ static const char *ctype(Type *t) {
     case TY_WEAK: return "cs_weak *";
     case TY_MUTEX: return "cs_mutex *";
     case TY_ATOMIC: return "cs_atomic *";
+    case TY_TASK: return "cs_task *";
+    case TY_CHANNEL: return "cs_chan *";
     case TY_RANGE: return "cs_range";
     case TY_TUPLE: case TY_STRUCT: case TY_ARRAY: need(t); return xfmt("T%d", t->id);
     case TY_OPT: need(t); return type_opt_is_pointer(t) ? ctype(t->elem) : xfmt("T%d", t->id);
@@ -420,13 +422,13 @@ static void gen_helpers(Type *t) {
         }
         sb_printf(&show, "cs_buf_puts(b, \"<%s>\");", t->decl->name);
         break;
-    case TY_MUTEX: case TY_ATOMIC: {
-        const char *k = t->kind == TY_MUTEX ? "mutex" : "atomic";
+    case TY_MUTEX: case TY_ATOMIC: case TY_TASK: case TY_CHANNEL: {
+        const char *k = t->kind == TY_MUTEX ? "mutex" : t->kind == TY_ATOMIC ? "atomic" : t->kind == TY_TASK ? "task" : "chan";
         sb_printf(&ret, "return cs_%s_retain(v);", k);
         sb_printf(&rel, "cs_%s_release(v);", k);
         sb_puts(&eq, "return a == b;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
-        sb_printf(&show, "cs_buf_puts(b, \"<%s>\");", k);
+        sb_printf(&show, "cs_buf_puts(b, \"<%s>\");", t->kind == TY_CHANNEL ? "channel" : k);
         break;
     }
     case TY_STREAM:
@@ -1771,7 +1773,7 @@ static char *intr_x(CExpr *e) {
         return wrap(t_float, &q, xfmt("%s(%s, %s)", e->sval, c[0], c[1]));
     case I_EXIT:
         borrow_all(a, 1, c, &q);
-        return wrap(t_void, &q, xfmt("(fflush(stdout), exit((int)%s))", c[0]));
+        return wrap(t_void, &q, xfmt("cs_exit(%s)", c[0]));
     case I_ARGS: return xfmt("cs_args(%s)", td(t_string));
     case I_CLOCK: return "cs_clock()";
     case I_NOW: return "cs_now()";
@@ -1886,6 +1888,52 @@ static char *intr_x(CExpr *e) {
         sb_printf(&q.pre, "%s %s = %s; ", ctype(a[0]->type), v, x);
         return wrap(e->type, &q, xfmt("cs_mutex_new(%s, &%s)", td(a[0]->type), v));
     }
+    case I_SPAWN:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_spawn_task(%s, %d)", c[0], loc));
+    case I_TASK_NEW:
+        return xfmt("cs_task_new(%s)", e->type->elem == t_void ? "NULL" : td(e->type->elem));
+    case I_TASK_PUT: {
+        // the task is the spawned function's own copy, which nothing changes; the result moves into it
+        borrow_all(a, 1, c, &q);
+        if (e->nargs == 1) return wrap(t_void, &q, xfmt("cs_task_put(%s, NULL)", c[0]));
+        char *v = tmpn();
+        char *x = ex(a[1]);
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(a[1]->type), v, x);
+        return wrap(t_void, &q, xfmt("cs_task_put(%s, &%s)", c[0], v));
+    }
+    case I_TASK_JOIN: {
+        borrow_all(a, 1, c, &q);
+        if (e->type == t_void) return wrap(t_void, &q, xfmt("cs_task_join(%s, NULL)", c[0]));
+        char *r = tmpn();
+        sb_printf(&q.pre, "%s %s; ", ctype(e->type), r);
+        return wrap(e->type, &q, xfmt("(cs_task_join(%s, &%s), %s)", c[0], r, r));
+    }
+    case I_CHAN_NEW:
+        borrow_all(a, 1, c, &q);
+        return wrap(e->type, &q, xfmt("cs_chan_new(%s, %s, %d)", c[0], td(e->type->elem), loc));
+    case I_CHAN_SEND: {
+        // the channel takes a holding of its own on the value
+        borrow_all(a, 2, c, &q);
+        char *v = tmpn();
+        sb_printf(&q.pre, "%s %s = %s; ", ctype(a[1]->type), v, retain_x(a[1]->type, c[1]));
+        return wrap(t_void, &q, xfmt("cs_chan_send(%s, &%s, %d)", c[0], v, loc));
+    }
+    case I_CHAN_RECEIVE: case I_CHAN_TRY: {
+        Type *ot = e->type;
+        char *r = tmpn();
+        const char *w = e->op == I_CHAN_RECEIVE ? "true" : "false";
+        borrow_all(a, 1, c, &q);
+        if (type_opt_is_pointer(ot)) {
+            sb_printf(&q.pre, "%s %s = NULL; ", ctype(ot), r);
+            return wrap(ot, &q, xfmt("(cs_chan_receive(%s, &%s, %s), %s)", c[0], r, w, r));
+        }
+        sb_printf(&q.pre, "%s %s = {0}; ", ctype(ot), r);
+        return wrap(ot, &q, xfmt("(%s.has = cs_chan_receive(%s, &%s.v, %s), %s)", r, c[0], r, w, r));
+    }
+    case I_CHAN_CLOSE:
+        borrow_all(a, 1, c, &q);
+        return wrap(t_void, &q, xfmt("cs_chan_close(%s, %d)", c[0], loc));
     case I_ATOMIC_NEW:
         borrow_all(a, 1, c, &q);
         return wrap(e->type, &q, xfmt("cs_atomic_new(%s)", c[0]));
@@ -3124,6 +3172,7 @@ char *emit_c_program(void) {
     if (main_func) {
         const char *arg = main_func->nparams ? xfmt("cs_args(%s)", td(t_string)) : "";
         const char *fin = program_uses_python ? "    cs_py_finish();\n" : "";
+        if (program_uses_spawn) fin = xfmt("    cs_wait_tasks();\n%s", fin);        // `main` has returned: the tasks it spawned finish first
         if (opt_leak_check) fin = xfmt("    cs_release_globals();\n    cs_leak_report(cs_leak_tab, (int)(sizeof cs_leak_tab / sizeof cs_leak_tab[0]) - 1);\n%s", fin);
         if (main_func->ret == t_void) sb_printf(&mainb, "    %s(%s);\n    fflush(stdout);\n%s    return 0;\n", main_func->cname, arg, fin);
         else sb_printf(&mainb, "    int64_t r = %s(%s);\n    fflush(stdout);\n%s    return (int)r;\n", main_func->cname, arg, fin);

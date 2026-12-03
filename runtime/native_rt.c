@@ -59,10 +59,11 @@ static int dbg_memalign(void **out, size_t a, size_t n) { (void)a; *out = dbg_ma
 // one never makes a thread.
 //
 // What the generated code shares with this file while tasks run:
-//   cs_par_active   not zero while tasks run. Counts of users are then changed
-//                   atomically, here (CS_RC_INC, CS_RC_DEC0) and in the generated code,
-//                   which tests the flag before each change. A program without
-//                   parallel code is generated without the tests.
+//   cs_par_active   not zero while tasks run, and from the program's first `spawn` to
+//                   its end. Counts of users are then changed atomically, here
+//                   (CS_RC_INC, CS_RC_DEC0) and in the generated code, which tests the
+//                   flag before each change. A program without parallel code is
+//                   generated without the tests.
 //   cs_tr           the calls noted under `--trace`: one for each thread. The
 //                   generated code reaches it through the thread pointer (%fs), at
 //                   the offset the linker put in csn_tr_tpoff.
@@ -134,6 +135,7 @@ int main(int argc, char **argv) {
     atexit(csn_report);
 #endif
     int64_t r = csn_prog.entry();
+    cs_wait_tasks();            // `main` has returned: the tasks it spawned finish first
     fflush(stdout);
     return (int)r;
 }
@@ -205,7 +207,7 @@ static void fields_retain(const csn_field *f, int64_t n, char *base) {
 static void g_retain(const csn_type *t, void *p) {
     switch (t->kind) {
     case CSN_STR: case CSN_LIST: case CSN_MAP: case CSN_SET: case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_BENUM: case CSN_OPTP:
-    case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: {
+    case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN: {
         csn_counted *o = *(csn_counted **)p;
         if (o && CS_RC(o) >= 0) CS_RC_INC(o);
         return;
@@ -256,6 +258,8 @@ static void g_release(const csn_type *t, void *p) {
     case CSN_BENUM: benum_release(t, *(char **)p); return;
     case CSN_MUTEX: cs_mutex_release(*(cs_mutex **)p); return;
     case CSN_ATOMIC: cs_atomic_release(*(cs_atomic **)p); return;
+    case CSN_TASK: cs_task_release(*(cs_task **)p); return;
+    case CSN_CHAN: cs_chan_release(*(cs_chan **)p); return;
     case CSN_WEAK: cs_weak_release(*(cs_weak **)p); return;
     case CSN_OPTP: if (t->elem->td.release) g_release(t->elem, p); return;
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_release(t->fields, t->nfields, p); return;
@@ -293,7 +297,8 @@ static bool g_eq(const csn_type *t, const void *a, const void *b) {
     case CSN_LIST: return cs_list_eq(*(cs_list **)a, *(cs_list **)b, &t->elem->td);
     case CSN_MAP: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, &t->val->td);
     case CSN_SET: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, NULL);
-    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: return *(void **)a == *(void **)b;
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
+        return *(void **)a == *(void **)b;
     case CSN_RANGE: return ((const int64_t *)a)[0] == ((const int64_t *)b)[0] && ((const int64_t *)a)[1] == ((const int64_t *)b)[1];
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: return fields_eq(t->fields, t->nfields, a, b);
     case CSN_ARRAY:
@@ -334,7 +339,7 @@ static uint64_t g_hash(const csn_type *t, const void *a) {
     case CSN_LIST: return cs_list_hash(*(cs_list **)a, &t->elem->td);
     case CSN_MAP: return cs_map_hash(*(cs_map **)a, &t->elem->td, &t->val->td);
     case CSN_SET: return cs_map_hash(*(cs_map **)a, &t->elem->td, NULL);
-    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK:
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
         return cs_hash_u64((uint64_t)(uintptr_t) * (void **)a);
     case CSN_RANGE: return cs_hash_u64((uint64_t)((const int64_t *)a)[0] * 31u + (uint64_t)((const int64_t *)a)[1]);
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: {
@@ -403,6 +408,8 @@ static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
     case CSN_STREAM: cs_buf_puts(b, "<stream>"); return;
     case CSN_MUTEX: cs_buf_puts(b, "<mutex>"); return;
     case CSN_ATOMIC: cs_buf_puts(b, "<atomic>"); return;
+    case CSN_TASK: cs_buf_puts(b, "<task>"); return;
+    case CSN_CHAN: cs_buf_puts(b, "<channel>"); return;
     case CSN_WEAK: { cs_weak *w = *(cs_weak **)a; cs_buf_puts(b, w && w->obj ? "<weak>" : "none"); return; }
     case CSN_RANGE: cs_show_int(b, ((const int64_t *)a)[0]); cs_buf_puts(b, ".."); cs_show_int(b, ((const int64_t *)a)[1]); return;
     case CSN_TUPLE: cs_buf_putc(b, '('); show_fields(b, t->fields, t->nfields, a, false); cs_buf_putc(b, ')'); return;
@@ -526,6 +533,19 @@ CSN int64_t csn_atomic_add(cs_atomic *a, int64_t n) { return cs_atomic_add(a, n)
 CSN int64_t csn_atomic_get(cs_atomic *a) { return cs_atomic_get(a); }
 CSN void csn_atomic_set(cs_atomic *a, int64_t v) { cs_atomic_set(a, v); }
 CSN cs_weak *csn_weak_of(cs_obj *o) { return cs_weak_of(o); }
+
+// ---------------------------------------------------------------- spawn, Task, Channel
+
+CSN void csn_spawn(cs_closure *run, int loc) { cs_spawn_task(run, loc); }
+CSN cs_task *csn_task_new(const cs_tdesc *td) { return cs_task_new(td); }
+CSN void csn_task_put(cs_task *t, const void *value) { cs_task_put(t, value); }
+CSN void csn_task_join(cs_task *t, void *out) { cs_task_join(t, out); }
+CSN void csn_task_free(cs_task *t) { cs_task_free(t); }
+CSN cs_chan *csn_chan_new(int64_t cap, const cs_tdesc *td, int loc) { return cs_chan_new(cap, td, loc); }
+CSN void csn_chan_send(cs_chan *c, const void *value, int loc) { cs_chan_send(c, value, loc); }
+CSN bool csn_chan_receive(cs_chan *c, void *out, int wait) { return cs_chan_receive(c, out, wait != 0); }
+CSN void csn_chan_close(cs_chan *c, int loc) { cs_chan_close(c, loc); }
+CSN void csn_chan_free(cs_chan *c) { cs_chan_free(c); }
 CSN cs_obj *csn_weak_get(cs_weak *w) { return cs_weak_get(w); }
 
 // ---------------------------------------------------------------- parallel code (on the pool of worker threads)
@@ -609,7 +629,7 @@ CSN void csn_eprint(cs_str *s) { cs_eprint(s); }
 CSN cs_str *csn_read_all(void) { return cs_read_all(); }
 CSN bool csn_parse_int(cs_str *s, int64_t *out) { return cs_parse_int(s, out); }
 CSN bool csn_parse_float(cs_str *s, double *out) { return cs_parse_float(s, out); }
-CSN void csn_exit(int64_t code) { fflush(stdout); exit((int)code); }
+CSN void csn_exit(int64_t code) { cs_exit(code); }
 CSN cs_list *csn_args(const cs_tdesc *td) { return cs_args(td); }
 CSN double csn_clock(void) { return cs_clock(); }
 CSN double csn_random(void) { return cs_random(); }

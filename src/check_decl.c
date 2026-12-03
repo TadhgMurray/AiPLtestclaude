@@ -589,6 +589,8 @@ static const char *cond_base_bad(Type *t, int depth) {
     case TY_STREAM: return "a stream";
     case TY_MUTEX: return "a `Mutex`";
     case TY_ATOMIC: return "an `Atomic`";
+    case TY_TASK: return "a `Task`";
+    case TY_CHANNEL: return "a `Channel`";
     case TY_PY: return "a Python value";
     case TY_FOREIGN: return "a foreign value";
     case TY_WEAK: return "a `weak` reference";
@@ -856,6 +858,16 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         if (!is_mutex && e != t_int) { error_at(te->args[0]->loc, "an `Atomic` holds an `int`"); return t_error; }
         program_uses_threads = true;
         return is_mutex ? type_mutex(e) : type_atomic(e);
+    }
+    if (!s && !te->qual && (strcmp(te->name, "Task") == 0 || strcmp(te->name, "Channel") == 0)) {
+        bool is_task = te->name[0] == 'T';
+        if (te->nargs != 1) { error_at(te->loc, "`%s` needs one type argument, as in `%s`", te->name, is_task ? "Task[int]" : "Channel[string]"); return t_error; }
+        Type *e = resolve_type(m, tb, te->args[0]);
+        if (e->kind == TY_ERROR) return e;
+        if (e == t_void && !is_task) { error_at(te->args[0]->loc, "`void` cannot be a type argument"); return t_error; }
+        if (!type_sendable(e, te->args[0]->loc, is_task ? "a `Task` cannot bring back" : "a `Channel` cannot carry")) return t_error;
+        program_uses_threads = true;
+        return is_task ? type_task(e) : type_channel(e);
     }
     if (!s || s->kind != SYM_TYPE) {
         TypeDecl *ed;
@@ -1423,7 +1435,7 @@ bool type_opt_is_pointer(Type *t) {
     Type *e = t->elem;
     switch (e->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_CLASS:
-    case TY_MUTEX: case TY_ATOMIC: case TY_PY:
+    case TY_MUTEX: case TY_ATOMIC: case TY_PY: case TY_TASK: case TY_CHANNEL:
         return true;
     case TY_ENUM:
         return type_is_boxed_enum(e);

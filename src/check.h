@@ -211,6 +211,9 @@ void check_parallel_for(FnCtx *ctx, Stmt *s);
 void check_parallel_block(FnCtx *ctx, Stmt *s);
 CExpr *check_parallel_comp(FnCtx *ctx, Expr *e, Type *expected);
 void check_lock(FnCtx *ctx, Stmt *s);
+CExpr *check_spawn(FnCtx *ctx, Expr *e);                 // `spawn call`
+// Whether a value of type t may be given to another thread. If not, says why at `loc`: `what` names the value.
+bool type_sendable(Type *t, Loc loc, const char *what);
 CExpr *py_attempt(FnCtx *ctx, Expr *call);
 void note_contract_cond(CExpr *c, const char *what);     // to be tested later: a contract must not change anything
 void note_ctor_this_use(Type *cls, Loc loc);

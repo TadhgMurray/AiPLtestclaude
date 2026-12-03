@@ -12,6 +12,7 @@ enum {
     CSN_RECORD,          // a plain list of fields (closure captures, boxes)
     CSN_MUTEX, CSN_ATOMIC, CSN_WEAK,
     CSN_ARRAY,           // `nfields` values of type `elem`, one after another
+    CSN_TASK, CSN_CHAN,
 };
 
 // csn_type: a cs_tdesc (7 words) followed by these words
@@ -42,12 +43,12 @@ enum {
 #define CSN_P_LOCS      8     // const cs_loc *
 #define CSN_P_FLAGS     16    // CSN_F_*
 #define CSN_F_TRACE     1     // built with `--trace`
-#define CSN_F_THREADS   2     // has parallel code, generated with the tests of cs_par_active: tasks may run on threads
+#define CSN_F_THREADS   2     // has parallel code or `spawn`, generated with the tests of cs_par_active: tasks may run on threads
 #define CSN_P_WORDS     3
 #define CSN_TRACE_KEPT  256   // cs_trace: the count of calls (8 bytes), then this many int32 places
 
 // What else of the image the generated code reads and writes (every thread runs generated code):
-//   cs_par_active   int32, not zero while parallel tasks run: counts of users are then changed with `lock`
+//   cs_par_active   int32, not zero while parallel tasks run and from the first `spawn` on: counts of users are then changed with `lock`
 //   csn_tr_tpoff    int64, constant: where this thread's cs_trace (`cs_tr`) is, counted from the thread pointer (%fs:0)
 
 // object layouts the generated code relies on

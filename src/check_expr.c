@@ -1960,6 +1960,7 @@ static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
         return r;
     }
     case E_TRY: return check_try(ctx, e);
+    case E_SPAWN: return check_spawn(ctx, e);
     case E_CONVCALL: return check_conv(ctx, e);
     case E_CASE: return check_case_expr(ctx, e, expected);
     case E_IS: return check_is(ctx, e);
