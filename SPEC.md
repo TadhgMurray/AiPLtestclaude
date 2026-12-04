@@ -1851,6 +1851,8 @@ foreign code: none
 total: 11 obligations, 9 proved, 2 checked at run time
 ```
 
+The functions of the standard library that the program uses are counted in one line, `standard library used: 263 obligations, 211 proved, 52 checked at run time`, and are not in the total. `--explain-library` lists them as well, after the program's, under `standard library: json` and the like.
+
 A failed proof that is an error says three things, in the words of the program: what could not be shown, values that nothing rules out (when the compiler can find some), and where the missing fact could be stated.
 
 ```

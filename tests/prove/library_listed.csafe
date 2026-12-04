@@ -1,0 +1,9 @@
+// FLAGS: --explain-library
+// 11.9: with `--explain-library` the report lists the functions of the standard library that
+// the program uses, under their module; `--explain` counts them in one line.
+int main() {
+    fixed xs = [3, 1, 2];
+    print(xs.max() ?? 0);
+    print(xs[0]);
+    return 0;
+}

@@ -7,7 +7,8 @@
 #                                              with NAME.err, `csafe check` must print exactly that
 #   tests/messages/NAME.csafe + NAME.txt       `csafe check` must print exactly NAME.txt (and, with NAME.json,
 #                                              exactly that under `--messages json`). tests/update_messages.sh rewrites these.
-#   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report
+#   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report; a line
+#                                              `// FLAGS: --explain-library` in the program asks for that report instead
 #   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
 #                                              on the line marked `// STOP`; with NAME.err, everything the stop
 #                                              prints must be exactly that. A line `// FLAGS: --trace` in the
@@ -58,7 +59,8 @@ one() {
         fi
         echo "PASS $kind/$name";;
     prove)
-        ( cd "$dir" && "$CS" check --quiet --explain "$name.csafe" ) >"$exe.out" 2>"$exe.err"
+        flags=$(sed -n 's|^// FLAGS: ||p' "$f" | head -1)
+        ( cd "$dir" && "$CS" check --quiet ${flags:---explain} "$name.csafe" ) >"$exe.out" 2>"$exe.err"
         if ! cmp -s "$exe.out" "$dir/$name.report"; then echo "FAIL $kind/$name (the proof report changed)"; return; fi
         echo "PASS $kind/$name";;
     stop)

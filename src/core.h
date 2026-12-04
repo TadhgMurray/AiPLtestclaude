@@ -411,7 +411,7 @@ extern bool effects_known;           // every function's `effects` has been work
 
 // ---- prove.c
 void prove_program(void);
-void prove_report(void);
+void prove_report(bool library);
 extern bool opt_strict, opt_checked, opt_no_prove;
 
 // ---- tools.c

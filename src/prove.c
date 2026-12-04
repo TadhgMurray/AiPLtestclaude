@@ -3664,17 +3664,19 @@ void prove_program(void) {
     if (error_count) exit(1);
 }
 
-void prove_report(void) {
+// `library`: the functions of the standard library that the program uses are listed too, not
+// only counted in one line.
+void prove_report(bool library) {
     int total = 0, proved = 0, lib_total = 0, lib_proved = 0;
-    for (int m = 0; m < modules.len; m++) {
-        Module *mod = modules.data[m];
-        if (mod->is_lib) continue;
+    for (int m = 0; m < 2 * modules.len; m++) {
+        Module *mod = modules.data[m % modules.len];      // the program's modules, then the library's
+        if (mod->is_lib != (m >= modules.len) || (mod->is_lib && !library)) continue;
         bool header = false;
         for (int i = 0; i < reports.len; i++) {
             FnReport *r = &reports.data[i];
             Func *f = r->fn;
             if (f->module != mod || f == init_func || r->total == 0) continue;
-            if (!header) { printf("%s\n", mod->path); header = true; }
+            if (!header) { printf(mod->is_lib ? "standard library: %s\n" : "%s\n", mod->is_lib ? mod->name : mod->path); header = true; }
             const char *name = f->is_task ? xfmt("parallel task in %s", owner_name(f)) : f->is_lambda ? xfmt("%s in %s", f->decl ? f->name : "lambda", owner_name(f)) : f->owner ? xfmt("%s.%s", f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
             printf("  %-24s %3d obligation%s %3d proved", name, r->total, r->total == 1 ? " " : "s", r->proved);
             if (r->nleft) {
@@ -3690,7 +3692,7 @@ void prove_report(void) {
         if (r->fn->module && r->fn->module->is_lib) { lib_total += r->total; lib_proved += r->proved; }
         else { total += r->total; proved += r->proved; }
     }
-    if (lib_total) printf("standard library used: %d obligations, %d proved, %d checked at run time\n", lib_total, lib_proved, lib_total - lib_proved);
+    if (lib_total) printf("standard library used: %d obligation%s, %d proved, %d checked at run time\n", lib_total, lib_total == 1 ? "" : "s", lib_proved, lib_total - lib_proved);
     if (foreign_imports.len == 0) printf("foreign code: none\n");
     else {
         // everything taken on trust is listed

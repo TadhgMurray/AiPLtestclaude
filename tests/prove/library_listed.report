@@ -1,0 +1,7 @@
+library_listed.csafe
+  main                       1 obligation    1 proved
+standard library: prelude
+  list_max                   1 obligation    1 proved
+standard library used: 1 obligation, 1 proved, 0 checked at run time
+foreign code: none
+total: 1 obligation, 1 proved, 0 checked at run time

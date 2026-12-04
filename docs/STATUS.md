@@ -78,7 +78,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Works out by itself | The length of an array from its type and the value of a `fixed` global, so `for i in 0..len(a)` and `for i in 0..rows` need no `requires`; loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), the condition of the type of every value it reads, what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
 | Knows | What holds on both sides where branches meet (a binary search as a loop is proved). A class invariant at the start of each method; the test there is proved for classes that only change their own fields. Values of `fixed` globals, fields at creation, what `ensures` says about fields. Whether an optional holds a value, and which (`ensures result == none || ...` is proved and used by callers) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
-| Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
+| Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted; the standard library in one line, or per function with `--explain-library`), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
 
 Source: README "The prover", SPEC §11, `tests/prove`.
 

@@ -29,6 +29,7 @@ static void usage(void) {
         "  --color WHEN    colour in messages: `auto` (the default: only on a terminal), `always`, `never`\n"
         "  --messages HOW  `text` (the default), or `json`: one JSON object per message, for editors\n"
         "  --explain       print what was proved and what is still checked at run time\n"
+        "  --explain-library  the same, listing the functions of the standard library that are used too\n"
         "  --strict        every obligation must be proved\n"
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
         "  --no-prove      skip the prover: every obligation is checked at run time\n"
@@ -87,7 +88,7 @@ int main(int argc, char **argv) {
     const char *file = NULL, *out = NULL, *emit_path = NULL, *filter = NULL;
     int opt = 2, timeout = 10, inputs = 100;
     long long seed = 1;
-    bool explain = false, native = false, times = false;
+    bool explain = false, explain_lib = false, native = false, times = false;
     int rest = argc;
     if (is_test) opt_tests = 1;
     for (int i = 2; i < argc; i++) {
@@ -126,6 +127,7 @@ int main(int argc, char **argv) {
             else fatal("unknown `--messages` setting `%s` (use `text` or `json`)", argv[i]);
         }
         else if (strcmp(argv[i], "--explain") == 0) explain = true;
+        else if (strcmp(argv[i], "--explain-library") == 0) explain = explain_lib = true;
         else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
         else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
         else if (strcmp(argv[i], "--leak-check") == 0) opt_leak_check = true;
@@ -156,7 +158,7 @@ int main(int argc, char **argv) {
     // a test that takes inputs is told apart from an input it cannot take by the calls a stop lists
     for (int i = 0; i < test_funcs.len; i++) if (test_funcs.data[i]->decl->ninputs) opt_trace = true;
     show_warnings();
-    if (explain) { prove_report(); fflush(stdout); }
+    if (explain) { prove_report(explain_lib); fflush(stdout); }
     if (is_check && !emit_path) return 0;
     erase_conditions();
 
