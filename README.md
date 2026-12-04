@@ -115,7 +115,7 @@ The specification describes eight build stages. This table says where the implem
 | 3 | The prover | First version done: see below |
 | 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
-| 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a known `forall`, pointers, Z3 |
+| 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a `forall` about a list that changes, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
 | 8 | The compiler again in assembly | Done, then frozen: all 19 parts were also written by hand in x86-64 assembly (84,804 lines), and at commit `130f0fe` that compiler gave the same messages, proof reports, generated C and native executables as the C one, byte for byte, on all 374 test and benchmark programs. Since then only the C compiler is kept up; see below and `asm/README.md` |
 

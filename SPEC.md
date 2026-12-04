@@ -1648,6 +1648,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the pattern that matched, in a `case` arm and where `x is P` is known true: a list pattern gives the list's least length, a range its bounds, and the arm's `if` condition holds,
 - `check`, `assert`, and the function's own `requires`,
 - the `ensures` of functions that were called, and the `requires` of a method about the fields of its own object, which holds for the object it was called on once the call is made,
+- a `forall (i in lo..hi) c` known to hold (from a `requires`, `check` or `assert`) about lists that do not change: where an element `xs[j]` is read with `lo <= j < hi` known, `c` holds with `j` for `i`. The lists must be parameters that are not `ref`, or locals given one value and never changed, and `c` may read only numbers, lengths, elements and such variables,
 - what the body of a called function gives at every one of its `return`s, when the result is a whole number, a list or text: the numbers the result (or its length) lies between, and how it stands to the parameters as they were given, as in `0 <= result`, `result == n - 1` or `result <= i`. This holds for a call that is known to run that body: not for a call through an interface, a function value or a method that a subclass overrides, and not for a function's call to itself while its own body is being looked at,
 - loop invariants, written or worked out,
 - the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
@@ -1686,11 +1687,11 @@ A class invariant known inside a method is dropped at a call that may change the
 | Stage | The prover handles |
 |---|---|
 | 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
-| 6 | `forall` over a range, when its condition can be shown for an arbitrary position. `decreases` on loops and on a function that calls itself. Class invariants, known at the start of each method and proved there for classes that only change their own fields ([11.3](#113-contracts)). `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. What holds on both sides where branches meet, including how two changed variables stand to each other. Optionals: `none` or not, and the value held. Products that share a factor (stage 3 already). |
+| 6 | `forall` over a range, when its condition can be shown for an arbitrary position. A known `forall` about a list that cannot change (a parameter, a local given one value): where an element `xs[j]` is read and `j` lies in the range, the condition holds for it. `decreases` on loops and on a function that calls itself. Class invariants, known at the start of each method and proved there for classes that only change their own fields ([11.3](#113-contracts)). `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. What holds on both sides where branches meet, including how two changed variables stand to each other. Optionals: `none` or not, and the value held. Products that share a factor (stage 3 already). |
 
 The conditions of types are facts like any other, and are proved with the same reach as the other obligations: whole numbers, lengths of lists and text, and fields of structs. A condition about anything else, such as a `float`, a `bool`, whether an optional is `none`, which case an enum value is, the parts of a tuple or the length of a map or set literal, is tested at run time when a value is converted into the type. (Converting from a type that already carries the condition is free and tests nothing.)
 
-Not in this version, and so always tested at run time or unavailable: using a known `forall` to learn about one element, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
+Not in this version, and so always tested at run time or unavailable: using a known `forall` about a list that can change, or whose condition reads something that can change, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
 
 No prover can settle every question; that is a mathematical limit. Whatever is not proved is handled as in [11.2](#112-proved-checked-or-rejected).
 
@@ -2561,7 +2562,7 @@ Described in this document but not in the present compiler:
 
 - Pointers, `ptr[T]` ([12.4](#124-pointers-provisional-stage-6)).
 - Handing leftover obligations to the Z3 solver ([11.7](#117-reach-of-the-prover)).
-- Learning about single elements from a `forall` that is known to hold, and proving `exists`; both are tested at run time.
+- Learning about single elements from a `forall` about a list that can change, and proving `exists`; both are tested at run time.
 - Using the condition of a type to decide that a `case` covers every value: `case` arms must cover the plain type ([5.6](#56-named-types-and-types-with-a-condition)).
 - Converting a list, map or set that is not a literal into a list, map or set of a type with a condition, testing each element ([5.6](#56-named-types-and-types-with-a-condition)).
 - Working out what a function's result satisfies when it has no `ensures`.

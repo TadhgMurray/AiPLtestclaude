@@ -160,15 +160,20 @@ typedef struct { Key key; Lin val; bool is_len; bool heap; } Bind;
 // What is known only once an optional is known to hold a value (or to hold none):
 // "if sym >= 1 then l >= 0" (`when_has`), or "if sym <= 0 then l >= 0".
 typedef struct CondNode { int sym; bool when_has; Lin l; struct CondNode *next; } CondNode;
+typedef struct { bool has; Lin lin; } Val;
+// A `forall (i in lo..hi) c` known to hold, about lists that cannot change: what it says of
+// one element is worked out where that element is read (see quant_learn).
+#define QVARS 8
+typedef struct QuantNode { CExpr *q; Val lo, hi; CVar *vars[QVARS]; int nvars; struct QuantNode *next; } QuantNode;
 typedef struct {
     FactNode *facts;       // each: l >= 0
     FactNode *diseq;       // each: l != 0
     CondNode *conds;       // newest first; states share the older part of the list
+    QuantNode *quants;     // the same
     Bind *env;
     int nenv, capenv;
     bool dead;             // this point cannot be reached
 } State;
-typedef struct { bool has; Lin lin; } Val;
 
 static int nsyms = 1;
 static int fresh_sym(void) { return nsyms++; }
@@ -617,6 +622,8 @@ static void join(State *out, State *a, State *b) {
     // what depends on an optional: only what both sides learned (the part of the list they share)
     for (CondNode *x = a->conds; x && !r.conds; x = x->next)
         for (CondNode *y = b->conds; y; y = y->next) if (x == y) { r.conds = x; break; }
+    for (QuantNode *x = a->quants; x && !r.quants; x = x->next)
+        for (QuantNode *y = b->quants; y; y = y->next) if (x == y) { r.quants = x; break; }
     // a value that differs between the two ways still meets the conditions of its type
     if (ndiff_keys) {
         int n = r.nenv;
@@ -1099,6 +1106,105 @@ static bool prove_not(State *st, CExpr *c);
 static bool prove(State *st, CExpr *c);
 static bool prove_not(State *st, CExpr *c);
 static void quant_enter(State *st, CExpr *q);
+
+// ---------------------------------------------------------------- one element of a known forall
+
+// A variable whose value is the same wherever it can be read: a parameter that is not `ref`,
+// a local that is given one value and never changed, a fixed global.
+static bool stable_var(CVar *v) {
+    if (v->is_global) return v->is_fixed && !v->mutated;
+    return !v->mutated && !v->is_ref && !v->is_this && !v->alias && !v->par_written && !v->is_field_proxy;
+}
+// Can the condition of a known forall be read again later and mean the same: it uses only
+// numbers, its own variable, stable variables, lengths, and elements of stable lists.
+// `lists` counts the elements read at the quantifier's own variable, as `xs[i]`.
+static bool quant_body_ok(CExpr *e, QuantNode *n, int *lists) {
+    if (!e) return true;
+    switch (e->kind) {
+    case CE_INT: case CE_BOOL: case CE_STR: case CE_FLOAT: return true;
+    case CE_VAR:
+        if (e->var == n->q->var) return true;
+        if (!stable_var(e->var)) return false;
+        for (int i = 0; i < n->nvars; i++) if (n->vars[i] == e->var) return true;
+        if (n->nvars >= QVARS) return false;
+        n->vars[n->nvars++] = e->var;
+        return true;
+    case CE_INDEX: {
+        Type *lt = e->a->type;
+        if ((lt->kind == TY_LIST || lt->kind == TY_ARRAY || lt->kind == TY_STRING) && e->a->kind == CE_VAR
+            && e->b->kind == CE_VAR && e->b->var == n->q->var) (*lists)++;
+        return quant_body_ok(e->a, n, lists) && quant_body_ok(e->b, n, lists);
+    }
+    case CE_CMP: case CE_AND: case CE_OR: case CE_BINOP:
+        return quant_body_ok(e->a, n, lists) && quant_body_ok(e->b, n, lists);
+    case CE_NOT: case CE_UNOP: case CE_CONV:
+        return quant_body_ok(e->a, n, lists);
+    case CE_INTR:
+        return e->op == I_LEN && e->nargs == 1 && quant_body_ok(e->args[0], n, lists);
+    default:
+        return false;
+    }
+}
+static void quant_known(State *st, CExpr *q) {
+    QuantNode *n = xalloc(sizeof *n);
+    n->q = q;
+    int lists = 0;
+    if (!quant_body_ok(q->args[2], n, &lists) || !lists) return;
+    n->lo = ev(st, q->args[0], false);
+    n->hi = ev(st, q->args[1], false);
+    if (!n->lo.has || !n->hi.has) return;
+    n->next = st->quants;
+    st->quants = n;
+}
+// While a known forall is applied to one element, `list[i]` with the quantifier's variable
+// bound to `idx` is read as `val`, the value just read from that element.
+static struct { bool on; CVar *list; Lin idx; Val val; } elem_over;
+
+// The element `list[idx]` was just read, and its value is `r`: what each known forall about
+// that list says of it, where `idx` is known to lie in the quantifier's range.
+static void quant_learn(State *st, CVar *list, Lin idx, Val r) {
+    if (elem_over.on || !r.has) return;
+    for (QuantNode *n = st->quants; n; n = n->next) {
+        bool about = false;
+        for (int i = 0; i < n->nvars; i++) if (n->vars[i] == list) about = true;
+        if (!about) continue;
+        Lin d;
+        if (!lin_addmul(&d, &idx, &n->lo.lin, -1) || !entails_raw(st, &d, true)) continue;
+        if (!lin_addmul(&d, &n->hi.lin, &idx, -1)) continue;
+        d.c -= 1;
+        if (!entails_raw(st, &d, true)) continue;
+        elem_over.on = true;
+        elem_over.list = list;
+        elem_over.idx = idx;
+        elem_over.val = r;
+        Key k = { n->q->var, 0, {0} };
+        forget_root(st, n->q->var);
+        bind_set(st, &k, idx, false, false);
+        assume(st, n->q->args[2], true);
+        forget_root(st, n->q->var);
+        elem_over.on = false;
+    }
+}
+// A variable is declared again (a loop's next pass): what was known about its old value goes.
+static void quant_forget(State *st, CVar *v) {
+    bool hit = false;
+    for (QuantNode *n = st->quants; n && !hit; n = n->next)
+        for (int i = 0; i < n->nvars; i++) if (n->vars[i] == v) hit = true;
+    if (!hit) return;
+    QuantNode *keep = NULL, **tail = &keep;
+    for (QuantNode *n = st->quants; n; n = n->next) {
+        bool mentions = false;
+        for (int i = 0; i < n->nvars; i++) if (n->vars[i] == v) mentions = true;
+        if (mentions) continue;
+        QuantNode *c = xalloc(sizeof *c);
+        *c = *n;
+        c->next = NULL;
+        *tail = c;
+        tail = &c->next;
+    }
+    st->quants = keep;
+}
+
 
 
 // ---------------------------------------------------------------- types with a condition (SPEC 5.6)
@@ -2476,6 +2582,13 @@ static Val ev_node(State *st, CExpr *e, bool run) {
             return NOVAL;
         }
         return ev_intr(st, e);
+    case CE_INDEX:
+        if (run) break;
+        if (elem_over.on && e->a->kind == CE_VAR && e->a->var == elem_over.list) {
+            Val i = ev(st, e->b, false);
+            if (i.has && lin_same(&i.lin, &elem_over.idx)) return elem_over.val;
+        }
+        return NOVAL;
     case CE_BINOP:
         if (!run) {
             if (!type_is_int(t) || e->wrapping) return NOVAL;
@@ -2538,7 +2651,9 @@ static Val ev_node(State *st, CExpr *e, bool run) {
             else oblige(e, ok, "index", detail);
         }
         par_oblige(st, e, i);
-        return fresh_val(st, t);
+        Val r = fresh_val(st, t);
+        if (st->quants && e->a->kind == CE_VAR && i.has) quant_learn(st, e->a->var, i.lin, r);
+        return r;
     }
     case CE_MAP_GET:
         ev(st, e->a, true);
@@ -2767,7 +2882,8 @@ static void assume(State *st, CExpr *c, bool truth) {
         return;
     }
     case CE_BLOCK:
-        if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;       // what a quantifier says about each element is not kept (yet)
+        if (c->index == QUANT_ALL && truth && c->nargs == 3) { quant_known(st, c); return; }
+        if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;
         if (c->index == PAT_BIND && truth) ex_stmts(st, c->stmts, c->nstmts, NULL);     // the names of `x is P` hold their parts
         assume(st, c->a, truth);
         return;
@@ -3178,6 +3294,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         if (!v->type) return;
         Key k = { v, 0, {0} };
         forget_root(st, v);
+        quant_forget(st, v);
         if (!s->e) return;
         if (int_like(v->type) || seq_like(v->type)) {
             if (!val.has) val = fresh_val(st, v->type);

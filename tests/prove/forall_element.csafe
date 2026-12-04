@@ -1,0 +1,63 @@
+// What a known `forall` says about one element: where `xs[j]` is read and `j` is known to lie
+// in the quantifier's range, the condition holds for that element. Only for lists that cannot
+// change (parameters, locals given one value), and conditions that mean the same when read again.
+
+int histogram(int[] xs) requires forall (i in 0..len(xs)) (0 <= xs[i] && xs[i] < 10) {
+    int[10] seen = [0] * 10;
+    int best = 0;
+    for i in 0..len(xs) {
+        fixed d = xs[i];
+        seen[d] = 1;                            // proved
+        best = seen[xs[i]] > best ? i : best;   // proved
+    }
+    return best;
+}
+
+int first_letters(string[] words) requires forall (i in 0..len(words)) (len(words[i]) > 0) {
+    int n = 0;
+    for i in 0..len(words) {
+        n += int(words[i][0]);                  // proved: each word has a first byte
+    }
+    return n;
+}
+
+int share(int[] parts, int total) requires forall (k in 0..len(parts)) (parts[k] > 0) {
+    if (len(parts) == 0) { return 0; }
+    return total / parts[len(parts) - 1];       // proved: not zero
+}
+
+int from_one(int[] xs) requires len(xs) > 0 && forall (i in 1..len(xs)) (xs[i] > 0) {
+    return 100 / xs[0];                         // not proved: 0 is outside the range
+}
+
+int checked_here(int[] table) {
+    fixed xs = [3, 1, 4, 1, 5];
+    check (forall (i in 0..len(xs)) (0 <= xs[i] && xs[i] < len(table)));
+    int t = 0;
+    for x in 0..len(xs) { t += table[xs[x]]; }  // the index is proved, from the `check`
+    return t;
+}
+
+int changed(int[] table) requires len(table) == 100 {
+    var ys = [1, 2, 3];
+    check (forall (i in 0..len(ys)) (ys[i] < 10));
+    ys[0] = 50;
+    return table[ys[0]];                        // not proved: `ys` changes, so nothing is kept
+}
+
+int moved_bound(int[] xs, int[] table) requires len(table) == 10 && len(xs) > 0 {
+    int limit = 10;
+    check (forall (i in 0..len(xs)) (0 <= xs[i] && xs[i] < limit));
+    limit = 1000;
+    return table[xs[0]];                        // not proved: `limit` changes, so nothing is kept
+}
+
+void main() {
+    print(histogram([1, 9, 9]));
+    print(first_letters(["a", "bc"]));
+    print(share([2, 5], 10));
+    print(from_one([4, 1]));
+    print(checked_here([0, 10, 20, 30, 40, 50]));
+    print(changed([0] * 100));
+    print(moved_bound([1], [0] * 10));
+}
