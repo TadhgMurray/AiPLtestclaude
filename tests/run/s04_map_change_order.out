@@ -1,0 +1,14 @@
+key a
+value: m has 1 keys, "a" is 0
+a is 5, m has 101 keys
+key r
+value: r is 0, then removed
+r is 7
+value: a is 5, then removed
+a is -2
+key l
+l is [0, 1, 2, 3], lists has 101 keys
+key o
+key p
+o is {"p": 4, "q": 4}, nested has 101 keys
+{"first": [1], "second": [2]}

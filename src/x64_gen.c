@@ -580,6 +580,9 @@ static bool has_effects(CExpr *e) {
     switch (e->kind) {
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_BLOCK:
         return true;
+    case CE_MAP_GET:
+        if (e->empty) return true;      // may add the key
+        break;
     case CE_INTR:
         switch ((Intr)e->op) {
         case I_LEN: case I_LIST_CONCAT: case I_LIST_REPEAT: case I_LIST_CONTAINS: case I_STR_CONCAT: case I_STR_CONTAINS:
@@ -1149,6 +1152,27 @@ static VL lv(CExpr *p, Post *q) {
         arg_word(&a, m);
         arg_ptr(&a, k);
         map_tds(&a, mt);
+        if (p->empty) {
+            // a missing key gets the empty value first (SPEC 4.5); it calls nothing, so the
+            // place of the map found above stays where it is while it is made
+            call_rt("csn_map_find", &a, NULL);
+            VL t = tmp8();
+            x_store(mb(RBP, t.off), RAX, 8);
+            int found = new_label();
+            x_test_rr(RAX, RAX);
+            x_jcc(CC_NE, found);
+            VL z = ev_tmp(p->empty);
+            a.len = 0;
+            arg_ptr(&a, m);
+            arg_ptr(&a, k);
+            map_tds(&a, mt);
+            call_rt("csn_map_add", &a, NULL);
+            x_store(mb(RBP, t.off), RAX, 8);
+            copy_loc(lind(t.off, 0), z, mt->val);
+            bind_label(found);
+            release_at(k, mt->elem);
+            return lind(t.off, 0);
+        }
         arg_imm(&a, locid(p->loc));
         call_rt("csn_map_get", &a, NULL);
         VL t = tmp8();
@@ -3104,6 +3128,14 @@ static void gen(CExpr *e, VL *dst) {
     switch (e->kind) {
     case CE_MAP_GET: {
         Type *mt = e->a->type;
+        if (e->empty) {
+            // read as part of a change (`m[k] += f()`): a missing key gets the empty value now
+            VL p = lv(e, &q);
+            if (vc(t) == VC_AGG) { copy_loc(*dst, p, t); retain_at(*dst, t); }
+            else { load_v(p, t); if (managed(t)) retain_rax(); }
+            run_post(&q, t);
+            break;
+        }
         VL m = borrow1(e->a, &q);
         push_sc(0);
         sc_add_post(&q, 0);

@@ -1,0 +1,8 @@
+// 4.5: `m[k].pop()` on a missing key adds the empty list, and then pop stops as on any empty list.
+int main() {
+    map[string, int[]] stacks = {"x": [1]};
+    print(stacks["x"].pop());
+    print(len(stacks));
+    stacks["y"].pop(); // STOP
+    return 0;
+}

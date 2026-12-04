@@ -380,9 +380,10 @@ A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates
 
 | Operation | Does | Obligation |
 |---|---|---|
-| `m[k]` | The value for `k` | `k in m` |
+| `m[k]` | The value for `k`, when it is read | `k in m` |
 | `m.get(k)` | The value for `k` as a `V?`: `none` if absent | |
 | `m[k] = v;` | Add or replace | |
+| `m[k] += v;`, `m[k]++;`, `m[k].push(x);`, `m[k].f = v;`, `ref m[k]`, ... | Change the value for `k`; a missing `k` first gets the empty `V` | |
 | `m.remove(k);` | Remove if present | |
 | `k in m`, `v in s` | Whether present | |
 | `len(m)`, `len(s)` | Number of entries | |
@@ -391,6 +392,47 @@ A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates
 | `s.items()` | A list of the elements | |
 
 Going through a map or set with `for`, and the lists that `keys()`, `values()` and `items()` give, visit entries in the order they were first added; a new value for a key keeps the key's place. The order is the same on every run.
+
+**Reading and changing.** `m[k]` that is read stops when `k` is missing ([11.8](#118-stops)). `m[k]` that is changed does not: a missing `k` is first added with the *empty value* of `V`, and then the change is made to it.
+
+```
+map[string, int] counts = {};
+for w in words { counts[w] += 1; }        // a new word starts from 0
+
+map[string, string[]] by_town = {};
+by_town[p.town].push(p.name);             // a new town starts from []
+
+map[int, map[int, int]] grid = {};
+grid[r][c] = 1;                           // a new row starts from {}
+
+print(counts["zebra"]);                   // a read: stops if "zebra" is missing
+```
+
+A change is anything that changes the value in place through `m[k]`, to any depth:
+
+- a compound assignment (`+=` `-=` `*=` `/=` `%=` `&=` `|=` `^=` `<<=` `>>=`, also `+=` on text and lists), `++` and `--`;
+- a method that changes its value: `push`, `insert`, `remove`, `sort`, `add`, `clear` and the others on lists, sets and maps, and a method of a struct that changes a field;
+- an assignment to a part: `m[k].field = v`, `m[k].0 = v`, `m[k][i] = v`, `grid[r][c] = v`, where each `[...]` of a map adds its own key;
+- `ref m[k]` passed to a function, and `for ref x in m[k]`.
+
+`m[k] = v` itself is unchanged: it adds or replaces, and needs no empty value. A part that is read, as in `print(m[k].name)` or `m[k][i] + 1`, is a read, and stops when `k` is missing; so does `m[k][i] = v` when the list that `m[k]` adds is too short for `i`.
+
+| Type | Empty value |
+|---|---|
+| numbers, `char` | `0`, `0.0`, `'\0'` |
+| `bool` | `false` |
+| `string` | `""` |
+| `T[]`, `map[K, V]`, `set[T]` | `[]`, `{}`, `{}` |
+| `T?` | `none`, whatever `T` is |
+| tuple, `T[N]` | the empty value of each part |
+| struct | each field with a default ([5.1](#51-structs)) takes it; each other field takes its empty value |
+| type with a condition ([5.6](#56-named-types-and-types-with-a-condition)) | the empty value of its type, when it meets the condition |
+
+**No empty value.** A class, an interface, an enum, a function, a stream, a range, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py` and a foreign type have none: an object exists only where the program makes one, and no case of an enum is more empty than the others. Nor does a struct, tuple or array that holds one of these outside a `?` and without a default, nor a struct whose default for a field calls a function or makes an object, since filling in a missing key does not run code of the program. Changing `m[k]` of such a `V` is an error, which names the part that has no empty value. Give the entry a whole value with `=` instead, or take a copy, change it and store it back: `var l = lights[k]; next(ref l); lights[k] = l;`, where reading `lights[k]` stops if the key is missing.
+
+**A type with a condition.** The empty value is the empty value of its type, and the compiler works out the condition on it while compiling, because it is the same value every time. If the condition holds, the empty value is used with no test when the program runs: for `type Index = int where value >= 0`, `idx[k] += 1` adds `0`. If the condition is false, as `value > 0` is for `0`, or the compiler cannot work it out, as when it calls a function, changing `m[k]` is an error, with the help above. A test when the program runs would stop every first change of a missing key, which is the stop this rule removes.
+
+The empty value is made only when `k` is missing, and making it changes nothing and calls nothing. A type of the program that lists `Indexed` ([5.8](#58-operators-for-your-own-types)) is not a map: `m[k]` on it is always `m.get(k)`, and it gets no empty value.
 
 ### 4.6 Tuples
 
@@ -964,7 +1006,7 @@ Chains work as for numbers: `a < b < c`. A list or a tuple of ordered values is 
 
 **Indexing.**
 
-- `m[k]` is `m.get(k)`. `m[k] = v` is `m.set(k, v)`, with the right side worked out first as in every assignment. `m[k] += v` is `m.set(k, m.get(k) + v)`, with `m` and `k` worked out once.
+- `m[k]` is `m.get(k)`. `m[k] = v` is `m.set(k, v)`, with the right side worked out first as in every assignment. `m[k] += v` is `m.set(k, m.get(k) + v)`, with `m` and `k` worked out once. It calls `get` also for a key that is missing: the empty value that a change of a map entry starts from ([4.5](#45-maps-and-sets)) is for the built-in `map` only, and a type decides in its own `get` what a missing key gives.
 - `set` takes the key that `get` takes and the value that `get` gives. Without a `set` the type can be read with `[ ]` but not assigned through it.
 - `set` is a reserved word. It is allowed as the name of this method; inside the type the method is called as `this.set(k, v)`.
 - `m[k]` is a value, not a place: `m[k].x = 1`, `ref m[k]` and `for ref` do not work on it. Take the value out, change it, and store it back. There are no slices `m[a..b]`.
@@ -1246,7 +1288,21 @@ a, b = b, a;            // right side is worked out first, then assigned
 
 A tuple of targets in parentheses takes the parts of a tuple: the right side is worked out first, as one tuple, then its parts are stored from left to right. The targets may be variables, elements and fields, and may nest: `((xs[0], xs[1]), p.y) = ((7, 8), 9);`. Only `=` works this way.
 
-In every assignment the right side is worked out before any index or key on the left.
+In an assignment with `=` the right side is worked out before any index or key on the left. `m[k] = v` with `k` missing adds `k` with the value `v`; it needs no empty value.
+
+A compound assignment `t op= v`, `++` and `--` work out the target once, as `t = t op v` with every index and key of `t` worked out first ([5.8](#58-operators-for-your-own-types) states the same for `Indexed`). The order is:
+
+1. the indexes and keys of `t`, from left to right;
+2. the current value of `t`, which for a missing map key ([4.5](#45-maps-and-sets)) adds the key with the empty value, so that the key is in the map from here on;
+3. the right side `v`;
+4. the new value, stored in `t`. Its place is looked up again, so a right side that adds to the map or removes from it leaves nothing stale: a key that `v` removed is added again with the new value.
+
+```
+map[string, int] m = {};
+m["a"] += len(m);       // "a" is added with 0 first, so len(m) is 1, and m is {"a": 1}
+```
+
+A method that changes `m[k]`, as in `m[k].push(f())`, keeps the same order: the key is added before the arguments are worked out, and the entry is looked up again after them. No part of the program holds on to the place of an entry while code that can change the map runs.
 
 Assignment, `++` and `--` are statements. They are not expressions and give no value, so `if (x = 5)` and `y = i++` are errors.
 
@@ -1603,7 +1659,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | `a[i]` on an array `T[N]` | `0 <= i < N` |
 | `xs[a..b]` | `0 <= a <= b <= len(xs)`; for text, both ends fall between characters |
 | `xs[-k]`, `xs.pop()` | The list has at least `k` elements; is not empty |
-| `m[k]` when reading | `k in m` |
+| `m[k]` when reading | `k in m`; a change through `m[k]` carries none, since a missing `k` gets the empty value ([4.5](#45-maps-and-sets)) |
 | `a / b`, `a % b` on whole numbers | `b != 0`, and the result fits the type |
 | `+`, `-`, `*`, unary `-` on whole numbers | The result fits the type |
 | `a << n`, `a >> n` | `0 <= n` and `n` is less than the number of bits |
@@ -1830,7 +1886,7 @@ shop.csafe:44:11: note: called from `main`
 | Slice | `slice 2..9 is out of range for a list of length 5` (or `a string of length 5`) |
 | Slice inside a character | `slice 1..2 splits a character` |
 | `pop`, `xs[-k]` | `the list is empty`; `index -3 is out of range for a list of length 2` |
-| Map key | `key "x" is not in the map` (the key in its quoted text form) |
+| Map key | `key "x" is not in the map` (the key in its quoted text form); only when `m[k]` is read, since a change adds the key ([4.5](#45-maps-and-sets)) |
 | Divide, remainder | `division of 10 by zero`, `remainder of 7 by zero` (the number that was to be divided) |
 | Overflow | `whole-number overflow: 3037000500 * 3037000500 does not fit in int` (the operands, then the type); `whole-number overflow: -(-128) does not fit in i8`; `x += y` gives the value of `x` before |
 | Shift | `shift by 70 is out of range` |

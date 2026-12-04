@@ -1,0 +1,8 @@
+s04_map_change_cond_false.csafe:6:11: error: cannot change an entry of a `map[string, Count]` through `[...]`: a key that is not in the map gets the empty `Count` first, and there is none
+  |
+6 |     counts["apple"] += 1; // ERROR
+  |     ~~~~~~^~~~~~~~~
+  = note: `Count` is `int where value > 0`, and the empty `int`, `0`, does not meet that condition
+  = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error

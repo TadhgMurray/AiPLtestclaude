@@ -1,0 +1,10 @@
+{1: false} 0
+{1: none}
+{1: (0, none, false)}
+{1: Point{x: 0, y: 0}}
+{1: {}} {1: {}}
+{1: [[0, 0, 0], [0, 0, 0]]}
+{1: Settings{width: 100, name: "untitled", tabs: [4, 8], origin: Point{x: 1, y: 2}, limit: none, wrap: false}}
+{1: Font{size: 25, family: "mono"}}
+{"a": 3} {"b": 2} {"n": "abc"} {"r": Range{lo: 0, hi: 6}}
+{"p": Painted{c: Green, at: [0.0, 0.5]}}

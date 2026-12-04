@@ -1,0 +1,8 @@
+s04_map_change_struct_field.csafe:11:9: error: cannot change an entry of a `map[string, Pet]` through `[...]`: a key that is not in the map gets the empty `Pet` first, and there is none
+   |
+11 |     pets["rex"].visits += 1; // ERROR
+   |     ~~~~^~~~~~~
+   = note: the field `owner` of `Pet` has no default, and `Owner` is a class, which has no empty value: its objects are made only where the program makes them
+   = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error

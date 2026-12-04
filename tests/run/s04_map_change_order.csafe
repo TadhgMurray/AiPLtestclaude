@@ -1,0 +1,53 @@
+// The order of a change through `m[k]` whose key is missing (SPEC 8.1): the key is worked
+// out, the key is added with the empty value, the entry is read, then the right side is
+// worked out, then the result is stored. Working out the right side may grow the map, shrink
+// it or remove the key: the change still lands in the map as it is then.
+map[string, int] m = {};
+map[string, int[]] lists = {};
+map[string, map[string, int]] nested = {};
+
+string key(string k) { print("key {k}"); return k; }
+int grow() {
+    print("value: m has {len(m)} keys, \"a\" is {m.get("a") ?? -1}");
+    for i in 0..100 { m["g{i}"] = i; }
+    return 5;
+}
+int drop(string k) {
+    print("value: {k} is {m.get(k) ?? -1}, then removed");
+    m.remove(k);
+    return 7;
+}
+int grow_lists(int v) {
+    for i in 0..100 { lists["x{i}"] = [i]; }
+    return v;
+}
+int grow_nested() {
+    for i in 0..100 { nested["n{i}"]["m"] = i; }
+    return 4;
+}
+
+int main() {
+    m[key("a")] += grow();
+    print("a is {m["a"]}, m has {len(m)} keys");
+    m[key("r")] += drop("r");
+    print("r is {m["r"]}");
+    m["a"] -= drop("a");
+    print("a is {m["a"]}");
+
+    lists[key("l")].push(grow_lists(1));
+    lists["l"].push(grow_lists(2));
+    lists["l"] += [grow_lists(3)];
+    lists["l"].insert(0, grow_lists(0));
+    print("l is {lists["l"]}, lists has {len(lists)} keys");
+
+    nested[key("o")][key("p")] += grow_nested();
+    nested["o"]["q"] = grow_nested();
+    print("o is {nested["o"]}, nested has {len(nested)} keys");
+
+    // the order of the keys follows the order the changes are written in
+    map[string, int[]] order = {};
+    order["first"].push(len(order));
+    order["second"].push(len(order));
+    print(order);
+    return 0;
+}

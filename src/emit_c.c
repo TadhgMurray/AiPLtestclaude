@@ -823,6 +823,9 @@ static bool has_effects(CExpr *e) {
     switch (e->kind) {
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_BLOCK:
         return true;
+    case CE_MAP_GET:
+        if (e->empty) return true;      // may add the key
+        break;
     case CE_INTR:
         switch ((Intr)e->op) {
         case I_LEN: case I_LIST_CONCAT: case I_LIST_REPEAT: case I_LIST_CONTAINS: case I_STR_CONCAT: case I_STR_CONTAINS:
@@ -1065,6 +1068,15 @@ static char *lv(CExpr *p, Seq *q) {
         char *rel = release_s(mt->elem, k);
         int lid = locid(p->loc);
         const char *tds = map_tds(mt);
+        if (p->empty) {
+            // a missing key gets the empty value first (SPEC 4.5); it calls nothing, so the
+            // place of the map found above stays where it is while it is made
+            char *z = tmpn();
+            char *zx = ex(p->empty);
+            sb_printf(&q->pre, "%s *%s = cs_map_find(%s, &%s, %s); if (__builtin_expect(!%s, 0)) { %s %s = %s; %s = cs_map_add(&%s, &%s, %s); *%s = %s; } %s ",
+                      ctype(mt->val), slot, m, k, tds, slot, ctype(mt->val), z, zx, slot, m, k, tds, slot, z, rel);
+            return xfmt("(*%s)", slot);
+        }
         sb_printf(&q->pre, "%s *%s = cs_map_get(%s, &%s, %s, %d); %s ", ctype(mt->val), slot, m, k, tds, lid, rel);
         return xfmt("(*%s)", slot);
     }
@@ -2103,6 +2115,11 @@ static char *ex(CExpr *e) {
     switch (e->kind) {
     case CE_MAP_GET: {
         Type *mt = e->a->type;
+        if (e->empty) {
+            // read as part of a change (`m[k] += f()`): a missing key gets the empty value now
+            char *l = lv(e, &q);
+            return wrap(t, &q, retain_x(t, l));
+        }
         char *m = borrow1(e->a, &q);
         push_escope(0, 0);
         scope_add_seq(&q, 0);           // the map is released if the key leaves early

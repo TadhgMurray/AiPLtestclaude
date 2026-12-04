@@ -1184,6 +1184,14 @@ static void *cs_map_put(cs_map **pm, const void *key, const cs_tdesc *kd, const 
     m->count++;
     return CS_E_VAL(e, kd);
 }
+// The value slot for a key that is not in the map, added for a change made through `m[k]`
+// (SPEC 4.5). The map keeps a copy of the key; the caller keeps its own and fills the slot.
+static void *cs_map_add(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) {
+    bool existed;
+    void *slot = cs_map_put(pm, key, kd, vd, &existed);
+    if (kd->retain) kd->retain((void *)key);
+    return slot;
+}
 static void cs_map_remove(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) {
     cs_map *m = *pm;
     uint64_t h = kd->hash(key);

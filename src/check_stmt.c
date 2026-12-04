@@ -432,6 +432,7 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         }
         bool arr = place->type->kind == TY_ARRAY;
         if (!fv->v1 || fv->v2) { error_at(fv->loc, "`for ref` takes one name: `for ref x in xs`"); pop_scope(ctx); return; }
+        if (!map_change(ctx, place)) { pop_scope(ctx); return; }       // `for ref x in m[k]`: a missing key gets [] first
         place = stabilize_place(ctx, place);
         CVar *root = place_root(place);
         CVar *n = new_tmp(ctx, t_int), *i = new_tmp(ctx, t_int);
@@ -849,6 +850,8 @@ static void check_assign(FnCtx *ctx, Stmt *s) {
         if (place->kind == CE_VAR && place->var->da >= 0 && place->var->fn == ctx->fn &&
             !(ctx->flow.assigned[place->var->da / 64] & (1ull << (place->var->da % 64))) && !ctx->flow.dead)
             error_at(loc, "`%s` may not have a value yet here", place->var->name);
+        // `m[k] += v` with `k` missing starts from the empty value (SPEC 4.5)
+        if (!map_change(ctx, place)) { if (s->nvalues) check_expr(ctx, s->values[0], NULL); return; }
         place = stabilize_place(ctx, place);
         CExpr *rhs;
         Type *pt = type_strip(place->type);         // arithmetic on an `Index` is arithmetic on an `int`; the result is tested as it is stored

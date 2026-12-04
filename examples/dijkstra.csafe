@@ -62,8 +62,7 @@ map[string, Road[]] or string parse_map(string[] text) {
         fixed km = parse_int(parts[2]);
         if (km == none || km <= 0) { return Err("line {n + 1}: bad distance `{parts[2]}`"); }
         for (a, b) in [(parts[0], parts[1]), (parts[1], parts[0])] {
-            if (!(a in graph)) { graph[a] = []; }
-            graph[a].push(Road { to: b, km: km });
+            graph[a].push(Road { to: b, km: km });     // a new city starts with no roads
         }
     }
     return Ok(graph);

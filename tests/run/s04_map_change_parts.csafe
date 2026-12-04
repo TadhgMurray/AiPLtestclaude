@@ -1,0 +1,69 @@
+// Changing a part of a missing entry: a field of a struct, a part of a tuple, an element of
+// an array, an entry of a nested map, to any depth; `ref m[k]` and `for ref x in m[k]`.
+struct Stats {
+    int count;
+    float sum;
+    string last = "-";
+    int[] all;
+}
+
+void add_one(ref int n) { n += 1; }
+void two_more(ref string[] xs) { xs.push("x"); xs.push("y"); }
+
+int main() {
+    map[string, Stats] stats = {};
+    stats["a"].count += 1;
+    stats["a"].sum += 2.5;
+    stats["a"].all.push(3);
+    stats["b"].last = "z";
+    print(stats);
+
+    map[string, (int, string)] pairs = {};
+    pairs["p"].0 = 9;
+    pairs["q"].1 += "w";
+    pairs["q"].0++;
+    print(pairs);
+
+    map[string, float[3]] vecs = {};
+    vecs["v"][1] = 2.0;
+    vecs["v"][2] += 1.0;
+    print(vecs);
+
+    map[int, map[int, int]] grid = {};
+    grid[1][2] = 3;
+    grid[1][4] += 5;
+    grid[7][7]++;
+    grid[1][2] *= 2;
+    print(grid);
+
+    map[string, map[string, int[]]] index = {};
+    index["a"]["b"].push(1);
+    index["a"]["b"].push(2);
+    index["a"]["c"].push(3);
+    index["d"]["e"] += [4];
+    print(index);
+
+    map[int, map[int, map[int, string]]] deep = {};
+    deep[1][2][3] = "three deep";
+    deep[1][2][4] += "!";
+    print(deep);
+
+    map[string, Stats[]] runs = {};
+    runs["r"].push(Stats{count: 1, sum: 1.0, all: []});
+    runs["r"][0].count += 1;
+    print(runs);
+
+    map[string, int] refs = {};
+    add_one(ref refs["z"]);
+    add_one(ref refs["z"]);
+    print(refs);
+    map[string, string[]] names = {};
+    two_more(ref names["n"]);
+    print(names);
+
+    map[string, int[]] loops = {"has": [1, 2]};
+    for ref x in loops["has"] { x *= 10; }
+    for ref x in loops["new"] { x *= 10; }
+    print(loops);
+    return 0;
+}

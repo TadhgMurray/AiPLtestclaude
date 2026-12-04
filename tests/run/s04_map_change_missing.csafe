@@ -1,0 +1,63 @@
+// A change made through `m[k]` puts the empty value at a missing key first (SPEC 4.5):
+// every compound assignment, `++` and `--`, on every number type, on text and on lists.
+int main() {
+    map[string, int] counts = {};
+    for w in ["apple", "pear", "apple", "fig", "apple"] { counts[w] += 1; }
+    print(counts);
+
+    map[string, int] ops = {};
+    ops["add"] += 5;
+    ops["sub"] -= 5;
+    ops["mul"] *= 5;
+    ops["div"] /= 5;
+    ops["rem"] %= 5;
+    ops["or"] |= 6;
+    ops["and"] &= 6;
+    ops["xor"] ^= 6;
+    ops["shl"] <<= 3;
+    ops["shr"] >>= 3;
+    ops["inc"]++;
+    ops["dec"]--;
+    print(ops);
+    ops["add"] += 1;            // a key that is there is changed as before
+    ops["inc"]++;
+    print("{ops["add"]} {ops["inc"]}");
+
+    map[int, i8] small = {};
+    small[1] -= 100;
+    small[1]--;
+    map[int, byte] bytes = {};
+    bytes[1] += 255;
+    map[int, u64] big = {};
+    big[1] += 1;
+    map[int, i32] mid = {};
+    mid[1]--;
+    print("{small} {bytes} {big} {mid}");
+
+    map[string, float] totals = {};
+    totals["x"] += 1.5;
+    totals["y"] -= 0.25;
+    totals["z"]++;
+    map[string, f32] halves = {};
+    halves["h"] += 0.5;
+    print("{totals} {halves}");
+
+    map[string, string] text = {};
+    text["greeting"] += "hello";
+    text["greeting"] += ", world";
+    for w in ["a", "b", "c"] { text["letters"] += w; }
+    print(text);
+
+    map[string, int[]] lists = {};
+    lists["xs"] += [1, 2];
+    lists["xs"] += [3];
+    lists["ys"] *= 3;
+    print(lists);
+
+    map[int, map[string, int]] nested = {};
+    nested[1]["a"] += 2;
+    nested[1]["a"] += 2;
+    nested[2]["b"]++;
+    print(nested);
+    return 0;
+}

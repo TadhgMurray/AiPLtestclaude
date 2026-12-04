@@ -1,0 +1,13 @@
+// Breaks 4.5: the empty value of a struct uses the defaults written in it, but not one that calls a function.
+int start() { return 10; }
+struct Score {
+    int points = start();
+    int games;
+}
+
+int main() {
+    map[string, Score] scores = {};
+    scores["ada"].games++; // ERROR
+    print(len(scores));
+    return 0;
+}

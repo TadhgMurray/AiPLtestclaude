@@ -243,6 +243,10 @@ struct CExpr {
     unsigned char req_shown;  // a call: 1 when the prover showed the callee's `requires` here, 2 when it could not
     bool par_check;           // CE_INDEX in a parallel task: must lie in the task's own stripe, var * c <= index < var * c + c
     bool par_proved;
+    // CE_MAP_GET through which the entry is changed: the value a missing key gets first
+    // (SPEC 4.5). It changes nothing and calls nothing; it is worked out only when the key is
+    // missing. NULL for a read, which stops on a missing key.
+    CExpr *empty;
 };
 
 typedef enum {

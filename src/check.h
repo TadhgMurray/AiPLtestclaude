@@ -190,6 +190,7 @@ bool cond_free(Type *from, Type *to);
 const char *a_type(Type *t);                // "a `Pos`", "an `Index`"       // a `from` is a `to` as it is (SPEC 5.6)
 CExpr *strip_cond(CExpr *e);                // looked at as the type its condition is on
 bool require_writable(FnCtx *ctx, CExpr *place, Loc loc, const char *what, bool direct);
+bool map_change(FnCtx *ctx, CExpr *place);       // `m[k]` about to be changed: a missing key gets the empty value first
 CExpr *place_expr(FnCtx *ctx, Expr *e, bool final);
 CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc);
 CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx);

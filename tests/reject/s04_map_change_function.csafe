@@ -1,0 +1,12 @@
+// Breaks 4.5: a function value has no empty value.
+void wrap(ref (int => int) f) {
+    fixed g = f;
+    f = x => g(x) + 1;
+}
+
+int main() {
+    map[string, (int => int)] steps = {};
+    wrap(ref steps["inc"]); // ERROR
+    print(len(steps));
+    return 0;
+}

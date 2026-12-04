@@ -1,0 +1,8 @@
+s04_map_change_enum.csafe:14:20: error: cannot change an entry of a `map[int, Light]` through `[...]`: a key that is not in the map gets the empty `Light` first, and there is none
+   |
+14 |     next(ref lights[1]); // ERROR
+   |              ~~~~~~^~~
+   = note: `Light` is an enum, and none of its cases is the empty one
+   = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error

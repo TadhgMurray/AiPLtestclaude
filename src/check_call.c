@@ -155,6 +155,60 @@ static void check_ref_exclusive(FnCtx *ctx, Expr *call, CExpr **args, bool *refs
     }
 }
 
+// Is `p` a place whose change goes through `m[k]` (and so may add `k` to `m`)?
+static bool adds_key(CExpr *p) {
+    for (;;) {
+        switch (p->kind) {
+        case CE_MAP_GET: if (p->empty) return true; p = p->a; break;
+        case CE_FIELD: if (p->a->type->kind == TY_CLASS) return false; p = p->a; break;
+        case CE_INDEX: case CE_TUPLE_GET: case CE_OPT_GET: p = p->a; break;
+        default: return false;
+        }
+    }
+}
+static bool mentions_var(CExpr *e, CVar *v) {
+    if (!e) return false;
+    if (e->kind == CE_VAR && e->var == v) return true;
+    if (mentions_var(e->a, v) || mentions_var(e->b, v) || mentions_var(e->c, v)) return true;
+    for (int i = 0; i < e->nargs; i++) if (mentions_var(e->args[i], v)) return true;
+    if (e->kind == CE_BLOCK) return true;       // (statements: taken as naming it)
+    return false;
+}
+static bool runs_code(CExpr *e) {
+    if (!e) return false;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_BLOCK: case CE_INTR: return true;
+    default: break;
+    }
+    if (runs_code(e->a) || runs_code(e->b) || runs_code(e->c)) return true;
+    for (int i = 0; i < e->nargs; i++) if (runs_code(e->args[i])) return true;
+    return false;
+}
+
+// `m[k].push(f())`, and every other change through `m[k]` that takes more arguments: when
+// working out an argument could change `m` (it runs code, and `m` is global, inside an
+// object, or named in it), the entry is not looked at across that. The keys are worked out
+// and a missing key is added first, in the order written, then the arguments, and only
+// then is the entry found again and changed (SPEC 8.1).
+static CExpr *keep_place_order(FnCtx *ctx, CExpr *c) {
+    if (c->type->kind == TY_ERROR || c->nargs < 2 || !adds_key(c->args[0])) return c;
+    CVar *root = place_root(c->args[0]);
+    bool far = !root || root->is_global || place_through_object(c->args[0]);
+    bool danger = false;
+    for (int i = 1; i < c->nargs; i++)
+        if (runs_code(c->args[i]) && (far || mentions_var(c->args[i], root))) danger = true;
+    if (!danger) return c;
+    StmtVec sv = {0}, *save = ctx->out;
+    ctx->out = &sv;
+    c->args[0] = stabilize_place(ctx, c->args[0]);
+    CExpr *touch = ce_copy(c->args[0]);
+    vec_push(sv, cs_expr(touch));             // a missing key is added here
+    for (int i = 1; i < c->nargs; i++)
+        if (!(c->refs && c->refs[i]) && !is_pure(c->args[i])) c->args[i] = to_tmp(ctx, c->args[i]);
+    ctx->out = save;
+    return ce_block(sv, c, c->type, c->loc);
+}
+
 // Fits an argument to its parameter. When it does not fit, the message is followed by
 // where the parameter is declared.
 static CExpr *arg_fit(FnCtx *ctx, FuncDecl *d, int i, CExpr *v, Type *pt, Loc loc, const char *pname) {
@@ -174,6 +228,7 @@ static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, E
         if (isref) {
             if (pre->type != pt && pre->type->kind != TY_ERROR)
                 error_at(pre->loc, "a `ref` argument must be exactly `%s`, but this is `%s`", type_str(pt), type_str(pre->type));
+            else if (pre->type->kind != TY_ERROR) map_change(ctx, pre);     // `ref m[k]`: a missing key gets the empty value first
             return pre;
         }
         return arg_fit(ctx, d, i, pre, pt, pre->loc, pname);
@@ -184,6 +239,7 @@ static CExpr *finish_arg(FnCtx *ctx, FuncDecl *d, int i, Type *pt, bool isref, E
             if (p->kind == CE_VAR && p->var->narrowed) p->var->narrowed = NULL;     // the call may set it to `none`
             if (p->type != pt && p->type->kind != TY_ERROR)
                 error_at(ast->loc, "a `ref` argument must be exactly `%s`, but this is `%s`", type_str(pt), type_str(p->type));
+            else if (p->type->kind != TY_ERROR) map_change(ctx, p);       // `ref m[k]`: a missing key gets the empty value first
             return p;
         }
         return arg_fit(ctx, d, i, check_expr(ctx, ast, pt), pt, ast->loc, pname);
@@ -294,6 +350,7 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
     }
     check_ref_exclusive(ctx, call, c->args + extra, c->refs + extra, np, shift, recv_ast, owner ? c->args[0] : NULL, recv_place);
     if (f == ctx->fn && ctx->dec0 && !ctx->in_contract) return wrap_decreases(ctx, c, loc);     // a call of the function by itself
+    if (recv_place && c->by_copy) return keep_place_order(ctx, c);
     return c;
 }
 
@@ -681,7 +738,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         if (IS("push")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             WRITABLE();
-            return ce_intr(I_LIST_PUSH, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to add"));
+            return keep_place_order(ctx, ce_intr(I_LIST_PUSH, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to add")));
         }
         if (IS("pop")) {
             if (!arity(call, 0, name)) return ce_error(loc);
@@ -692,12 +749,12 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
             if (!arity(call, 2, name)) return ce_error(loc);
             WRITABLE();
             CExpr *i = check_expr_to(ctx, call->items[0], t_int, "the position");
-            return ce_intr(I_LIST_INSERT, t_void, loc, 3, recv, i, check_expr_to(ctx, call->items[1], t->elem, "the value to insert"));
+            return keep_place_order(ctx, ce_intr(I_LIST_INSERT, t_void, loc, 3, recv, i, check_expr_to(ctx, call->items[1], t->elem, "the value to insert")));
         }
         if (IS("remove_at")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             WRITABLE();
-            return ce_intr(I_LIST_REMOVE_AT, t->elem, loc, 2, recv, check_expr_to(ctx, call->items[0], t_int, "the position"));
+            return keep_place_order(ctx, ce_intr(I_LIST_REMOVE_AT, t->elem, loc, 2, recv, check_expr_to(ctx, call->items[0], t_int, "the position")));
         }
         if (IS("clear")) {
             if (!arity(call, 0, name)) return ce_error(loc);
@@ -733,7 +790,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         if (IS("remove")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             WRITABLE();
-            return ce_intr(I_MAP_REMOVE, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the key"));
+            return keep_place_order(ctx, ce_intr(I_MAP_REMOVE, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the key")));
         }
         if (IS("clear")) {
             if (!arity(call, 0, name)) return ce_error(loc);
@@ -750,12 +807,12 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         if (IS("add")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             WRITABLE();
-            return ce_intr(I_SET_ADD, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to add"));
+            return keep_place_order(ctx, ce_intr(I_SET_ADD, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to add")));
         }
         if (IS("remove")) {
             if (!arity(call, 1, name)) return ce_error(loc);
             WRITABLE();
-            return ce_intr(I_MAP_REMOVE, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to remove"));
+            return keep_place_order(ctx, ce_intr(I_MAP_REMOVE, t_void, loc, 2, recv, check_expr_to(ctx, call->items[0], t->elem, "the value to remove")));
         }
         if (IS("clear")) {
             if (!arity(call, 0, name)) return ce_error(loc);

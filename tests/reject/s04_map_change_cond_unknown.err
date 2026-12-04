@@ -1,0 +1,8 @@
+s04_map_change_cond_unknown.csafe:9:22: error: cannot change an entry of a `map[string, Even]` through `[...]`: a key that is not in the map gets the empty `Even` first, and there is none
+  |
+9 |     add_two(ref evens["a"]); // ERROR
+  |                 ~~~~~^~~~~
+  = note: `Even` is `int where is_even(value)`, and the compiler cannot work out whether the empty `int`, `0`, meets that condition
+  = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error

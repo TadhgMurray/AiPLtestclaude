@@ -1,0 +1,14 @@
+// Breaks 4.5: a struct has an empty value only when every field has one or a default.
+class Owner { string name = ""; }
+struct Pet {
+    string kind;
+    Owner owner;
+    int visits;
+}
+
+int main() {
+    map[string, Pet] pets = {};
+    pets["rex"].visits += 1; // ERROR
+    print(len(pets));
+    return 0;
+}

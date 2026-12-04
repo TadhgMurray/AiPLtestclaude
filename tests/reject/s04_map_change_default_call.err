@@ -1,0 +1,8 @@
+s04_map_change_default_call.csafe:10:11: error: cannot change an entry of a `map[string, Score]` through `[...]`: a key that is not in the map gets the empty `Score` first, and there is none
+   |
+10 |     scores["ada"].games++; // ERROR
+   |     ~~~~~~^~~~~~~
+   = note: the default value of the field `points` of `Score` runs code of the program (a call, or a new object), which is not done just to fill in a missing key
+   = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error

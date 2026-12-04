@@ -83,7 +83,7 @@ int main(string[] args) {
         for x in 0..width {
             fixed bucket = counts[y * width + x] / 50;
             lock (histogram) as hist {
-                hist[bucket] = (hist.get(bucket) ?? 0) + 1;
+                hist[bucket] += 1;
             }
         }
     }

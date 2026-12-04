@@ -598,6 +598,7 @@ CSN void csn_map_unique(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) { c
 CSN void *csn_map_get(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, int loc) { return cs_map_get(m, key, kd, vd, loc); }
 CSN void *csn_map_find(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_find(m, key, kd, vd); }
 CSN void *csn_map_put(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd, bool *existed) { return cs_map_put(pm, key, kd, vd, existed); }
+CSN void *csn_map_add(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_add(pm, key, kd, vd); }
 CSN void csn_map_remove(cs_map **pm, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_remove(pm, key, kd, vd); }
 CSN void csn_map_clear(cs_map **pm, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_clear(pm, kd, vd); }
 CSN bool csn_map_has(cs_map *m, const void *key, const cs_tdesc *kd, const cs_tdesc *vd) { return cs_map_has(m, key, kd, vd); }

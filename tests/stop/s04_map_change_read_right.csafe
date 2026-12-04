@@ -1,0 +1,9 @@
+// 4.5 and 8.1: in `m[k] += v` the key on the left is added before `v` is worked out,
+// and a read of a missing key in `v` still stops.
+int main() {
+    map[string, int] m = {"b": 4};
+    m["a"] += m["b"];
+    print(m);
+    m["c"] += m["d"]; // STOP
+    return 0;
+}

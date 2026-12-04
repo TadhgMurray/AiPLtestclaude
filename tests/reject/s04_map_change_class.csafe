@@ -1,0 +1,11 @@
+// Breaks 4.5: a change through `m[k]` puts the empty value at a missing key first, and a class has none.
+class Account { int balance = 0; }
+
+void reopen(ref Account a) { a = Account(); }
+
+int main() {
+    map[string, Account] accounts = {};
+    reopen(ref accounts["ada"]); // ERROR
+    print(len(accounts));
+    return 0;
+}

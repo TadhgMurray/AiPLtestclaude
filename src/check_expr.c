@@ -913,6 +913,304 @@ const char *a_type(Type *t) {
     return xfmt("%s `%s`", strchr("AEIOUaeiou", s[0]) && s[0] ? "an" : "a", s);
 }
 
+// ---------------------------------------------------------------- empty values (SPEC 4.5)
+
+// A change made through `m[k]` puts the empty value of the map's value type at `k` first,
+// when `k` is not there: 0, `false`, '\0', "", [], {}, `none`, and tuples, arrays and
+// structs of those (a struct's own defaults where it has them). The value is worked out
+// only for a missing key, after the place of the map has been found, so it may change
+// nothing and call nothing: a written default that does is not used.
+
+// A default value that is only made, never runs anything: literals, `fixed` globals, and the
+// test that a value meets the condition of its type.
+static bool plain_value(CExpr *e) {
+    if (!e) return true;
+    switch (e->kind) {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_CLOSURE:
+    case CE_INTR: case CE_STRBUILD: case CE_DOWNCAST:
+        return false;
+    case CE_VAR: return e->var->is_tmp || (e->var->is_global && e->var->is_fixed);
+    case CE_BLOCK:
+        if (e->index) return false;
+        for (int i = 0; i < e->nstmts; i++) {
+            CStmt *s = e->stmts[i];
+            if (s->kind == CS_LET && plain_value(s->e)) continue;
+            if (s->kind == CS_CHECK && s->stop == STOP_TYPE) continue;      // the condition of a type changes nothing (5.6)
+            return false;
+        }
+        return plain_value(e->a);
+    default:
+        if (!plain_value(e->a) || !plain_value(e->b) || !plain_value(e->c)) return false;
+        for (int i = 0; i < e->nargs; i++) if (!plain_value(e->args[i])) return false;
+        return true;
+    }
+}
+
+// What a condition comes to for a value known when compiling: a whole number (also `bool`
+// and `char`), a decimal number, or the value itself (text, an empty collection, `none`, a
+// tuple or struct written out). CV_UNKNOWN for anything this does not follow.
+enum { CV_UNKNOWN, CV_INT, CV_FLOAT, CV_VALUE };
+typedef struct { int k; int64_t i; double f; CExpr *v; } CVal;
+
+static CVal cv_of(CExpr *v) {
+    CVal r = { CV_UNKNOWN, 0, 0, NULL };
+    if (!v) return r;
+    switch (v->kind) {
+    case CE_INT: case CE_BOOL: r.k = CV_INT; r.i = v->ival; return r;
+    case CE_FLOAT: r.k = CV_FLOAT; r.f = v->fval; return r;
+    case CE_STR: case CE_NONE: case CE_LIST: case CE_MAP: case CE_SET: case CE_TUPLE: case CE_STRUCT: case CE_ARRAY: case CE_OPT_WRAP:
+        r.k = CV_VALUE; r.v = v; return r;
+    default: return r;
+    }
+}
+
+static CVal cond_eval(CExpr *e, CVar *param, CExpr *val) {
+    CVal u = { CV_UNKNOWN, 0, 0, NULL }, r = u;
+    if (!e) return u;
+    switch (e->kind) {
+    case CE_INT: case CE_BOOL: case CE_FLOAT: case CE_STR: case CE_NONE: return cv_of(e);
+    case CE_VAR: return e->var == param ? cv_of(val) : u;
+    case CE_FIELD: case CE_TUPLE_GET: {
+        CVal b = cond_eval(e->a, param, val);
+        if (b.k != CV_VALUE || (b.v->kind != CE_STRUCT && b.v->kind != CE_TUPLE) || e->index >= b.v->nargs) return u;
+        return cv_of(b.v->args[e->index]);
+    }
+    case CE_INTR: {
+        if (e->op != I_LEN || e->nargs != 1) return u;
+        CVal b = cond_eval(e->args[0], param, val);
+        if (b.k != CV_VALUE) return u;
+        r.k = CV_INT;
+        if (b.v->kind == CE_STR) r.i = b.v->slen;
+        else if (b.v->kind == CE_ARRAY) r.i = b.v->type->alen;
+        else if (b.v->kind == CE_LIST || b.v->kind == CE_MAP || b.v->kind == CE_SET) r.i = b.v->kind == CE_MAP ? b.v->nargs / 2 : b.v->nargs;
+        else return u;
+        return r;
+    }
+    case CE_OPT_HAS: {
+        CVal b = cond_eval(e->a, param, val);
+        if (b.k == CV_UNKNOWN) return u;
+        r.k = CV_INT;
+        r.i = !(b.k == CV_VALUE && b.v->kind == CE_NONE);
+        return r;
+    }
+    case CE_NOT: {
+        CVal a = cond_eval(e->a, param, val);
+        if (a.k != CV_INT) return u;
+        r.k = CV_INT; r.i = !a.i; return r;
+    }
+    case CE_AND: case CE_OR: {
+        CVal a = cond_eval(e->a, param, val);
+        if (a.k == CV_INT && (e->kind == CE_AND ? !a.i : a.i)) return a;
+        CVal b = cond_eval(e->b, param, val);
+        if (a.k != CV_INT || b.k != CV_INT) return u;
+        r.k = CV_INT; r.i = b.i != 0; return r;
+    }
+    case CE_COND: {
+        CVal c = cond_eval(e->a, param, val);
+        if (c.k != CV_INT) return u;
+        return cond_eval(c.i ? e->b : e->c, param, val);
+    }
+    case CE_UNOP: {
+        CVal a = cond_eval(e->a, param, val);
+        if (e->op == OP_NEG && a.k == CV_INT && a.i != INT64_MIN) { r.k = CV_INT; r.i = -a.i; return r; }
+        if (e->op == OP_NEG && a.k == CV_FLOAT) { r.k = CV_FLOAT; r.f = -a.f; return r; }
+        if (e->op == OP_BITNOT && a.k == CV_INT) { r.k = CV_INT; r.i = ~a.i; return r; }
+        return u;
+    }
+    case CE_BINOP: {
+        CVal a = cond_eval(e->a, param, val), b = cond_eval(e->b, param, val);
+        if (a.k == CV_INT && b.k == CV_INT) {
+            r.k = CV_INT;
+            switch (e->op) {
+            case OP_ADD: if (__builtin_add_overflow(a.i, b.i, &r.i)) return u; return r;
+            case OP_SUB: if (__builtin_sub_overflow(a.i, b.i, &r.i)) return u; return r;
+            case OP_MUL: if (__builtin_mul_overflow(a.i, b.i, &r.i)) return u; return r;
+            case OP_DIV: if (b.i == 0 || (a.i == INT64_MIN && b.i == -1)) return u; r.i = a.i / b.i; return r;
+            case OP_MOD: if (b.i == 0 || (a.i == INT64_MIN && b.i == -1)) return u; r.i = a.i % b.i; return r;
+            case OP_BAND: r.i = a.i & b.i; return r;
+            case OP_BOR: r.i = a.i | b.i; return r;
+            case OP_BXOR: r.i = a.i ^ b.i; return r;
+            default: return u;
+            }
+        }
+        if ((a.k == CV_FLOAT || a.k == CV_INT) && (b.k == CV_FLOAT || b.k == CV_INT) && type_is_float(e->type)) {
+            double x = a.k == CV_FLOAT ? a.f : (double)a.i, y = b.k == CV_FLOAT ? b.f : (double)b.i;
+            r.k = CV_FLOAT;
+            switch (e->op) {
+            case OP_ADD: r.f = x + y; return r;
+            case OP_SUB: r.f = x - y; return r;
+            case OP_MUL: r.f = x * y; return r;
+            case OP_DIV: r.f = x / y; return r;
+            default: return u;
+            }
+        }
+        return u;
+    }
+    case CE_CMP: {
+        CVal a = cond_eval(e->a, param, val), b = cond_eval(e->b, param, val);
+        int c;
+        if (a.k == CV_INT && b.k == CV_INT) c = a.i < b.i ? -1 : a.i > b.i;
+        else if ((a.k == CV_FLOAT || a.k == CV_INT) && (b.k == CV_FLOAT || b.k == CV_INT)) {
+            double x = a.k == CV_FLOAT ? a.f : (double)a.i, y = b.k == CV_FLOAT ? b.f : (double)b.i;
+            if (x != x || y != y) { r.k = CV_INT; r.i = e->op == OP_NE; return r; }
+            c = x < y ? -1 : x > y;
+        } else if (a.k == CV_VALUE && b.k == CV_VALUE && a.v->kind == CE_STR && b.v->kind == CE_STR) {
+            int n = a.v->slen < b.v->slen ? a.v->slen : b.v->slen;
+            c = memcmp(a.v->sval, b.v->sval, (size_t)n);
+            if (!c) c = a.v->slen < b.v->slen ? -1 : a.v->slen > b.v->slen;
+            c = c < 0 ? -1 : c > 0;
+        } else return u;
+        r.k = CV_INT;
+        switch (e->op) {
+        case OP_EQ: r.i = c == 0; return r;
+        case OP_NE: r.i = c != 0; return r;
+        case OP_LT: r.i = c < 0; return r;
+        case OP_LE: r.i = c <= 0; return r;
+        case OP_GT: r.i = c > 0; return r;
+        case OP_GE: r.i = c >= 0; return r;
+        default: return u;
+        }
+    }
+    default:
+        return u;
+    }
+}
+
+// Does `v`, the empty value of the plain type under `t`, meet the condition of `t` and of
+// every type with a condition that `t` is built on? 1 yes, 0 no, -1 cannot tell.
+static int empty_meets(Type *t, CExpr *v) {
+    for (Type *c = t; c && c->cdecl; c = c->base) {
+        Func *f = c->cond_fn;
+        if (!f) return -1;
+        ensure_checked(f);
+        if (!f->cond_expr || f->nparams != 1) return -1;
+        CVal r = cond_eval(f->cond_expr, f->params[0], v);
+        if (r.k != CV_INT) return -1;
+        if (!r.i) return 0;
+    }
+    return 1;
+}
+
+// The empty value as it is written, for a message; NULL for one that is built of parts.
+static const char *empty_text(CExpr *v) {
+    switch (v->kind) {
+    case CE_INT: return v->type->kind == TY_CHAR ? "`'\\0'`" : "`0`";
+    case CE_BOOL: return "`false`";
+    case CE_FLOAT: return "`0.0`";
+    case CE_STR: return "`\"\"`";
+    case CE_LIST: return "`[]`";
+    case CE_MAP: case CE_SET: return "`{}`";
+    case CE_NONE: return "`none`";
+    default: return NULL;
+    }
+}
+
+// The empty value of `t`, or NULL with *why saying why `t` has none.
+static CExpr *empty_of(FnCtx *ctx, Type *t, Loc loc, const char **why, int depth) {
+    if (depth > 40) { *why = xfmt("`%s` is nested too deeply to work out its empty value", type_str(t)); return NULL; }
+    if (t->cdecl) {
+        CExpr *v = empty_of(ctx, t->base, loc, why, depth + 1);
+        if (!v) return NULL;
+        CExpr *seen = v;
+        while (seen->kind == CE_BLOCK) seen = seen->a;
+        int ok = empty_meets(t, seen);
+        const char *shown = empty_text(seen);
+        const char *it = shown ? xfmt("the empty `%s`, %s,", type_str(type_strip(t)), shown) : xfmt("the empty `%s`", type_str(type_strip(t)));
+        if (ok == 0) { *why = xfmt("`%s` is `%s where %s`, and %s does not meet that condition", type_str(t), type_str(t->base), t->cdecl->cond_text, it); return NULL; }
+        if (ok < 0) { *why = xfmt("`%s` is `%s where %s`, and the compiler cannot work out whether %s meets that condition", type_str(t), type_str(t->base), t->cdecl->cond_text, it); return NULL; }
+        CExpr *c = xalloc(sizeof *c);
+        *c = *v;
+        c->type = t;
+        c->full = NULL;
+        return c;
+    }
+    if (type_is_int(t) || t->kind == TY_CHAR) return ce_int(0, t, loc);
+    if (type_is_float(t)) { CExpr *c = ce_new(CE_FLOAT, t, loc); c->fval = 0.0; return c; }
+    switch (t->kind) {
+    case TY_BOOL: { CExpr *c = ce_bool(false, loc); c->type = t; return c; }
+    case TY_STRING: { CExpr *c = ce_str("", 0, loc); c->type = t; return c; }
+    case TY_LIST: case TY_MAP: case TY_SET: return ce_new(t->kind == TY_LIST ? CE_LIST : t->kind == TY_MAP ? CE_MAP : CE_SET, t, loc);
+    case TY_OPT: return ce_new(CE_NONE, t, loc);
+    case TY_TUPLE: case TY_ARRAY: {
+        bool arr = t->kind == TY_ARRAY;
+        int n = arr ? 1 : t->nargs;
+        CExpr *c = ce_new(arr ? CE_ARRAY : CE_TUPLE, t, loc);
+        c->nargs = n;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(n + 1));
+        c->index = arr && t->alen > 1;          // one element, repeated to fill the array
+        for (int i = 0; i < n; i++) {
+            const char *w = NULL;
+            c->args[i] = empty_of(ctx, arr ? t->elem : t->args[i], loc, &w, depth + 1);
+            if (!c->args[i]) { *why = arr ? w : xfmt("part %d of `%s` has no empty value: %s", i, type_str(t), w); return NULL; }
+        }
+        return c;
+    }
+    case TY_STRUCT: {
+        TypeInfo *ti = type_info(t);
+        CExpr *c = ce_new(CE_STRUCT, t, loc);
+        c->nargs = ti->nfields;
+        c->args = xalloc(sizeof(CExpr *) * (size_t)(ti->nfields + 1));
+        for (int i = 0; i < ti->nfields; i++) {
+            Field *f = &ti->fields[i];
+            if (f->decl && f->decl->def) {
+                // the default written in the struct, worked out as for `T{...}`
+                Module *save = ctx->mod;
+                TBind *save_tb = ctx->tbinds;
+                StmtVec *save_out = ctx->out, sv = {0};
+                ctx->mod = f->owner->decl->module;
+                ctx->tbinds = type_tbinds(f->owner, NULL);
+                ctx->out = &sv;
+                int errs = error_count;
+                CExpr *v = check_expr_to(ctx, f->decl->def, f->type, xfmt("the default value of `%s`", f->name));
+                ctx->mod = save;
+                ctx->tbinds = save_tb;
+                ctx->out = save_out;
+                if (errs != error_count || v->type->kind == TY_ERROR) return ce_error(loc);
+                if (sv.len) v = ce_block(sv, v, v->type, v->loc);
+                if (!plain_value(v)) {
+                    *why = xfmt("the default value of the field `%s` of `%s` runs code of the program (a call, or a new object), which is not done just to fill in a missing key", f->name, type_str(t));
+                    return NULL;
+                }
+                c->args[i] = v;
+                continue;
+            }
+            const char *w = NULL;
+            c->args[i] = empty_of(ctx, f->type, loc, &w, depth + 1);
+            if (!c->args[i]) { *why = xfmt("the field `%s` of `%s` has no default, and %s", f->name, type_str(t), w); return NULL; }
+            if (c->args[i]->type->kind == TY_ERROR) return c->args[i];
+        }
+        return c;
+    }
+    case TY_PARAM: case TY_ERROR: return ce_error(loc);
+    case TY_CLASS: *why = xfmt("`%s` is a class, which has no empty value: its objects are made only where the program makes them", type_str(t)); return NULL;
+    case TY_INTERFACE: *why = xfmt("`%s` is an interface, which has no value of its own", type_str(t)); return NULL;
+    case TY_ENUM: *why = xfmt("`%s` is an enum, and none of its cases is the empty one", type_str(t)); return NULL;
+    case TY_FUNC: *why = xfmt("a function value (`%s`) has no empty value", type_str(t)); return NULL;
+    case TY_STREAM: *why = xfmt("a stream (`%s`) has no empty value", type_str(t)); return NULL;
+    default: *why = xfmt("`%s` has no empty value", type_str(t)); return NULL;
+    }
+}
+
+// `p`, a `m[k]` about to be changed: a missing key will get the empty value first. False,
+// with an error, when the map's value type has none.
+bool map_change(FnCtx *ctx, CExpr *p) {
+    if (p->kind != CE_MAP_GET || p->empty) return true;
+    Loc loc = p->loc;           // the `[` of `m[k]`
+    Type *mt = p->a->type, *vt = p->type;
+    const char *why = NULL;
+    CExpr *v = empty_of(ctx, vt, p->loc, &why, 0);
+    if (!v) {
+        error_at(loc, "cannot change an entry of a `%s` through `[...]`: a key that is not in the map gets the empty `%s` first, and there is none\n"
+                      "note: %s\n"
+                      "help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing",
+                 type_str(mt), type_str(vt), why);
+        return false;
+    }
+    if (v->type->kind == TY_ERROR) return false;
+    p->empty = v;
+    return true;
+}
+
 bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool direct) {
     // a value of a type with a condition is only ever replaced whole, and the new one is tested
     Type *nt = p->full ? p->full : p->type;
@@ -982,7 +1280,12 @@ bool require_writable(FnCtx *ctx, CExpr *p, Loc loc, const char *what, bool dire
     case CE_INDEX:
         if (p->a->type == t_string) { error_at(loc, "text cannot be changed in place\nhelp: build a new string instead"); return false; }
         return require_writable(ctx, p->a, loc, what, false);
-    case CE_MAP_GET: case CE_TUPLE_GET: case CE_OPT_GET:
+    case CE_MAP_GET:
+        // a change to a part of the entry: a missing key gets the empty value first (the whole
+        // entry, `direct`, is given its value by `=` or the caller says what the change is)
+        if (!require_writable(ctx, p->a, loc, what, false)) return false;
+        return direct || map_change(ctx, p);
+    case CE_TUPLE_GET: case CE_OPT_GET:
         return require_writable(ctx, p->a, loc, what, false);
     default: {
         // `m[k]` on a type that lists `Indexed` is what its `get` gave: a value, not a place in `m`

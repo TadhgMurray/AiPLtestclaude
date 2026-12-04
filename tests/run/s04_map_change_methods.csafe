@@ -1,0 +1,48 @@
+// Methods that change a value in place, called through `m[k]` with `k` missing: the
+// empty value is put there first, then the method changes it (SPEC 4.5).
+struct Counter {
+    int n;
+    string[] seen;
+    void add(string s) { n += 1; seen.push(s); }
+    int take() { n -= 1; return n; }
+}
+
+int main() {
+    map[string, int[]] lists = {};
+    lists["push"].push(1);
+    lists["push"].push(2);
+    lists["insert"].insert(0, 7);
+    lists["insert"].insert(0, 6);
+    lists["sort"].sort();
+    lists["sort"].push(3);
+    lists["sort"].push(1);
+    lists["sort"].sort();
+    lists["rev"].reverse();
+    lists["clear"].clear();
+    lists["by"].sort_by(x => -x);
+    print(lists);
+    print(lists["push"].pop());
+    print(lists["insert"].remove_at(0));
+    print(lists);
+
+    map[string, set[string]] sets = {};
+    sets["fruit"].add("apple");
+    sets["fruit"].add("pear");
+    sets["fruit"].add("apple");
+    sets["none"].remove("x");
+    sets["cleared"].clear();
+    print(sets);
+
+    map[string, map[string, int]] maps = {};
+    maps["a"].remove("x");
+    maps["b"].clear();
+    print(maps);
+
+    map[string, Counter] counters = {};
+    counters["c"].add("one");
+    counters["c"].add("two");
+    counters["d"].add("three");
+    print(counters["c"].take());
+    print(counters);
+    return 0;
+}

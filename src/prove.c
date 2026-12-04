@@ -2659,7 +2659,8 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     case CE_MAP_GET:
         ev(st, e->a, true);
         ev(st, e->b, true);
-        if (e->checked) oblige(e, false, "map key", "cannot show that the key is in the map");
+        // a change through `m[k]` adds a missing key (SPEC 4.5): only a read needs the key
+        if (e->checked && !e->empty) oblige(e, false, "map key", "cannot show that the key is in the map");
         return fresh_val(st, t);
     case CE_UNOP: {
         Val a = ev(st, e->a, true);

@@ -462,6 +462,7 @@ static void erase_expr(CExpr *e) {
     erase_expr(e->c);
     for (int i = 0; i < e->nargs; i++) erase_expr(e->args[i]);
     erase_stmts(e->stmts, e->nstmts);
+    erase_expr(e->empty);
 }
 static void erase_stmts(CStmt **ss, int n) {
     for (int i = 0; i < n; i++) {

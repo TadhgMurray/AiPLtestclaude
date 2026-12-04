@@ -1,0 +1,17 @@
+// Breaks 4.5: an enum has no empty value, so a change through `m[k]` cannot start from one.
+enum Light { Red, Amber, Green }
+
+void next(ref Light l) {
+    case (l) {
+        | Red => l = Green;
+        | Green => l = Amber;
+        | Amber => l = Red;
+    }
+}
+
+int main() {
+    map[int, Light] lights = {};
+    next(ref lights[1]); // ERROR
+    print(len(lights));
+    return 0;
+}

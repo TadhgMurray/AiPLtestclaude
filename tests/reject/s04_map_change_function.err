@@ -1,0 +1,8 @@
+s04_map_change_function.csafe:9:19: error: cannot change an entry of a `map[string, int => int]` through `[...]`: a key that is not in the map gets the empty `int => int` first, and there is none
+  |
+9 |     wrap(ref steps["inc"]); // ERROR
+  |              ~~~~~^~~~~~~
+  = note: a function value (`int => int`) has no empty value
+  = help: give the entry a whole value with `=`, which needs no empty value: change a copy, as in `var v = m[k]; ...; m[k] = v;`, where reading `m[k]` stops if the key is missing
+
+csafe: 1 error
