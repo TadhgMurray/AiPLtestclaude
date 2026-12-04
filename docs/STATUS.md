@@ -104,7 +104,7 @@ Written in CSafe (`lib/`, 1,617 lines), except for a few built-ins of the compil
 | Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `sorted_by`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Closable`, `Mutex`, `Atomic`, `Task`, `Channel`, `Py` |
 | Lists | `push`, `pop`, `insert`, `remove_at`, `clear`, `sort`, `sort_by` (stable, by a key of any ordered type), `reverse`, `contains`, `index_of`, `first`, `last`, `min`, `max`, `min_by`, `max_by`, `map`, `filter`, `reduce`, `sum`, `join` |
 | Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes`, `char_at`, `repeat` (and `s * n`), `pad_left`, `pad_right`, `lines`, `is_empty` |
-| Maps and sets | `get`, `remove`, `contains`, `clear`, `keys`, `values`; `add`, `items` |
+| Maps and sets | Maps: `get`, `remove`, `contains`, `clear`, and `keys`, `values` and `items` (the pairs), as lists in the order the keys were added; sets: `add`, `remove`, `contains`, `clear`, `items` |
 | `math` | `pi`, `e`, roots, powers, trigonometry, logarithms, rounding |
 | `fs` | `read_file`, `write_file`, `append_file`, `read_lines`, `read_bytes`, `write_bytes`, `list_dir`, `make_dir`, `file_exists`, `remove`, each giving a `Result`; `open` gives a `File` (`read_line`, `lines`, `read`, `read_all`, `read_bytes`, `read_all_bytes`, `write`, `write_bytes`, `flush`, `seek`, `position`, `close`); errors give the system's reason |
 | `process` | `run` (status, output and error output, with no shell); `start` gives a `Process` to talk to, closed by `using` |

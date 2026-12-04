@@ -525,6 +525,14 @@ V[] map_values[K, V](map[K, V] m) {
     return out;
 }
 
+(K, V)[] map_items[K, V](map[K, V] m) {
+    (K, V)[] out = [];
+    for k, v in m {
+        out.push((k, v));
+    }
+    return out;
+}
+
 T[] set_items(set[T] s) {
     T[] out = [];
     for x in s {

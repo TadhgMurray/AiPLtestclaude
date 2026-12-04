@@ -1,0 +1,12 @@
+["ada", "alan", "grace"]
+[37, 41, 85]
+[("ada", 37), ("alan", 41), ("grace", 85)]
+ada is 37
+alan is 41
+grace is 85
+("grace", 85)
+[("ada", 37), ("grace", 85)]
+[]
+0
+['b', 'a', 'c']
+['a', 'b', 'c']

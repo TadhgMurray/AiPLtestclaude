@@ -386,8 +386,10 @@ A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates
 | `k in m`, `v in s` | Whether present | |
 | `len(m)`, `len(s)` | Number of entries | |
 | `s.add(v);`, `s.remove(v);` | Add or remove a set element | |
+| `m.keys()`, `m.values()`, `m.items()` | Lists of the keys, the values, and the pairs `(k, v)` | |
+| `s.items()` | A list of the elements | |
 
-Going through a map or set with `for` visits entries in the order they were first added. The order is the same on every run.
+Going through a map or set with `for`, and the lists that `keys()`, `values()` and `items()` give, visit entries in the order they were first added; a new value for a key keeps the key's place. The order is the same on every run.
 
 ### 4.6 Tuples
 
@@ -2251,7 +2253,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 
 **Map and set methods**
 
-`get(k)`, `remove(k)`, `contains(k)`, `clear()`, `keys()`, `values()` on maps; `add(v)`, `remove(v)`, `contains(v)`, `clear()`, `items()` on sets.
+`get(k)`, `remove(k)`, `contains(k)`, `clear()`, `keys()`, `values()`, `items()` on maps; `add(v)`, `remove(v)`, `contains(v)`, `clear()`, `items()` on sets. `keys()`, `values()` and `items()` give lists, in the order of [4.5](#45-maps-and-sets): `items()` of a map gives its pairs `(k, v)`, of a set its elements. (The `items()` of a type of the program that lists `Iterable` gives a stream instead, which `for` goes through ([5.8](#58-operators-for-your-own-types)).)
 
 **Modules**
 
