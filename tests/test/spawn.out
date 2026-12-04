@@ -1,0 +1,19 @@
+ok      spawn and join
+ok      a channel between two threads
+ok      a stop in a spawned task
+FAILED  a task that stops fails the test
+    spawn.csafe:17:38: stop: index 2 is out of range for a list of length 2
+       |
+    17 | int pick(int[] xs, int i) { return xs[i]; }
+       |                                    ~~^~~
+    spawn.csafe:40:21: note: spawned from `test "a task that stops fails the test"`
+       |
+    40 |     fixed t = spawn pick([1, 2], 2);
+       |                     ^^^^~~~~~~~~~~~
+FAILED  every thread waits
+    spawn.csafe:48:5: stop: every thread is waiting, so none can go on: this one waits for a value from the channel
+       |
+    48 |     for x in ch { sum += x; }
+       |     ^^^
+ok      squares on other threads (100 inputs)
+4 passed, 2 failed

@@ -1,0 +1,17 @@
+// 11.8, 13.6, 13.7: when every thread waits for another, none can go on. The run time sees it
+// and stops the program; the first thread reports, at the place where it waits.
+void relay(Channel[int] from, Channel[int] to) {
+    for x in from { to.send(x + 1); }
+    to.close();
+}
+
+void main() {
+    fixed a = Channel[int](1);
+    fixed b = Channel[int](1);
+    spawn relay(a, b);
+    a.send(1);
+    print(b.receive());
+    // `a` is never closed, so `relay` waits for more, and nothing more comes to `b`
+    print(b.receive()); // STOP
+    print("not reached");
+}

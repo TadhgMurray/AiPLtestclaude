@@ -1595,12 +1595,14 @@ static void intr_x(CExpr *e, VL *dst) {
         arg_val(&A, a[0]->type, c[0]);
         if (et == t_void) {
             arg_imm(&A, 0);
+            arg_imm(&A, loc);
             call_rt("csn_task_join", &A, NULL);
             run_post(&q, NULL);
             return;
         }
         VL r = dst ? *dst : tmp_for(et);
         arg_ptr(&A, r);
+        arg_imm(&A, loc);
         call_rt("csn_task_join", &A, NULL);
         if (vc(et) != VC_AGG) load_v(r, et);
         run_post(&q, et);
@@ -1637,6 +1639,7 @@ static void intr_x(CExpr *e, VL *dst) {
             arg_val(&A, a[0]->type, c[0]);
             arg_ptr(&A, r);
             arg_imm(&A, e->op == I_CHAN_RECEIVE);
+            arg_imm(&A, loc);
             call_rt("csn_chan_receive", &A, t_bool);
             load_int(RAX, r, t_int);
         } else {
@@ -1645,6 +1648,7 @@ static void intr_x(CExpr *e, VL *dst) {
             arg_val(&A, a[0]->type, c[0]);
             arg_ptr(&A, lplus(d, L(ot)->voff));
             arg_imm(&A, e->op == I_CHAN_RECEIVE);
+            arg_imm(&A, loc);
             call_rt("csn_chan_receive", &A, t_bool);
             x_store(lmem(d, R10), RAX, 1);
         }

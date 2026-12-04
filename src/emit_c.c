@@ -1904,10 +1904,10 @@ static char *intr_x(CExpr *e) {
     }
     case I_TASK_JOIN: {
         borrow_all(a, 1, c, &q);
-        if (e->type == t_void) return wrap(t_void, &q, xfmt("cs_task_join(%s, NULL)", c[0]));
+        if (e->type == t_void) return wrap(t_void, &q, xfmt("cs_task_join(%s, NULL, %d)", c[0], loc));
         char *r = tmpn();
         sb_printf(&q.pre, "%s %s; ", ctype(e->type), r);
-        return wrap(e->type, &q, xfmt("(cs_task_join(%s, &%s), %s)", c[0], r, r));
+        return wrap(e->type, &q, xfmt("(cs_task_join(%s, &%s, %d), %s)", c[0], r, loc, r));
     }
     case I_CHAN_NEW:
         borrow_all(a, 1, c, &q);
@@ -1926,10 +1926,10 @@ static char *intr_x(CExpr *e) {
         borrow_all(a, 1, c, &q);
         if (type_opt_is_pointer(ot)) {
             sb_printf(&q.pre, "%s %s = NULL; ", ctype(ot), r);
-            return wrap(ot, &q, xfmt("(cs_chan_receive(%s, &%s, %s), %s)", c[0], r, w, r));
+            return wrap(ot, &q, xfmt("(cs_chan_receive(%s, &%s, %s, %d), %s)", c[0], r, w, loc, r));
         }
         sb_printf(&q.pre, "%s %s = {0}; ", ctype(ot), r);
-        return wrap(ot, &q, xfmt("(%s.has = cs_chan_receive(%s, &%s.v, %s), %s)", r, c[0], r, w, r));
+        return wrap(ot, &q, xfmt("(%s.has = cs_chan_receive(%s, &%s.v, %s, %d), %s)", r, c[0], r, w, loc, r));
     }
     case I_CHAN_CLOSE:
         borrow_all(a, 1, c, &q);

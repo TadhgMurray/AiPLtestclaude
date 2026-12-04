@@ -1,0 +1,5 @@
+x_channel_all_waiting.csafe:9:8: stop: every thread is waiting, so none can go on: this one waits for room in the channel
+  |
+9 |     ch.send("four"); // STOP
+  |     ~~~^^^^~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

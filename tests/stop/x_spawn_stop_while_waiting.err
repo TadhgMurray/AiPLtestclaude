@@ -1,0 +1,5 @@
+x_spawn_stop_while_waiting.csafe:4:18: stop: division of 60 by zero
+  |
+4 |     return total / people; // STOP
+  |            ~~~~~~^~~~~~~~
+  = help: build with `--trace` to see the calls that led here

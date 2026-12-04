@@ -1,0 +1,20 @@
+// 11.8, 13.6: a task that stops ends the whole program, also while the first thread is waiting
+// for a value that the task was to send.
+int share(int total, int people) {
+    return total / people; // STOP
+}
+
+void serve(Channel[int] asks, Channel[int] answers) {
+    for people in asks { answers.send(share(60, people)); }
+}
+
+void main() {
+    fixed asks = Channel[int](1);
+    fixed answers = Channel[int](1);
+    spawn serve(asks, answers);
+    for people in [1, 2, 0, 3] {
+        asks.send(people);
+        print(answers.receive());
+    }
+    print("not reached");
+}

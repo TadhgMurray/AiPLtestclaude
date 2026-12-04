@@ -1,0 +1,2 @@
+stop: every thread is waiting, so none can go on: `main` has returned and waits for the tasks it spawned
+  = help: build with `--trace` to see the calls that led here

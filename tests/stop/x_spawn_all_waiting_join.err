@@ -1,0 +1,5 @@
+x_spawn_all_waiting_join.csafe:14:14: stop: every thread is waiting, so none can go on: this one waits for the task to finish
+   |
+14 |     print(t1.join() + t2.join()); // STOP
+   |           ~~~^^^^~~
+   = help: build with `--trace` to see the calls that led here

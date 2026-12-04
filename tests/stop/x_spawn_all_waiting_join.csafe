@@ -1,0 +1,15 @@
+// 11.8, 13.6: two tasks that each wait for the other, and a first thread that waits for them.
+int pass_on(Channel[int] from, Channel[int] to) {
+    fixed x = from.receive() ?? 0;
+    to.send(x + 1);
+    return x;
+}
+
+void main() {
+    fixed a = Channel[int](1);
+    fixed b = Channel[int](1);
+    fixed t1 = spawn pass_on(a, b);
+    fixed t2 = spawn pass_on(b, a);
+    print("started");
+    print(t1.join() + t2.join()); // STOP
+}

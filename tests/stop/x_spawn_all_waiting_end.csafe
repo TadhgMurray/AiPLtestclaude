@@ -1,0 +1,13 @@
+// 11.8, 13.6: when `main` returns, the program waits for the tasks it spawned. A task that waits
+// for a value nobody will send would keep it waiting for ever: the program stops instead.
+void echo(Channel[string] lines) {
+    for s in lines { print(s); }
+}
+
+void main() {
+    fixed lines = Channel[string](4);
+    spawn echo(lines);
+    lines.send("one");
+    lines.send("two");
+    // no `lines.close()`
+}

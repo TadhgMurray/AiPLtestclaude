@@ -1,0 +1,9 @@
+x_spawn_stop_while_waiting_trace.csafe:5:18: stop: division of 60 by zero
+  |
+5 |     return total / people; // STOP
+  |            ~~~~~~^~~~~~~~
+x_spawn_stop_while_waiting_trace.csafe:9:39: note: called from `serve`
+  |
+9 |     for people in asks { answers.send(share(60, people)); }
+  |                                       ^^^^^~~~~~~~~~~~~
+x_spawn_stop_while_waiting_trace.csafe:15:11: note: spawned from `main`

@@ -539,11 +539,11 @@ CSN cs_weak *csn_weak_of(cs_obj *o) { return cs_weak_of(o); }
 CSN void csn_spawn(cs_closure *run, int loc) { cs_spawn_task(run, loc); }
 CSN cs_task *csn_task_new(const cs_tdesc *td) { return cs_task_new(td); }
 CSN void csn_task_put(cs_task *t, const void *value) { cs_task_put(t, value); }
-CSN void csn_task_join(cs_task *t, void *out) { cs_task_join(t, out); }
+CSN void csn_task_join(cs_task *t, void *out, int loc) { cs_task_join(t, out, loc); }
 CSN void csn_task_free(cs_task *t) { cs_task_free(t); }
 CSN cs_chan *csn_chan_new(int64_t cap, const cs_tdesc *td, int loc) { return cs_chan_new(cap, td, loc); }
 CSN void csn_chan_send(cs_chan *c, const void *value, int loc) { cs_chan_send(c, value, loc); }
-CSN bool csn_chan_receive(cs_chan *c, void *out, int wait) { return cs_chan_receive(c, out, wait != 0); }
+CSN bool csn_chan_receive(cs_chan *c, void *out, int wait, int loc) { return cs_chan_receive(c, out, wait != 0, loc); }
 CSN void csn_chan_close(cs_chan *c, int loc) { cs_chan_close(c, loc); }
 CSN void csn_chan_free(cs_chan *c) { cs_chan_free(c); }
 CSN cs_obj *csn_weak_get(cs_weak *w) { return cs_weak_get(w); }

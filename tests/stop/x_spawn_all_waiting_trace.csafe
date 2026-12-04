@@ -1,0 +1,21 @@
+// FLAGS: --trace
+// 11.8, 13.6: with `--trace`, the report of threads that all wait lists the calls of the first
+// thread, which reports.
+int ask(Channel[int] questions, Channel[int] answers, int q) {
+    questions.send(q);
+    return answers.receive() ?? -1; // STOP
+}
+
+void answer(Channel[int] questions, Channel[int] answers) {
+    // answers only the first question
+    fixed q = questions.receive() ?? 0;
+    answers.send(q * q);
+}
+
+void main() {
+    fixed questions = Channel[int](1);
+    fixed answers = Channel[int](1);
+    spawn answer(questions, answers);
+    print(ask(questions, answers, 7));
+    print(ask(questions, answers, 8));
+}

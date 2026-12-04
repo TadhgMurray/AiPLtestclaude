@@ -1,0 +1,55 @@
+// 17.6, 13.6: tests may spawn. A stop in a spawned task fails the test, or passes one marked
+// `stops`; threads that all wait are reported like any other stop.
+// EXIT: 1
+
+int square(int x) { return x * x; }
+
+void produce(Channel[int] out, int n) {
+    for i in 0..n { out.send(i); }
+    out.close();
+}
+
+// sends n values, and never says that it is done
+void send_some(Channel[int] out, int n) {
+    for i in 0..n { out.send(i); }
+}
+
+int pick(int[] xs, int i) { return xs[i]; }
+
+void main() { }
+
+test "spawn and join" {
+    fixed t = spawn square(7);
+    check (t.join() == 49);
+}
+
+test "a channel between two threads" {
+    fixed ch = Channel[int](2);
+    spawn produce(ch, 5);
+    int sum = 0;
+    for x in ch { sum += x; }
+    check (sum == 10);
+}
+
+test "a stop in a spawned task" stops "out of range" {
+    fixed t = spawn pick([1, 2], 5);
+    print(t.join());
+}
+
+test "a task that stops fails the test" {
+    fixed t = spawn pick([1, 2], 2);
+    check (t.join() == 2);
+}
+
+test "every thread waits" {
+    fixed ch = Channel[int](1);
+    spawn send_some(ch, 2);
+    int sum = 0;
+    for x in ch { sum += x; }
+    check (sum == 1);
+}
+
+test "squares on other threads" for (int n) {
+    fixed t = spawn square(n);
+    check (t.join() == n * n);
+}

@@ -1,0 +1,8 @@
+x_spawn_all_waiting_trace.csafe:6:20: stop: every thread is waiting, so none can go on: this one waits for a value from the channel
+  |
+6 |     return answers.receive() ?? -1; // STOP
+  |            ~~~~~~~~^^^^^^^~~
+x_spawn_all_waiting_trace.csafe:20:11: note: called from `main`
+   |
+20 |     print(ask(questions, answers, 8));
+   |           ^^^~~~~~~~~~~~~~~~~~~~~~~~

@@ -1,0 +1,5 @@
+x_spawn_all_waiting.csafe:15:13: stop: every thread is waiting, so none can go on: this one waits for a value from the channel
+   |
+15 |     print(b.receive()); // STOP
+   |           ~~^^^^^^^~~
+   = help: build with `--trace` to see the calls that led here

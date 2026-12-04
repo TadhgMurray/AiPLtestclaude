@@ -1,0 +1,11 @@
+// 11.8, 13.7: with one thread, sending to a full channel waits for a receiver that cannot come.
+void main() {
+    fixed ch = Channel[string](2);
+    ch.send("one");
+    ch.send("two");
+    print(ch.try_receive());
+    ch.send("three");
+    print("full");
+    ch.send("four"); // STOP
+    print("not reached");
+}
