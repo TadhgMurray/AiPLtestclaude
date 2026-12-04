@@ -770,12 +770,17 @@ static Pat *parse_pattern_primary(Parser *p) {
     switch (t->kind) {
     case T_IDENT:
         if (peekn(p, 1)->kind == T_DOT && peekn(p, 2)->kind == T_TYPENAME) {
-            // module.Case(...)
+            // module.Case(...) or module.Enum.Case(...)
             Pat *q = mk_pat(P_CASE, loc);
             q->qual = t->text;
             p->pos += 2;
             q->name = cur(p)->text;
             p->pos++;
+            if (at(p, T_DOT) && peekn(p, 1)->kind == T_TYPENAME) {
+                q->qual = intern(xfmt("%s.%s", t->text, q->name));
+                q->name = peekn(p, 1)->text;
+                p->pos += 2;
+            }
             if (accept(p, T_LPAREN)) {
                 VEC(Pat *) v = {0};
                 if (!at(p, T_RPAREN)) { do { vec_push(v, parse_pattern(p)); } while (accept(p, T_COMMA)); }

@@ -146,8 +146,10 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         }
         TypeDecl *d = t->decl;
         if (p->qual && p->qual != d->name) {
-            Sym *ms = mod_lookup(ctx->mod, p->qual);
-            if (!ms || ms->kind != SYM_MODULE || ms->module != d->module) {
+            // `module.Case` or `module.Enum.Case`
+            const char *dot = strrchr(p->qual, '.');
+            Sym *ms = mod_lookup(ctx->mod, dot ? intern_n(p->qual, (size_t)(dot - p->qual)) : p->qual);
+            if (!ms || ms->kind != SYM_MODULE || ms->module != d->module || (dot && strcmp(dot + 1, d->name) != 0)) {
                 error_at(loc, "the value being matched is `%s`, not `%s`", type_str(t), p->qual);
                 return fail_pat(t, loc);
             }

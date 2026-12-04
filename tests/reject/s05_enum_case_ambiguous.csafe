@@ -1,0 +1,11 @@
+// Breaks 5.2: a bare case that two enums known here have is ambiguous where the type wanted
+// does not decide; the error says how to write each.
+import Json from json;
+
+enum Reading { Null, Value(int n) }
+
+void main() {
+    fixed Reading r = Null;      // the type wanted decides
+    print(r);
+    print(Null); // ERROR
+}

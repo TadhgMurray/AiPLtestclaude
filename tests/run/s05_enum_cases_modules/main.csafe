@@ -1,0 +1,42 @@
+// 5.2 and 14: the cases of an enum of another module. `Enum.Case` works wherever a value of
+// that enum is wanted and in patterns; `module.Case` and `module.Enum.Case` work everywhere;
+// a bare case works when the type wanted, or the one enum known here by name, decides it.
+import lights;
+import Fan from lights;
+import json;
+
+lights.Lamp brightest(lights.Lamp[] ls) {
+    lights.Lamp best = Lamp.Off;                // the type wanted is `Lamp`
+    for l in ls {
+        case (l) {
+            | Lamp.On(n) => if (!(best is lights.Lamp.On(b)) || n > b) { best = l; }
+            | lights.Off => {}
+        }
+    }
+    return best;
+}
+
+string fan_text(Fan f) {
+    | Fan.Off => return "still";
+    | Slow => return "slow";
+    | lights.Fan.Fast => return "fast";
+}
+
+void main() {
+    print(lights.lamp_text(brightest([lights.Lamp.On(2), Lamp.On(7), lights.Lamp.Off])));
+    print(lights.lamp_text(brightest([])));
+    print(fan_text(Slow));                      // `Fan` is known here by name, and only it has `Slow`
+    print(fan_text(Fan.Off));
+    print(fan_text(lights.Fan.Fast));
+    fixed lights.Lamp dim = On(1);              // the type wanted decides
+    print(dim);
+    print(dim == lights.Lamp.On(1));
+
+    fixed json.Json doc = json.Json.Arr([Json.Int(1), json.Null, Json.Str("x")]);
+    print(json.to_text(doc));
+    case (doc) {
+        | Json.Arr(items) => print(len(items));
+        | _ => print("not a list");
+    }
+    print(doc is json.Json.Arr(_));
+}

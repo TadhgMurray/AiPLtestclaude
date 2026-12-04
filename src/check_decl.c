@@ -1486,70 +1486,154 @@ bool type_opt_is_pointer(Type *t) {
     }
 }
 
-// Find the enum case called `name`. With `qual`, look only in that enum (or module).
+// The public enums of a module that have a case `name`: how many, and the first.
+static int module_cases(Module *mod, const char *name, TypeDecl **found, int *fidx) {
+    int count = 0;
+    ModScope *sc = mod->scope;
+    for (int k = 0; k < sc->syms.len; k++) {
+        Sym *e = &sc->syms.data[k];
+        if (e->kind != SYM_TYPE || e->type->kind != D_ENUM || e->is_private || e->imported) continue;
+        for (int i = 0; i < e->type->ncases; i++)
+            if (e->type->cases[i].name == name && count++ == 0) { *found = e->type; *fidx = i; }
+    }
+    return count;
+}
+
+// How a case of `d` is written in the module `m`: `Enum.Case` when the enum is known there by its
+// name, else `module.Enum.Case` through an import of its module.
+static const char *case_written(Module *m, TypeDecl *d, const char *name) {
+    Sym *s = mod_lookup(m, d->name);
+    if (s && s->kind == SYM_TYPE && s->type == d) return xfmt("`%s.%s`", d->name, name);
+    ModScope *sc = m->scope;
+    for (int k = 0; k < sc->syms.len; k++) {
+        Sym *e = &sc->syms.data[k];
+        if (e->kind == SYM_MODULE && e->module == d->module) return xfmt("`%s.%s.%s`", e->name, d->name, name);
+    }
+    return xfmt("`%s.%s`", d->name, name);
+}
+
+// Find the enum case called `name`. With `qual`, look only in that enum, in that module, or in
+// that enum of that module (`json.Json`).
 bool find_case(Module *m, const char *name, const char *qual, Type *expected, TypeDecl **decl, int *idx, Loc loc, bool quiet) {
     if (expected && expected->kind == TY_OPT) expected = expected->elem;
     if (qual) {
-        Sym *s = mod_lookup(m, qual);
+        const char *dot = strrchr(qual, '.');
+        Sym *s;
+        if (dot) {
+            const char *mname = intern_n(qual, (size_t)(dot - qual));
+            Sym *ms = mod_lookup(m, mname);
+            if (!ms || ms->kind != SYM_MODULE) {
+                if (!quiet) error_at(loc, "`%s` is not an imported module", mname);
+                return false;
+            }
+            s = mod_lookup_own(ms->module, intern(dot + 1));
+            if (!s || s->kind != SYM_TYPE || s->type->kind != D_ENUM || s->is_private || s->imported) {
+                if (!quiet) error_at(loc, "the module `%s` has no enum named `%s`", mname, dot + 1);
+                return false;
+            }
+        } else {
+            s = mod_lookup(m, qual);
+            // `Json.Null` where a `Json` is wanted: the enum need not be known here by its name
+            if (!(s && s->kind == SYM_TYPE) && expected && expected->kind == TY_ENUM && expected->decl->name == qual)
+                for (int i = 0; i < expected->decl->ncases; i++)
+                    if (expected->decl->cases[i].name == name) { *decl = expected->decl; *idx = i; return true; }
+        }
         if (s && s->kind == SYM_TYPE && s->type->kind == D_ENUM) {
             for (int i = 0; i < s->type->ncases; i++)
                 if (s->type->cases[i].name == name) { *decl = s->type; *idx = i; return true; }
             if (!quiet) {
                 near_start(name);
                 for (int i = 0; i < s->type->ncases; i++) near_try(s->type->cases[i].name);
-                error_at(loc, "the enum `%s` has no case `%s`%s", qual, name, near_help());
-                note_at(s->type->loc, "`%s` is declared here", qual);
+                error_at(loc, "the enum `%s` has no case `%s`%s", s->type->name, name, near_help());
+                note_at(s->type->loc, "`%s` is declared here", s->type->name);
             }
             return false;
         }
         if (s && s->kind == SYM_MODULE) {
-            ModScope *sc = s->module->scope;
-            for (int k = 0; k < sc->syms.len; k++) {
-                Sym *e = &sc->syms.data[k];
-                if (e->kind != SYM_TYPE || e->type->kind != D_ENUM || e->is_private || e->imported) continue;
-                for (int i = 0; i < e->type->ncases; i++)
-                    if (e->type->cases[i].name == name) { *decl = e->type; *idx = i; return true; }
+            int n = module_cases(s->module, name, decl, idx);
+            if (n == 1) return true;
+            if (!quiet) {
+                if (n > 1) error_at(loc, "more than one enum of the module `%s` has a case `%s`\nhelp: say which enum is meant, as in `%s.%s.%s`", qual, name, qual, (*decl)->name, name);
+                else error_at(loc, "the module `%s` has no enum case `%s`", qual, name);
             }
-            if (!quiet) error_at(loc, "the module `%s` has no enum case `%s`", qual, name);
             return false;
         }
-        if (!quiet) error_at(loc, "`%s` is neither an enum nor an imported module", qual);
+        if (!quiet) {
+            // an enum of that name in a module imported here
+            const char *help = "";
+            ModScope *sc = m->scope;
+            for (int k = 0; k < sc->syms.len && !help[0]; k++) {
+                Sym *ms = &sc->syms.data[k];
+                if (ms->kind != SYM_MODULE) continue;
+                Sym *e = mod_lookup_own(ms->module, qual);
+                if (e && e->kind == SYM_TYPE && e->type->kind == D_ENUM && !e->is_private && !e->imported)
+                    help = xfmt("\nhelp: `%s` is an enum of the module `%s`: write `%s.%s.%s`, or bring the enum in with `import %s from %s;`",
+                                qual, ms->name, ms->name, qual, name, qual, ms->name);
+            }
+            error_at(loc, "`%s` is neither an enum nor an imported module%s", qual, help);
+        }
         return false;
     }
     if (expected && expected->kind == TY_ENUM) {
         for (int i = 0; i < expected->decl->ncases; i++)
             if (expected->decl->cases[i].name == name) { *decl = expected->decl; *idx = i; return true; }
     }
-    TypeDecl *found = NULL;
+    // the enums known here by their names: this module's, those imported by name, and the prelude's
+    TypeDecl *found[8];
     int fidx = -1, count = 0;
     for (int pass = 0; pass < 2; pass++) {
         Module *mm = pass == 0 ? m : prelude;
-        if (!mm || (pass == 1 && (m == prelude || found))) continue;
+        if (!mm || (pass == 1 && (m == prelude || count))) continue;
         ModScope *sc = mm->scope;
         for (int k = 0; k < sc->syms.len; k++) {
             Sym *e = &sc->syms.data[k];
             if (e->kind != SYM_TYPE || e->type->kind != D_ENUM) continue;
             if (pass == 1 && e->is_private) continue;
             for (int i = 0; i < e->type->ncases; i++) {
-                if (e->type->cases[i].name == name) {
-                    if (found != e->type) count++;
-                    found = e->type;
-                    fidx = i;
-                }
+                if (e->type->cases[i].name != name) continue;
+                bool seen = false;
+                for (int j = 0; j < count && j < 8; j++) if (found[j] == e->type) seen = true;
+                if (seen) continue;
+                if (count < 8) found[count] = e->type;
+                count++;
+                fidx = i;
             }
         }
     }
-    if (count == 1) { *decl = found; *idx = fidx; return true; }
-    if (!quiet) {
-        if (count > 1) error_at(loc, "more than one enum has a case `%s`\nhelp: say which enum is meant, as in `%s.%s`", name, found->name, name);
-        else {
-            near_start(name);
-            near_cases(m);
-            near_syms(m, 2, false);
-            near_word("none"); near_word("true"); near_word("false");
-            error_at(loc, "there is no enum case or type named `%s`%s", name, near_help());
+    if (count == 1) { *decl = found[0]; *idx = fidx; return true; }
+    if (quiet) return false;
+    if (count > 1) {
+        int n = count < 8 ? count : 8;
+        SB names = {0}, forms = {0};
+        for (int j = 0; j < n; j++) {
+            const char *sep = j == 0 ? "" : j + 1 < n ? ", " : " and ";
+            sb_printf(&names, "%s`%s`", sep, found[j]->name);
+            sb_printf(&forms, "%s%s", j == 0 ? "" : j + 1 < n ? ", " : " or ", case_written(m, found[j], name));
         }
+        error_at(loc, "more than one enum has a case `%s`: %s\nhelp: say which enum is meant: %s", name, sb_str(&names), sb_str(&forms));
+        return false;
     }
+    // a case of an enum in a module imported here: it is written with the module's name
+    const char *help = "";
+    ModScope *sc = m->scope;
+    for (int k = 0; k < sc->syms.len && !help[0]; k++) {
+        Sym *ms = &sc->syms.data[k];
+        TypeDecl *d = NULL;
+        int i = 0;
+        if (ms->kind != SYM_MODULE) continue;
+        int n = module_cases(ms->module, name, &d, &i);
+        if (n == 1) help = xfmt("\nhelp: `%s` is a case of `%s` in the module `%s`: write `%s.%s`", name, d->name, ms->name, ms->name, name);
+        else if (n > 1) help = xfmt("\nhelp: more than one enum of the module `%s` has a case `%s`: write it with the enum's name, as in `%s.%s.%s`", ms->name, name, ms->name, d->name, name);
+    }
+    if (help[0]) {
+        error_at(loc, "there is no enum case named `%s` here%s", name, help);
+        return false;
+    }
+    near_start(name);
+    near_cases(m);
+    near_syms(m, 2, false);
+    near_word("none"); near_word("true"); near_word("false");
+    error_at(loc, "there is no enum case or type named `%s`%s", name, near_help());
     return false;
 }
 

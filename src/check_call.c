@@ -886,6 +886,12 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
     if (e->kind == E_FIELD) {
         if (e->a->kind == E_TYPENAME) { qual = e->a->name; qt = e->a->targs; nqt = e->a->ntargs; }
         else if (e->a->kind == E_IDENT) qual = e->a->name;
+        else if (e->a->kind == E_FIELD && e->a->op == 1 && e->a->a->kind == E_IDENT) {
+            // module.Enum.Case
+            qual = intern(xfmt("%s.%s", e->a->a->name, e->a->name));
+            qt = e->a->targs;
+            nqt = e->a->ntargs;
+        }
         else { error_at(loc, "`%s` is not something that can follow `.` here", name); return ce_error(loc); }
     } else {
         qt = e->targs;
@@ -1533,6 +1539,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
         }
         if (base->kind == E_TYPENAME && callee->op == 1) {
             return construct_case(ctx, name, base->name, base->targs, base->ntargs, e->items, e->nitems, true, expected, loc);
+        }
+        if (base->kind == E_FIELD && base->op == 1 && callee->op == 1 && base->a->kind == E_IDENT && !lookup_local(ctx, base->a->name, NULL)) {
+            // module.Enum.Case(...)
+            Sym *ms = mod_lookup(ctx->mod, base->a->name);
+            if (ms && ms->kind == SYM_MODULE)
+                return construct_case(ctx, name, intern(xfmt("%s.%s", base->a->name, base->name)), base->targs, base->ntargs, e->items, e->nitems, true, expected, loc);
         }
         if (base->kind == E_IDENT && !lookup_local(ctx, base->name, NULL)) {
             bool is_field = false;

@@ -1,0 +1,7 @@
+s14_enum_case_module.csafe:9:16: error: there is no enum case named `Bool` here
+  |
+9 |     fixed no = Bool(false); // ERROR
+  |                ^^^^~~~~~~~
+  = help: `Bool` is a case of `Json` in the module `json`: write `json.Bool`
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+s05_enum_case_ambiguous.csafe:10:11: error: more than one enum has a case `Null`: `Reading` and `Json`
+   |
+10 |     print(Null); // ERROR
+   |           ^^^^
+   = help: say which enum is meant: `Reading.Null` or `Json.Null`
+
+csafe: 1 error

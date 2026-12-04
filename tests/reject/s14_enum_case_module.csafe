@@ -1,0 +1,11 @@
+// Breaks 14: a case of an enum of an imported module is written with the module's name where
+// the type wanted does not say which enum it is.
+import json;
+
+void main() {
+    fixed json.Json yes = Bool(true);      // the type wanted decides
+    print(json.to_text(yes));
+    print(json.to_text(Bool(false)));      // and so does the parameter
+    fixed no = Bool(false); // ERROR
+    print(no);
+}

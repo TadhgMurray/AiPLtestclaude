@@ -1927,7 +1927,11 @@ static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
         return r;
     }
     case E_CALL: return check_call(ctx, e, expected);
-    case E_FIELD: case E_TUPLE_FIELD: case E_INDEX: return place_expr(ctx, e, false);
+    case E_FIELD:
+        // `Enum.Case`, `module.Case`, `module.Enum.Case`: the type wanted can tell which enum
+        if (e->op == 1 && !(program_uses_python && py_starts_in(ctx, e->a))) return check_typename(ctx, e, expected);
+        return place_expr(ctx, e, false);
+    case E_TUPLE_FIELD: case E_INDEX: return place_expr(ctx, e, false);
     case E_SLICE: {
         CExpr *base = check_expr(ctx, e->a, NULL);
         if (base->type->kind == TY_ERROR) return base;

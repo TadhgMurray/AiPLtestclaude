@@ -567,7 +567,8 @@ Color c = Red;
 
 - An enum is a value.
 - The data in a case is only reachable through a pattern ([10](#10-patterns)), so it is impossible to read the radius of a `Rect`.
-- If two enums in scope have a case with the same name, write `Shape.Circle`.
+- A case can always be written with the name of its enum, `Shape.Circle`, also in a pattern. For an enum of another module, `geometry.Circle` names the case through the module, and `geometry.Shape.Circle` names it when that module has two enums with a case `Circle`. Where a `Shape` is wanted, `Shape.Circle` is enough even when `Shape` is not imported by name.
+- A bare case, `Circle`, is enough where the type wanted is the enum: a declared variable, a parameter, a return value, the other side of `==`, and every pattern. Elsewhere it is looked for among the enums known by name in the module: its own, those imported by name (`import Shape from geometry`) and the always-available ones. When exactly one of them has the case, that one is meant. When more than one has it, that is an error that shows how to write each; when none has it but an imported module does, the error shows the form with the module's name.
 
 **Methods.** An enum can contain functions, written after its cases, as in a struct. Inside them `this` is the value the method was called on. A method takes it apart with `case (this)`, and calls the other methods by name.
 
@@ -2130,6 +2131,7 @@ import net.http;                        // the file net/http.csafe
 - Modules are looked for next to the importing file, then in the standard library.
 - Modules may import each other in a cycle.
 - A name brought in with `from` that clashes with another visible name is an error.
+- A case of an enum of an imported module is written `geometry.Circle`, `geometry.Shape.Circle`, or bare where the type wanted is the enum ([5.2](#52-enums)).
 
 ---
 
