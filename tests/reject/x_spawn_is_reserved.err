@@ -1,7 +1,8 @@
-x_spawn_is_reserved.csafe:3:9: error: expected a name for the variable, but found `spawn`, which is a reserved word
+x_spawn_is_reserved.csafe:3:9: error: `spawn` is a reserved word, so it cannot be the name of a variable
   |
 3 |     int spawn = 3; // ERROR
   |         ^^^^^
+  = help: choose another name
 
 x_spawn_is_reserved.csafe:4:17: error: expected an expression, but found `;`
   |
