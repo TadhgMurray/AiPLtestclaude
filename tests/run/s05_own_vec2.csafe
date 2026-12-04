@@ -1,4 +1,4 @@
-// 5.7: a struct that lists `Add`, `Sub`, `Mul`, `Neg` and `Printable` gets `+`, `-`, `*`, unary `-` and its own text.
+// 5.8: a struct that lists `Add`, `Sub`, `Mul`, `Neg` and `Printable` gets `+`, `-`, `*`, unary `-` and its own text.
 struct Vec2 : Add, Sub, Mul, Neg, Printable {
     float x;
     float y;

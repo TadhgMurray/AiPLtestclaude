@@ -1,4 +1,4 @@
-// Breaks 5.7: an operator of a type is not an operator of its maybe-nothing type.
+// Breaks 5.8: an operator of a type is not an operator of its maybe-nothing type.
 struct Money : Add {
     int cents;
     Money add(Money other) {

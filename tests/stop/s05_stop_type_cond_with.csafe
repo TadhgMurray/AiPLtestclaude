@@ -1,0 +1,21 @@
+// 5.6 and 5.1: a changed copy of a value whose type has a condition is a value of the plain
+// type. It is tested again where it becomes a `Date`.
+struct YMD { int y; int m; int d; }
+type Date = YMD where value.m >= 1 && value.m <= 12;
+
+int month_letters(Date d) {
+    fixed names = ["", "Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec"];
+    return len(names[d.m]);
+}
+
+int twice(int n) { return n * 2; }
+
+void main() {
+    fixed a = Date{y: 2026, m: 3, d: 4};
+    print(month_letters(a));
+    fixed b = a with { m = twice(a.m) };
+    print(month_letters(b));
+    fixed c = b with { m = twice(b.m) + 2 };
+    print(c.m);
+    print(month_letters(c)); // STOP
+}

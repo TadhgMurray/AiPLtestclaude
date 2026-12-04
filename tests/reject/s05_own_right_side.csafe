@@ -1,4 +1,4 @@
-// Breaks 5.7: the right operand has the type the method takes. This `mul` takes a `float`, not a `Vec2`.
+// Breaks 5.8: the right operand has the type the method takes. This `mul` takes a `float`, not a `Vec2`.
 struct Vec2 : Mul {
     float x;
     float y;

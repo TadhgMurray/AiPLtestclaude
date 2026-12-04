@@ -1,4 +1,4 @@
-// Breaks 5.7: `set` takes the key that `get` takes and the value that `get` gives.
+// Breaks 5.8: `set` takes the key that `get` takes and the value that `get` gives.
 struct Row : Indexed {
     int[] cells;
     int get(int i) requires 0 <= i < len(cells) {

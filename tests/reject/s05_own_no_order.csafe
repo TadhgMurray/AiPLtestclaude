@@ -1,4 +1,4 @@
-// Breaks 5.7: a struct has no order until it lists `Ordered`.
+// Breaks 5.8: a struct has no order until it lists `Ordered`.
 struct Point {
     int x;
     int y;

@@ -1,4 +1,4 @@
-// Breaks 5.7: a type that lists `Ordered` must have the method `less`.
+// Breaks 5.8: a type that lists `Ordered` must have the method `less`.
 struct Money : Ordered { // ERROR
     int cents;
 }

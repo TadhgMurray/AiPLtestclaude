@@ -1,4 +1,4 @@
-// Breaks 5.7: a built-in interface is listed once.
+// Breaks 5.8: a built-in interface is listed once.
 struct Money : Add, Ordered, Add { // ERROR
     int cents;
     Money add(Money other) {

@@ -1,4 +1,4 @@
-// 5.7: `m[k] += v` through `Indexed` is `m.set(k, m.get(k) + v)`: the object and the key are worked out once.
+// 5.8: `m[k] += v` through `Indexed` is `m.set(k, m.get(k) + v)`: the object and the key are worked out once.
 // The values here are strings and lists, which have to be released at the right moments (`make leaks`).
 struct Tally : Indexed, Sized, Container, Printable {
     map[string, int] counts;

@@ -1,4 +1,4 @@
-// Breaks 5.7 and 9.4: `value[key]` needs a type that lists `Indexed`.
+// Breaks 5.8 and 9.4: `value[key]` needs a type that lists `Indexed`.
 class Bag {
     int[] cells;
     Bag() {

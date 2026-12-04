@@ -1,4 +1,4 @@
-// Breaks 5.7: `to_text` cannot put its own value in a text: that would be a call of `to_text` without end.
+// Breaks 5.8: `to_text` cannot put its own value in a text: that would be a call of `to_text` without end.
 struct Money : Printable {
     int cents;
     string to_text() {

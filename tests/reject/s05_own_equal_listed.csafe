@@ -1,4 +1,4 @@
-// Breaks 5.7: `Equal` and `Hashable` are never listed: `==` and hashing are automatic.
+// Breaks 5.8: `Equal` and `Hashable` are never listed: `==` and hashing are automatic.
 struct Point : Equal { // ERROR
     int x;
     int y;

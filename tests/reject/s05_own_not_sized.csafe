@@ -1,4 +1,4 @@
-// Breaks 5.7: a method named `len` does not give `len(value)` by itself; the type must list `Sized`.
+// Breaks 5.8: a method named `len` does not give `len(value)` by itself; the type must list `Sized`.
 struct Bag {
     int[] cells;
     int len() {

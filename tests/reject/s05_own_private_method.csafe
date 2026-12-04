@@ -1,4 +1,4 @@
-// Breaks 5.7: the method behind an operator is called from outside the type, so it cannot be `private`.
+// Breaks 5.8: the method behind an operator is called from outside the type, so it cannot be `private`.
 struct Money : Printable {
     int cents;
     private string to_text() { // ERROR

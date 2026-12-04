@@ -1,4 +1,4 @@
-// Breaks 5.7: the index of `m[k]` has the type that `get` takes.
+// Breaks 5.8: the index of `m[k]` has the type that `get` takes.
 struct Row : Indexed {
     int[] cells;
     int get(int i) requires 0 <= i < len(cells) {

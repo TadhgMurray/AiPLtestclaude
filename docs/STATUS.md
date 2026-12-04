@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 27,066 lines of C and
+and `strict` code must be proved in full. The compiler is 27,932 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 658 conformance tests pass in each of five set-ups: through C, natively, each of
+The 687 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (13 tests) cannot be built natively and are left out there.
 
@@ -56,7 +56,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Generics | On functions, structs, classes, enums, interfaces, with type arguments in `[ ]`: `Tree[int]`, `first[int](xs)`. In a signature a type named by one capital letter is a placeholder without being listed; bounds in `where`, as in `where T: Ordered`; one copy per type used | §5.5 |
 | Data types | Structs (values; changed copies with `p with { x = 3 }`), enums with data and methods (also recursive and generic, and providing interfaces), classes (shared; constructors, `Name()` when every field has a default, `private`, one parent, `override`, `super`), interfaces | §5.1–5.4 |
 | Named types | `type Meters = float;` is another name for the same type, also with placeholders (`type Grid[T] = map[(int, int), T];`). `type Index = int where value >= 0;` is a type with a condition: a conversion into it is proved, tested at run time, or an error (in `strict` code, or where the condition is certainly false); wherever it is read the condition is known; arithmetic gives the plain type; no cost at run time. On numbers, text, lists, maps, sets, tuples, optionals, structs and enums; not on classes or anything else that can change from elsewhere | §5.6 |
-| Operators for your own types | A struct, class or enum lists a built-in interface and has its method; the operator is a call of that method. `Ordered` (`less`: `<` `>` `<=` `>=`, `min`, `max`, `sort`, `sorted`), `Add` `Sub` `Mul` `Div` `Rem` `Neg`, `Indexed` (`get`, `set`: `m[k]`, `m[k] = v`, `m[k] += v`), `Iterable` (`items`: `for x in m`), `Sized` (`len`), `Container` (`contains`: `in`), `Printable` (`to_text`: `print`, `{x}`, `string(x)`). No overloading: the left side decides. A `requires` on the method is proved or tested at each use, and a stop names the place of the use | §5.7 |
+| Operators for your own types | A struct, class or enum lists a built-in interface and has its method; the operator is a call of that method. `Ordered` (`less`: `<` `>` `<=` `>=`, `min`, `max`, `sort`, `sorted`), `Add` `Sub` `Mul` `Div` `Rem` `Neg`, `Indexed` (`get`, `set`: `m[k]`, `m[k] = v`, `m[k] += v`), `Iterable` (`items`: `for x in m`), `Sized` (`len`), `Container` (`contains`: `in`), `Printable` (`to_text`: `print`, `{x}`, `string(x)`). No overloading: the left side decides. A `requires` on the method is proved or tested at each use, and a stop names the place of the use | §5.8 |
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result[T, E]` with `try`; a stop for what should never happen. A stop cannot be caught | §5.7, §11.8 |
 | Closing | `using (File f = …) { }` closes what it declares on every way out of the block (end, `return`, `break`, `continue`, `try`), in reverse order, by calls written where the block is left; types that must be closed provide `Closable`, and a local of such a type that nothing closes is warned about | §8.9, §5.4 |
@@ -90,7 +90,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 658: 209 programs that must run and print exactly their output, 263 that must be refused with exactly their message, 106 that must stop (47 with their whole report), 49 message tests, 20 proof reports, 9 files whose `csafe test` output is compared whole, 2 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 687: 217 programs that must run and print exactly their output, 276 that must be refused with exactly their message, 110 that must stop (50 with their whole report), 49 message tests, 23 proof reports, 9 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
 | Benchmarks | Eight programs, each in CSafe and C++ (`bench/run.sh`) |
 
@@ -143,7 +143,7 @@ allocation for every short string (`words`).
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
 | For arrays: a function that takes every length (the length as a placeholder); a length written as an expression (`float[rows * cols]`: name it with a `fixed` global); passing a big array by value without the copy (use `ref`); proving the length test of `T[N](xs)` away | Not built | SPEC §4.4.1, §21 |
-| Overloading (also of operators by the type of the right side, and operators other than those of §5.7), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
+| Overloading (also of operators by the type of the right side, and operators other than those of §5.8), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |

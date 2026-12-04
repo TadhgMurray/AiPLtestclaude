@@ -1,4 +1,4 @@
-// Breaks 5.7: unary `-` needs a type that lists `Neg`; `Sub` gives only the `-` between two values.
+// Breaks 5.8: unary `-` needs a type that lists `Neg`; `Sub` gives only the `-` between two values.
 struct Vec2 : Sub {
     float x;
     float y;

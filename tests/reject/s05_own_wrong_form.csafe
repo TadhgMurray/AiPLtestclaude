@@ -1,4 +1,4 @@
-// Breaks 5.7: `less` gives a `bool`; the three-way `int` of other languages is not its form.
+// Breaks 5.8: `less` gives a `bool`; the three-way `int` of other languages is not its form.
 struct Money : Ordered {
     int cents;
     int less(Money other) { // ERROR

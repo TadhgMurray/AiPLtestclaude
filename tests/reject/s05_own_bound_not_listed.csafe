@@ -1,4 +1,4 @@
-// Breaks 5.5 and 5.7: `where T: Add` takes a type of the program only if it lists `Add`.
+// Breaks 5.5 and 5.8: `where T: Add` takes a type of the program only if it lists `Add`.
 struct Money {
     int cents;
     Money add(Money other) {

@@ -1,4 +1,4 @@
-// Breaks 5.7: a built-in interface is listed by its name alone; the types come from the method.
+// Breaks 5.8: a built-in interface is listed by its name alone; the types come from the method.
 struct Row : Indexed[int, string] { // ERROR
     string[] cells;
     string get(int i) requires 0 <= i < len(cells) {

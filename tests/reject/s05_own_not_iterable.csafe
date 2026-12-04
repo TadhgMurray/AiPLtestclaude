@@ -1,4 +1,4 @@
-// Breaks 5.7 and 8.4: `for x in value` needs a type that lists `Iterable`.
+// Breaks 5.8 and 8.4: `for x in value` needs a type that lists `Iterable`.
 struct Bag {
     int[] cells;
 }

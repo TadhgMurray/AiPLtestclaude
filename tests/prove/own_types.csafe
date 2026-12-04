@@ -1,4 +1,4 @@
-// 5.7 and 11: an operator on a type of the program is a call of its method, so the `requires`
+// 5.8 and 11: an operator on a type of the program is a call of its method, so the `requires`
 // of the method is an obligation at each use: proved where the index is known, tested where not.
 struct Row : Indexed, Sized {
     int[] cells;

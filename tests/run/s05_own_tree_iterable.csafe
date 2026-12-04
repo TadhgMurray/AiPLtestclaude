@@ -1,4 +1,4 @@
-// 5.7: an enum that lists `Iterable`, `Sized`, `Container` and `Printable`: `for x in t`, comprehensions, `len(t)`, `x in t`.
+// 5.8: an enum that lists `Iterable`, `Sized`, `Container` and `Printable`: `for x in t`, comprehensions, `len(t)`, `x in t`.
 enum Tree : Iterable, Sized, Container, Printable {
     Leaf,
     Node(Tree left, string word, Tree right)

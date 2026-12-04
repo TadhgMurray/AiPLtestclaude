@@ -1,4 +1,4 @@
-// 5.7: a struct that lists `Ordered` gets `<`, `>`, `<=`, `>=`, and with them `min`, `max`, `sort` and `sorted`.
+// 5.8: a struct that lists `Ordered` gets `<`, `>`, `<=`, `>=`, and with them `min`, `max`, `sort` and `sorted`.
 struct Money : Ordered, Add, Printable {
     string currency;
     int cents;

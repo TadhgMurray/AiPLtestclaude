@@ -1,4 +1,4 @@
-// Breaks 5.5 and 5.7: asked of a placeholder, `Mul` means `T mul(T other)`. A `mul` that takes a `float` does not fit.
+// Breaks 5.5 and 5.8: asked of a placeholder, `Mul` means `T mul(T other)`. A `mul` that takes a `float` does not fit.
 struct Vec2 : Mul {
     float x;
     float y;

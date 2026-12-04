@@ -1,4 +1,4 @@
-// Breaks 5.7: `m[k]` on a type that lists `Indexed` is the value `get` gave, not a place inside `m`.
+// Breaks 5.8: `m[k]` on a type that lists `Indexed` is the value `get` gave, not a place inside `m`.
 struct Point {
     int x;
     int y;

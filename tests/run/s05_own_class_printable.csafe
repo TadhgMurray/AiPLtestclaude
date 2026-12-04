@@ -1,4 +1,4 @@
-// 5.7: a class that lists `Printable` or `Ordered` passes it on to the classes that extend it.
+// 5.8: a class that lists `Printable` or `Ordered` passes it on to the classes that extend it.
 // The method is an ordinary method: a class further down can override it.
 interface HasArea {
     float area();

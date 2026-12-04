@@ -172,7 +172,7 @@ i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 
 `from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
-A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.7](#57-operators-for-your-own-types)).
+A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)).
 
 ### 3.5 Literals
 
@@ -647,7 +647,7 @@ float total_area(HasArea[] things) {
 
 A class, struct or enum lists the interfaces it provides after `:`, as in `enum Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. An enum lists only interfaces there: it has no parent type.
 
-Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and enums provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.7](#57-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
+Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and enums provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.8](#58-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
 
 `Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or enum that lists it is what `using` takes ([8.9](#89-using)).
 
@@ -827,7 +827,7 @@ Result[int, string] read_number(string path) {
 
 A stop ([11.8](#118-stops)) is different: it means a bug or an exhausted resource, and it cannot be caught.
 
-### 5.7 Operators for your own types
+### 5.8 Operators for your own types
 
 A struct, class or enum can take part in the operators and the built-in functions. It lists a built-in interface after `:` and has the method that goes with it. The operator is then a call of that method.
 
@@ -1214,7 +1214,7 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for i in a..b by s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
 | `for c in text { }` | The characters of a string |
 | `for x in stream { }` | The values of a stream |
-| `for x in mine { }` | The values of `mine.items()`, for a type that lists `Iterable` ([5.7](#57-operators-for-your-own-types)); with two names the first counts from 0 |
+| `for x in mine { }` | The values of `mine.items()`, for a type that lists `Iterable` ([5.8](#58-operators-for-your-own-types)); with two names the first counts from 0 |
 | `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
 | `for ref x in xs { }` | The elements of a list or array, changeable in place |
 | `for (int i = 0; i < n; i++) { }` | C's classic form |
@@ -1362,13 +1362,13 @@ Differences from C:
 - `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
 - `c ? a : b` works out only the side it picks.
 
-**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or enum that lists the built-in interface for them ([5.7](#57-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `..`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
+**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or enum that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `..`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
 
 ### 9.2 Order of evaluation
 
 Operands and arguments are always worked out left to right. `&&` and `||` skip their right side when the left side already decides the answer.
 
-An operator that is a call of a method ([5.7](#57-operators-for-your-own-types)) keeps this order: in `a > b`, which is `b.less(a)`, `a` is still worked out before `b`.
+An operator that is a call of a method ([5.8](#58-operators-for-your-own-types)) keeps this order: in `a > b`, which is `b.less(a)`, `a` is still worked out before `b`.
 
 ### 9.3 Calls
 
@@ -1387,7 +1387,7 @@ See [4.3](#43-text), [4.4](#44-lists), [4.4.1](#441-arrays) and [4.5](#45-maps-a
 
 An index into an array is tested against the length in its type. With more dimensions each index has its own length: in `m[i][j]` with `float[4][3] m`, `i` is tested against 4 and `j` against 3.
 
-A type of the program that lists `Indexed` is indexed with its `get` and `set` ([5.7](#57-operators-for-your-own-types)). The `requires` of `get` is then what the index must meet, in place of the built-in test that an index is inside a list.
+A type of the program that lists `Indexed` is indexed with its `get` and `set` ([5.8](#58-operators-for-your-own-types)). The `requires` of `get` is then what the index must meet, in place of the built-in test that an index is inside a list.
 
 ### 9.5 Comprehensions
 
@@ -1431,7 +1431,7 @@ A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum wi
 | `T?` | `none`, or the value's form | `none`, `5` |
 | struct, class | Name and fields in declared order | `Point{x: 1, y: 2}` |
 | enum | Case name and data | `Red`, `Circle(1.5)` |
-| a type that lists `Printable` | What its `to_text()` gives ([5.7](#57-operators-for-your-own-types)), also inside other values, and without quotes | `2.50 EUR`, `[2.50 EUR, 3.99 EUR]` |
+| a type that lists `Printable` | What its `to_text()` gives ([5.8](#58-operators-for-your-own-types)), also inside other values, and without quotes | `2.50 EUR`, `[2.50 EUR, 3.99 EUR]` |
 | function value | | `<function>` |
 
 A `string` or `char` that appears **inside** another value is shown in quotes, with `"`, `\` and line ends escaped: `["a", "b"]`, `('x', 1)`. The `float` form is the same one Python's `repr` gives.
@@ -1611,7 +1611,7 @@ int[] sorted_copy(int[] xs)
 - A contract that is not proved is tested while running ([11.2](#112-proved-checked-or-rejected)). For a `forall` this means running the loop it describes, which can be slow; the compiler warns when it does this.
 - `decreases` on a `while` or C-style `for` loop is compared at the end of every pass with its value at the start of the pass. On a function it is compared at each call the function makes to itself: the measure for the new arguments must be smaller than the measure on entry, which must not be negative. A measure that fails the test at run time is a stop, so a loop or recursion with `decreases` cannot run forever. Functions that call each other in a circle are not covered.
 - A class `invariant` may use the object's own fields. It is tested when the constructor finishes, and at the start and end of every method. Fields changed from outside between method calls are therefore caught at the next call.
-- Inside a method the invariant is known at the start. The test at the start is proved, and left out, when the compiler can show that nothing breaks the invariant while no method is running. That needs four things. The invariant reads only the object's own fields: no fields of other objects, no calls, no `<` that runs a `less` method ([5.7](#57-operators-for-your-own-types)). Those fields are written only by the class's own methods and constructors, directly on the object: not from outside, not through `ref`, not in a lambda, a task or a generator. Wherever a method calls code that could come back into the class, the invariant is shown to hold before the call. Wherever an object is made by naming its fields, the invariant is shown for the values given. For every other class the test stays.
+- Inside a method the invariant is known at the start. The test at the start is proved, and left out, when the compiler can show that nothing breaks the invariant while no method is running. That needs four things. The invariant reads only the object's own fields: no fields of other objects, no calls, no `<` that runs a `less` method ([5.8](#58-operators-for-your-own-types)). Those fields are written only by the class's own methods and constructors, directly on the object: not from outside, not through `ref`, not in a lambda, a task or a generator. Wherever a method calls code that could come back into the class, the invariant is shown to hold before the call. Wherever an object is made by naming its fields, the invariant is shown for the values given. For every other class the test stays.
 - `old(e)` is worked out when the function starts, before its body, and can be used only in `ensures`.
 - A method that overrides another must work for everything the parent's `requires` allows, and must deliver everything the parent's `ensures` promises.
 
@@ -1672,7 +1672,7 @@ Because lists, maps, structs and the other values can change only through their 
 
 The condition of a variable's type is never dropped: each new value it is given meets it, and no part of it is changed on its own ([5.6](#56-named-types-and-types-with-a-condition)). Two reads of a changeable global of such a type may give different values, but each meets the condition.
 
-Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything. An operator on a type of your own is a call of its method ([5.7](#57-operators-for-your-own-types)) and counts as one, also where `<` goes through a list or a tuple of such values.
+Facts about the fields of a shared object, and about changeable global variables, are dropped whenever code runs that might write them. The compiler works out which functions write what: for a call it knows, which fields of which classes the call and the calls it makes may write. Only facts about those fields are dropped. A call through an interface or a function value, or a method that some class overrides, may write anything. An operator on a type of your own is a call of its method ([5.8](#58-operators-for-your-own-types)) and counts as one, also where `<` goes through a list or a tuple of such values.
 
 What is known about an optional is dropped with the variable or field that holds it.
 
@@ -1729,7 +1729,7 @@ shop.csafe:44:11: note: called from `main`
 - A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
 - A `tail return` leaves no call behind ([7.3](#73-returning)), so it leaves none in the list either.
 - With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this, with one exception, which follows.
-- An operator on one of the program's own types is a call that is not written as one ([5.7](#57-operators-for-your-own-types)). When the method has a `requires` that is tested at run time, the place of the operator is written down for the length of the call, with or without `--trace`. A stop inside then says `` note: reached from this use, in `main` `` under the line of the `m[k]` or `a + b`. An operator whose method has no `requires`, or one that is proved, costs nothing.
+- An operator on one of the program's own types is a call that is not written as one ([5.8](#58-operators-for-your-own-types)). When the method has a `requires` that is tested at run time, the place of the operator is written down for the length of the call, with or without `--trace`. A stop inside then says `` note: reached from this use, in `main` `` under the line of the `m[k]` or `a + b`. An operator whose method has no `requires`, or one that is proved, costs nothing.
 
 | Cause | Message after `stop: ` |
 |---|---|
@@ -1891,7 +1891,7 @@ The compiler works out what each called function changes, through every call, an
 
 ### 13.3 `reduce`
 
-`reduce (name: op)` gives each task a private copy of the variable, starting from the operator's neutral value, and combines the copies into the variable at the end. Operators: `+`, `*`, `min`, `max`, `&&`, `||`, and `+` on lists, which keeps the order of the loop. Several variables can be listed: `reduce (total: +, worst: max)`. The variable is a number, a list or a `bool`: a type with its own `add` ([5.7](#57-operators-for-your-own-types)) is refused, because nothing says what its neutral value is or that its parts may be joined in any grouping. Let each pass store its value in a list at its own position, and combine them after the loop.
+`reduce (name: op)` gives each task a private copy of the variable, starting from the operator's neutral value, and combines the copies into the variable at the end. Operators: `+`, `*`, `min`, `max`, `&&`, `||`, and `+` on lists, which keeps the order of the loop. Several variables can be listed: `reduce (total: +, worst: max)`. The variable is a number, a list or a `bool`: a type with its own `add` ([5.8](#58-operators-for-your-own-types)) is refused, because nothing says what its neutral value is or that its parts may be joined in any grouping. Let each pass store its value in a list at its own position, and combine them after the loop.
 
 A loop of *n* passes is cut into chunks, and a task is one chunk. The cut and the combining order depend only on *n*, never on how many processor cores ran the loop, so the result is the same on every run. For floating-point numbers it can differ in the last digits from adding in loop order.
 
@@ -2543,8 +2543,8 @@ Writing this document required choices that had not been discussed. Each can be 
 ## 21. Not in version 1
 
 - `callcc` and other first-class continuations. Decided against.
-- Function overloading, and operators that depend on the types of both sides. A type gives an operator by one method ([5.7](#57-operators-for-your-own-types)), so the left side decides: `Vec2 * float` and `Vec2 * Vec2` cannot both exist, and `2.0 * v` is not `v * 2.0`.
-- Operators for your own types beyond those of 5.7: `==` and hashing written by hand, `!`, `~`, the bit and wrapping operators, slices `m[a..b]`, a call `m(x)`, and a `reduce` over a type with its own `add`.
+- Function overloading, and operators that depend on the types of both sides. A type gives an operator by one method ([5.8](#58-operators-for-your-own-types)), so the left side decides: `Vec2 * float` and `Vec2 * Vec2` cannot both exist, and `2.0 * v` is not `v * 2.0`.
+- Operators for your own types beyond those of 5.8: `==` and hashing written by hand, `!`, `~`, the bit and wrapping operators, slices `m[a..b]`, a call `m(x)`, and a `reduce` over a type with its own `add`.
 - `do ... while`, `goto`, and labelled `break`.
 - User-written code that runs when an object is released. What must be closed is closed by `using`, where the call can be seen ([8.9](#89-using)).
 - Catching a stop.

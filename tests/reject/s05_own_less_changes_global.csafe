@@ -1,4 +1,4 @@
-// Breaks 5.7: `less` is called from inside sorting and comparing, so it must not change anything.
+// Breaks 5.8: `less` is called from inside sorting and comparing, so it must not change anything.
 int comparisons = 0;
 
 struct Money : Ordered {

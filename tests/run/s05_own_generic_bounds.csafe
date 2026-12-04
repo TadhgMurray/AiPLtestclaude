@@ -1,4 +1,4 @@
-// 5.7 and 5.5: a generic function with `where T: Ordered` or `where T: Add` takes the built-in types
+// 5.8 and 5.5: a generic function with `where T: Ordered` or `where T: Add` takes the built-in types
 // and the types of the program alike. Each type it is used with gets its own copy of the function.
 struct Fraction : Ordered, Add, Mul, Printable {
     int top;

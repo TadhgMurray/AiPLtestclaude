@@ -1,4 +1,4 @@
-// 5.7: an enum can list `Ordered` and `Printable` like a struct: with data in its cases or without.
+// 5.8: an enum can list `Ordered` and `Printable` like a struct: with data in its cases or without.
 enum Level : Ordered, Printable {
     Low, Mid, High
 

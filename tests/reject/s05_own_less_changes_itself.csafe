@@ -1,4 +1,4 @@
-// Breaks 5.7: `less` must not change the value it is called on.
+// Breaks 5.8: `less` must not change the value it is called on.
 struct Money : Ordered {
     int cents;
     int asked;

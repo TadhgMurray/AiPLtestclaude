@@ -1,4 +1,4 @@
-// Breaks 5.7: a method named `add` does not give `+` by itself; the type must list `Add`.
+// Breaks 5.8: a method named `add` does not give `+` by itself; the type must list `Add`.
 struct Vec2 {
     float x;
     float y;

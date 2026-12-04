@@ -1,4 +1,4 @@
-// 5.7 and 9.2: an operator on a type of the program is a call of its method, and the two sides
+// 5.8 and 9.2: an operator on a type of the program is a call of its method, and the two sides
 // are worked out in the order they are written, also where the method is called the other way round.
 struct Amount : Ordered, Add, Neg, Indexed, Printable {
     int n;

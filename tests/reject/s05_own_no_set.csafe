@@ -1,4 +1,4 @@
-// Breaks 5.7: `m[k] = v` needs the method `set`; `get` alone gives reading only.
+// Breaks 5.8: `m[k] = v` needs the method `set`; `get` alone gives reading only.
 struct Row : Indexed {
     int[] cells;
     int get(int i) requires 0 <= i < len(cells) {
