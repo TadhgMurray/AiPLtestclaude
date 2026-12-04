@@ -1,0 +1,7 @@
+s16_sort_by_no_order.csafe:9:12: error: the type used for `K` must provide `Ordered`, but `Person` does not
+  |
+9 |     people.sort_by(p => p); // ERROR
+  |     ~~~~~~~^^^^^^^~~~~~~~~
+  = help: write `struct Person : Ordered` and give it the method `bool less(Person other)`
+
+csafe: 1 error

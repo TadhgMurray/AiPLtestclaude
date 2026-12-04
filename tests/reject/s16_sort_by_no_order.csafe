@@ -1,0 +1,11 @@
+// 16: the key of `sort_by` must have an order.
+struct Person {
+    string name;
+    int age;
+}
+
+void main() {
+    Person[] people = [Person{name: "Ada", age: 36}];
+    people.sort_by(p => p); // ERROR
+    print(people);
+}

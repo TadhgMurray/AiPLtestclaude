@@ -60,6 +60,12 @@ T[] sorted(T[] xs) where T: Ordered {
     return out;
 }
 
+T[] sorted_by(T[] xs, (T => K) key) where K: Ordered {
+    T[] out = xs;
+    list_sort_by(ref out, key);
+    return out;
+}
+
 // ---------------------------------------------------------------- list methods
 
 int? list_index_of(T[] xs, T v) {
@@ -122,6 +128,55 @@ void list_sort(ref T[] xs) where T: Ordered {
     xs = src;
 }
 
+// The same merge sort, ordered by the key of each element. The keys are worked out once,
+// in the order of the list, and move with their elements.
+void list_sort_by(ref T[] xs, (T => K) key) where K: Ordered {
+    fixed n = len(xs);
+    if (n < 2) { return; }
+    (K, T)[] src = [];
+    for x in xs {
+        src.push((key(x), x));
+    }
+    (K, T)[] tmp = src;
+    int width = 1;
+    while (width < n) {
+        int lo = 0;
+        while (lo < n) {
+            fixed mid = min(lo + width, n);
+            fixed hi = min(lo + 2 * width, n);
+            int i = lo;
+            int j = mid;
+            int k = lo;
+            while (i < mid && j < hi) {
+                if (src[j].0 < src[i].0) {
+                    tmp[k] = src[j];
+                    j++;
+                } else {
+                    tmp[k] = src[i];
+                    i++;
+                }
+                k++;
+            }
+            while (i < mid) {
+                tmp[k] = src[i];
+                i++;
+                k++;
+            }
+            while (j < hi) {
+                tmp[k] = src[j];
+                j++;
+                k++;
+            }
+            lo += 2 * width;
+        }
+        src, tmp = tmp, src;
+        width *= 2;
+    }
+    for i, p in src {
+        xs[i] = p.1;
+    }
+}
+
 void list_reverse(ref T[] xs) {
     int i = 0;
     int j = len(xs) - 1;
@@ -178,6 +233,35 @@ T? list_max(T[] xs) where T: Ordered {
     T best = xs[0];
     for x in xs {
         if (x > best) { best = x; }
+    }
+    return best;
+}
+
+// The first element whose key is the least, or the largest; the key of each is worked out once.
+T? list_min_by(T[] xs, (T => K) key) where K: Ordered {
+    if (len(xs) == 0) { return none; }
+    T best = xs[0];
+    K best_key = key(best);
+    for x in xs[1..] {
+        fixed k = key(x);
+        if (k < best_key) {
+            best = x;
+            best_key = k;
+        }
+    }
+    return best;
+}
+
+T? list_max_by(T[] xs, (T => K) key) where K: Ordered {
+    if (len(xs) == 0) { return none; }
+    T best = xs[0];
+    K best_key = key(best);
+    for x in xs[1..] {
+        fixed k = key(x);
+        if (k > best_key) {
+            best = x;
+            best_key = k;
+        }
     }
     return best;
 }

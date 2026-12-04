@@ -1,0 +1,15 @@
+["Edsger", "Ada", "Grace", "Alan", "Barbara"]
+["Ada", "Alan", "Barbara", "Edsger", "Grace"]
+["Edsger", "Ada", "Grace", "Alan", "Barbara"]
+Alan
+["Edsger", "Ada", "Grace", "Alan", "Barbara"]
+Person{name: "Edsger", age: 29}
+Person{name: "Alan", age: 41}
+Person{name: "Barbara", age: 41}
+none
+["b", "a", "c"]
+Release{name: "c", version: 1.10}
+["fig", "pear", "kiwi", "apple", "banana"]
+5
+["banana", "apple", "fig", "kiwi", "pear"]
+[]

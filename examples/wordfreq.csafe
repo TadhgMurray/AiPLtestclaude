@@ -34,11 +34,9 @@ map[string, int] count_words(string[] words, set[string] ignore) {
 
 // The `n` most frequent words, ties broken alphabetically.
 (string, int)[] top(map[string, int] counts, int n) {
-    // sort (-count, word) pairs: the smallest is the most frequent
-    fixed keyed = [(-c, w) for w, c in counts];
-    fixed best = sorted(keyed);
-    fixed k = min(n, len(best));
-    return [(w, -c) for (c, w) in best[0..k]];
+    // the key (-count, word) is the least for the most frequent
+    fixed best = sorted_by([(w, c) for w, c in counts], p => (-p.1, p.0));
+    return best[0..min(n, len(best))];
 }
 
 Result[int, string] report(string path, int n) {

@@ -2179,7 +2179,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `len(x)` | Length of a list, string, map, set or range |
 | `min(a, b)`, `max(a, b)`, `abs(x)` | |
 | `zip(xs, ys)` | Stream of pairs |
-| `reversed(xs)`, `sorted(xs)` | New list |
+| `reversed(xs)`, `sorted(xs)`, `sorted_by(xs, key)` | New list; `sorted_by` as `sort_by` below |
 | `parse_int(s)`, `parse_float(s)` | [4.2](#42-numbers) |
 | `read_line()` | One line of input as a `string?` |
 | `read_all()` | The rest of the input as a `string`; empty at the end |
@@ -2191,10 +2191,12 @@ The standard library is written in CSafe. This list is the planned starting poin
 |---|---|---|
 | `push(v)`, `insert(i, v)`, `clear()` | nothing | Change the list |
 | `pop()`, `remove_at(i)` | the removed element | Change the list |
-| `sort()`, `reverse()` | nothing | Change the list in place. `sort` needs elements with an order and keeps equal elements in their original order. |
+| `sort()`, `reverse()` | nothing | Change the list in place. `sort` needs elements with an order and keeps equal elements in their original order (it is stable). |
+| `sort_by(key)` | nothing | Sorts in place by the value `key` gives for each element, as in `people.sort_by(p => p.age)`. The key is any type with an order ([5.8](#58-operators-for-your-own-types)), worked out once for each element. Stable: elements with equal keys keep their order. A key of several parts is a tuple: `p => (p.age, p.name)`. |
 | `contains(v)` | `bool` | Same as `v in xs` |
 | `index_of(v)` | `int?` | `none` if absent |
 | `first()`, `last()`, `min()`, `max()` | `T?` | `none` for an empty list |
+| `min_by(key)`, `max_by(key)` | `T?` | The first element whose key is the least, or the largest; `none` for an empty list |
 | `map(f)`, `filter(f)` | a new list | |
 | `reduce(f, start)` | the folded value | `f` takes the value so far and an element |
 | `sum()` | `T` | For lists of numbers |

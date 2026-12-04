@@ -134,6 +134,7 @@ void main() {
     fixed add3 = (int x) => x + 3;
     print(apply_twice(add3, 10));
     print([1, 2, 3, 4].map((int x) => x * x).filter((int x) => x > 4));
+    print(sorted_by(["kiwi", "fig", "banana"], s => len(s)));
 }
 ```
 
@@ -148,6 +149,7 @@ negative
 large
 16
 [9, 16]
+["fig", "kiwi", "banana"]
 ```
 
 ## Small things

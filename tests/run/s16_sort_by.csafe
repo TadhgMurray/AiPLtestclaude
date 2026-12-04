@@ -1,0 +1,67 @@
+// 16: sorting by a key. `sort_by` sorts a list in place and `sorted_by` gives a new one; both
+// are stable, so elements with equal keys keep their order. `min_by` and `max_by` give the first
+// element whose key is the least or the largest. The key is any type with an order, also one of
+// the program's own that lists `Ordered`, and is worked out once for each element.
+struct Person {
+    string name;
+    int age;
+}
+
+struct Version : Ordered, Printable {
+    int major;
+    int minor;
+
+    bool less(Version other) { return major < other.major || (major == other.major && minor < other.minor); }
+    string to_text() { return "{major}.{minor}"; }
+}
+
+struct Release {
+    string name;
+    Version version;
+}
+
+int calls = 0;
+
+int counted_len(string s) {
+    calls++;
+    return len(s);
+}
+
+void main() {
+    Person[] people = [
+        Person{name: "Ada", age: 36},
+        Person{name: "Alan", age: 41},
+        Person{name: "Grace", age: 36},
+        Person{name: "Edsger", age: 29},
+        Person{name: "Barbara", age: 41}
+    ];
+    people.sort_by(p => p.age);
+    print([p.name for p in people]);            // equal ages keep their order
+    print([p.name for p in sorted_by(people, p => p.name)]);
+    print([p.name for p in people]);            // sorted_by left the list as it was
+    print(sorted_by(people, p => -p.age)[0].name);
+    print(sorted_by(people, p => (p.age, p.name)).map(p => p.name));
+
+    print(people.min_by(p => p.age));
+    print(people.max_by(p => p.age));           // the first of the two oldest
+    print(people.max_by(p => len(p.name)));
+    fixed Person[] nobody = [];
+    print(nobody.min_by(p => p.age));
+
+    Release[] releases = [
+        Release{name: "c", version: Version{major: 1, minor: 10}},
+        Release{name: "a", version: Version{major: 1, minor: 2}},
+        Release{name: "b", version: Version{major: 0, minor: 9}}
+    ];
+    releases.sort_by(r => r.version);
+    print([r.name for r in releases]);
+    print(releases.max_by(r => r.version));
+
+    fixed string[] words = ["pear", "fig", "banana", "kiwi", "apple"];
+    print(sorted_by(words, counted_len));
+    print(calls);                               // once for each element
+    print(sorted_by(words, w => w[len(w) - 1]));
+    int[] none_yet = [];
+    none_yet.sort_by(x => -x);
+    print(none_yet);
+}
