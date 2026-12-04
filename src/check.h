@@ -95,6 +95,7 @@ Func *new_nested_func(FnCtx *ctx, FuncDecl *d);
 bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc);
 void check_nested_func(FnCtx *ctx, Stmt *s);
 void note_nested_elsewhere(FnCtx *ctx, const char *name);
+const char *given_note(FnCtx *ctx);
 void ensure_checked(Func *f);
 Method *find_method(Type *t, const char *name);
 Field *find_field(Type *t, const char *name, int *index);

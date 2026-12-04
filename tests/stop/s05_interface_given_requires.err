@@ -1,0 +1,10 @@
+s05_interface_given_requires.csafe:16:13: stop: requires failed
+   |
+16 |     print(p.at_least(k)); // STOP
+   |           ~~^^^^^^^^~~~
+s05_interface_given_requires.csafe:5:36: note: `Pair.at_least` requires this
+  |
+5 |     int at_least(int n) requires n >= 0 { return max(size(), n); }
+  |                                  ~~^^~~
+  = note: `n` is -1
+  = help: build with `--trace` to see the calls that led here

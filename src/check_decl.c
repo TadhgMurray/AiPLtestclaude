@@ -918,7 +918,7 @@ TBind *type_tbinds(Type *t, TBind *next) {
 TBind *func_tbinds(Func *f) {
     TBind *tb = NULL;
     if (f->is_lambda && f->outer) return func_tbinds(f->outer);
-    if (f->owner) tb = type_tbinds(f->owner, NULL);
+    if (f->owner) tb = type_tbinds(f->from_iface ? f->from_iface : f->owner, NULL);
     if (f->decl) {
         for (int i = f->decl->ntparams - 1; i >= 0; i--) {
             TBind *b = xalloc(sizeof *b);
@@ -1051,6 +1051,10 @@ Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n) {
     tv->da = -1;
     tv->cname = "v_this";
     f->this_var = tv;
+    if (d->owner && d->owner->kind == D_INTERFACE && owner->decl != d->owner) {
+        TypeInfo *ti = type_info(owner);
+        for (int i = 0; i < ti->nifaces; i++) if (ti->ifaces[i]->decl == d->owner) f->from_iface = ti->ifaces[i];
+    }
     fill_signature(f);
     vec_push(all_funcs, f);
     vec_push(worklist, f);
@@ -1221,6 +1225,34 @@ static void check_iface_conformance(Type *t, TypeInfo *ti) {
     }
 }
 
+// Room for the methods of a type: its own, the ones it inherits and the ones its interfaces may give it.
+static Method *method_room(TypeInfo *ti, int n) {
+    for (int i = 0; i < ti->nifaces; i++) n += type_info(ti->ifaces[i])->nmethods;
+    return xalloc(sizeof(Method) * (size_t)(n + 1));
+}
+
+// A method with a body in an interface is given to each type that lists the interface and
+// does not have a method of that name (of its own or inherited). In a class it takes a place
+// in the method table, so that a subclass can override it.
+static void add_given_methods(Type *t, TypeInfo *ti, bool in_table) {
+    for (int i = 0; i < ti->nifaces; i++) {
+        TypeInfo *ii = type_info(ti->ifaces[i]);
+        for (int k = 0; k < ii->nmethods; k++) {
+            FuncDecl *g = ii->methods[k].decl;
+            if (g->is_sig) continue;
+            Method *have = NULL;
+            for (int j = 0; j < ti->nmethods; j++) if (ti->methods[j].name == g->name) have = &ti->methods[j];
+            if (have && have->decl != g && have->decl->owner && have->decl->owner->kind == D_INTERFACE && !have->decl->is_sig) {
+                error_at(t->decl->loc, "`%s` is given a method `%s` by both `%s` and `%s`\nhelp: write `%s` in `%s`",
+                         t->decl->name, g->name, have->decl->owner->name, g->owner->name, g->name, t->decl->name);
+                note_at(g->loc, "`%s` gives it here", g->owner->name);
+            }
+            if (have || find_field(t, g->name, NULL)) continue;
+            ti->methods[ti->nmethods++] = (Method){ g->name, g, t, in_table ? ti->nvtable++ : -1, NULL };
+        }
+    }
+}
+
 TypeInfo *type_info(Type *t) {
     if (t->cdecl) return t->info = type_info(t->base);     // a condition changes nothing about the members
     if (!t->info) t->info = xalloc(sizeof(TypeInfo));
@@ -1260,13 +1292,14 @@ TypeInfo *type_info(Type *t) {
         ti->ifaces = ifs.data;
         ti->nifaces = ifs.len;
         ti->nmethods = d->nmethods;
-        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
+        ti->methods = method_room(ti, d->nmethods);
         for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
         check_method_names(t, ti);
+        add_given_methods(t, ti, false);
         ti->state = 2;
         if (concrete) {
             for (int i = 0; i < ti->nmethods; i++)
-                if (d->methods[i]->ntparams == 0) ti->methods[i].impl = method_instance(t, d->methods[i], NULL, 0);
+                if (ti->methods[i].decl->ntparams == 0) ti->methods[i].impl = method_instance(t, ti->methods[i].decl, NULL, 0);
             check_iface_conformance(t, ti);
             check_builtin_conformance(t, ti);
         }
@@ -1299,14 +1332,15 @@ TypeInfo *type_info(Type *t) {
         ti->ifaces = ifs.data;
         ti->nifaces = ifs.len;
         ti->nmethods = d->nmethods;
-        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
+        ti->methods = method_room(ti, d->nmethods);
         for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
         check_method_names(t, ti);
+        add_given_methods(t, ti, false);
         ti->state = 2;
         if (concrete) {
             check_value_cycle(t, t, 0);
             for (int i = 0; i < ti->nmethods; i++)
-                if (d->methods[i]->ntparams == 0) ti->methods[i].impl = method_instance(t, d->methods[i], NULL, 0);
+                if (ti->methods[i].decl->ntparams == 0) ti->methods[i].impl = method_instance(t, ti->methods[i].decl, NULL, 0);
             check_iface_conformance(t, ti);
             check_builtin_conformance(t, ti);
         }
@@ -1344,7 +1378,7 @@ TypeInfo *type_info(Type *t) {
         ti->ifaces = all_ifs.data;
         ti->nifaces = all_ifs.len;
         int ninh = pi ? pi->nmethods : 0;
-        ti->methods = xalloc(sizeof(Method) * (size_t)(ninh + d->nmethods + 1));
+        ti->methods = method_room(ti, ninh + d->nmethods);
         for (int i = 0; i < ninh; i++) ti->methods[i] = pi->methods[i];
         ti->nmethods = ninh;
         ti->nvtable = pi ? pi->nvtable : 0;
@@ -1373,6 +1407,7 @@ TypeInfo *type_info(Type *t) {
                 ti->methods[ti->nmethods++] = (Method){ m->name, m, t, slot, NULL };
             }
         }
+        add_given_methods(t, ti, true);
         ti->state = 2;
         if (parent) {
             VEC(Type *) subs = {0};

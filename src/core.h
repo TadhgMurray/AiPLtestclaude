@@ -275,6 +275,7 @@ struct Func {
     Expr *lambda;
     Module *module;
     Type *owner;              // type a method belongs to
+    Type *from_iface;         // for a method an interface gives the owner: that interface, as the owner lists it
     Type **targs; int ntargs;
     CVar **params; int nparams;
     CVar *this_var;

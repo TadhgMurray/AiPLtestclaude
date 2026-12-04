@@ -1,0 +1,17 @@
+// 5.4 and 11.8: a method an interface gives keeps the interface's `requires`. Called directly
+// on the type, a call that fails it is the place of the stop, with the `requires` as a note.
+interface Limited {
+    int size();
+    int at_least(int n) requires n >= 0 { return max(size(), n); }
+}
+
+struct Pair : Limited {
+    int size() { return 2; }
+}
+
+void main() {
+    fixed p = Pair{};
+    print(p.at_least(3));
+    fixed k = parse_int("-1") ?? 0;
+    print(p.at_least(k)); // STOP
+}

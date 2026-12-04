@@ -1378,7 +1378,8 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (m) {
                 ctor_this_used(ctx, loc);
                 CExpr *self = read_var(ctx, c->this_var, c, loc);
-                if (c->this_type->kind == TY_INTERFACE) return call_iface(ctx, c->this_type, m, self, e);
+                // in a method an interface gives: the type's own method (the type is told when it has none)
+                if (c->this_type->kind == TY_INTERFACE && !(m = find_method(c->fn->owner, name))) return ce_error(loc);
                 return call_function(ctx, m->decl, m->owner, self, NULL, false, e, expected, callee->targs, callee->ntargs);
             }
             int idx;
@@ -1404,7 +1405,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             near_start(name);
             near_locals(ctx);
             near_syms(ctx->mod, 9, false);
-            error_at(loc, "there is no function named `%s`%s", name, near_help());
+            error_at(loc, "there is no function named `%s`%s%s", name, near_help(), given_note(ctx));
             note_nested_elsewhere(ctx, name);
         }
         check_refused_args(ctx, e->items, e->nitems);
@@ -1553,6 +1554,23 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 error_at(loc, "the module `%s` has no function named `%s`%s", base->name, name, near_help());
                 check_refused_args(ctx, e->items, e->nitems);
                 return ce_error(loc);
+            }
+        }
+        if (base->kind == E_THIS) {
+            FnCtx *mc = NULL;
+            CExpr *self = resolve_this(ctx, base->loc, &mc);
+            if (self && mc->this_type->kind == TY_INTERFACE) {
+                // in a method an interface gives: one of the interface's methods, which is the type's own
+                Method *m = find_method(mc->this_type, name);
+                if (!m) {
+                    near_start(name);
+                    near_members(mc->this_type, 2);
+                    error_at(loc, "`%s` has no method named `%s`%s%s", type_str(mc->this_type), name, near_help(), given_note(ctx));
+                    check_refused_args(ctx, e->items, e->nitems);
+                    return ce_error(loc);
+                }
+                if (!(m = find_method(mc->fn->owner, name))) return ce_error(loc);
+                return call_function(ctx, m->decl, m->owner, self, base, false, e, expected, callee->targs, callee->ntargs);
             }
         }
         CExpr *recv = strip_cond(place_expr(ctx, base, false));     // a method of `Sorted` is a method of `int[]`: what it gives back has no condition

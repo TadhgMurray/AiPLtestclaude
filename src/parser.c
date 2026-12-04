@@ -2451,7 +2451,7 @@ static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
     f->ensures = ens.data;
     f->nensures = ens.len;
     f->sig_end = loc_here(p);
-    if (sig_only) {
+    if (sig_only && !at(p, T_LBRACE)) {     // in an interface: a method with a body is one it gives
         f->is_sig = true;
         expect(p, T_SEMI, "after the method's signature");
         return;

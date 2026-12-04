@@ -1803,7 +1803,8 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
             if (f->params[i]->is_ref) error_at(f->params[i]->loc, "a generator cannot take a `ref` parameter\nnote: it keeps running after the call returns");
     }
     f->is_strict = d->is_strict;
-    if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
+    // in a method an interface gives, `this` is seen as the interface: only its methods can be used
+    if (f->is_method) { ctx.this_type = f->from_iface ? f->from_iface : f->owner; ctx.this_var = f->this_var; }
     ctx.in_ctor = f->is_ctor;
     StmtVec body = {0};
     ctx.out = &body;

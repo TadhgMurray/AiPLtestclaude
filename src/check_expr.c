@@ -795,6 +795,17 @@ CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx) {
     return NULL;
 }
 
+// Said where a name is not found in a method that an interface gives a type.
+const char *given_note(FnCtx *ctx) {
+    for (FnCtx *c = ctx; c; c = c->outer)
+        if (c->this_type) {
+            if (c->this_type->kind != TY_INTERFACE) return "";
+            const char *i = type_str(c->this_type);
+            return xfmt("\nnote: a method that the interface `%s` gives is written once for all the types that provide `%s`, so of the type it can use only the methods `%s` lists", i, i, i);
+        }
+    return "";
+}
+
 static bool inside_type(FnCtx *ctx, Type *owner) {
     for (FnCtx *c = ctx; c; c = c->outer)
         if (c->this_type && c->this_type->decl == owner->decl) return true;
@@ -888,7 +899,7 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
         near_start(name);
         near_locals(ctx);
         near_syms(ctx->mod, 13, false);
-        error_at(loc, "there is no variable or function named `%s` here%s", name, near_help());
+        error_at(loc, "there is no variable or function named `%s` here%s%s", name, near_help(), given_note(ctx));
         note_nested_elsewhere(ctx, name);
     }
     return ce_error(loc);
@@ -1093,6 +1104,10 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         if (e->a->kind == E_THIS && (base = resolve_this(ctx, e->a->loc, &own)) != NULL) {
             // `this.field` reads or sets one field; it does not need the whole object (unless a lambda takes the object along)
             if (own != ctx) ctor_this_used(ctx, loc);
+            if (own->this_type->kind == TY_INTERFACE) {
+                error_at(loc, "`this.%s` cannot be used in a method that the interface `%s` gives%s", e->name, type_str(own->this_type), given_note(ctx));
+                return ce_error(loc);
+            }
         } else base = place_expr(ctx, e->a, false);
         if (base->type->kind == TY_ERROR) return base;
         CExpr *f = field_access(ctx, base, e->name, loc);
@@ -1870,9 +1885,16 @@ static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
         if (expected && expected->kind == TY_OPT) return ce_new(CE_NONE, expected, loc);
         return ce_new(CE_NONE, t_none, loc);
     case E_THIS: {
-        CExpr *t = resolve_this(ctx, loc, NULL);
+        FnCtx *mc = NULL;
+        CExpr *t = resolve_this(ctx, loc, &mc);
         if (!t) { error_at(loc, "`this` can only be used inside a method"); return ce_error(loc); }
         ctor_this_used(ctx, loc);
+        if (mc->this_type->kind == TY_INTERFACE) {
+            // in a method an interface gives, `this` as a value is a value of the interface
+            CExpr *c = ce_new(CE_TO_IFACE, mc->this_type, loc);
+            c->a = t;
+            return c;
+        }
         return t;
     }
     case E_SUPER:

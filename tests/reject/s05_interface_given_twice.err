@@ -1,0 +1,11 @@
+s05_interface_given_twice.csafe:12:8: error: `Item` is given a method `show` by both `Named` and `Shown`
+   |
+12 | struct Item : Named, Shown { // ERROR
+   |        ^^^^
+   = help: write `show` in `Item`
+s05_interface_given_twice.csafe:9:12: note: `Shown` gives it here
+  |
+9 |     string show() { return "shown"; }
+  |            ^^^^
+
+csafe: 1 error

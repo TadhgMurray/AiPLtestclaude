@@ -1,0 +1,18 @@
+// Breaks 5.4: when two interfaces a type lists both give a method of the same name, the type
+// must write that method itself.
+interface Named {
+    string name();
+    string show() { return "named {name()}"; }
+}
+
+interface Shown {
+    string show() { return "shown"; }
+}
+
+struct Item : Named, Shown { // ERROR
+    string name() { return "item"; }
+}
+
+void main() {
+    print(Item{}.show());
+}

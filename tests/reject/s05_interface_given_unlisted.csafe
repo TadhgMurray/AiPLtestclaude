@@ -1,0 +1,16 @@
+// Breaks 5.4: of the type that gets it, a method an interface gives can call only the methods
+// the interface lists.
+interface Shape {
+    float area();
+    string describe() { return "{label()}: {area()}"; } // ERROR
+}
+
+struct Square : Shape {
+    float side;
+    float area() { return side * side; }
+    string label() { return "square"; }
+}
+
+void main() {
+    print(Square{side: 2.0}.describe());
+}

@@ -1,0 +1,98 @@
+// 5.4: a method with a body in an interface is given to every type that lists the interface
+// and does not write that method itself. It is called like the type's own methods, directly or
+// through a value of the interface; in a class, a subclass can override it.
+interface Shape {
+    float area();
+    string name();
+    string describe() { return "{name()} of area {this.area()}"; }
+    bool bigger(Shape other) { return area() > other.area(); }
+    Shape[] with(Shape other) { return [this, other]; }     // `this` as a value is a `Shape`
+}
+
+struct Square : Shape {
+    float side;
+    float area() { return side * side; }
+    string name() { return "square"; }
+}
+
+class Circle : Shape {
+    float r;
+    Circle(float radius) { r = radius; }
+    float area() { return 3.0 * r * r; }
+    string name() { return "circle"; }
+    string describe() { return "a circle of radius {r}"; }    // its own, so nothing is given
+}
+
+class Ring : Shape {
+    float r;
+    Ring(float radius) { r = radius; }
+    float area() { return r; }
+    string name() { return "ring"; }
+}
+
+class Thick : Ring {
+    Thick(float radius) { super(radius); }
+    override string describe() { return "thick, " + super.describe(); }
+}
+
+enum Coin : Shape {
+    Small, Large
+
+    float area() { return this == Small ? 1.0 : 2.0; }
+    string name() { return "{this} coin"; }
+}
+
+// an interface with a placeholder: the given method uses it as the type that lists it says
+interface Holder[T] {
+    T[] items();
+    int count() { return len(items()); }
+    T? first() { return count() > 0 ? items()[0] : none; }
+}
+
+struct Bag : Holder[string] {
+    string[] xs;
+    string[] items() { return xs; }
+}
+
+struct Box[T] : Holder[T] {
+    T item;
+    T[] items() { return [item]; }
+}
+
+int counted[T](T x) where T: Shape { return len(x.describe()); }
+
+interface Limited {
+    int size();
+    int at_least(int n) requires n >= 0 { return max(size(), n); }    // contracts are kept
+}
+
+struct Pair : Limited {
+    int size() { return 2; }
+}
+
+void main() {
+    fixed s = Square{side: 2.0};
+    print(s.describe());
+    fixed Shape c = Circle(1.0);
+    print(c.describe());
+    print(s.bigger(c));
+    print(c.bigger(s));
+    for x in s.with(Thick(5.0)) { print(x.describe()); }
+    print(Ring(2.0).describe());
+    print(Coin.Large.describe());
+    fixed Shape[] all = [s, c, Coin.Small, Thick(0.5)];
+    print([x.describe() for x in all]);
+    print(counted(s));
+
+    fixed b = Bag{xs: ["a", "b"]};
+    print(b.count());
+    print(b.first());
+    fixed Holder[string] h = Bag{xs: []};
+    print(h.count());
+    print(h.first());
+    print(Box[int]{item: 7}.first());
+
+    print(Pair{}.at_least(5));
+    fixed Limited l = Pair{};
+    print(l.at_least(1));
+}

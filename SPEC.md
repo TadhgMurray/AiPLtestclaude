@@ -663,6 +663,30 @@ float total_area(HasArea[] things) {
 
 A class, struct or enum lists the interfaces it provides after `:`, as in `enum Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. An enum lists only interfaces there: it has no parent type.
 
+**Methods an interface gives.** A method in an interface may have a body. A struct, class or enum that lists the interface and has no method of that name, of its own or inherited, gets the method as one of its own. A type that writes the method uses its own instead.
+
+```
+interface Shape {
+    float area();
+    string describe() { return "area {area()}"; }
+}
+
+struct Square : Shape {
+    float side;
+    float area() { return side * side; }
+}
+```
+
+Here `Square{side: 2.0}.describe()` is `"area 4.0"`.
+
+- The method is called like the type's other methods: directly on the type, through a value of the interface, and on a placeholder that must provide the interface.
+- The body is written once for all the types that get it, so it knows them only through the interface. It can call the methods the interface lists, with or without `this.`, and it can use `this` as a value of the interface. Using a field of the type, or a method that the interface does not list, is an error.
+- Each type gets its own copy, compiled as if the type had written it. A call of an interface method in the body is a direct call of the type's method. The body is checked with each type that gets it; a body that no type gets is not checked.
+- Names in the body are looked up in the interface's module.
+- The method keeps its contracts. A `requires` is tested or proved at each call, as for any other method ([11.8](#118-stops)).
+- In a class, a subclass can replace the given method with `override`, and `super.describe()` reaches it.
+- When two interfaces that a type lists both give a method of the same name, the type must write that method itself.
+
 Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and enums provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.8](#58-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
 
 `Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or enum that lists it is what `using` takes ([8.9](#89-using)).
@@ -2536,7 +2560,7 @@ class       = "class" Name [ generics ] [ ":" typelist ]
               "{" { field | function | constructor | "invariant" expr ";" } "}" [ ";" ] ;
 field       = [ "private" ] [ "fixed" | "weak" ] type name [ "=" expr ] ";" ;
 constructor = Name "(" [ params ] ")" { contract } block ;
-interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" ";" } "}" ;
+interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" { contract } ( ";" | body ) } "}" ;
 enum        = "enum" Name [ generics ] [ ":" typelist ]
               "{" enumcase { "," enumcase } [ "," ] { function } "}" [ ";" ] ;
 enumcase    = Name [ "(" type name { "," type name } ")" ] ;

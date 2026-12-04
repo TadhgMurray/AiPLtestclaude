@@ -1,7 +1,8 @@
 //# Your own types
 //| Structs are plain values. Enums can carry data, and `case` takes them apart; the
 //| compiler checks that every possibility is covered. Classes are shared objects with
-//| constructors, methods and inheritance, and interfaces say what a type can do.
+//| constructors, methods and inheritance. Interfaces say what a type can do, and can
+//| give it methods written with what they list.
 struct Point { float x; float y; }
 
 enum Shape {
@@ -16,7 +17,10 @@ float area(Shape s) {
     | Empty => return 0.0;
 }
 
-interface Named { string name(); }
+interface Named {
+    string name();
+    string label() { return "the {name()}"; }     // given to each type that lists `Named`
+}
 
 class Animal : Named {
     string kind;
@@ -41,7 +45,7 @@ void main() {
     for s in shapes { print(area(s)); }
 
     Animal[] zoo = [Animal("fish"), Dog()];
-    for a in zoo { print("{a.name()} says {a.sound()}"); }
+    for a in zoo { print("{a.label()} says {a.sound()}"); }
 
     print(largest([3, 9, 4]));
     print(largest(["pear", "apple"]));
