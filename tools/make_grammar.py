@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROUPS = {
     # what runs: branches, loops, jumps, and the words that go with them
     "control": """as assert break case check continue else for if in is lock parallel reduce
-                  return tail try using while yield""",
+                  return spawn tail try using while yield""",
     # what declares
     "declaration": """class enum fixed import interface override private ref strict struct
                       var weak where""",

@@ -816,7 +816,7 @@ longest 181, total 133988
 211
 ```
 
-## Threads and channels
+## Tasks and channels
 
 `spawn f(x)` runs a call on a thread of its own and gives a `Task`; `join()` waits for its result. A `Channel` carries values from one thread to another: `send` waits while it is full, `receive` while it is empty, and `for x in ch` ends when it is closed and empty. What goes to another thread is copied, or is made to be shared (`Mutex`, `Atomic`, `Channel`). A class instance stays with the thread that made it, and the spawned code may use only `fixed` globals; the compiler checks both. When every thread is waiting for another, the program stops and says where.
 

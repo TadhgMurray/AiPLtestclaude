@@ -152,7 +152,7 @@
         },
         {
           "name": "keyword.control.csafe",
-          "match": "\\b(?:as|assert|break|case|check|continue|else|for|if|in|is|lock|parallel|reduce|return|tail|try|using|while|yield)\\b"
+          "match": "\\b(?:as|assert|break|case|check|continue|else|for|if|in|is|lock|parallel|reduce|return|spawn|tail|try|using|while|yield)\\b"
         },
         {
           "name": "keyword.other.csafe",
