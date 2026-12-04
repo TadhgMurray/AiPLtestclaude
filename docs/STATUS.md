@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 28,969 lines of C and
+and `strict` code must be proved in full. The compiler is 29,266 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 761 conformance tests pass in each of five set-ups: through C, natively, each of
+The 784 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (14 tests) cannot be built natively and are left out there.
 
@@ -91,13 +91,13 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). A failed `requires` names the call that failed it, also of a library function or an operator such as `m[k]`, with the `requires` as a note; only a call that may fail it pays, one write. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 761: 237 programs that must run and print exactly their output, 311 that must be refused with exactly their message, 125 that must stop (65 with their whole report), 49 message tests, 26 proof reports, 10 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 784: 244 programs that must run and print exactly their output, 321 that must be refused with exactly their message, 130 that must stop (69 with their whole report), 49 message tests, 27 proof reports, 10 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
 | Benchmarks | Eight programs, each in CSafe and C++ (`bench/run.sh`) |
 
 ### 2.4 The standard library
 
-Written in CSafe (`lib/`, 1,617 lines), except for a few built-ins of the compiler.
+Written in CSafe (`lib/`, 1,753 lines), except for a few built-ins of the compiler.
 
 | | |
 |---|---|
