@@ -124,14 +124,16 @@ development machine; about a tenth of noise):
 | matmul | 95% | 19% | 26 of 27 |
 | matmul_array | 112% | 24% | 20 of 20 |
 | fib | 58% | 42% | 2 of 3 |
-| collatz | 62% | 51% | 2 of 5 |
-| words | 59% | 46% | 4 of 13 |
+| collatz | 62% | 51% | 3 of 5 |
+| words | 111% | 85% | 5 of 13 |
 
 Where everything is proved, CSafe through C matches C++. The `_array` rows are the same
 programs with fixed-size arrays in place of lists, each against C++ with `std::array`:
-`nbody` takes 235 ms with arrays and 302 ms with lists. The slower three have known
-causes: overflow tests that cannot be proved away (`fib`, `collatz`) and one
-allocation for every short string (`words`).
+`nbody` takes 235 ms with arrays and 302 ms with lists. The slower two have a known
+cause: overflow tests that cannot be proved away (`fib`, `collatz`). `words` was the
+third (59% and 46%) until A4; its time had gone into turning numbers into text with
+`snprintf`, calls into the C library to copy and compare a few bytes, and a separate
+string for `string(n)` before `+`, not into allocation.
 
 ## 3. What does not exist
 
@@ -142,6 +144,7 @@ allocation for every short string (`words`).
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |
 | Catching a stop | Decided against | SPEC §11.8 |
+| Short strings stored without an allocation; slices and `split` pieces that share the storage of the text they come from | Decided against for now: allocation is not where the time of text goes (A4), and a shared slice would keep a large text alive for a small piece | [5](#5-proposed-additions) A4 |
 | For arrays: a function that takes every length (the length as a placeholder); a length written as an expression (`float[rows * cols]`: name it with a `fixed` global); passing a big array by value without the copy (use `ref`); proving the length test of `T[N](xs)` away | Not built | SPEC §4.4.1, §21 |
 | Overloading (also of operators by the type of the right side, and operators other than those of §5.8), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
@@ -190,7 +193,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 | A1 | **Half done: `make test-all`** runs the tests in the five set-ups of [1](#1-in-short). **Not done:** a workflow that runs it on every push | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
 | A2 | **Done.** **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug: `tests/fuzz_checked.sh` | The same reason: the second compiler used to catch these | Small |
 | A3 | **Done.** **The values in a failed contract**: `` = note: `b` is 0 `` under `requires failed`; the operands of an overflow in its headline. Both code generators; a test that passes costs what it did. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) | The stop report now shows where and how the program got there; this is the what | Small |
-| A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
+| A4 | **Done.** **Text that is quick to build.** `s = s + t` and `s += t` add to the storage of `s` in place when nothing else uses it, with room that grows by half, so text built piece by piece costs its length (200,000 appends: 48 s before, 12 ms now; `list_join` of 200,000 pieces: 24 s before, 19 ms now). `a + string(n)` and chains of `+` with text forms are built in one buffer; numbers become text without `snprintf`; short copies, comparisons and hashes make no calls into the C library. Short strings stored inline was the plan, but an allocation from the free lists costs about half a nanosecond, 2 ms of the 140 of `words`, so a string stays one pointer. SPEC §4.3, §12.2 | Building text in a loop was quadratic. `words` ran at 59% of C++ through C and 46% natively; now 111% and 85% | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
 | A6 | **Done.** **Library, written in CSafe: binary files, `process`** (`json` and `path` came first). `fs.open` and `File`, `fs.read_bytes` and `write_bytes`, `process.run` and `start`; SPEC §16 | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
 | A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |

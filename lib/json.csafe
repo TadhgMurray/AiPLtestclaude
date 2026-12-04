@@ -353,14 +353,12 @@ Result[Json, string] parse(string text) {
 
 // ---------------------------------------------------------------- writing
 
-// Text is put together in a list of bytes: `out = out + part` would copy all of `out` every time.
-private void emit(string part, ref byte[] out) {
-    for b in __str_bytes(part) {
-        out.push(b);
-    }
+// Text is put together in one string, which grows in place.
+private void emit(string part, ref string out) {
+    out += part;
 }
 
-private void write_string(string s, ref byte[] out) {
+private void write_string(string s, ref string out) {
     emit("\"", ref out);
     int run = 0;
     for i in 0..len(s) {
@@ -385,7 +383,7 @@ private string number_text(float x) {
     return string(x);
 }
 
-private void write_compact(Json v, ref byte[] out) {
+private void write_compact(Json v, ref string out) {
     case (v) {
         | Null => emit("null", ref out);
         | Bool(b) => emit((b ? "true" : "false"), ref out);
@@ -415,7 +413,7 @@ private void write_compact(Json v, ref byte[] out) {
     }
 }
 
-private void write_pretty(Json v, string step, string pad, ref byte[] out) {
+private void write_pretty(Json v, string step, string pad, ref string out) {
     case (v) {
         | Arr(items) if (len(items) > 0) => {
             fixed inner = pad + step;
@@ -446,9 +444,9 @@ private void write_pretty(Json v, string step, string pad, ref byte[] out) {
 // The value as JSON text on one line, with no white space between the parts.
 // `parse(to_text(v))` gives back `v`, except that a `Num` that is infinite or not a number is `Null`.
 string to_text(Json v) {
-    byte[] out = [];
+    string out = "";
     write_compact(v, ref out);
-    return __str_from_bytes(out);
+    return out;
 }
 
 // The value as JSON text on several lines, each level indented `indent` spaces more.
@@ -460,9 +458,9 @@ string pretty(Json v, int indent = 2)
     for _ in 0..indent {
         step = step + " ";
     }
-    byte[] out = [];
+    string out = "";
     write_pretty(v, step, "", ref out);
-    return __str_from_bytes(out);
+    return out;
 }
 
 // ---------------------------------------------------------------- looking things up

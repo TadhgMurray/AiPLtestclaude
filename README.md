@@ -220,10 +220,10 @@ Other options: `--strict` makes every unproved obligation an error (as does `str
 | matmul | Flat matrices, `i * n + j` indexing | 95% | 19% | 26 of 27 |
 | matmul_array | The same with `float[400][400]` | 112% | 24% | 20 of 20 |
 | fib | Function calls, small arithmetic | 58% | 42% | 2 of 3 |
-| collatz | Arithmetic that could overflow | 62% | 51% | 2 of 5 |
-| words | Short strings and a map | 59% | 46% | 4 of 13 |
+| collatz | Arithmetic that could overflow | 62% | 51% | 3 of 5 |
+| words | Short strings and a map | 111% | 85% | 5 of 13 |
 
-Through C, where everything is proved, CSafe matches C++. The two `_array` programs are the list programs with fixed-size arrays, each against a C++ program written with `std::array`. With arrays `nbody` takes 235 ms where the list version takes 302 ms (788 ms against 861 ms natively), and every index is proved because the lengths are in the types. `matmul` runs for about 25 ms either way, which is too short to tell the two apart. The slower three are slower for known reasons: overflow tests that cannot be proved away (`collatz`, `fib`), and one allocation per short string where C++ stores short strings inline (`words`).
+Through C, where everything is proved, CSafe matches C++. The two `_array` programs are the list programs with fixed-size arrays, each against a C++ program written with `std::array`. With arrays `nbody` takes 235 ms where the list version takes 302 ms (788 ms against 861 ms natively), and every index is proved because the lengths are in the types. `matmul` runs for about 25 ms either way, which is too short to tell the two apart. The slower two are slower for a known reason: overflow tests that cannot be proved away (`collatz`, `fib`). Text built piece by piece with `s += t` costs its length, as with `std::string`: the storage of `s` grows in place when nothing else uses it.
 
 The native generator is there for independence and for comparison, not for speed: it has no loop optimizations and no vectorization and keeps only a handful of variables in registers, which costs most in the floating-point loops of `matmul` and `nbody`.
 
