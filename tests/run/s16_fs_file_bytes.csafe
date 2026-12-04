@@ -3,7 +3,7 @@
 import fs;
 import random;
 
-Result[int, string] parts(string path) {
+int or string parts(string path) {
     byte[] all = [];
     for i in 0..256 { all.push(byte(i)); }
     using (fs.File f = try fs.open(path, "w+")) {

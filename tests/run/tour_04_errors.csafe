@@ -1,18 +1,18 @@
 //# Errors as values
-//| There are no exceptions. A function that can fail returns a `Result`, and `try`
+//| There are no exceptions. A function that can fail returns `T or E`, a value or an error, and `try`
 //| passes a failure up to the caller. A run-time check that fails is a *stop*: the
 //| program ends with a message and a location, and never continues in a broken state.
-//| `ok_or` turns an optional into a `Result`; `value_or`, `map` and `map_err` work on one
+//| `ok_or` turns an optional into a `T or E`; `value_or`, `map` and `map_err` work on one
 //| without taking it apart.
 import fs;
 
-Result[int, string] parse_positive(string text) {
+int or string parse_positive(string text) {
     fixed n = try parse_int(text.trim()).ok_or("`{text}` is not a number");
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
 
-Result[int, string] total(string[] items) {
+int or string total(string[] items) {
     int sum = 0;
     for item in items {
         sum += try parse_positive(item);

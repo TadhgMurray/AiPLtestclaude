@@ -1,0 +1,7 @@
+// `or` joins two types (`int or string`); between two values it is a habit from another language.
+int main() {
+    bool a = true;
+    bool b = false;
+    if (a or b) { print(1); }
+    return 0;
+}

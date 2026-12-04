@@ -1349,7 +1349,7 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
         near_start(name);
         near_members(bt, 2);
         error_at(loc, "`%s` has no method named `%s`%s", type_str(bt), name, near_help());
-        note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
+        if (!type_is_or(bt)) note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
         check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
@@ -1866,12 +1866,17 @@ CExpr *check_try(FnCtx *ctx, Expr *e) {
     if (v->type->kind == TY_ERROR) return v;
     Sym *rs = prelude ? mod_lookup_own(prelude, intern("Result")) : NULL;
     if (!rs || v->type->kind != TY_ENUM || v->type->decl != rs->type) {
-        error_at(loc, "`try` works on a `Result`, but this is `%s`", type_str(v->type));
+        error_at(loc, "`try` works on a value or an error, `T or E`, but this is `%s`", type_str(v->type));
         return ce_error(loc);
     }
     Type *rt = ctx->ret_type;
     if (ctx->ret_unknown || !rt || rt->kind != TY_ENUM || rt->decl != rs->type) {
-        error_at(loc, "`try` can only be used in a function that returns a `Result`\nnote: `try` passes a failure back to the caller\nhelp: make this function return a `Result`, or take the value apart with `case`");
+        const char *want = xfmt("T or %s", type_str_side(v->type->args[1]));
+        if (!ctx->ret_unknown && rt && rt != t_void && rt->kind != TY_ERROR) {
+            Type *ab[2] = { rt, v->type->args[1] };
+            want = type_str(type_nominal(rs->type, ab, 2));
+        }
+        error_at(loc, "`try` can only be used in a function that returns a value or an error, `T or E`\nnote: `try` passes a failure back to the caller\nhelp: make this function return `%s`, or take the value apart with `case`", want);
         return ce_error(loc);
     }
     if (rt->args[1] != v->type->args[1]) {

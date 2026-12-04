@@ -1,0 +1,22 @@
+Ok(12)
+Err("not a number: x")
+Ok([1, 2])
+Err("not a number: b")
+Ok(none)
+Ok(4)
+Err(true)
+Ok(Ok(3))
+[Ok(1), Err("not a number: y")]
+true
+{"a": Ok(1), "b": Err("not a number: q")}
+2
+Ok(7)
+(Ok(4), true)
+Err(5)
+Ok(9)
+3
+true
+false
+6
+3
+6

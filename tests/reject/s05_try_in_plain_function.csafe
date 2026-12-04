@@ -1,5 +1,5 @@
-// Breaks 5.7: try can only be used in a function that itself returns a Result.
-Result[int, string] parse_pos(string s) {
+// Breaks 5.7: try can only be used in a function that itself returns a value or an error, `T or E`.
+int or string parse_pos(string s) {
     fixed n = parse_int(s);
     if (n == none) {
         return Err("bad");

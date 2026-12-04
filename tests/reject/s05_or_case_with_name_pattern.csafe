@@ -1,0 +1,9 @@
+// Breaks 5.7: the datatype behind `T or E` has no name a program can write; `Ok` and `Err` stand alone.
+int main() {
+    int or string r = Ok(3);
+    case (r) {
+        | Result.Ok(v) => print(v); // ERROR
+        | Err(e) => print(e);
+    }
+    return 0;
+}

@@ -13,7 +13,7 @@ struct Output {
 
 // Runs a program to its end, with `input` as its standard input. A program that cannot be
 // started is an `Err`; one that ends with a status other than 0 is still `Ok`.
-Result[Output, string] run(string program, string[] args = [], string input = "") {
+Output or string run(string program, string[] args = [], string input = "") {
     fixed got = __proc_run(program, args, input);
     if (got == none || len(got) != 3) { return Err("cannot run `" + program + "`: " + __os_error()); }
     fixed status = parse_int(got[0]);
@@ -24,7 +24,7 @@ Result[Output, string] run(string program, string[] args = [], string input = ""
 // Starts a program that this one talks to while it runs: what `write` gives it is its
 // standard input, and what it writes to its standard output is read with `read_line`,
 // `lines` or `read_all`. Its error output is the program's own.
-Result[Process, string] start(string program, string[] args = []) {
+Process or string start(string program, string[] args = []) {
     fixed got = __proc_start(program, args);
     if (got == none || len(got) != 3) { return Err("cannot run `" + program + "`: " + __os_error()); }
     return Ok(Process(got[0], fs.File(got[1], program), fs.File(got[2], program)));
@@ -55,7 +55,7 @@ class Process : Closable {
     }
 
     // Gives the program this text as input; gives how many bytes were written.
-    Result[int, string] write(string text) requires open == 1 {
+    int or string write(string text) requires open == 1 {
         if (!input_open) { return Err("the input of this program is already closed"); }
         return input.write(text);
     }

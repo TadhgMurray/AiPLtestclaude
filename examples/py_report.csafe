@@ -3,7 +3,7 @@
 // Shows: `import python` (whole modules, with `as`), values that stay in
 // Python (`Py`) and values converted to CSafe types (with a run-time check),
 // handing CSafe lists, maps and tuples to Python, calling methods on `Py`
-// values, and `Py.attempt` to turn a Python exception into a `Result`.
+// values, and `Py.attempt` to turn a Python exception into an error value (`T or string`).
 // Foreign code is not proved: `--explain` lists it as trusted.
 //
 // Needs the C back end and Python's development files (`python3-config`):
@@ -70,7 +70,7 @@ void main() {
     fixed Py sum = third + fractions.Fraction(1, 6);
     print("1/3 + 1/6 = {string(sum)}");
 
-    // Python errors are stops, unless you ask for a Result
+    // Python errors are stops, unless you ask for a value or an error
     print(Py.attempt(() => float(stats.mean([]))));
     print(Py.attempt(() => string(json.loads("\{oops}"))));
     print(Py.attempt(() => int(stats.mean([2, 4]))));

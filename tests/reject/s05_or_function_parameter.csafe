@@ -1,0 +1,9 @@
+// Breaks 5.7: the single parameter of a function type is written in parentheses when it is an `or` type.
+(int or string => bool) good() { // ERROR
+    return r => r.is_ok();
+}
+
+int main() {
+    print(good()(Ok(1)));
+    return 0;
+}

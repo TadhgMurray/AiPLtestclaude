@@ -3,7 +3,7 @@
 // Shows: `invariant` on a class (balance never negative, proved wherever the
 // compiler can and tested otherwise), `requires` on methods, a type with a
 // condition (`Amount`) in place of a `requires` repeated on each method that
-// moves money, `override` and `super`, an interface used as a type, `Result` for business-rule failures,
+// moves money, `override` and `super`, an interface used as a type, `T or E` for business-rule failures,
 // a map of objects (shared, not copied), `case` on a class type, and a
 // deterministic simulation driven by a hand-written random generator.
 //
@@ -32,7 +32,7 @@ class Account : Describable {
     }
 
     // Money can only leave if it is there: the failure is a value, not a crash.
-    Result[int, string] withdraw(Amount amount) {
+    int or string withdraw(Amount amount) {
         if (amount > available()) {
             return Err("{owner}: cannot withdraw {money(amount)}, only {money(available())} available");
         }
@@ -77,7 +77,7 @@ class Current : Account {
 
     override int available() { return balance + overdraft_limit - overdrawn; }
 
-    override Result[int, string] withdraw(Amount amount) {
+    override int or string withdraw(Amount amount) {
         if (amount > available()) {
             return Err("{owner}: refused {money(amount)}, limit is {money(overdraft_limit)}");
         }
@@ -98,7 +98,7 @@ string money(int cents) {
     return "${cents / 100}.{c < 10 ? "0" : ""}{c}";
 }
 
-Result[bool, string] transfer(Account from, Account to, Amount amount) {
+bool or string transfer(Account from, Account to, Amount amount) {
     fixed _left = try from.withdraw(amount);
     to.deposit(amount);
     return Ok(true);

@@ -1,0 +1,9 @@
+// Breaks 5.7: `Result[T, E]` is the earlier way of writing `T or E`, and is not accepted.
+Result[int[], string] numbers() { // ERROR
+    return Ok([1, 2]);
+}
+
+int main() {
+    print(numbers());
+    return 0;
+}

@@ -151,6 +151,7 @@ words around that place for a habit it knows:
 | `a and b`, `a or b`, `not a` | written `&&`, `\|\|`, `!` |
 | `elif`, `elsif`, `elseif` | write `else if` |
 | `enum Shape { ... }` | write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }` |
+| `Result[int, string]`, `Result<int, string>` | a value or an error is written `T or E`; write `int or string` |
 | `new P()` | there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)` |
 | `let x = 5;`, `auto x = 5;` | a variable starts with its type, or with `var` to take the type from the value |
 | `const int x`, `final int x` | a variable that never changes is declared `fixed` |

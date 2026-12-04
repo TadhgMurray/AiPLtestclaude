@@ -305,7 +305,7 @@ parallel for i, url in urls tasks 64 {
 `tasks N` means one task per pass and up to N of them at once, on threads that may
 block. Everything else is unchanged: the loop ends when every pass has ended, and
 the collision rules are the same, so `pages[i]` is the pass's own element. Timeouts are
-arguments of the library functions that wait, and come back as `Result`.
+arguments of the library functions that wait, and come back as errors (`T or E`).
 
 **Left out, on purpose.** `async` and `await`. They split every library into two
 colours of function and would be the largest addition to the language since
@@ -455,7 +455,7 @@ but many would replace its slowest function.
 
 - Exported: every public function whose parameters and result are plain data. Numbers,
   text and lists are copied in and out, structs become named tuples, datatypes become
-  small classes, `Result` becomes a returned value or a raised exception. Copying at
+  small classes, `T or E` becomes a returned value or a raised exception. Copying at
   the border is what value semantics already means inside the language.
 - **`requires` is always tested at the border.** The caller is code the prover never
   saw. A failed `requires` raises `ValueError` with the contract's text, and a stop
@@ -544,7 +544,7 @@ from outside, leaves nothing half-done when it stops. For such a task, and only 
 such a task, a stop could be turned into an `Err` at the task's edge:
 
 ```
-Result[Reply, Stopped] r = isolated handle(request);
+Reply or Stopped r = isolated handle(request);
 ```
 
 That is not catching a stop inside the code that failed; the failed code is gone. It

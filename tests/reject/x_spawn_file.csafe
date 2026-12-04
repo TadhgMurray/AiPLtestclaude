@@ -1,13 +1,13 @@
 // 13.6, 16: an open file is an object: it stays with the thread that opened it.
 import fs;
 
-Result[int, string] count_lines(fs.File f) {
+int or string count_lines(fs.File f) {
     int n = 0;
     for line in f.lines() { n += 1; }
     return Ok(n);
 }
 
-Result[int, string] run(string path) {
+int or string run(string path) {
     using (fs.File f = try fs.open(path)) {
         fixed t = spawn count_lines(f); // ERROR
         return t.join();

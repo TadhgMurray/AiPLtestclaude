@@ -1,5 +1,7 @@
 // The part of the standard library that is always available. Written in CSafe.
 
+// A value or an error, written `T or E` (SPEC 5.7). A program never names this datatype:
+// `or` between two types stands for it.
 datatype Result[T, E] {
     Ok(T value),
     Err(E error)
@@ -23,13 +25,13 @@ datatype Result[T, E] {
     }
 
     // `f` applied to the value, or to the error; the other case is passed on as it is.
-    Result[U, E] map((T => U) f) {
+    U or E map((T => U) f) {
         return case (this) {
             | Ok(v) => Ok(f(v));
             | Err(e) => Err(e);
         };
     }
-    Result[T, F] map_err((E => F) f) {
+    T or F map_err((E => F) f) {
         return case (this) {
             | Ok(v) => Ok(v);
             | Err(e) => Err(f(e));
@@ -44,7 +46,7 @@ U? optional_map[T, U](T? x, (T => U) f) {
     return f(x);
 }
 
-Result[T, E] optional_ok_or(T? x, E error) {
+T or E optional_ok_or(T? x, E error) {
     if (x == none) { return Err(error); }
     return Ok(x);
 }

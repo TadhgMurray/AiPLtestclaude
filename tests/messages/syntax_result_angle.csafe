@@ -1,0 +1,8 @@
+// A habit from another language: `Result<T, E>` is written `T or E`.
+Result<int, map<string, int>> read() {
+    return Ok(1);
+}
+
+int main() {
+    return 0;
+}

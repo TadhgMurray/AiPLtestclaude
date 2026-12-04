@@ -11,7 +11,7 @@ int open_count() {
     }
 }
 
-Result[int, string] write_some(string path) {
+int or string write_some(string path) {
     using (fs.File f = try fs.open(path, "w")) {
         try f.write("one\ntwo\nthr");
         try f.write("ee\nnaïve café\nno line end");
@@ -24,7 +24,7 @@ Result[int, string] write_some(string path) {
     return Ok(0);
 }
 
-Result[int, string] read_back(string path) {
+int or string read_back(string path) {
     using (fs.File f = try fs.open(path)) {
         print(f.read_line());
         print("then {f.read(5)}, now at {f.position()}");
@@ -50,7 +50,7 @@ Result[int, string] read_back(string path) {
     return Ok(0);
 }
 
-string failure(Result[fs.File, string] r, string dir) {
+string failure(fs.File or string r, string dir) {
     case (r) {
         | Ok(f) => {
             f.close();

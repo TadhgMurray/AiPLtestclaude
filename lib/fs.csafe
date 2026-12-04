@@ -1,22 +1,22 @@
-// Files and directories. Functions that can fail give a Result with a message.
+// Files and directories. Functions that can fail give `T or string`: the value, or a message.
 
-Result[string, string] read_file(string path) {
+string or string read_file(string path) {
     fixed text = __read_file(path);
     if (text != none) { return Ok(text); }
     return Err("cannot read `" + path + "`");
 }
 
-Result[int, string] write_file(string path, string text) {
+int or string write_file(string path, string text) {
     if (__write_file(path, text)) { return Ok(len(text)); }
     return Err("cannot write `" + path + "`");
 }
 
-Result[int, string] append_file(string path, string text) {
+int or string append_file(string path, string text) {
     if (__append_file(path, text)) { return Ok(len(text)); }
     return Err("cannot write `" + path + "`");
 }
 
-Result[string[], string] read_lines(string path) {
+string[] or string read_lines(string path) {
     fixed text = __read_file(path);
     if (text == none) { return Err("cannot read `" + path + "`"); }
     string[] lines = text.split("\n");
@@ -25,7 +25,7 @@ Result[string[], string] read_lines(string path) {
 }
 
 // The names in a directory, in order, without `.` and `..`.
-Result[string[], string] list_dir(string path) {
+string[] or string list_dir(string path) {
     fixed names = __list_dir(path);
     if (names != none) { return Ok(names); }
     return Err("cannot list `" + path + "`");
@@ -33,19 +33,19 @@ Result[string[], string] list_dir(string path) {
 
 bool file_exists(string path) { return __file_exists(path); }
 
-Result[bool, string] remove(string path) {
+bool or string remove(string path) {
     if (__remove_file(path)) { return Ok(true); }
     return Err("cannot remove `" + path + "`");
 }
 
 // A directory, made new. Its parent must exist.
-Result[bool, string] make_dir(string path) {
+bool or string make_dir(string path) {
     if (__make_dir(path)) { return Ok(true); }
     return Err("cannot make the directory `" + path + "`: " + __os_error());
 }
 
 // The whole file as bytes.
-Result[byte[], string] read_bytes(string path) {
+byte[] or string read_bytes(string path) {
     using (File f = try open(path)) {
         fixed data = f.read_all_bytes();
         fixed failed = f.failure();
@@ -55,7 +55,7 @@ Result[byte[], string] read_bytes(string path) {
 }
 
 // Makes the file hold exactly these bytes; gives how many were written.
-Result[int, string] write_bytes(string path, byte[] data) {
+int or string write_bytes(string path, byte[] data) {
     using (File f = try open(path, "w")) {
         return f.write_bytes(data);
     }
@@ -63,7 +63,7 @@ Result[int, string] write_bytes(string path, byte[] data) {
 
 // Opens a file. The mode is "r" (read; the default), "w" (write, emptied first, made if missing),
 // "a" (write at the end, made if missing), or one of these with "+" to both read and write.
-Result[File, string] open(string path, string mode = "r") {
+File or string open(string path, string mode = "r") {
     if (mode != "r" && mode != "w" && mode != "a" && mode != "r+" && mode != "w+" && mode != "a+") {
         return Err("cannot open `" + path + "`: the mode `" + mode + "` is not r, w, a, r+, w+ or a+");
     }
@@ -211,25 +211,25 @@ class File : Closable {
     }
 
     // Writes the text; gives how many bytes were written.
-    Result[int, string] write(string text) requires open == 1 {
+    int or string write(string text) requires open == 1 {
         if (!give_back() || !__fd_write_text(fd, text)) { return Err(fail("write")); }
         return Ok(len(text));
     }
 
     // Writes the bytes; gives how many were written.
-    Result[int, string] write_bytes(byte[] data) requires open == 1 {
+    int or string write_bytes(byte[] data) requires open == 1 {
         if (!give_back() || !__fd_write(fd, data)) { return Err(fail("write")); }
         return Ok(len(data));
     }
 
     // Asks the system to put what was written on the disk.
-    Result[bool, string] flush() requires open == 1 {
+    bool or string flush() requires open == 1 {
         if (!__fd_sync(fd)) { return Err(fail("write")); }
         return Ok(true);
     }
 
     // Moves to this byte position, counted from the start of the file.
-    Result[int, string] seek(int pos) requires open == 1 {
+    int or string seek(int pos) requires open == 1 {
         ahead = [];
         at = 0;
         fixed got = __fd_seek(fd, pos);

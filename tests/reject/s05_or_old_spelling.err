@@ -1,0 +1,7 @@
+s05_or_old_spelling.csafe:2:1: error: there is no type named `Result`: a value or an error is written `T or E`
+  |
+2 | Result[int[], string] numbers() { // ERROR
+  | ^^^^^^
+  = help: write `int[] or string`
+
+csafe: 1 error

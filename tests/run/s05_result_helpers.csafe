@@ -1,14 +1,14 @@
-// 5.7 and 4.7: the methods of `Result` and of an optional. On `Result[T, E]`: `is_ok()`,
+// 5.7 and 4.7: the methods of `T or E` and of an optional. On `T or E`: `is_ok()`,
 // `is_err()`, `ok()` and `err()` giving an optional, `value_or(fallback)`, and `map(f)` and
 // `map_err(f)`, which change one case and pass the other on. On `T?`: `map(f)` and
 // `ok_or(error)`; `??` is its `value_or`.
-Result[int, string] number(string text) {
+int or string number(string text) {
     fixed n = parse_int(text);
     if (n == none) { return Err("not a number: {text}"); }
     return Ok(n);
 }
 
-// a type of the program may have a method `map`, as lists, optionals and `Result` do
+// a type of the program may have a method `map`, as lists, optionals and `T or E` do
 struct Box[T] {
     T item;
 
@@ -20,12 +20,12 @@ struct Problem {
     int code;
 }
 
-Result[int, Problem] checked(string text) {
+int or Problem checked(string text) {
     return number(text).map_err(why => Problem{text: why, code: 2});
 }
 
-// a function that gives a `Result` can pass on what an optional lacks
-Result[int, string] first_even(int[] xs) {
+// a function that gives `T or E` can pass on what an optional lacks
+int or string first_even(int[] xs) {
     fixed found = [x for x in xs if x % 2 == 0].first();
     fixed n = try found.ok_or("no even number");
     return Ok(n * 10);

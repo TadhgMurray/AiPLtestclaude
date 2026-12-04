@@ -371,7 +371,11 @@ static TypeExpr *mk_te(TEKind k, Loc loc) {
 static void parse_type_args(Parser *p, TypeExpr ***out, int *n) {
     VEC(TypeExpr *) v = {0};
     expect(p, T_LBRACKET, "to start the type list");
-    do { vec_push(v, parse_type(p)); } while (accept(p, T_COMMA));
+    do {
+        TypeExpr *t = parse_type(p);
+        if (t->is_or && !t->in_parens && !t->or_misplaced) t->or_misplaced = 'a';      // `map[string, (int or string)]`
+        vec_push(v, t);
+    } while (accept(p, T_COMMA));
     expect(p, T_RBRACKET, "to close the type list");
     *out = v.data;
     *n = v.len;
@@ -452,7 +456,19 @@ static bool old_generics(Parser *p, bool decl) {
     int lt = p->pos, end = old_list_end(p, lt, decl);
     if (end < 0) return false;
     Token *name = &p->toks[lt - 1];
-    if (decl)
+    int comma = -1, commas = 0, depth = 0;
+    for (int i = lt + 1; i < end - 1; i++) {
+        Tok k = p->toks[i].kind;
+        if (k == T_LT || k == T_LPAREN || k == T_LBRACKET) depth++;
+        else if (k == T_GT || k == T_RPAREN || k == T_RBRACKET) depth--;
+        else if (k == T_SHR) depth -= 2;
+        else if (k == T_COMMA && depth == 0) { comma = i; commas++; }
+    }
+    if (!decl && name->kind == T_TYPENAME && strcmp(name->text, "Result") == 0 && commas == 1) {
+        // `Result<int, string>`, as Rust writes it (the last `>` may be half of a `>>`)
+        const char *second = new_form(p, comma + 1, end);
+        psoft(p, name->loc, "a value or an error is written `T or E`\nhelp: write `%s or %.*s`", new_form(p, lt + 1, comma), (int)strlen(second) - 1, second);
+    } else if (decl)
         psoft(p, p->toks[lt].loc, "the type placeholders of `%s` are listed between `[` and `]`, not `<` and `>`\nhelp: write `%s`", name->text, new_form(p, lt - 1, end));
     else
         psoft(p, p->toks[lt].loc, "type arguments are written between `[` and `]`, not `<` and `>`\nhelp: write `%s`", new_form(p, lt - 1, end));
@@ -602,14 +618,15 @@ static TypeExpr *parse_type_primary(Parser *p) {
             fn->args = xalloc(sizeof(TypeExpr *));
             fn->args[0] = first;
             fn->nargs = 1;
-            fn->ret = parse_type(p);
+            fn->ret = parse_type(p);          // the result reaches to the `)`: `(string => int or string)`
             expect(p, T_RPAREN, "to close the function type");
+            if (first->is_or && !first->in_parens) fn->or_misplaced = 'p';          // `((int or string) => bool)`
             return fn;
         }
         vec_push(parts, first);
         while (accept(p, T_COMMA)) vec_push(parts, parse_type(p));
         expect(p, T_RPAREN, "to close the type");
-        if (parts.len == 1) return first;
+        if (parts.len == 1) { first->in_parens = true; return first; }
         TypeExpr *tu = mk_te(TE_TUPLE, loc);
         tu->args = parts.data;
         tu->nargs = parts.len;
@@ -626,7 +643,40 @@ static bool at_array_size(Parser *p) {
     return k == T_MINUS && peekn(p, 2)->kind == T_INT && peekn(p, 3)->kind == T_RBRACKET;
 }
 
+// Whether an `or` between two types is here: the word `or`, and after it something a type can
+// start with. Elsewhere `or` is a name like any other.
+static bool at_or(Parser *p) {
+    if (!is_ident(p, "or")) return false;
+    Token *n = peekn(p, 1);
+    return is_basic_type_tok(n->kind) || n->kind == K_MAP || n->kind == K_SET || n->kind == K_STREAM || n->kind == K_PTR ||
+           n->kind == T_TYPENAME || n->kind == T_LPAREN ||
+           (n->kind == T_IDENT && peekn(p, 2)->kind == T_DOT && peekn(p, 3)->kind == T_TYPENAME);
+}
+
+static TypeExpr *parse_one_type(Parser *p);
+
+// A type: one type, or two joined by `or` (SPEC 5.7). `[]`, `[N]` and `?` bind tighter, so
+// `int[] or string` is a list or an error. A third `or` is read, so that the message about
+// it can show the whole type, and marked.
 static TypeExpr *parse_type(Parser *p) {
+    TypeExpr *t = parse_one_type(p);
+    while (at_or(p)) {
+        TypeExpr *o = mk_te(TE_NAME, t->loc);
+        if (t->is_or && !t->in_parens) { o->or_misplaced = 'o'; o->loc = loc_here(p); }
+        p->pos++;
+        o->is_or = true;
+        o->name = intern("Result");
+        o->args = xalloc(2 * sizeof(TypeExpr *));
+        o->args[0] = t;
+        o->args[1] = parse_one_type(p);
+        o->nargs = 2;
+        t = o;
+    }
+    return t;
+}
+
+// One type with its suffixes, without an `or` that is not in parentheses.
+static TypeExpr *parse_one_type(Parser *p) {
     TypeExpr *t = parse_type_primary(p);
     for (;;) {
         if (at(p, T_LBRACKET) && (peekn(p, 1)->kind == T_RBRACKET || at_array_size(p))) {

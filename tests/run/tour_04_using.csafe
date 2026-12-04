@@ -13,14 +13,14 @@ class Step : Closable {
     void close() { print("end {name}"); }
 }
 
-Result[int, string] save(string path, string[] lines) {
+int or string save(string path, string[] lines) {
     using (fs.File f = try fs.open(path, "w")) {
         for line in lines { try f.write(line + "\n"); }
     }
     return Ok(len(lines));
 }
 
-Result[int, string] longest(string path) {
+int or string longest(string path) {
     using (Step s = Step("reading"), fs.File f = try fs.open(path)) {
         int best = 0;
         for line in f.lines() {

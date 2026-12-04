@@ -19,6 +19,7 @@ void near_syms(Module *m, int kinds, bool own) {
             Sym *s = &sc->syms.data[i];
             if (!((kinds >> s->kind) & 1)) continue;
             if ((own || pass == 1) && (s->is_private || s->imported)) continue;
+            if (s->kind == SYM_TYPE && s->type == result_decl) continue;     // written `T or E`
             near_try(s->name);
         }
     }
@@ -97,6 +98,7 @@ const char *member_help(Type *t, const char *name) {
     if ((t->kind == TY_LIST || t->kind == TY_EMPTY_LIST || t->kind == TY_STRING || t->kind == TY_MAP || t->kind == TY_SET) &&
         (strcmp(name, "length") == 0 || strcmp(name, "size") == 0 || strcmp(name, "count") == 0 || strcmp(name, "len") == 0))
         return "\nhelp: the number of elements is `len(...)`, as in `len(xs)`";
+    if (type_is_or(t)) return "\nhelp: what a case carries is taken out with `case`, as in `case (r) { | Ok(v) => ... | Err(e) => ... }`, or with a method such as `value_or`";
     if (t->kind == TY_ENUM) return "\nhelp: what a case carries is taken out with `case`, as in `case (shape) { | Circle(r) => ... }`";
     return near;
 }

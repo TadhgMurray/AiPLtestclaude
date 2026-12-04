@@ -1,0 +1,7 @@
+syntax_or_values.csafe:5:11: error: expected `)` to close the condition, but found `or`
+  |
+5 |     if (a or b) { print(1); }
+  |           ^^
+  = help: `or` is written `||`
+
+csafe: 1 error

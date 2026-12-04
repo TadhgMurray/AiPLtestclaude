@@ -1,4 +1,4 @@
-Result[int, string] parse_pos(string s) {
+int or string parse_pos(string s) {
     fixed n = parse_int(s);
     if (n == none) {
         return Err("not a number: {s}");
@@ -9,13 +9,13 @@ Result[int, string] parse_pos(string s) {
     return Ok(n);
 }
 
-Result[int, string] add_strs(string a, string b) {
+int or string add_strs(string a, string b) {
     fixed x = try parse_pos(a);
     fixed y = try parse_pos(b);
     return Ok(x + y);
 }
 
-Result[int, string] sum3(string a, string b, string c) {
+int or string sum3(string a, string b, string c) {
     return Ok(try parse_pos(a) + try parse_pos(b) + try parse_pos(c));
 }
 

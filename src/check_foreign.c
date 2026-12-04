@@ -17,7 +17,7 @@ const char *func_shown(Func *f) {
     while (f && f->is_lambda && f->outer) f = f->outer;
     if (!f || f == init_func || f->is_lambda) return "";
     if (f->is_ctor && f->owner) return type_str(f->owner);
-    if (f->is_method && f->owner) return xfmt("%s.%s", type_str(f->owner), f->name);
+    if (f->is_method && f->owner) return xfmt("%s.%s", type_str_side(f->owner), f->name);
     return f->name;
 }
 Type *t_py;

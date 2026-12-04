@@ -145,6 +145,10 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
             return fail_pat(t, loc);
         }
         TypeDecl *d = t->decl;
+        if (p->qual && d == result_decl) {
+            error_at(loc, "the value being matched is `%s`, whose cases need no name before them\nhelp: write `%s`", type_str(t), p->name);
+            return fail_pat(t, loc);
+        }
         if (p->qual && p->qual != d->name) {
             // `module.Case` or `module.Enum.Case`
             const char *dot = strrchr(p->qual, '.');
@@ -159,6 +163,7 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         if (idx < 0) {
             near_start(p->name);
             for (int i = 0; i < d->ncases; i++) near_try(d->cases[i].name);
+            if (d == result_decl) { error_at(loc, "`%s` has no case `%s`: its cases are `Ok` and `Err`", type_str(t), p->name); return fail_pat(t, loc); }
             error_at(loc, "the datatype `%s` has no case `%s`%s", d->name, p->name, near_help());
             note_at(d->loc, "`%s` is declared here", d->name);
             return fail_pat(t, loc);

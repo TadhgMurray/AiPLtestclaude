@@ -37,7 +37,7 @@ void main() {
 }
 
 // a number from outside: after the test, the compiler knows that it fits
-Result[Percent, string] percent(string text) {
+Percent or string percent(string text) {
     fixed n = parse_int(text) ?? -1;
     if (n < 0 || n > 100) { return Err("`{text}` is not a percentage"); }
     return Ok(n);

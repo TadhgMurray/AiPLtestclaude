@@ -1,0 +1,7 @@
+s05_or_three.csafe:2:15: error: `int or string or bool` would read as a choice of three, but `or` joins two types: a value and an error
+  |
+2 | int or string or bool read(int k) { // ERROR
+  |               ^^
+  = help: write `(int or string) or bool`, whose error is a `bool`, or declare a datatype with a case for each
+
+csafe: 1 error

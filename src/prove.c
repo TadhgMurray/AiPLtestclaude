@@ -3677,7 +3677,7 @@ void prove_report(bool library) {
             Func *f = r->fn;
             if (f->module != mod || f == init_func || r->total == 0) continue;
             if (!header) { printf(mod->is_lib ? "standard library: %s\n" : "%s\n", mod->is_lib ? mod->name : mod->path); header = true; }
-            const char *name = f->is_task ? xfmt("parallel task in %s", owner_name(f)) : f->is_lambda ? xfmt("%s in %s", f->decl ? f->name : "lambda", owner_name(f)) : f->owner ? xfmt("%s.%s", f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
+            const char *name = f->is_task ? xfmt("parallel task in %s", owner_name(f)) : f->is_lambda ? xfmt("%s in %s", f->decl ? f->name : "lambda", owner_name(f)) : f->owner ? xfmt("%s.%s", type_is_or(f->owner) ? "(T or E)" : f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
             printf("  %-24s %3d obligation%s %3d proved", name, r->total, r->total == 1 ? " " : "s", r->proved);
             if (r->nleft) {
                 printf("  %3d checked  ", r->nleft);

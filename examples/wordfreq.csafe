@@ -1,6 +1,6 @@
 // Word frequencies of a text file.
 //
-// Shows: `fs` (files as `Result`), command-line arguments, maps and sets,
+// Shows: `fs` (files as `string or string`), command-line arguments, maps and sets,
 // comprehensions, lambdas, sorting tuples, formatted text, `try`.
 //
 // Run:  csafe run examples/wordfreq.csafe examples/data/sample.txt [top-N]
@@ -39,7 +39,7 @@ map[string, int] count_words(string[] words, set[string] ignore) {
     return best[0..min(n, len(best))];
 }
 
-Result[int, string] report(string path, int n) {
+int or string report(string path, int n) {
     fixed text = try fs.read_file(path);
     fixed lines = try fs.read_lines(path);
     fixed words = words_of(text);

@@ -1,6 +1,6 @@
 // 13.4: every way out of a `lock` body gives the Mutex back: the end of the body, `return`,
 // `break`, `continue` and `try`. A way out that kept it would leave the other tasks waiting for ever.
-Result[int, string] half(int n) {
+int or string half(int n) {
     if (n % 2 == 1) { return Err("odd"); }
     return Ok(n / 2);
 }
@@ -18,7 +18,7 @@ int first_over(Mutex[int[]] m, int limit) {
 }
 
 // leaves by `try`
-Result[int, string] add_half(Mutex[int] total, int n) {
+int or string add_half(Mutex[int] total, int n) {
     lock (total) as t {
         fixed h = try half(n);
         t += h;

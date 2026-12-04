@@ -353,7 +353,7 @@ void main() {
 }
 
 // a number from outside: after the test, the compiler knows that it fits
-Result[Percent, string] percent(string text) {
+Percent or string percent(string text) {
     fixed n = parse_int(text) ?? -1;
     if (n < 0 || n > 100) { return Err("`{text}` is not a percentage"); }
     return Ok(n);
@@ -499,18 +499,18 @@ Output:
 
 ## Errors as values
 
-There are no exceptions. A function that can fail returns a `Result`, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state. `ok_or` turns an optional into a `Result`; `value_or`, `map` and `map_err` work on one without taking it apart.
+There are no exceptions. A function that can fail returns `T or E`, a value or an error, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state. `ok_or` turns an optional into a `T or E`; `value_or`, `map` and `map_err` work on one without taking it apart.
 
 ```
 import fs;
 
-Result[int, string] parse_positive(string text) {
+int or string parse_positive(string text) {
     fixed n = try parse_int(text.trim()).ok_or("`{text}` is not a number");
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
 
-Result[int, string] total(string[] items) {
+int or string total(string[] items) {
     int sum = 0;
     for item in items {
         sum += try parse_positive(item);
@@ -557,14 +557,14 @@ class Step : Closable {
     void close() { print("end {name}"); }
 }
 
-Result[int, string] save(string path, string[] lines) {
+int or string save(string path, string[] lines) {
     using (fs.File f = try fs.open(path, "w")) {
         for line in lines { try f.write(line + "\n"); }
     }
     return Ok(len(lines));
 }
 
-Result[int, string] longest(string path) {
+int or string longest(string path) {
     using (Step s = Step("reading"), fs.File f = try fs.open(path)) {
         int best = 0;
         for line in f.lines() {

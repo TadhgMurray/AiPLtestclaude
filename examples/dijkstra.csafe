@@ -2,7 +2,7 @@
 //
 // Shows: a generic class (`Heap[T: Ordered]`), maps of lists, sets, tuples
 // as heap entries, optionals (`prev.get(...)`), parsing text with `split`,
-// `Result`/`try` for bad input, command-line arguments.
+// `T or E` and `try` for bad input, command-line arguments.
 //
 // Run:  csafe run examples/dijkstra.csafe                 (a demo)
 //       csafe run examples/dijkstra.csafe Oslo Lund       (another route)
@@ -53,7 +53,7 @@ struct Road {
 }
 
 // "Oslo Lund 590" per line; roads go both ways.
-Result[map[string, Road[]], string] parse_map(string[] text) {
+map[string, Road[]] or string parse_map(string[] text) {
     map[string, Road[]] graph = {};
     for n, line in text {
         fixed parts = line.trim().split(" ");

@@ -20,12 +20,12 @@ float diameter(Shape s) requires s is Circle(r) && r >= 0.0 {
     return case (s) { | Circle(r) => 2.0 * r; | _ => 0.0; };
 }
 
-Result[int, string] half(int n) ensures result is Ok(v) && v * 2 == n || result is Err(_) {
+int or string half(int n) ensures result is Ok(v) && v * 2 == n || result is Err(_) {
     if (n % 2 != 0) { return Err("{n} is odd"); }
     return Ok(n / 2);
 }
 
-Result[int, string] quarter(int n) {
+int or string quarter(int n) {
     fixed h = try half(n);
     return half(h);
 }
@@ -58,7 +58,7 @@ int main() {
     if (nothing is none) { print("nothing"); }
     if (!(maybe is none)) { print(maybe * 10); }
 
-    // Result values
+    // values or errors, `T or E`
     for n in [8, 6, 3] {
         fixed q = quarter(n);
         if (q is Ok(v)) { print("quarter of {n} is {v}"); }

@@ -1,8 +1,8 @@
-s05_try_in_plain_function.csafe:11:15: error: `try` can only be used in a function that returns a `Result`
+s05_try_in_plain_function.csafe:11:15: error: `try` can only be used in a function that returns a value or an error, `T or E`
    |
 11 |     fixed v = try parse_pos(s); // ERROR
    |               ^^^~~~~~~~~~~~~~
    = note: `try` passes a failure back to the caller
-   = help: make this function return a `Result`, or take the value apart with `case`
+   = help: make this function return `int or string`, or take the value apart with `case`
 
 csafe: 1 error

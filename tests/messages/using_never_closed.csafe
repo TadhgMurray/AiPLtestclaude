@@ -10,7 +10,7 @@ class Res : Closable {
 Res make(string name) { return Res{name: name}; }
 void keep(Res r) { r.use(); }
 
-Result[int, string] files() {
+int or string files() {
     fixed log = try fs.open("log.txt", "a");        // warned: only used
     try log.write("started\n");
     using (fs.File f = try fs.open("data.txt")) {   // closed by `using`

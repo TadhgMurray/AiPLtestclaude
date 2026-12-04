@@ -18,6 +18,6 @@ void main() {
     print(version_of("\{\"version\": 3}"));
     print(version_of("\{\"name\": 3}"));
     print(version_of("nope"));
-    Result[float, string] r = Py.attempt(() => float(json.loads("1.5")));
+    float or string r = Py.attempt(() => float(json.loads("1.5")));
     print(r);
 }

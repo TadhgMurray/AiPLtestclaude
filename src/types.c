@@ -250,6 +250,19 @@ int type_bits(Type *t) {
     }
 }
 
+TypeDecl *result_decl;
+
+bool type_is_or(Type *t) { return t && t->kind == TY_ENUM && result_decl && t->decl == result_decl; }
+
+// A type as it is written where it is part of another: an `or` type in parentheses, as in
+// `map[string, (int or string)]`; with `func`, a function type too, as in `(int => int)[]`.
+static const char *type_str_in(Type *t, bool func) {
+    const char *s = type_str(t);
+    return ((func && t->kind == TY_FUNC) || type_is_or(t)) && !t->cdecl ? xfmt("(%s)", s) : s;
+}
+#define type_str_part(t) type_str_in(t, false)
+const char *type_str_side(Type *t) { return type_str_in(t, true); }
+
 const char *type_str(Type *t) {
     if (!t) return "?";
     if (t->text) return t->text;
@@ -279,23 +292,21 @@ const char *type_str(Type *t) {
         SB b = {0};
         Type *base = t;
         while (base->kind == TY_LIST || base->kind == TY_ARRAY) base = base->elem;
-        if (base->kind == TY_FUNC) sb_printf(&b, "(%s)", type_str(base)); else sb_puts(&b, type_str(base));
+        sb_puts(&b, type_str_in(base, true));
         for (Type *d = t; d->kind == TY_LIST || d->kind == TY_ARRAY; d = d->elem) {
             if (d->kind == TY_LIST) sb_puts(&b, "[]"); else sb_printf(&b, "[%lld]", (long long)d->alen);
         }
         s = xstrndup(b.data, b.len);
         break;
     }
-    case TY_SET: s = xfmt("set[%s]", type_str(t->elem)); break;
-    case TY_MAP: s = xfmt("map[%s, %s]", type_str(t->elem), type_str(t->val)); break;
-    case TY_OPT:
-        s = t->elem->kind == TY_FUNC ? xfmt("(%s)?", type_str(t->elem)) : xfmt("%s?", type_str(t->elem));
-        break;
-    case TY_STREAM: s = xfmt("stream[%s]", type_str(t->elem)); break;
-    case TY_MUTEX: s = xfmt("Mutex[%s]", type_str(t->elem)); break;
-    case TY_ATOMIC: s = xfmt("Atomic[%s]", type_str(t->elem)); break;
-    case TY_TASK: s = xfmt("Task[%s]", type_str(t->elem)); break;
-    case TY_CHANNEL: s = xfmt("Channel[%s]", type_str(t->elem)); break;
+    case TY_SET: s = xfmt("set[%s]", type_str_part(t->elem)); break;
+    case TY_MAP: s = xfmt("map[%s, %s]", type_str_part(t->elem), type_str_part(t->val)); break;
+    case TY_OPT: s = xfmt("%s?", type_str_in(t->elem, true)); break;
+    case TY_STREAM: s = xfmt("stream[%s]", type_str_part(t->elem)); break;
+    case TY_MUTEX: s = xfmt("Mutex[%s]", type_str_part(t->elem)); break;
+    case TY_ATOMIC: s = xfmt("Atomic[%s]", type_str_part(t->elem)); break;
+    case TY_TASK: s = xfmt("Task[%s]", type_str_part(t->elem)); break;
+    case TY_CHANNEL: s = xfmt("Channel[%s]", type_str_part(t->elem)); break;
     case TY_TUPLE: {
         SB b = {0};
         sb_putc(&b, '(');
@@ -306,7 +317,7 @@ const char *type_str(Type *t) {
     }
     case TY_FUNC: {
         SB b = {0};
-        if (t->nargs == 1 && t->args[0]->kind != TY_TUPLE && t->args[0]->kind != TY_FUNC) sb_puts(&b, type_str(t->args[0]));
+        if (t->nargs == 1 && t->args[0]->kind != TY_TUPLE && t->args[0]->kind != TY_FUNC && !type_is_or(t->args[0])) sb_puts(&b, type_str(t->args[0]));
         else {
             sb_putc(&b, '(');
             for (int i = 0; i < t->nargs; i++) { if (i) sb_puts(&b, ", "); sb_puts(&b, type_str(t->args[i])); }
@@ -318,11 +329,12 @@ const char *type_str(Type *t) {
         break;
     }
     case TY_STRUCT: case TY_CLASS: case TY_ENUM: case TY_INTERFACE: {
+        if (type_is_or(t)) { s = xfmt("%s or %s", type_str_in(t->args[0], true), type_str_in(t->args[1], true)); break; }
         if (t->nargs == 0) { s = t->decl->name; break; }
         SB b = {0};
         sb_puts(&b, t->decl->name);
         sb_putc(&b, '[');
-        for (int i = 0; i < t->nargs; i++) { if (i) sb_puts(&b, ", "); sb_puts(&b, type_str(t->args[i])); }
+        for (int i = 0; i < t->nargs; i++) { if (i) sb_puts(&b, ", "); sb_puts(&b, type_str_part(t->args[i])); }
         sb_putc(&b, ']');
         s = xstrndup(b.data, b.len);
         break;
@@ -335,7 +347,7 @@ const char *type_str(Type *t) {
     if (t->cdecl) {
         SB b = {0};
         sb_puts(&b, t->cdecl->name);
-        for (int i = 0; i < t->ncargs; i++) { sb_puts(&b, i ? ", " : "["); sb_puts(&b, type_str(t->cargs[i])); }
+        for (int i = 0; i < t->ncargs; i++) { sb_puts(&b, i ? ", " : "["); sb_puts(&b, type_str_part(t->cargs[i])); }
         if (t->ncargs) sb_putc(&b, ']');
         s = xstrndup(b.data, b.len);
     }

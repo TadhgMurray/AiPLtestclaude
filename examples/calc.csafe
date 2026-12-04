@@ -1,7 +1,7 @@
 // An expression calculator: tokenizer, recursive-descent parser, evaluator.
 //
 // Shows: datatypes with data (and recursive datatypes), `case` patterns, classes,
-// `Result` and `try` for errors, optionals, maps, command-line arguments.
+// `T or E` and `try` for errors, optionals, maps, command-line arguments.
 //
 // Run:  csafe run examples/calc.csafe                  (built-in demo)
 //       csafe run examples/calc.csafe "2 * (3 + 4)"    (your own expressions)
@@ -26,7 +26,7 @@ datatype Expr {
 bool is_digit(char c) { return '0' <= c <= '9'; }
 bool is_letter(char c) { return 'a' <= c <= 'z' || 'A' <= c <= 'Z'; }
 
-Result[Token[], string] tokenize(string src) {
+Token[] or string tokenize(string src) {
     Token[] out = [];
     fixed cs = src.chars();
     int i = 0;
@@ -92,7 +92,7 @@ class Parser {
         }
     }
 
-    Result[Expr, string] parse_expr() {
+    Expr or string parse_expr() {
         Expr left = try parse_term();
         while (true) {
             fixed op = peek_op("+-");
@@ -104,7 +104,7 @@ class Parser {
         return Ok(left);
     }
 
-    Result[Expr, string] parse_term() {
+    Expr or string parse_term() {
         Expr left = try parse_power();
         while (true) {
             fixed op = peek_op("*/");
@@ -116,7 +116,7 @@ class Parser {
         return Ok(left);
     }
 
-    Result[Expr, string] parse_power() {
+    Expr or string parse_power() {
         fixed base = try parse_unary();
         if (peek_op("^") != none) {
             pos++;
@@ -126,7 +126,7 @@ class Parser {
         return Ok(base);
     }
 
-    Result[Expr, string] parse_unary() {
+    Expr or string parse_unary() {
         if (peek_op("-") != none) {
             pos++;
             fixed inner = try parse_unary();
@@ -135,7 +135,7 @@ class Parser {
         return parse_atom();
     }
 
-    Result[Expr, string] parse_atom() {
+    Expr or string parse_atom() {
         fixed t = peek();
         if (t == none) { return Err("unexpected end of input"); }
         pos++;
@@ -160,7 +160,7 @@ class Parser {
         }
     }
 
-    Result[bool, string] expect_close() {
+    bool or string expect_close() {
         fixed t = peek();
         if (t == none) { return Err("missing `)`"); }
         case (t) {
@@ -176,7 +176,7 @@ bool is_open(Token? t) {
     | _ => return false;
 }
 
-Result[Expr, string] parse(string src) {
+Expr or string parse(string src) {
     fixed toks = try tokenize(src);
     fixed p = Parser(toks);
     fixed e = try p.parse_expr();
@@ -184,7 +184,7 @@ Result[Expr, string] parse(string src) {
     return Ok(e);
 }
 
-Result[float, string] eval(Expr e, map[string, float] vars) {
+float or string eval(Expr e, map[string, float] vars) {
     case (e) {
         | Lit(v) => return Ok(v);
         | Var(n) => {

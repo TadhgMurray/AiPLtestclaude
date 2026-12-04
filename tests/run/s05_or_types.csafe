@@ -1,0 +1,86 @@
+// 5.7: `T or E` written in every place a type goes. `[]`, `[N]` and `?` bind tighter than `or`;
+// an `or` type inside another is in parentheses; the result of a function type reaches to its `)`.
+int or string number(string s) {
+    fixed n = parse_int(s);
+    if (n == none) { return Err("not a number: {s}"); }
+    return Ok(n);
+}
+
+// a list or an error
+int[] or string numbers(string[] xs) {
+    int[] out = [];
+    for x in xs { out.push(try number(x)); }
+    return Ok(out);
+}
+
+// an optional or an error
+int? or string maybe_number(string s) {
+    if (s == "") { return Ok(none); }
+    return Ok(try number(s));
+}
+
+// a value or an error, or an error of its own
+(int or string) or bool checked(int k) {
+    if (k < 0) { return Err(true); }
+    return Ok(number("{k}"));
+}
+
+// generic code
+E or T swapped(T or E r) {
+    return case (r) {
+        | Ok(v) => Err(v);
+        | Err(e) => Ok(e);
+    };
+}
+
+// a function that gives an `int or string`, and a function or an error
+(string => int or string) reader() { return s => number(s); }
+
+(string => int) or string measure(bool give) {
+    if (give) { return Ok(s => len(s)); }
+    return Err("no function");
+}
+
+// a function that takes one: its parameter in parentheses
+((int or string) => bool) good() { return r => r.is_ok(); }
+
+type Answer = int or string;
+
+int main() {
+    print(number("12"));
+    print(number("x"));
+    print(numbers(["1", "2"]));
+    print(numbers(["1", "b"]));
+    print(maybe_number(""));
+    print(maybe_number("4"));
+    print(checked(-1));
+    print(checked(3));
+    fixed (int or string)[] rs = [number("1"), number("y")];
+    print(rs);
+    fixed (int or string)[2] two = [number("5"), number("z")];
+    print(two[1].is_err());
+    fixed map[string, (int or string)] m = {"a": number("1"), "b": number("q")};
+    print(m);
+    fixed set[(int or string)] seen = {number("1"), number("1"), number("2")};
+    print(len(seen));
+    fixed (int or string)? o = number("7");
+    print(o);
+    fixed (int or string, bool) pair = (number("4"), true);
+    print(pair);
+    fixed string or int s = swapped(number("5"));
+    print(s);
+    fixed f = reader();
+    print(f("9"));
+    fixed g = measure(true);
+    if (g is Ok(h)) { print(h("abc")); }
+    print(measure(false).is_err());
+    print(good()(number("z")));
+    fixed Answer a = number("6");
+    print(a.value_or(0));
+    fixed (int) plain = 3;
+    print(plain);
+    // `or` is still a name where no type follows it
+    fixed int or = 5;
+    print(or + 1);
+    return 0;
+}

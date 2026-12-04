@@ -170,9 +170,9 @@ using     var       void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `or`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`or` joins two types, as in `int or string` ([5.7](#57-errors-as-values)); between two values it is written `||`. `test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
-A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `Result` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
+A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `T or E` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
 
 ### 3.5 Literals
 
@@ -241,6 +241,7 @@ Every expression has one type, known when the program is compiled. In this docum
 | `set[T]` | Collection with no duplicates | `{1, 2, 3}` |
 | `(A, B)` | Tuple: a fixed group of values, possibly of different types | `(1, "a")` |
 | `T?` | Either a `T` or `none` | |
+| `T or E` | Either a value `Ok(v)` of `T` or an error `Err(e)` of `E` ([5.7](#57-errors-as-values)) | `Ok(42)` |
 | `A => B` | Function value taking an `A` and giving a `B` | `x => x * 2` |
 | `stream[T]` | Values produced one at a time ([7.6](#76-generators)) | |
 | `void` | No value. Only allowed as a return type. | |
@@ -431,7 +432,7 @@ An optional has two methods. They can be called on it whether or not it holds a 
 | Method | Gives |
 |---|---|
 | `x.map(f)` | `f` applied to the value, or `none`: a `U?` for `f` of type `T => U` |
-| `x.ok_or(error)` | `Ok` with the value, or `Err(error)`: a `Result[T, E]` ([5.7](#57-errors-as-values)) |
+| `x.ok_or(error)` | `Ok` with the value, or `Err(error)`: a `T or E` ([5.7](#57-errors-as-values)) |
 
 ```
 fixed age = ages.get("ada").map(a => a + 1) ?? 0;
@@ -846,19 +847,19 @@ At run time a value of a type with a condition is the plain value: the type cost
 
 ### 5.7 Errors as values
 
-Failures that a program is expected to handle, such as a missing file, are ordinary values of the built-in type:
+Failures that a program is expected to handle, such as a missing file, are ordinary values. A value of the type `T or E` is either a value, `Ok(v)` with `v` a `T`, or an error, `Err(e)` with `e` an `E`. These are the two cases of a datatype of the library:
 
 ```
-datatype Result[T, E] {
-    Ok(T value),
-    Err(E error)
-}
+Ok(T value)     // a value
+Err(E error)    // an error
 ```
+
+They are matched, tested and built like the cases of any datatype ([5.2](#52-datatypes)). The datatype itself has no name a program can write: it is always written `T or E`.
 
 `try` is the shortcut for passing a failure up to the caller:
 
 ```
-Result[int, string] read_number(string path) {
+int or string read_number(string path) {
     string text = try fs.read_file(path); // on Err, return that Err from read_number
     int? n = parse_int(text.trim());
     if (n == none) { return Err("not a number: {text}"); }
@@ -866,17 +867,28 @@ Result[int, string] read_number(string path) {
 }
 ```
 
-`try e` requires `e` to be a `Result`. If it is `Ok(v)` the value is `v`. If it is `Err(x)` the enclosing function returns `Err(x)` at once, so that function must itself return a `Result` with the same error type.
+`try e` requires `e` to be a `T or E`. If it is `Ok(v)` the value is `v`. If it is `Err(x)` the enclosing function returns `Err(x)` at once, so that function must itself return a `U or E` with the same error type.
 
-`Result` has these methods, written in the library as the methods of any datatype are ([5.2](#52-datatypes)):
+**Writing the type.** `or` joins two types. It is special only there: between two values `a or b` is not CSafe, and the compiler says to write `a || b` ([3.4](#34-reserved-words)).
+
+- `[]`, `[N]` and `?` bind tighter than `or`: `int[] or string` is a list or an error, and `int? or string` an optional or an error. `int or string[]` is an `int`, or an error that is a `string[]`.
+- An `or` type that is part of another type is written in parentheses: `(int or string)[]` is a list of them, `(int or string)?` may be `none`, and `map[string, (int or string)]`, `set[(int or string)]`, `Task[(int or string)]` and `Box[(int or string)]` hold them. Parentheses around one type are allowed anywhere and change nothing: `(int)` is `int`.
+- `int or string or bool` is an error: it reads like a choice of three, but `or` joins two types, a value and an error. Write `(int or string) or bool`, a value or an error that is a `bool`, or declare a datatype with a case for each of the three.
+- Inside the parentheses of a tuple type, and in the parameter list and the result of a function type, an `or` type needs no parentheses of its own: `(int or string, bool)` is a pair. The result of a function type reaches to the `)` that closes it, so `(string => int or string)` is a function that gives an `int or string`, and `(string => int) or string` is a function or an error. A single parameter that is an `or` type is written in parentheses, `((int or string) => bool)`, since `(int or string => bool)` would read like `int or (string => bool)`.
+- In generic code a placeholder is used like any other type: `T or E`, `U or E` ([5.5](#55-generics)).
+- `Result[T, E]`, the earlier way of writing it, and `Result<T, E>` are not accepted; the message shows how the same type is written now.
+
+The compiler writes the type the same way in its messages: `int or string`, `(int or string)[]`, `string => int or string`.
+
+A value or an error has these methods, written in the library as the methods of any datatype are ([5.2](#52-datatypes)):
 
 | Method | Gives |
 |---|---|
 | `r.is_ok()`, `r.is_err()` | `bool` |
 | `r.ok()`, `r.err()` | The value, or the error, as an optional: `T?`, `E?` |
 | `r.value_or(fallback)` | The value, or `fallback` for an error |
-| `r.map(f)` | `Ok(f(v))` for `Ok(v)`; an `Err` as it is. A `Result[U, E]` |
-| `r.map_err(f)` | `Err(f(x))` for `Err(x)`; an `Ok` as it is. A `Result[T, F]`: the way to give an error the type `try` needs |
+| `r.map(f)` | `Ok(f(v))` for `Ok(v)`; an `Err` as it is. A `U or E` |
+| `r.map_err(f)` | `Err(f(x))` for `Err(x)`; an `Ok` as it is. A `T or F`: the way to give an error the type `try` needs |
 
 ```
 fixed port = parse_port(text).value_or(8080);
@@ -2167,7 +2179,7 @@ string name = doc["name"];
 - A value from Python has the type `Py`. Reading an attribute of it (`m.shape`), calling it (`f(x)`), calling a method (`m.sum()`), indexing it (`doc["name"]`), and `+ - * / %` on it give another `Py`. Comparisons give a `bool`, `len(x)` gives an `int`, and `for x in p` goes through anything Python can loop over. `p[k] = v` and `p.name = v` store into it. `/` here is Python's division.
 - Using a `Py` where a CSafe type is wanted converts it and checks it: numbers, `bool`, `string`, `char`, lists, maps, tuples, and `none` for `T?`. A Python list, tuple, array or other sequence becomes a list. A value of the wrong kind is a stop, and so is a whole number that does not fit. As a condition, a `Py` is true or false by Python's own rules. `int(p)`, `float(p)` and `string(p)` convert explicitly.
 - CSafe values passed to Python are converted the other way. Lists, maps and tuples are copied in both directions.
-- A Python error is a stop that shows the Python error. To handle it instead, `Py.attempt(() => ...)` runs the function and gives a `Result[T, string]`: `Ok` with its value, or `Err` with the error's text.
+- A Python error is a stop that shows the Python error. To handle it instead, `Py.attempt(() => ...)` runs the function and gives a `T or string`: `Ok` with its value, or `Err` with the error's text.
 - Calls into Python from parallel code run one at a time, because Python itself allows only one.
 - Python functions cannot be given keyword arguments or CSafe functions.
 
@@ -2291,12 +2303,12 @@ The standard library is written in CSafe. This list is the planned starting poin
 | Module | Holds |
 |---|---|
 | `math` | `sqrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc` (all take and give `float`), and the constants `pi` and `e`. |
-| `fs` | `read_file(path)`, `read_lines(path)`, `write_file(path, text)`, `append_file(path, text)`, `list_dir(path)`, `remove(path)`, `make_dir(path)`: each gives a `Result` whose failure is a message. `read_bytes(path)` and `write_bytes(path, data)` are the same for a whole file of bytes. `file_exists(path)` gives a `bool`. `open(path, mode = "r")` gives a `Result[File, string]`; see below. |
-| `process` | `run(program, args = [], input = "")` gives a `Result[Output, string]`. `start(program, args = [])` gives a `Result[Process, string]`. See below. |
+| `fs` | `read_file(path)`, `read_lines(path)`, `write_file(path, text)`, `append_file(path, text)`, `list_dir(path)`, `remove(path)`, `make_dir(path)`: each gives a `T or string`, whose error is a message. `read_bytes(path)` and `write_bytes(path, data)` are the same for a whole file of bytes. `file_exists(path)` gives a `bool`. `open(path, mode = "r")` gives a `File or string`; see below. |
+| `process` | `run(program, args = [], input = "")` gives an `Output or string`. `start(program, args = [])` gives a `Process or string`. See below. |
 | `os` | `args()`: the program's arguments. `env(name)`: an environment variable as a `string?`. `exit(status)`. |
 | `time` | `now()`: seconds since 1970. `clock()`: a clock that only moves forward, for measuring. `sleep(seconds)`. |
 | `random` | `random()`: a `float` from 0 up to 1. `rand_int(lo, hi)`. `choice(xs)`. `shuffled(xs)`. `seed(n)` makes the sequence repeat. |
-| `json` | The datatype `Json` (`Null`, `Bool`, `Int`, `Num`, `Str`, `Arr`, `Obj`). `parse(text)` gives a `Result[Json, string]` and reads all of JSON (RFC 8259); an error says the line and column and what was expected. Whole numbers that fit an `int` are `Int`, other numbers `Num`. An object is a map, so it keeps its keys in the order written. Arrays and objects may nest 256 levels deep (`max_depth`); deeper text is an `Err`. `to_text(v)` gives compact text, `pretty(v, indent = 2)` text on several lines; both read back as the same value. `field(v, key)`, `item(v, i)` and `lookup(v, "a[0].b")` give a `Json?`. `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` give an optional. `kind(v)` names the kind. The cases are written `json.Null`, `json.Arr(...)`. |
+| `json` | The datatype `Json` (`Null`, `Bool`, `Int`, `Num`, `Str`, `Arr`, `Obj`). `parse(text)` gives a `Json or string` and reads all of JSON (RFC 8259); an error says the line and column and what was expected. Whole numbers that fit an `int` are `Int`, other numbers `Num`. An object is a map, so it keeps its keys in the order written. Arrays and objects may nest 256 levels deep (`max_depth`); deeper text is an `Err`. `to_text(v)` gives compact text, `pretty(v, indent = 2)` text on several lines; both read back as the same value. `field(v, key)`, `item(v, i)` and `lookup(v, "a[0].b")` give a `Json?`. `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` give an optional. `kind(v)` names the kind. The cases are written `json.Null`, `json.Arr(...)`. |
 | `path` | POSIX paths as text; none of them touches the disk. `is_absolute(p)`, `join(a, b)`, `join_all(parts)`, `dir(p)`, `base(p)`, `stem(p)`, `ext(p)`, `split(p)` (the pair `(dir, base)`), `names(p)`, `normalize(p)` (removes `.`, `//` and `x/..`; `..` at the root goes), `relative(target, from)` (a `string?`). |
 
 `Mutex` and `Atomic` ([13.4](#134-locks)), `Task` and `Channel` ([13.6](#136-threads-spawn-and-task), [13.7](#137-channels)) and `Py` ([15.2](#152-python)) are always available, without an import.
@@ -2315,9 +2327,9 @@ A `File` provides `Closable` and is meant to be declared in `using` ([8.9](#89-u
 | `read_all()` | `string` | Everything that is left |
 | `read_bytes(n)` | `byte[]` | Up to `n` bytes; fewer only at the end |
 | `read_all_bytes()` | `byte[]` | Everything that is left |
-| `write(text)`, `write_bytes(data)` | `Result[int, string]` | How many bytes were written |
-| `flush()` | `Result[bool, string]` | Asks the system to put what was written on the disk |
-| `seek(pos)` | `Result[int, string]` | Moves to a byte position counted from the start |
+| `write(text)`, `write_bytes(data)` | `int or string` | How many bytes were written |
+| `flush()` | `bool or string` | Asks the system to put what was written on the disk |
+| `seek(pos)` | `int or string` | Moves to a byte position counted from the start |
 | `position()` | `int` | Where the next read or write starts; -1 for a pipe |
 | `failure()` | `string?` | Why the last read failed. A failed read ends the reading as the end of the file does |
 | `close()` | nothing | Closing again does nothing |
@@ -2389,7 +2401,7 @@ What a message must do:
 - **Say it in the words of the program.** Types are written as in the source, names are quoted, and the message is about the program, not about the compiler's workings.
 - **One mistake, one message.** A mistake is not followed by further errors that it caused, and the same message at the same place is given once.
 - **Offer the nearest name.** When a variable, function, type, field, method, datatype case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
-- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `enum`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
+- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `enum`, `new`, `let`, `const`, `def`, `switch`, `Result<T, E>`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
 - **Explain a failed proof** as described in [11.9](#119-the-proof-report).
 
 The compiler does not stop at the first syntax error. It reports the error, moves on to where the next statement, arm of a `case`, member of a type or declaration of the file starts, and goes on from there, so that one run reports every syntax error it can tell apart:
@@ -2574,17 +2586,20 @@ datatype    = "datatype" Name [ generics ] [ ":" typelist ]
 datacase    = Name [ "(" type name { "," type name } ")" ] ;
 typelist    = type { "," type } ;
 
-type        = simpletype { "[]" | "[" size "]" | "?" }
+type        = onetype [ "or" onetype ] ;                     (5.7: not a third "or")
+onetype     = simpletype { "[]" | "[" size "]" | "?" }
             | "(" functype ")" ;
 size        = digits | name ;
-functype    = ( simpletype | "(" [ typelist ] ")" ) "=>" type ;
+functype    = ( onetype | "(" [ typelist ] ")" ) "=>" type ;  (the result reaches to the ")")
 simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64"
-            | "map" "[" type "," type "]"
-            | "set" "[" type "]"
-            | "stream" "[" type "]"
+            | "map" "[" argtype "," argtype "]"
+            | "set" "[" argtype "]"
+            | "stream" "[" argtype "]"
             | Name [ typeargs ]
+            | "(" type ")"
             | "(" type "," typelist ")" ;
+argtype     = onetype ;                                     (5.7: an "or" type here is in parentheses)
 
 block       = "{" { statement } "}" ;
 statement   = vardecl | assignment | if | while | for | case | return
@@ -2652,7 +2667,7 @@ product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
 unary       = ( "-" | "!" | "~" | "try" | "spawn" ) unary | postfix ;   (after "spawn": a call)
 postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits
                       | "with" "{" [ name "=" expr { "," name "=" expr } ] "}" } ;
-typeargs    = "[" typelist "]" ;
+typeargs    = "[" argtype { "," argtype } "]" ;
 args        = arg { "," arg } ;
 arg         = [ "ref" ] expr ;
 index       = expr | [ expr ] ".." [ expr ] ;
@@ -2732,7 +2747,7 @@ Writing this document required choices that had not been discussed. Each can be 
 7. **Assignment and `++` are statements, and conditions must be `bool` ([8.1](#81-assignment), [8.2](#82-if)).**
 8. **Whole numbers convert to `float` by themselves; nothing else lossy does ([4.2](#42-numbers)).**
 9. **Lambdas copy what they capture and cannot assign to it ([7.5](#75-lambdas-and-closures)).**
-10. **Errors are `Result` values with `try`; stops cannot be caught ([5.7](#57-errors-as-values)).**
+10. **Errors are values, `T or E`, with `try`; stops cannot be caught ([5.7](#57-errors-as-values)).**
 11. **A generator's return type is `stream[T]` ([7.6](#76-generators)).**
 12. **Bit operators bind tighter than comparisons, and comparisons chain ([9.1](#91-operators)).**
 13. **No function overloading ([7.1](#71-declaring)).**

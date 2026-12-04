@@ -26,6 +26,10 @@ struct TypeExpr {
     const char *size_name; // TE_ARRAY: the `fixed` global that gives the length
     Loc size_loc;
     TypeExpr *ret;        // TE_FUNC
+    bool is_or;           // TE_NAME: `T or E`, the library's `Result` with the arguments T and E
+    bool in_parens;       // written in parentheses of its own: `(int or string)`
+    char or_misplaced;    // an `or` type written where it needs parentheses: 'a' a type argument,
+                          // 'p' the parameter of a function type, 'o' a side of another `or`
 };
 
 typedef enum {

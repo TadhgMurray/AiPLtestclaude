@@ -2,7 +2,7 @@
 // process.start gives a Process to talk to while it runs, closed by `using`.
 import process;
 
-Result[int, string] talk() {
+int or string talk() {
     using (process.Process p = try process.start("/bin/cat")) {
         try p.write("first\n");
         print(p.read_line());           // cat answers each line as it comes

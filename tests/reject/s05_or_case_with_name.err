@@ -1,0 +1,7 @@
+s05_or_case_with_name.csafe:3:30: error: `Result` is neither a datatype nor an imported module
+  |
+3 |     int or string r = Result.Ok(3); // ERROR
+  |                       ~~~~~~~^^~~~
+  = help: a value or an error is written `T or E`, and its cases need no name before them: write `Ok`
+
+csafe: 1 error

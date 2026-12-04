@@ -35,7 +35,7 @@ string glyph(int n) {
     return shades[k..k + 1];
 }
 
-Result[int, string] write_ppm(string path, int[] counts) {
+int or string write_ppm(string path, int[] counts) {
     string body = "P3\n{width} {height}\n255\n";
     for n in counts {
         fixed r = n >= max_iter ? 0 : (n * 9) % 256;

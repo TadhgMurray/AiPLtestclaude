@@ -1017,7 +1017,7 @@ CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
         near_start(name);
         near_members(bt, 3);
         error_at(loc, "`%s` has no field named `%s`%s", type_str(bt), name, near_help());
-        note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
+        if (!type_is_or(bt)) note_at(bt->decl->loc, "`%s` is declared here", type_str(bt));
         return ce_error(loc);
     }
     if (bt->kind == TY_OPT && (bt->elem->kind == TY_STRUCT || bt->elem->kind == TY_CLASS)) {
@@ -1027,7 +1027,7 @@ CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
     if (bt->kind == TY_INTERFACE) error_at(loc, "an interface has methods only; `%s` has no field `%s`", type_str(bt), name);
     else {
         near_start(name);
-        error_at(loc, "a `%s` has no field named `%s`%s", type_str(bt), name, member_help(bt, name));
+        error_at(loc, "%s`%s` has no field named `%s`%s", type_is_or(bt) ? "" : "a ", type_str(bt), name, member_help(bt, name));
     }
     return ce_error(loc);
 }

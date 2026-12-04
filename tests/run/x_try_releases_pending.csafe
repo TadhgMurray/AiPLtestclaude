@@ -5,27 +5,27 @@ struct Box : Sink {
     int put(string key, int value) { return len(label) + len(key) + value; }
 }
 
-Result[int, string] p(int x) {
+int or string p(int x) {
     if (x == 1) { return Err("one"); }
     return Ok(x);
 }
 
-Result[int, string] in_map(int i) {
+int or string in_map(int i) {
     map[string, int] m = {"k{i}": try p(i)};
     return Ok(len(m));
 }
 
-Result[int, string] in_function_value(int i) {
+int or string in_function_value(int i) {
     fixed g = (string s, int v) => len(s) + v;
     return Ok(g("q{i}", try p(i)));
 }
 
-Result[int, string] in_interface_call(int i) {
+int or string in_interface_call(int i) {
     Sink s = Box { label: "box{i}" };
     return Ok(s.put("q{i}", try p(i)));
 }
 
-Result[int, string] on_temporary(int i) {
+int or string on_temporary(int i) {
     return Ok(Box { label: "tmp{i}" }.put("q{i}", try p(i)));
 }
 

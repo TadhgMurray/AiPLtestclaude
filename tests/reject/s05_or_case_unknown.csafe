@@ -1,0 +1,9 @@
+// Breaks 5.7: the cases of `T or E` are `Ok` and `Err`.
+int main() {
+    int or string r = Ok(3);
+    case (r) {
+        | Okay(v) => print(v); // ERROR
+        | Err(e) => print(e);
+    }
+    return 0;
+}

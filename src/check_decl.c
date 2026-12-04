@@ -125,6 +125,7 @@ Sym *mod_lookup(Module *m, const char *name) {
     if (s) return s;
     if (prelude && m != prelude) {
         s = mod_lookup_own(prelude, name);
+        if (s && s->kind == SYM_TYPE && s->type == result_decl) return NULL;      // written `T or E`, never by its name
         if (s && !s->is_private && s->kind != SYM_MODULE && !s->imported) return s;
     }
     return NULL;
@@ -257,7 +258,7 @@ Func *bi_func(Type *t, int bi, bool setter) {
 // What to say to someone who used `gives` (an operator, `for`, `len`) on a type of the
 // program that does not provide the interface behind it.
 const char *bi_hint(Type *t, int bi, const char *gives) {
-    if (!type_is_user(t)) return "";
+    if (!type_is_user(t) || type_is_or(t)) return "";
     const char *kind = t->kind == TY_STRUCT ? "struct" : t->kind == TY_CLASS ? "class" : "datatype";
     if (find_method(t, intern(bi_tab[bi].method)))
         return xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s` and it gives %s",
@@ -371,6 +372,7 @@ static bool bound_holds(Type *arg, int bi, const char **why) {
         if (bi_broken(arg, bi)) return true;
         if (!type_provides(arg, bi)) {
             const char *kind = arg->kind == TY_STRUCT ? "struct" : arg->kind == TY_CLASS ? "class" : "datatype";
+            if (type_is_or(arg)) return false;          // the library's: nothing can be listed on it
             if (find_method(arg, intern(bi_tab[bi].method)))
                 *why = xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s`", arg->decl->name, bi_tab[bi].method, bi_tab[bi].name,
                             kind, arg->decl->name, bi_tab[bi].name);
@@ -725,7 +727,28 @@ static void check_conditions(void) {
     }
 }
 
+// An `or` type written where it needs parentheses (marked by the parser): said once, and
+// the type is taken as meant.
+static Type *misplaced_or(Module *m, TBind *tb, TypeExpr *te) {
+    char how = te->or_misplaced;
+    te->or_misplaced = 0;
+    Type *t = resolve_type(m, tb, te);
+    if (t->kind == TY_ERROR) return t;
+    if (how == 'a')
+        error_at(te->loc, "an `or` type that is a type argument is written in parentheses\nhelp: write `(%s)`", type_str(t));
+    else if (how == 'p')
+        error_at(te->args[0]->loc, "an `or` type that is the parameter of a function type is written in parentheses\nhelp: write `(%s)`", type_str(t));
+    else {
+        Type *a = t->args[0];
+        error_at(te->loc, "`%s or %s or %s` would read as a choice of three, but `or` joins two types: a value and an error\n"
+                 "help: write `%s`, whose error is a `%s`, or declare a datatype with a case for each",
+                 type_str_side(a->args[0]), type_str_side(a->args[1]), type_str_side(t->args[1]), type_str(t), type_str(t->args[1]));
+    }
+    return t;
+}
+
 Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
+    if (te->or_misplaced) return misplaced_or(m, tb, te);
     switch (te->kind) {
     case TE_ARRAY: {
         Type *e = resolve_type(m, tb, te->elem);
@@ -833,7 +856,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         error_at(te->loc, "`%s` is not available yet in this version of the compiler", tok_name((Tok)te->tok));
         return t_error;
     }
-    if (!te->qual) {
+    if (!te->qual && !te->is_or) {
         for (TBind *b = tb; b; b = b->next) {
             if (b->name == te->name) {
                 if (te->nargs) error_at(te->loc, "the type placeholder `%s` does not take type arguments", te->name);
@@ -842,7 +865,9 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         }
     }
     Sym *s;
-    if (te->qual) {
+    if (te->is_or) {
+        s = prelude ? mod_lookup_own(prelude, te->name) : NULL;
+    } else if (te->qual) {
         Sym *ms = mod_lookup(m, te->qual);
         if (!ms || ms->kind != SYM_MODULE) { error_at(te->loc, "`%s` is not an imported module", te->qual); return t_error; }
         s = mod_lookup_own(ms->module, te->name);
@@ -850,6 +875,21 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         if (s && s->is_private) { error_at(te->loc, "`%s` is private to the module `%s`", te->name, te->qual); return t_error; }
     } else {
         s = mod_lookup(m, te->name);
+        if (s && s->kind == SYM_TYPE && s->type == result_decl) s = NULL;
+    }
+    if (!s && !te->qual && te->name == intern("Result") && result_decl) {
+        // the earlier spelling, `Result[int, string]`: said, and taken as meant
+        Type *meant = t_error;
+        if (te->nargs == 2) {
+            Type *a = resolve_type(m, tb, te->args[0]);
+            Type *b = a->kind == TY_ERROR ? a : resolve_type(m, tb, te->args[1]);
+            if (b->kind == TY_ERROR) return t_error;
+            Type *ab[2] = { a, b };
+            if (a != t_void && b != t_void) meant = type_nominal(result_decl, ab, 2);
+        }
+        error_at(te->loc, "there is no type named `Result`: a value or an error is written `T or E`\nhelp: write `%s`",
+                 meant->kind == TY_ERROR ? "int or string" : type_str(meant));
+        return meant;
     }
     if (!s && !te->qual && strcmp(te->name, "Py") == 0) {
         if (te->nargs) { error_at(te->loc, "`Py` does not take type arguments"); return t_error; }
@@ -904,7 +944,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
     for (int i = 0; i < te->nargs && i < 64; i++) {
         args[i] = resolve_type(m, tb, te->args[i]);
         if (args[i]->kind == TY_ERROR) return t_error;
-        if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
+        if (args[i] == t_void) { error_at(te->args[i]->loc, te->is_or ? "`void` cannot be a side of `or`" : "`void` cannot be a type argument"); return t_error; }
         check_bounds(args[i], &d->tparams[i], d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
     }
     return type_nominal(d, args, te->nargs);
@@ -1502,6 +1542,7 @@ static int module_cases(Module *mod, const char *name, TypeDecl **found, int *fi
 // How a case of `d` is written in the module `m`: `Enum.Case` when the enum is known there by its
 // name, else `module.Enum.Case` through an import of its module.
 static const char *case_written(Module *m, TypeDecl *d, const char *name) {
+    if (d == result_decl) return xfmt("`%s`", name);       // `Ok` and `Err` have no name before them
     Sym *s = mod_lookup(m, d->name);
     if (s && s->kind == SYM_TYPE && s->type == d) return xfmt("`%s.%s`", d->name, name);
     ModScope *sc = m->scope;
@@ -1534,7 +1575,7 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
         } else {
             s = mod_lookup(m, qual);
             // `Json.Null` where a `Json` is wanted: the enum need not be known here by its name
-            if (!(s && s->kind == SYM_TYPE) && expected && expected->kind == TY_ENUM && expected->decl->name == qual)
+            if (!(s && s->kind == SYM_TYPE) && expected && expected->kind == TY_ENUM && expected->decl->name == qual && expected->decl != result_decl)
                 for (int i = 0; i < expected->decl->ncases; i++)
                     if (expected->decl->cases[i].name == name) { *decl = expected->decl; *idx = i; return true; }
         }
@@ -1570,6 +1611,8 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
                     help = xfmt("\nhelp: `%s` is a datatype of the module `%s`: write `%s.%s.%s`, or bring the datatype in with `import %s from %s;`",
                                 qual, ms->name, ms->name, qual, name, qual, ms->name);
             }
+            if (!help[0] && qual == intern("Result") && result_decl)
+                help = xfmt("\nhelp: a value or an error is written `T or E`, and its cases need no name before them: write `%s`", name);
             error_at(loc, "`%s` is neither a datatype nor an imported module%s", qual, help);
         }
         return false;
@@ -1885,6 +1928,8 @@ void check_program(const char *main_path) {
     char *pre = xfmt("%s/prelude.csafe", lib_dir);
     if (!file_exists(pre)) fatal("cannot find the standard library at `%s` (set CSAFE_LIB)", lib_dir);
     prelude = load_module(pre, "prelude", true);
+    for (int i = 0; i < prelude->ntypes; i++)
+        if (strcmp(prelude->types[i]->name, "Result") == 0) result_decl = prelude->types[i];
     const char *base = strrchr(main_path, '/');
     base = base ? base + 1 : main_path;
     const char *dot = strrchr(base, '.');

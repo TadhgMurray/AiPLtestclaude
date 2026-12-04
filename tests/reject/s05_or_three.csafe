@@ -1,0 +1,9 @@
+// Breaks 5.7: `or` joins two types, so a third `or` without parentheses is not a type.
+int or string or bool read(int k) { // ERROR
+    return Ok(Ok(k));
+}
+
+int main() {
+    print(read(1));
+    return 0;
+}

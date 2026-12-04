@@ -1,0 +1,7 @@
+syntax_result_angle.csafe:2:1: error: a value or an error is written `T or E`
+  |
+2 | Result<int, map<string, int>> read() {
+  | ^^^^^^
+  = help: write `int or map[string, int]`
+
+csafe: 1 error

@@ -352,6 +352,9 @@ Type *type_func(Type **params, int n, Type *ret);
 Type *type_nominal(TypeDecl *decl, Type **args, int n);
 Type *type_param(const char *name, void *owner, int index);
 const char *type_str(Type *t);
+extern TypeDecl *result_decl;     // the library's datatype behind `T or E`, which a program never names
+bool type_is_or(Type *t);         // a `T or E`
+const char *type_str_side(Type *t); // `t` as a side of `or`: an `or` type or a function type in parentheses
 bool type_is_int(Type *t);        // any whole-number type
 bool type_is_float(Type *t);
 bool type_is_number(Type *t);

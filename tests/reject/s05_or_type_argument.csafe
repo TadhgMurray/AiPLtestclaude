@@ -1,0 +1,6 @@
+// Breaks 5.7: an `or` type that is a type argument is written in parentheses.
+int main() {
+    map[string, int or string] m = {}; // ERROR
+    print(len(m));
+    return 0;
+}

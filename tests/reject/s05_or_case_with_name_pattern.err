@@ -1,0 +1,7 @@
+s05_or_case_with_name_pattern.csafe:5:11: error: the value being matched is `int or string`, whose cases need no name before them
+  |
+5 |         | Result.Ok(v) => print(v); // ERROR
+  |           ^^^^^^
+  = help: write `Ok`
+
+csafe: 1 error

@@ -1,0 +1,6 @@
+// Breaks 5.7: the datatype behind `T or E` has no name a program can write; `Ok` and `Err` stand alone.
+int main() {
+    int or string r = Result.Ok(3); // ERROR
+    print(r);
+    return 0;
+}

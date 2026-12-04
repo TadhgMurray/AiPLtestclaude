@@ -6,7 +6,7 @@ class Res : Closable {
     void close() { print("  close {name}"); }
 }
 
-Result[Res, string] get(string name) {
+Res or string get(string name) {
     if (name == "bad") { return Err("cannot get {name}"); }
     print("  get {name}");
     return Ok(Res{name: name});
@@ -38,7 +38,7 @@ void in_loop() {
     }
 }
 
-Result[int, string] passes_up(string second) {
+int or string passes_up(string second) {
     using (Res a = try get("a"), Res b = try get(second)) {
         a.use();
         b.use();
@@ -47,7 +47,7 @@ Result[int, string] passes_up(string second) {
     return Ok(0);
 }
 
-Result[int, string] fails_inside() {
+int or string fails_inside() {
     using (Res a = try get("first")) {
         using (Res b = try get("second")) {
             describe(try get("bad"));

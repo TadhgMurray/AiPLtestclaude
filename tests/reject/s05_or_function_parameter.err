@@ -1,0 +1,7 @@
+s05_or_function_parameter.csafe:2:2: error: an `or` type that is the parameter of a function type is written in parentheses
+  |
+2 | (int or string => bool) good() { // ERROR
+  |  ^^^
+  = help: write `((int or string) => bool)`
+
+csafe: 1 error

@@ -1,0 +1,7 @@
+s05_or_type_argument.csafe:3:17: error: an `or` type that is a type argument is written in parentheses
+  |
+3 |     map[string, int or string] m = {}; // ERROR
+  |                 ^^^
+  = help: write `(int or string)`
+
+csafe: 1 error
