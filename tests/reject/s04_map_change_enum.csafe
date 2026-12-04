@@ -1,5 +1,5 @@
-// Breaks 4.5: an enum has no empty value, so a change through `m[k]` cannot start from one.
-enum Light { Red, Amber, Green }
+// Breaks 4.5: a datatype has no empty value, so a change through `m[k]` cannot start from one.
+datatype Light { Red, Amber, Green }
 
 void next(ref Light l) {
     case (l) {

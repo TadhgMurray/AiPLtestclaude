@@ -16,7 +16,7 @@ type Index = int where value >= 0;
 type Small = Index where value < 10;
 type Name = string where len(value) <= 8;
 struct Range { Index lo; Index hi = 5; }
-enum Color { Red, Green }
+datatype Color { Red, Green }
 struct Painted { Color c = Green; float[2] at; }
 
 void touch(ref bool b) { }
