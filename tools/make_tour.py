@@ -16,7 +16,7 @@ exe = os.path.abspath(os.path.join(root, "build", "csafe"))
 
 REFUSED = """int main() {
     int total = 0;
-    parallel for x in 0..10 {
+    parallel for x in 0 to 10 {
         total += x;
     }
     print(total);

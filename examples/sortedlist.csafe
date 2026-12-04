@@ -97,7 +97,7 @@ strict int[] merge(int[] a, int[] b) ensures len(result) == len(a) + len(b) {
 }
 
 bool is_sorted(T[] xs) where T: Ordered {
-    for i in 1..len(xs) {
+    for i in 1 to len(xs) {
         if (xs[i] < xs[i - 1]) { return false; }
     }
     return true;

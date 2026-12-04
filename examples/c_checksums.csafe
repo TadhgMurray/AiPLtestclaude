@@ -28,9 +28,9 @@ string hex(u32 n) {
     fixed digits = "0123456789abcdef";
     string out = "";
     int v = int(n);
-    for _ in 0..8 {
+    for _ in 0 to 8 {
         fixed d = v % 16;
-        out = digits[d..d + 1] + out;
+        out = digits[d to d + 1] + out;
         v = v / 16;
     }
     return out;

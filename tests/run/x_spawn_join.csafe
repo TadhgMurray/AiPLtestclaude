@@ -23,17 +23,17 @@ int size(Shape s) {
 
 int sum_to(int n) {
     int s = 0;
-    for i in 0..n + 1 { s += i; }
+    for i in 0 to n + 1 { s += i; }
     return s;
 }
 
 string shout(string s, int times = 2) {
     string r = "";
-    for i in 0..times { r += s.upper(); }
+    for i in 0 to times { r += s.upper(); }
     return r;
 }
 
-int[] squares(int n) { return [i * i for i in 0..n]; }
+int[] squares(int n) { return [i * i for i in 0 to n]; }
 
 map[string, int] lengths(string[] words) {
     map[string, int] m = {};
@@ -50,7 +50,7 @@ int? first_even(int[] xs) {
 
 Shape chain(int n) {
     Shape s = Dot;
-    for i in 0..n { s = Group(Line("l{i}", i), s); }
+    for i in 0 to n { s = Group(Line("l{i}", i), s); }
     return s;
 }
 
@@ -139,9 +139,9 @@ int main() {
     print(t16.join());
 
     // tasks in a list, joined in another order than they were started
-    Task[int][] ts = [spawn sum_to(k * 10) for k in 0..8];
+    Task[int][] ts = [spawn sum_to(k * 10) for k in 0 to 8];
     int total = 0;
-    for i in 0..len(ts) { total += ts[len(ts) - 1 - i].join(); }
+    for i in 0 to len(ts) { total += ts[len(ts) - 1 - i].join(); }
     print(total);
     print([t.join() for t in ts]);
 

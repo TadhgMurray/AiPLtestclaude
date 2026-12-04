@@ -100,7 +100,7 @@ class File : Closable {
     // Reads more into `ahead`: false at the end of the file, or on a failure.
     private bool more() {
         if (at > 0) {
-            ahead = ahead[at..];
+            ahead = ahead[from at];
             at = 0;
         }
         fixed got = __fd_read(fd, 65536);
@@ -129,7 +129,7 @@ class File : Closable {
         while (true) {
             while (i < len(ahead)) {
                 if (ahead[i] == 10) {
-                    fixed line = __str_from_bytes(ahead[at..i]);
+                    fixed line = __str_from_bytes(ahead[at to i]);
                     at = i + 1;
                     return line;
                 }
@@ -138,7 +138,7 @@ class File : Closable {
             fixed seen = i - at;
             if (!more()) {
                 if (at == len(ahead)) { return none; }
-                fixed last = __str_from_bytes(ahead[at..]);
+                fixed last = __str_from_bytes(ahead[from at]);
                 at = len(ahead);
                 return last;
             }
@@ -147,11 +147,11 @@ class File : Closable {
     }
 
     // The lines that are left, one at a time.
-    stream[string] lines() requires open == 1 {
+    seq[string] lines() requires open == 1 {
         while (true) {
             fixed line = read_line();
             if (line == none) { return; }
-            yield line;
+            give line;
         }
     }
 
@@ -161,7 +161,7 @@ class File : Closable {
             if (!more()) { break; }
         }
         fixed end = min(at + max(n, 0), len(ahead));
-        fixed part = ahead[at..end];
+        fixed part = ahead[at to end];
         at = end;
         return part;
     }
@@ -179,7 +179,7 @@ class File : Closable {
             if (have < need) {
                 if (start > 0) {
                     at -= have;
-                    part = part[..start];
+                    part = part[0 to start];
                 } else {
                     part = part + read_bytes(need - have);
                 }
@@ -190,7 +190,7 @@ class File : Closable {
 
     // Everything that is left, as bytes.
     byte[] read_all_bytes() requires open == 1 {
-        byte[] rest = ahead[at..];
+        byte[] rest = ahead[from at];
         ahead = [];
         at = 0;
         while (true) {

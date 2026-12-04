@@ -5,13 +5,13 @@
 int square(int x) { return x * x; }
 
 void produce(Channel[int] out, int n) {
-    for i in 0..n { out.send(i); }
+    for i in 0 to n { out.send(i); }
     out.close();
 }
 
 // sends n values, and never says that it is done
 void send_some(Channel[int] out, int n) {
-    for i in 0..n { out.send(i); }
+    for i in 0 to n { out.send(i); }
 }
 
 int pick(int[] xs, int i) { return xs[i]; }

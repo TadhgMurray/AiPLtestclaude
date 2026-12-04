@@ -12,10 +12,10 @@ struct Body {
 
 float energy(ref Body[count] bodies) {
     float e = 0.0;
-    for i in 0..count {
+    for i in 0 to count {
         fixed v = bodies[i].vel;
         e += 0.5 * bodies[i].mass * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-        for j in i + 1..count {
+        for j in i + 1 to count {
             fixed dx = bodies[i].pos[0] - bodies[j].pos[0];
             fixed dy = bodies[i].pos[1] - bodies[j].pos[1];
             fixed dz = bodies[i].pos[2] - bodies[j].pos[2];
@@ -26,8 +26,8 @@ float energy(ref Body[count] bodies) {
 }
 
 void advance(ref Body[count] bodies, float dt) {
-    for i in 0..count {
-        for j in i + 1..count {
+    for i in 0 to count {
+        for j in i + 1 to count {
             fixed dx = bodies[i].pos[0] - bodies[j].pos[0];
             fixed dy = bodies[i].pos[1] - bodies[j].pos[1];
             fixed dz = bodies[i].pos[2] - bodies[j].pos[2];
@@ -43,8 +43,8 @@ void advance(ref Body[count] bodies, float dt) {
             bodies[j].vel[2] += dz * mi * mag;
         }
     }
-    for i in 0..count {
-        for d in 0..3 { bodies[i].pos[d] += dt * bodies[i].vel[d]; }
+    for i in 0 to count {
+        for d in 0 to 3 { bodies[i].pos[d] += dt * bodies[i].vel[d]; }
     }
 }
 
@@ -57,7 +57,7 @@ int main() {
         Body{pos: [15.37, -25.9, 0.179], vel: [0.979, 0.594, -0.034], mass: 0.002}
     ];
     print("{energy(ref bodies):.9}");
-    for _ in 0..5000000 {
+    for _ in 0 to 5000000 {
         advance(ref bodies, 0.01);
     }
     print("{energy(ref bodies):.9}");

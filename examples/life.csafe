@@ -1,7 +1,7 @@
 // Conway's Game of Life on a wrapping board.
 //
 // Shows: structs as values (a whole board is copied on assignment), struct
-// methods, a flat list indexed as `y * w + x`, a stream of generations.
+// methods, a flat list indexed as `y * w + x`, a `seq` of generations.
 //
 // Run:  csafe run examples/life.csafe
 //       csafe build --explain examples/life.csafe     (what the prover shows)
@@ -19,8 +19,8 @@ struct Board {
 
     int neighbours(int x, int y) {
         int n = 0;
-        for dy in -1..2 {
-            for dx in -1..2 {
+        for dy in -1 to 2 {
+            for dx in -1 to 2 {
                 if ((dx != 0 || dy != 0) && alive(x + dx, y + dy)) { n++; }
             }
         }
@@ -35,8 +35,8 @@ struct Board {
 
     string render() {
         string out = "";
-        for y in 0..h {
-            for x in 0..w {
+        for y in 0 to h {
+            for x in 0 to w {
                 out = out + (cells[y * w + x] ? "#" : ".");
             }
             out = out + "\n";
@@ -70,8 +70,8 @@ Board step(Board b) {
     fixed w = b.w;
     fixed h = b.h;
     bool[] next = [false] * (w * h);
-    for y in 0..h {
-        for x in 0..w {
+    for y in 0 to h {
+        for x in 0 to w {
             fixed n = b.neighbours(x, y);
             fixed now = b.cells[y * w + x];
             next[y * w + x] = (n == 3) || (now && n == 2);
@@ -80,10 +80,10 @@ Board step(Board b) {
     return Board { w: w, h: h, cells: next };
 }
 
-stream[Board] generations(Board start) {
+seq[Board] generations(Board start) {
     Board b = start;
     while (true) {
-        yield b;
+        give b;
         b = step(b);
     }
 }

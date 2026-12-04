@@ -1,16 +1,16 @@
 //# Generators
-//| A function that returns `stream[T]` hands back values one at a time with `yield`. Its
-//| body runs only as far as each value is asked for, so a stream can be endless.
-//| `yield from` hands on every value of another stream or list.
-stream[int] naturals() {
+//| A function that returns `seq[T]` hands back values one at a time with `give`. Its
+//| body runs only as far as each value is asked for, so a `seq` can be endless.
+//| `give from` hands on every value of another `seq` or list.
+seq[int] naturals() {
     int n = 0;
     while (true) {
-        yield n;
+        give n;
         n++;
     }
 }
 
-stream[int] primes() {
+seq[int] primes() {
     for n in naturals() {
         if (n < 2) { continue; }
         bool prime = true;
@@ -19,25 +19,25 @@ stream[int] primes() {
             if (n % d == 0) { prime = false; break; }
             d++;
         }
-        if (prime) { yield n; }
+        if (prime) { give n; }
     }
 }
 
-stream[T] take(stream[T] s, int count) {
+seq[T] take(seq[T] s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
-        yield x;
+        give x;
         if (i + 1 >= count) { return; }
     }
 }
 
 datatype Tree { Leaf, Node(Tree left, string word, Tree right) }
 
-stream[string] in_order(Tree t) {
+seq[string] in_order(Tree t) {
     if (t is Node(left, word, right)) {
-        yield from in_order(left);
-        yield word;
-        yield from in_order(right);
+        give from in_order(left);
+        give word;
+        give from in_order(right);
     }
 }
 

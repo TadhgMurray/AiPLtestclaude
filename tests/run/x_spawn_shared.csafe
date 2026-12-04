@@ -9,7 +9,7 @@ struct Tally {
 // tasks sharing one map
 void count_words(Mutex[map[string, int]] counts, string[] words, int times, Mutex[int[]] shared_log, Atomic[int] started) {
     started.add(1);
-    for t in 0..times {
+    for t in 0 to times {
         for w in words {
             lock (counts) as c {
                 c[w] = (c.contains(w) ? c[w] : 0) + 1;
@@ -23,7 +23,7 @@ void count_words(Mutex[map[string, int]] counts, string[] words, int times, Mute
 int[] rework(int[] given, int mark) {
     int[] xs = given;
     int before = xs.sum();
-    for i in 0..len(xs) {
+    for i in 0 to len(xs) {
         if (i % 1000 == 0) { xs[i] = mark; }
     }
     xs.push(mark);
@@ -60,7 +60,7 @@ int main() {
     int[] big = [1] * 50000;
     fixed a = spawn rework(big, 7);
     fixed b = spawn rework(big, -3);
-    for i in 0..len(big) {
+    for i in 0 to len(big) {
         if (i % 2 == 0) { big[i] = 2; }
     }
     big.push(9);

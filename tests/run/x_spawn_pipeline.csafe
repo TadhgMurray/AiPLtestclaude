@@ -11,9 +11,9 @@ struct Result {
     string shown;
 }
 
-// a stream belongs to the thread that runs it: this one never leaves its stage
-stream[string] lines_of(string text) {
-    for part in text.split(";") { yield part.trim(); }
+// a `seq` belongs to the thread that runs it: this one never leaves its stage
+seq[string] lines_of(string text) {
+    for part in text.split(";") { give part.trim(); }
 }
 
 // stage 1: cut the text into lines
@@ -71,15 +71,15 @@ int main() {
     Channel[Job] jobs = Channel(8);
     Channel[Result] results = Channel(8);
     fixed done = Atomic(0);
-    Task[void][] pool = [spawn worker(w, jobs, results, done) for w in 0..4];
+    Task[void][] pool = [spawn worker(w, jobs, results, done) for w in 0 to 4];
     fixed words = ["apple", "kiwi", "banana", "fig", "cherimoya"];
     fixed njobs = 40;
     fixed feeder = spawn ((Channel[Job] to, string[] ws, int n) => {
-        for i in 0..n { to.send(Job { id: i, text: ws[i % len(ws)] + string(i) }); }
+        for i in 0 to n { to.send(Job { id: i, text: ws[i % len(ws)] + string(i) }); }
         to.close();
     })(jobs, words, njobs);
     map[int, Result] by_id = {};
-    for k in 0..njobs {
+    for k in 0 to njobs {
         fixed r = results.receive();
         if (r != none) { by_id[r.id] = r; }
     }
@@ -88,7 +88,7 @@ int main() {
     print(done.get());
     int total = 0;
     string[] shown = [];
-    for id in 0..njobs {
+    for id in 0 to njobs {
         fixed r = by_id[id];
         total += r.vowels;
         if (r.id % 9 == 0) { shown.push("{r.id}={r.shown}"); }

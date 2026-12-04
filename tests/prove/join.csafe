@@ -30,7 +30,7 @@ int window(int[] xs, int a, int b) requires 0 <= a && a < b && b <= len(xs) {
     int last = b;
     if (xs[a] > 0) { first = a + 1; last = b; } else { first = a; last = b - 1; }
     assert (first <= last);
-    return len(xs[first..last]);
+    return len(xs[first to last]);
 }
 
 // two counters that every branch moves by the same amount stay the same distance apart
@@ -47,7 +47,7 @@ int broken(int[] xs, int a, int b) requires 0 <= a && a < b && b <= len(xs) {
     int first = a;
     int last = b;
     if (xs[a] > 0) { first = b; last = a; } else { last = b - 1; }
-    return len(xs[first..last]);        // the slice keeps its test
+    return len(xs[first to last]);        // the slice keeps its test
 }
 
 // NOT kept: the search goes wrong in one branch (`hi = mid - 1` can pass `lo`), so the invariant keeps its test

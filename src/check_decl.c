@@ -240,7 +240,7 @@ const char *bi_form(Type *t, int bi) {
     case BI_ORDERED: return xfmt("bool less(%s other)", n);
     case BI_NEG: return xfmt("%s neg()", n);
     case BI_INDEXED: return "V get(K key)";
-    case BI_ITERABLE: return "stream[T] items()";
+    case BI_ITERABLE: return "seq[T] items()";
     case BI_SIZED: return "int len()";
     case BI_CONTAINER: return "bool contains(T x)";
     case BI_PRINTABLE: return "string to_text()";
@@ -595,7 +595,7 @@ static const char *cond_base_bad(Type *t, int depth) {
     case TY_CLASS: return "a class";
     case TY_INTERFACE: return "an interface";
     case TY_FUNC: return "a function";
-    case TY_STREAM: return "a stream";
+    case TY_STREAM: return "a `seq`";
     case TY_MUTEX: return "a `Mutex`";
     case TY_ATOMIC: return "an `Atomic`";
     case TY_TASK: return "a `Task`";
@@ -848,7 +848,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         if (v == t_void) { error_at(te->args[1]->loc, "a map cannot hold `void`"); return t_error; }
         return v->kind == TY_ERROR ? v : type_map(k, v);
     }
-    case K_STREAM: {
+    case K_SEQ: {
         Type *e = resolve_type(m, tb, te->args[0]);
         return e->kind == TY_ERROR ? e : type_stream(e);
     }

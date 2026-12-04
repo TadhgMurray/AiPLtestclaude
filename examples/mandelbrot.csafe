@@ -32,7 +32,7 @@ string glyph(int n) {
     fixed shades = " .:-=+*#%@";
     if (n >= max_iter) { return "@"; }
     fixed k = min(n / 3, 8);
-    return shades[k..k + 1];
+    return shades[k to k + 1];
 }
 
 int or string write_ppm(string path, int[] counts) {
@@ -51,18 +51,18 @@ int main(string[] args) {
     fixed h = height;
     int[] counts = [0] * (w * h);
 
-    // Every pass `y` writes only the stripe y*width .. y*width+width of `counts`.
-    parallel for y in 0..h {
-        for x in 0..w {
+    // Every pass `y` writes only the stripe y*width to y*width+width of `counts`.
+    parallel for y in 0 to h {
+        for x in 0 to w {
             fixed cr = -2.2 + 3.2 * float(x) / float(w);
             fixed ci = -1.2 + 2.4 * float(y) / float(h);
             counts[y * w + x] = escape_time(cr, ci);
         }
     }
 
-    for y in 0..height {
+    for y in 0 to height {
         string line = "";
-        for x in 0..width { line = line + glyph(counts[y * width + x]); }
+        for x in 0 to width { line = line + glyph(counts[y * width + x]); }
         print(line);
     }
 
@@ -79,8 +79,8 @@ int main(string[] args) {
 
     // A shared structure needs a Mutex: a histogram of escape times by decade.
     fixed Mutex[map[int, int]] histogram = Mutex({});
-    parallel for y in 0..height {
-        for x in 0..width {
+    parallel for y in 0 to height {
+        for x in 0 to width {
             fixed bucket = counts[y * width + x] / 50;
             lock (histogram) as hist {
                 hist[bucket] += 1;
@@ -92,7 +92,7 @@ int main(string[] args) {
     }
 
     // A parallel comprehension keeps the order of its input.
-    fixed row_totals = parallel [sum_row(counts, y) for y in 0..height];
+    fixed row_totals = parallel [sum_row(counts, y) for y in 0 to height];
     print("busiest row: {row_totals.index_of(row_totals.max() ?? 0) ?? -1}");
 
     if (len(args) > 0) {
@@ -106,6 +106,6 @@ int main(string[] args) {
 
 int sum_row(int[] counts, int y) requires 0 <= y < height {
     int total = 0;
-    for x in 0..width { total += counts[y * width + x]; }
+    for x in 0 to width { total += counts[y * width + x]; }
     return total;
 }

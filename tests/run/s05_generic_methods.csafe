@@ -33,7 +33,7 @@ class Stack[T] {
     // The method's own placeholders, in the order written: R, then S.
     R folded(S seed, ((S, T) => R) last, ((S, T) => S) step) requires len(items) > 0 {
         S acc = seed;
-        for i in 0..len(items) - 1 {
+        for i in 0 to len(items) - 1 {
             acc = step(acc, items[i]);
         }
         return last(acc, items[len(items) - 1]);

@@ -34,7 +34,7 @@ string base(string p)
     ensures len(result) <= len(p)
 {
     fixed end = name_end(p);
-    return p[name_start(p, end)..end];
+    return p[name_start(p, end) to end];
 }
 
 // Everything before the last name, without the slash that joins them.
@@ -49,7 +49,7 @@ string dir(string p)
     if (end == 0) {
         return is_absolute(p) ? "/" : ".";
     }
-    return p[0..end];
+    return p[0 to end];
 }
 
 // `(dir(p), base(p))`.
@@ -66,7 +66,7 @@ string ext(string p) {
     while (i > 0) {
         if (name[i] == 46) {
             if (name == "..") { return ""; }
-            return name[i..len(name)];
+            return name[i to len(name)];
         }
         i--;
     }
@@ -76,7 +76,7 @@ string ext(string p) {
 // The last name without its extension: `stem("a/b.tar.gz")` is `b.tar`.
 string stem(string p) {
     fixed name = base(p);
-    return name[0..len(name) - len(ext(p))];
+    return name[0 to len(name) - len(ext(p))];
 }
 
 // Puts `b` after `a`. An absolute `b` replaces `a`; an empty side gives the other.
@@ -145,11 +145,11 @@ string? relative(string target, string from) {
         common++;
     }
     string[] out = [];
-    for i in common..len(f) {
+    for i in common to len(f) {
         if (f[i] == "..") { return none; }
         out.push("..");
     }
-    for i in common..len(t) {
+    for i in common to len(t) {
         out.push(t[i]);
     }
     return len(out) == 0 ? "." : out.join("/");

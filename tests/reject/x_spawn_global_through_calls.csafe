@@ -9,7 +9,7 @@ void step(int n) {
 }
 
 void worker(int n) {
-    for i in 0..n { step(i); }
+    for i in 0 to n { step(i); }
 }
 
 int main() {

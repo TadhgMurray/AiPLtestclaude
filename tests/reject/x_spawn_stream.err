@@ -2,7 +2,7 @@ x_spawn_stream.csafe:14:25: error: the argument for `s` cannot be given to the n
    |
 14 |     fixed t = spawn sum(s); // ERROR
    |                         ^
-   = note: `stream[int]` is a stream: a stream runs in the thread that made it
+   = note: `seq[int]` is a generator's `seq`: a generator runs in the thread that made it
    = help: give it the values it needs (numbers, text, structs, lists of them), and send results back with the task's result or a `Channel`
 
 csafe: 1 error

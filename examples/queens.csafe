@@ -1,24 +1,24 @@
-// N-queens as a lazy stream of solutions, plus a few lazy sequences.
+// N-queens as a lazy `seq` of solutions, plus a few lazy sequences.
 //
-// Shows: generators (`stream[T]`, `yield`), a recursive generator, lazy and
-// endless streams (primes, fibonacci), generic stream helpers (`take`,
+// Shows: generators (`seq[T]`, `give`), a recursive generator, lazy and
+// endless `seq`s (primes, fibonacci), generic `seq` helpers (`take`,
 // `keep`, `each`), lambdas passed to generics, comprehensions, `zip`,
-// `for i, x in stream`, and `s.next()` for pulling one value by hand.
+// `for i, x in s`, and `s.next()` for pulling one value by hand.
 //
 // Run:  csafe run examples/queens.csafe
 //       csafe run examples/queens.csafe 10            (board size, default 6)
 
 // All ways to put queens on the first rows of an n x n board. `cols[r]` is the
 // column of the queen in row r. Rows are filled one at a time.
-stream[int[]] place(int n, int[] cols) {
+seq[int[]] place(int n, int[] cols) {
     fixed row = len(cols);
     if (row == n) {
-        yield cols;
+        give cols;
         return;
     }
-    for c in 0..n {
+    for c in 0 to n {
         if (safe(cols, c)) {
-            for solution in place(n, cols + [c]) { yield solution; }
+            for solution in place(n, cols + [c]) { give solution; }
         }
     }
 }
@@ -37,7 +37,7 @@ bool safe(int[] cols, int c) {
 string board(int[] cols) {
     string out = "";
     for c in cols {
-        for x in 0..len(cols) { out = out + (x == c ? "Q " : ". "); }
+        for x in 0 to len(cols) { out = out + (x == c ? "Q " : ". "); }
         out = out + "\n";
     }
     return out;
@@ -45,12 +45,12 @@ string board(int[] cols) {
 
 // ---------------------------------------------------------------- lazy sequences
 
-stream[int] naturals(int from) {
+seq[int] naturals(int from) {
     int n = from;
-    while (true) { yield n; n++; }
+    while (true) { give n; n++; }
 }
 
-stream[int] primes() {
+seq[int] primes() {
     int[] found = [];
     for n in naturals(2) {
         bool prime = true;
@@ -60,35 +60,35 @@ stream[int] primes() {
         }
         if (prime) {
             found.push(n);
-            yield n;
+            give n;
         }
     }
 }
 
-stream[int] fibonacci() {
+seq[int] fibonacci() {
     int a = 0;
     int b = 1;
     while (true) {
-        yield a;
+        give a;
         a, b = b, a + b;
     }
 }
 
-stream[T] take(stream[T] s, int count) {
+seq[T] take(seq[T] s, int count) {
     for i, x in s {
         if (i >= count) { return; }
-        yield x;
+        give x;
     }
 }
 
-stream[T] keep(stream[T] s, (T => bool) test) {
+seq[T] keep(seq[T] s, (T => bool) test) {
     for x in s {
-        if (test(x)) { yield x; }
+        if (test(x)) { give x; }
     }
 }
 
-stream[U] each[T, U](stream[T] s, (T => U) f) {
-    for x in s { yield f(x); }
+seq[U] each[T, U](seq[T] s, (T => U) f) {
+    for x in s { give f(x); }
 }
 
 int main(string[] args) {
@@ -108,7 +108,7 @@ int main(string[] args) {
 
     // counting forces the whole search
     int[] counts = [];
-    for size in 1..9 {
+    for size in 1 to 9 {
         int total = 0;
         for _ in place(size, []) { total++; }
         counts.push(total);
@@ -118,14 +118,14 @@ int main(string[] args) {
     print("primes:    {[p for p in take(primes(), 15)]}");
     print("fibonacci: {[f for f in take(fibonacci(), 15)]}");
 
-    // streams compose: the first six even Fibonacci numbers, squared
+    // generators compose: the first six even Fibonacci numbers, squared
     fixed evens = keep(fibonacci(), (int f) => f % 2 == 0);
     fixed squares = each(evens, (int f) => f * f);
     print("squares of even fibonacci: {[s for s in take(squares, 6)]}");
 
     // twin primes by pairing a prime list with itself shifted by one
     fixed ps = [p for p in take(primes(), 40)];
-    fixed twins = [(a, b) for (a, b) in zip(ps, ps[1..]) if b - a == 2];
+    fixed twins = [(a, b) for (a, b) in zip(ps, ps[from 1]) if b - a == 2];
     print("twin primes under {ps[39]}: {twins}");
 
     // pull values by hand

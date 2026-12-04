@@ -129,7 +129,7 @@
           }
         },
         {
-          "match": "\\b(yield)\\s+(from)\\b",
+          "match": "\\b(give)\\s+(from)\\b",
           "captures": {
             "1": {
               "name": "keyword.control.csafe"
@@ -152,7 +152,7 @@
         },
         {
           "name": "keyword.control.csafe",
-          "match": "\\b(?:as|assert|break|case|check|continue|else|for|if|in|is|lock|parallel|reduce|return|spawn|tail|try|using|while|yield)\\b"
+          "match": "\\b(?:as|assert|break|case|check|continue|else|for|give|if|in|is|lock|parallel|reduce|return|spawn|tail|try|using|while)\\b"
         },
         {
           "name": "keyword.other.csafe",
@@ -164,7 +164,15 @@
         },
         {
           "name": "keyword.control.csafe",
-          "match": "\\b(?:by|with)\\b(?=\\s*[\\w({\\[-])"
+          "match": "\\b(?:to|step|with)\\b(?=\\s*[\\w({\\[-])"
+        },
+        {
+          "match": "\\[\\s*(from)\\s+(?=[\\w\\\"])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.csafe"
+            }
+          }
         },
         {
           "name": "variable.language.csafe",
@@ -172,7 +180,7 @@
         },
         {
           "name": "storage.type.csafe",
-          "match": "\\b(?:bool|byte|char|f32|f64|float|i16|i32|i64|i8|int|map|ptr|set|stream|string|u16|u32|u64|u8|void)\\b"
+          "match": "\\b(?:bool|byte|char|f32|f64|float|i16|i32|i64|i8|int|map|ptr|seq|set|string|u16|u32|u64|u8|void)\\b"
         },
         {
           "name": "constant.language.csafe",

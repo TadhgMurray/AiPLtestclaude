@@ -737,7 +737,7 @@ static void eff_expr(CExpr *e) {
     case CE_INTR:
         if (intr_writes(e->op) && e->nargs) eff_write(e->args[0]);
         if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) {
-            eff_note(cur, EFF_HEAP, e->loc, "takes a value from a stream that other code may share");
+            eff_note(cur, EFF_HEAP, e->loc, "takes a value from a `seq` that other code may share");
             cur->heap_any = true;
         }
         if (intr_io(e->op)) eff_note(cur, EFF_IO, e->loc, intr_io(e->op));
@@ -1213,7 +1213,7 @@ static void cond_expr(CExpr *e) {
     case CE_INTR:
         if (intr_writes(e->op) && e->nargs && !cond_own_place(e->args[0])) cond_fail(e->loc, "changes a list, map or set");
         if (intr_io(e->op)) cond_fail(e->loc, intr_io(e->op));
-        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) cond_fail(e->loc, "takes a value from a stream");
+        if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) cond_fail(e->loc, "takes a value from a `seq`");
         break;
     case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
         for (int i = 0; i < e->nargs; i++)
@@ -1459,7 +1459,7 @@ static const char *unsendable_why(Type *whole, Type *part) {
     switch (part->kind) {
     case TY_CLASS: kind = "a class"; rule = "an object stays with the thread that made it"; break;
     case TY_INTERFACE: kind = "an interface"; rule = "what it holds may be an object, and an object stays with the thread that made it"; break;
-    case TY_STREAM: kind = "a stream"; rule = "a stream runs in the thread that made it"; break;
+    case TY_STREAM: kind = "a generator's `seq`"; rule = "a generator runs in the thread that made it"; break;
     case TY_FUNC: kind = "a function value"; rule = "it may carry an object with it"; break;
     case TY_PY: kind = "a Python value"; rule = "Python values stay with the first thread"; break;
     default: kind = "a type from foreign code"; rule = "CSafe cannot tell what it shares"; break;

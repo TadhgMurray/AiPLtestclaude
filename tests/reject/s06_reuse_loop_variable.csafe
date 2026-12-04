@@ -1,7 +1,7 @@
 // Breaks 6.5: a for loop variable cannot reuse a visible name.
 int main() {
     fixed int i = 0;
-    for i in 0..3 { // ERROR
+    for i in 0 to 3 { // ERROR
         print(i);
     }
     return 0;

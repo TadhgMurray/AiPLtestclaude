@@ -19,7 +19,7 @@ int main() {
     print(len([1, 2]));
     print(len({1: 2}));
     print(len({4, 5, 6}));
-    print(len(0..9));
+    print(len(0 to 9));
     write("a");
     write(1);
     write(true);

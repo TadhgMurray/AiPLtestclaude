@@ -10,7 +10,7 @@
 // every index here is proved: no check is left in the loop
 int sum(int[] xs) {
     int total = 0;
-    for i in 0..len(xs) { total = total +% xs[i]; }
+    for i in 0 to len(xs) { total = total +% xs[i]; }
     return total;
 }
 

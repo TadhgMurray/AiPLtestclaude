@@ -68,6 +68,8 @@ static const char *habit_help(Parser *p, bool lost) {
         { "switch", "choosing between cases is written `case (value) { | pattern => ... }`" },
         { "match", "choosing between cases is written `case (value) { | pattern => ... }`" },
         { "foreach", "going through a list is written `for x in xs { ... }`" },
+        { "yield", "a generator hands back a value with `give`, as in `give x;` and `give from xs;`" },
+        { "stream", "a generator returns a `seq[T]`, as in `seq[int] count(int n)`" },
     };
     static const char *const types[] = {
         "int", "float", "bool", "string", "char", "byte", "void", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", NULL };
@@ -198,7 +200,7 @@ static bool reserved_as_name(Token *t) {
     if (!is_reserved(t)) return false;
     Tok k = t->kind, n = t[1].kind;
     if (k == K_IF || k == K_ELSE || k == K_WHILE || k == K_FOR || k == K_RETURN || k == K_CASE || k == K_CHECK ||
-        k == K_ASSERT || k == K_LOCK || k == K_YIELD || k == K_IN || k == K_AS) return false;
+        k == K_ASSERT || k == K_LOCK || k == K_GIVE || k == K_IN || k == K_AS) return false;
     return n == T_RPAREN || n == T_COMMA || n == T_SEMI || n == T_RBRACKET || n == T_RBRACE || n == T_DOT || n == T_LBRACKET ||
            n == T_LPAREN || n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_PERCENT ||
            n == T_EQ || n == T_NE || n == T_LT || n == T_LE || n == T_GT || n == T_GE || n == T_ASSIGN;
@@ -359,6 +361,27 @@ static bool is_ident(Parser *p, const char *word) {
     return at(p, T_IDENT) && strcmp(cur(p)->text, word) == 0;
 }
 
+const char *source_between(Loc a, Loc b);       // tools.c
+
+// The tokens from `i` up to `j` (not included) as they are written in the source, on one line.
+static const char *tok_text(Parser *p, int i, int j) {
+    return i < j && j < p->ntoks ? source_between(p->toks[i].loc, p->toks[j].loc) : "";
+}
+
+// `stream[T] name`: the earlier spelling of `seq[T]`, declaring something. (`stream` is a name
+// like any other now, so `stream[i] = x;` is not this.)
+static bool at_old_stream(Parser *p) {
+    if (!is_ident(p, "stream") || peekn(p, 1)->kind != T_LBRACKET) return false;
+    int depth = 0;
+    for (int i = p->pos + 1; i + 1 < p->ntoks; i++) {
+        Tok k = p->toks[i].kind;
+        if (k == T_LBRACKET) depth++;
+        else if (k == T_RBRACKET && --depth == 0) return p->toks[i + 1].kind == T_IDENT || p->toks[i + 1].kind == T_QUESTION;
+        else if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_ASSIGN || k == T_EOF) return false;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------- types
 
 static TypeExpr *mk_te(TEKind k, Loc loc) {
@@ -407,7 +430,7 @@ static int old_list_end(Parser *p, int i, bool bounds) {
             if (depth == 0) return any ? i + 1 : -1;
         }
         else if (k == T_LT) depth++;
-        else if (k == T_TYPENAME || is_basic_type_tok(k) || k == K_MAP || k == K_SET || k == K_STREAM || k == K_PTR) any = true;
+        else if (k == T_TYPENAME || is_basic_type_tok(k) || k == K_MAP || k == K_SET || k == K_SEQ || k == K_PTR) any = true;
         else if (k == T_IDENT && i + 2 < p->ntoks && p->toks[i + 1].kind == T_DOT && p->toks[i + 2].kind == T_TYPENAME) i++;
         else if (k == T_LPAREN) round++;
         else if (k == T_RPAREN) { if (--round < 0) return -1; }
@@ -563,14 +586,21 @@ static TypeExpr *parse_type_primary(Parser *p) {
         te->tok = t->kind;
         return te;
     }
-    if (t->kind == K_MAP || t->kind == K_SET || t->kind == K_STREAM || t->kind == K_PTR) {
+    bool old_stream = is_ident(p, "stream") && peekn(p, 1)->kind == T_LBRACKET;    // `stream[T]`, now `seq[T]`
+    if (t->kind == K_MAP || t->kind == K_SET || t->kind == K_SEQ || t->kind == K_PTR || old_stream) {
+        int start = p->pos;
         p->pos++;
         TypeExpr *te = mk_te(TE_NAME, loc);
-        te->tok = t->kind;
+        te->tok = old_stream ? K_SEQ : t->kind;
         if (at(p, T_LT) && old_generics(p, false)) return te;
         parse_type_args(p, &te->args, &te->nargs);
-        int want = t->kind == K_MAP ? 2 : 1;
-        if (te->nargs != want) perr(p, loc, "`%s` takes %d type%s between `[` and `]`", tok_name(t->kind), want, want == 1 ? "" : "s");
+        if (old_stream) {
+            // only where it is a type: while trying whether a type is here, one that declares something
+            if (p->spec > 0 && !at(p, T_IDENT) && !at(p, T_QUESTION)) pfail(p);
+            psoft(p, loc, "the values of a generator are a `seq[T]`, not a `stream[T]`\nhelp: write `seq%s`", tok_text(p, start + 1, p->pos));
+        }
+        int want = te->tok == K_MAP ? 2 : 1;
+        if (te->nargs != want) perr(p, loc, "`%s` takes %d type%s between `[` and `]`", tok_name((Tok)te->tok), want, want == 1 ? "" : "s");
         return te;
     }
     if (t->kind == T_TYPENAME || (t->kind == T_IDENT && peekn(p, 1)->kind == T_DOT && peekn(p, 2)->kind == T_TYPENAME)) {
@@ -648,7 +678,7 @@ static bool at_array_size(Parser *p) {
 static bool at_or(Parser *p) {
     if (!is_ident(p, "or")) return false;
     Token *n = peekn(p, 1);
-    return is_basic_type_tok(n->kind) || n->kind == K_MAP || n->kind == K_SET || n->kind == K_STREAM || n->kind == K_PTR ||
+    return is_basic_type_tok(n->kind) || n->kind == K_MAP || n->kind == K_SET || n->kind == K_SEQ || n->kind == K_PTR ||
            n->kind == T_TYPENAME || n->kind == T_LPAREN ||
            (n->kind == T_IDENT && peekn(p, 2)->kind == T_DOT && peekn(p, 3)->kind == T_TYPENAME);
 }
@@ -851,12 +881,16 @@ static Pat *parse_pattern_primary(Parser *p) {
     case T_INT: case T_MINUS: case T_CHAR: {
         int64_t v;
         bool is_char;
+        int start = p->pos;
         if (!pat_number(p, &v, &is_char)) perr(p, loc, "expected a pattern");
-        if (at(p, T_DOTDOT)) {
+        if (at(p, T_DOTDOT) || is_ident(p, "to")) {
+            int sep = p->pos;
             p->pos++;
             int64_t hi;
             bool hc;
-            if (!pat_number(p, &hi, &hc) || hc != is_char) perr(p, loc_here(p), "a range pattern needs a number or character of the same kind on both sides of `..`");
+            if (!pat_number(p, &hi, &hc) || hc != is_char) perr(p, loc_here(p), "a range pattern needs a number or character of the same kind on both sides of `to`");
+            if (p->toks[sep].kind == T_DOTDOT)
+                psoft(p, p->toks[sep].loc, "a range is written `a to b`, not `a..b`\nhelp: write `%s to %s`", tok_text(p, start, sep), tok_text(p, sep + 1, p->pos));
             Pat *q = mk_pat(P_RANGE, loc);
             q->lo = v;
             q->hi = hi;
@@ -1580,6 +1614,16 @@ static Expr *parse_primary(Parser *p) {
     }
 }
 
+// At `from` just after the `[` of an index: whether it starts `xs[from a]`, a slice to the end.
+// As in `give from`, a name, a number, a text or `this` follows it; `xs[from]` and `xs[from + 1]`
+// index with a variable named `from`, and so does `xs[from to b]`, a range that starts there.
+static bool at_from_slice(Parser *p) {
+    if (!is_ident(p, "from")) return false;
+    Token *n = peekn(p, 1);
+    if (n->kind == T_IDENT && strcmp(n->text, "to") == 0) return peekn(p, 2)->kind == T_RBRACKET;
+    return n->kind == T_IDENT || n->kind == T_TYPENAME || n->kind == K_THIS || n->kind == T_INT || n->kind == T_STRING;
+}
+
 static Expr *parse_postfix(Parser *p) {
     int first = p->pos;
     Expr *e = spanned(p, parse_primary(p), first);
@@ -1616,19 +1660,38 @@ static Expr *parse_postfix(Parser *p) {
             u->nitems = vals.len;
             e = u;
         } else if (at(p, T_LBRACKET)) {
+            int open = p->pos;
             p->pos++;
             bool save = p->no_struct_lit;
             p->no_struct_lit = false;
             Expr *lo = NULL, *hi = NULL;
             bool is_slice = false;
             if (at(p, T_DOTDOT)) {
+                // `xs[..b]`, the earlier spelling of `xs[0 to b]`
+                int dots = p->pos;
                 p->pos++;
                 is_slice = true;
                 if (!at(p, T_RBRACKET)) hi = parse_expr(p);
+                const char *xs = tok_text(p, first, open);
+                psoft(p, p->toks[dots].loc, "a slice from the start is written `xs[0 to b]`, not `xs[..b]`\nhelp: write `%s`",
+                      hi ? xfmt("%s[0 to %s]", xs, tok_text(p, dots + 1, p->pos)) : xs);
+            } else if (at_from_slice(p)) {
+                // `xs[from a]`: from `a` to the end
+                p->pos++;
+                is_slice = true;
+                lo = parse_expr(p);
+                if (lo->kind == E_RANGE && !lo->op) perr(p, lo->loc, "`xs[from a]` goes from `a` to the end, so it has no range in it\nhelp: a slice with an end is written `xs[a to b]`");
             } else {
                 Expr *x = parse_expr(p);
                 if (x->kind == E_RANGE && !x->op) {      // op marks a parenthesized range
-                    if (x->c) perr(p, x->c->loc, "a slice has no step: `by` goes with a range in `for`\nhelp: take every other element with a loop: `[xs[i] for i in a..b by 2]`");
+                    if (x->c) perr(p, x->c->loc, "a slice has no step: `step` goes with a range in `for`\nhelp: take every other element with a loop: `[xs[i] for i in a to b step 2]`");
+                    if (!x->b) {
+                        // `xs[a..]` (or `xs[a to]`): a slice to the end is `xs[from a]`
+                        int sep = open + 1;
+                        while (sep < p->pos && (p->toks[sep].loc.line != x->loc.line || p->toks[sep].loc.col != x->loc.col)) sep++;
+                        psoft(p, x->loc, "a slice to the end is written `xs[from a]`%s\nhelp: write `%s[from %s]`", p->toks[sep].kind == T_DOTDOT ? ", not `xs[a..]`" : "",
+                              tok_text(p, first, open), tok_text(p, open + 1, sep));
+                    }
                     is_slice = true;
                     lo = x->a;
                     hi = x->b;
@@ -1742,22 +1805,36 @@ static Expr *parse_bin(Parser *p, int level) {
     return l;
 }
 
+// A range: `a to b`, and `a to b step s`, which only `for` goes through (SPEC 4.8). `to` and
+// `step` are words only here, after the start of a range and after its end, where no name can
+// be. The earlier spellings `a..b` and `a..b by s` are read, and said how they are written now.
 static Expr *parse_range(Parser *p) {
     int first = p->pos;
     Expr *l = parse_bin(p, 0);
-    if (at(p, T_DOTDOT)) {
-        Loc loc = loc_here(p);
+    bool dots = at(p, T_DOTDOT);
+    if (!dots && !is_ident(p, "to")) return l;
+    int sep = p->pos;
+    Loc loc = loc_here(p);
+    p->pos++;
+    Expr *e = mk_expr(E_RANGE, loc);
+    e->a = l;
+    if (at(p, T_RBRACKET)) return spanned(p, e, first);     // `xs[a..]`: the slice says what to write
+    e->b = parse_bin(p, 0);
+    int step = -1;
+    if (is_ident(p, "step") || is_ident(p, "by")) {
+        step = p->pos;
         p->pos++;
-        Expr *e = mk_expr(E_RANGE, loc);
-        e->a = l;
-        if (!at(p, T_RBRACKET)) e->b = parse_bin(p, 0);
-        if (e->b && is_ident(p, "by")) {          // `a..b by s`: only `for` goes through it
-            p->pos++;
-            e->c = parse_bin(p, 0);
-        }
-        return spanned(p, e, first);
+        e->c = parse_bin(p, 0);
     }
-    return l;
+    bool by = step >= 0 && strcmp(p->toks[step].text, "by") == 0;
+    if (dots || by) {
+        const char *now = xfmt("%s to %s", tok_text(p, first, sep), tok_text(p, sep + 1, step >= 0 ? step : p->pos));
+        if (step >= 0) now = xfmt("%s step %s", now, tok_text(p, step + 1, p->pos));
+        if (dots && by) psoft(p, loc, "a range with a step is written `a to b step s`, not `a..b by s`\nhelp: write `%s`", now);
+        else if (dots) psoft(p, loc, "a range is written `a to b`, not `a..b`\nhelp: write `%s`", now);
+        else psoft(p, p->toks[step].loc, "the step of a range comes after `step`, not `by`: `a to b step s`\nhelp: write `%s`", now);
+    }
+    return spanned(p, e, first);
 }
 
 static bool is_cmp_tok(Tok k) {
@@ -2022,7 +2099,7 @@ static void value_arm_item(Parser *p, void *arg) {
     }
     expect(p, T_ARROW, "after the pattern");
     Tok k = cur(p)->kind;
-    if (k == T_LBRACE || k == K_RETURN || k == K_TAIL || k == K_BREAK || k == K_CONTINUE || k == K_CHECK || k == K_ASSERT || k == K_YIELD) {
+    if (k == T_LBRACE || k == K_RETURN || k == K_TAIL || k == K_BREAK || k == K_CONTINUE || k == K_CHECK || k == K_ASSERT || k == K_GIVE) {
         a.body = parse_stmt(p);
     } else {
         // a `|` that starts a line and is followed by `=>` starts the next arm: the `;` before it is missing
@@ -2080,7 +2157,7 @@ static bool misplaced_decl(Parser *p) {
     } else if (is_type_keyword(cur(p)->kind) && peekn(p, 1)->kind == T_TYPENAME) {
         is_type = true;
         name = peekn(p, 1);
-    } else if ((at(p, T_TYPENAME) || is_basic_type_tok(cur(p)->kind) || at(p, K_MAP) || at(p, K_SET) || at(p, K_STREAM) || at(p, T_LPAREN)) &&
+    } else if ((at(p, T_TYPENAME) || is_basic_type_tok(cur(p)->kind) || at(p, K_MAP) || at(p, K_SET) || at(p, K_SEQ) || at(p, T_LPAREN) || at_old_stream(p)) &&
                try_type(p) && at(p, T_IDENT) && (peekn(p, 1)->kind == T_LPAREN ||
                    (peekn(p, 1)->kind == T_LBRACKET && peekn(p, 2)->kind == T_TYPENAME && (peekn(p, 3)->kind == T_RBRACKET || peekn(p, 3)->kind == T_COMMA || peekn(p, 3)->kind == T_COLON)))) {
         Token *fn_name = cur(p);
@@ -2163,11 +2240,22 @@ static void block_item(Parser *p, void *arg) {
     vec_push(*v, s);
 }
 
+// `yield x;` and `yield from xs;`, the earlier spelling of `give`: `yield` followed by a value
+// that a name cannot be followed by. (`yield` is a name like any other now.)
+static bool at_old_yield(Parser *p) {
+    if (!is_ident(p, "yield")) return false;
+    Tok n = peekn(p, 1)->kind;
+    return n == T_IDENT || n == T_TYPENAME || n == T_INT || n == T_FLOAT || n == T_STRING || n == T_CHAR ||
+           n == K_THIS || n == K_NONE || n == K_TRUE || n == K_FALSE;
+}
+
 // Whether a statement starts here that cannot be a declaration of the file or a member of a type.
 static bool at_stmt(Parser *p) {
     Tok k = cur(p)->kind, n = peekn(p, 1)->kind;
+    if (at_old_yield(p)) return true;
+    if (at_old_stream(p)) return false;
     if (k == K_IF || k == K_ELSE || k == K_WHILE || k == K_FOR || k == K_RETURN || k == K_CASE || k == K_BREAK || k == K_CONTINUE ||
-        k == K_PARALLEL || k == K_ASSERT || k == K_CHECK || k == K_YIELD || k == K_LOCK || k == K_TAIL || k == K_SPAWN) return true;
+        k == K_PARALLEL || k == K_ASSERT || k == K_CHECK || k == K_GIVE || k == K_LOCK || k == K_TAIL || k == K_SPAWN) return true;
     if (k == K_THIS && n == T_DOT) return true;
     if (k != T_IDENT) return false;
     if (n == T_DOT) return peekn(p, 2)->kind != T_TYPENAME;        // `module.Type name` starts a declaration
@@ -2223,6 +2311,19 @@ static Stmt *parse_stmt(Parser *p) {
     Loc loc = t->loc;
     if (is_ident(p, "test") && peekn(p, 1)->kind == T_STRING)
         perr(p, loc, "a test cannot be inside a function\nhelp: write `test \"...\" { ... }` at the top level of the file");
+    if (at_old_yield(p)) {
+        int end = p->pos + 1, depth = 0;
+        for (; end < p->ntoks; end++) {
+            Tok k = p->toks[end].kind;
+            if (k == T_LPAREN || k == T_LBRACKET) depth++;
+            else if (k == T_RPAREN || k == T_RBRACKET) depth--;
+            else if ((k == T_SEMI && depth == 0) || k == T_LBRACE || k == T_RBRACE || k == T_EOF) break;
+        }
+        if (p->toks[end].kind == T_SEMI)
+            psoft(p, loc, "a generator hands back a value with `give`, not `yield`\nhelp: write `give %s;`", tok_text(p, p->pos + 1, end));
+        else psoft(p, loc, "a generator hands back a value with `give`, not `yield`");
+        t->kind = K_GIVE;               // and it is read as what it was meant to be
+    }
     switch (t->kind) {
     case T_LBRACE: return parse_block(p);
     case T_SEMI: perr(p, loc, "an empty statement; remove the extra `;`");
@@ -2364,17 +2465,17 @@ static Stmt *parse_stmt(Parser *p) {
         expect(p, T_SEMI, "at the end of the statement");
         return s;
     }
-    case K_YIELD: {
+    case K_GIVE: {
         p->pos++;
         Stmt *s = mk_stmt(S_YIELD, loc);
         Tok after = peekn(p, 1)->kind;
         if (is_ident(p, "from") && (after == T_IDENT || after == T_TYPENAME || after == K_THIS || after == T_INT || after == T_STRING)) {
-            // `yield from xs;` is `for x in xs { yield x; }`, with a name no program can write. (`from`
-            // followed by a name cannot be a variable called `from`, so that one is still `yield from;`.)
+            // `give from xs;` is `for x in xs { give x; }`, with a name no program can write. (`from`
+            // followed by a name cannot be a variable called `from`, so that one is still `give from;`.)
             p->pos++;
             Stmt *f = mk_stmt(S_FORIN, loc);
             f->iter = parse_expr(p);
-            f->fv.v1 = intern("yield from");
+            f->fv.v1 = intern("give from");
             f->fv.loc = f->iter->loc;
             s->loc = f->iter->loc;
             s->expr = mk_expr(E_IDENT, f->iter->loc);
@@ -2384,11 +2485,11 @@ static Stmt *parse_stmt(Parser *p) {
             f->body->stmts[0] = s;
             f->body->nstmts = 1;
             f->body->end_loc = loc_here(p);
-            expect(p, T_SEMI, "after `yield from` and the values it hands on");
+            expect(p, T_SEMI, "after `give from` and the values it hands on");
             return f;
         }
         s->expr = parse_expr(p);
-        expect(p, T_SEMI, "after `yield`");
+        expect(p, T_SEMI, "after `give`");
         return s;
     }
     case K_LOCK: {
@@ -2957,7 +3058,7 @@ typedef struct {
 static const char *input_maker(TypeExpr *t) {
     if (t->kind == TE_LIST) {
         const char *e = input_maker(t->elem);
-        return e ? xfmt("[%s for _ in 0..__test.length()]", e) : NULL;
+        return e ? xfmt("[%s for _ in 0 to __test.length()]", e) : NULL;
     }
     if (t->kind != TE_NAME) return NULL;
     switch (t->tok) {

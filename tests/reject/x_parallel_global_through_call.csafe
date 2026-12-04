@@ -9,7 +9,7 @@ void twice() {
 }
 
 void main() {
-    parallel for i in 0..10 {
+    parallel for i in 0 to 10 {
         twice(); // ERROR
     }
     print(counter);

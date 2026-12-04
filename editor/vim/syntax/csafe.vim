@@ -4,14 +4,15 @@ if exists("b:current_syntax")
   finish
 endif
 
-syn keyword csafeControl as assert break case check continue else for if in is lock parallel reduce return spawn tail try using while yield
+syn keyword csafeControl as assert break case check continue else for give if in is lock parallel reduce return spawn tail try using while
 syn keyword csafeDeclaration class datatype fixed import interface override private ref strict struct var weak where
 syn keyword csafeContract decreases ensures exists forall invariant requires stops
-syn keyword csafeType bool byte char f32 f64 float i16 i32 i64 i8 int map ptr set stream string u16 u32 u64 u8 void
+syn keyword csafeType bool byte char f32 f64 float i16 i32 i64 i8 int map ptr seq set string u16 u32 u64 u8 void
 syn keyword csafeConstant false none super this true
 syn keyword csafeSpecial old result
-syn match csafeControl "\<\(by\|with\)\>\ze\s*[A-Za-z0-9_({\[-]"
-syn match csafeControl "\<yield\s\+from\>"
+syn match csafeControl "\<\(to\|step\|with\)\>\ze\s*[A-Za-z0-9_({\[-]"
+syn match csafeControl "\<give\s\+from\>"
+syn match csafeControl "\[\s*\zsfrom\ze\s\+[A-Za-z0-9_\"]"
 syn match csafeDeclaration "^\s*\zstest\ze\s*\""
 syn match csafeDeclaration "^\s*\zstype\ze\s\+[A-Z]"
 syn match csafeDeclaration "\<import\s\+\zs\(python\|cpp\|c\)\>"

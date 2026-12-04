@@ -1,0 +1,43 @@
+syntax_old_generators.csafe:3:1: error: the values of a generator are a `seq[T]`, not a `stream[T]`
+  |
+3 | stream[int] upto(int n) {
+  | ^^^^^^
+  = help: write `seq[int]`
+
+syntax_old_generators.csafe:4:23: error: a generator hands back a value with `give`, not `yield`
+  |
+4 |     for i in 0 to n { yield i; }
+  |                       ^^^^^
+  = help: write `give i;`
+
+syntax_old_generators.csafe:7:1: error: the values of a generator are a `seq[T]`, not a `stream[T]`
+  |
+7 | stream[int] twice(int n) {
+  | ^^^^^^
+  = help: write `seq[int]`
+
+syntax_old_generators.csafe:8:5: error: a generator hands back a value with `give`, not `yield`
+  |
+8 |     yield from upto(n);
+  |     ^^^^^
+  = help: write `give from upto(n);`
+
+syntax_old_generators.csafe:9:5: error: a generator hands back a value with `give`, not `yield`
+  |
+9 |     yield from upto(n);
+  |     ^^^^^
+  = help: write `give from upto(n);`
+
+syntax_old_generators.csafe:12:11: error: the values of a generator are a `seq[T]`, not a `stream[T]`
+   |
+12 | int total(stream[int] s) {
+   |           ^^^^^^
+   = help: write `seq[int]`
+
+syntax_old_generators.csafe:19:5: error: the values of a generator are a `seq[T]`, not a `stream[T]`
+   |
+19 |     stream[int] s = twice(3);
+   |     ^^^^^^
+   = help: write `seq[int]`
+
+csafe: 7 errors

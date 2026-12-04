@@ -9,7 +9,7 @@ map[string, map[string, int]] nested = {};
 string key(string k) { print("key {k}"); return k; }
 int grow() {
     print("value: m has {len(m)} keys, \"a\" is {m.get("a") ?? -1}");
-    for i in 0..100 { m["g{i}"] = i; }
+    for i in 0 to 100 { m["g{i}"] = i; }
     return 5;
 }
 int drop(string k) {
@@ -18,11 +18,11 @@ int drop(string k) {
     return 7;
 }
 int grow_lists(int v) {
-    for i in 0..100 { lists["x{i}"] = [i]; }
+    for i in 0 to 100 { lists["x{i}"] = [i]; }
     return v;
 }
 int grow_nested() {
-    for i in 0..100 { nested["n{i}"]["m"] = i; }
+    for i in 0 to 100 { nested["n{i}"]["m"] = i; }
     return 4;
 }
 

@@ -1,6 +1,6 @@
 // 13.6: a `ref` argument would let the new thread change a variable of this one.
 void fill(ref int[] xs, int n) {
-    for i in 0..n { xs.push(i); }
+    for i in 0 to n { xs.push(i); }
 }
 
 int main() {

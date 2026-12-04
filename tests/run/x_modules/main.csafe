@@ -26,7 +26,7 @@ class Puppy : Dog {
 
 string repeat(string s, int n) {
     string out = "";
-    for _ in 0..n { out = out + s; }
+    for _ in 0 to n { out = out + s; }
     return out;
 }
 

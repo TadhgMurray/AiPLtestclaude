@@ -36,8 +36,8 @@ E or T swapped(T or E r) {
 // a function that gives an `int or string`, and a function or an error
 (string => int or string) reader() { return s => number(s); }
 
-(string => int) or string measure(bool give) {
-    if (give) { return Ok(s => len(s)); }
+(string => int) or string measure(bool ok) {
+    if (ok) { return Ok(s => len(s)); }
     return Err("no function");
 }
 

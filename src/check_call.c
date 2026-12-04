@@ -727,7 +727,7 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         }
         break;
     case TY_STREAM:
-        kind = "stream";
+        kind = "seq";
         if (IS("next")) {
             if (!arity(call, 0, name)) return ce_error(loc);
             return ce_intr(I_STREAM_NEXT, type_opt(t->elem), loc, 1, recv);
@@ -1996,7 +1996,7 @@ CExpr *check_conv(FnCtx *ctx, Expr *e) {
         if (v->kind == CE_LIST || (v->kind == CE_INTR && v->op == I_LIST_REPEAT && v->args[0]->kind == CE_LIST)) return coerce(ctx, v, to, loc, NULL);
         if (from->kind == TY_LIST && from->elem == to->elem) return list_to_array(ctx, v, to, loc);
         if (from->kind == TY_ARRAY && from->elem == to->elem)
-            error_at(loc, "a `%s` cannot be converted to `%s`: they have different lengths\nhelp: take the part to keep as a list first, as in `%s(a[0..%lld])`", type_str(from), type_str(to), type_str(to), (long long)to->alen);
+            error_at(loc, "a `%s` cannot be converted to `%s`: they have different lengths\nhelp: take the part to keep as a list first, as in `%s(a[0 to %lld])`", type_str(from), type_str(to), type_str(to), (long long)to->alen);
         else if (from->kind == TY_LIST || from->kind == TY_ARRAY)
             error_at(loc, "a `%s` cannot be converted to `%s`: the elements have different types", type_str(from), type_str(to));
         else error_at(loc, "a `%s` cannot be converted to `%s`\nnote: `%s(...)` takes a list of `%s` and tests that it has %lld element%s", type_str(from), type_str(to), type_str(to), type_str(to->elem), (long long)to->alen, to->alen == 1 ? "" : "s");

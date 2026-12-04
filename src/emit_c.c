@@ -441,12 +441,12 @@ static void gen_helpers(Type *t) {
         sb_puts(&rel, "cs_gen_release(v);");
         sb_puts(&eq, "return a == b;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)(uintptr_t)v);");
-        sb_puts(&show, "cs_buf_puts(b, \"<stream>\");");
+        sb_puts(&show, "cs_buf_puts(b, \"<seq>\");");
         break;
     case TY_RANGE:
         sb_puts(&eq, "return a.lo == b.lo && a.hi == b.hi;");
         sb_puts(&hash, "return cs_hash_u64((uint64_t)v.lo * 31u + (uint64_t)v.hi);");
-        sb_puts(&show, "cs_show_int(b, v.lo); cs_buf_puts(b, \"..\"); cs_show_int(b, v.hi);");
+        sb_puts(&show, "cs_show_int(b, v.lo); cs_buf_puts(b, \" to \"); cs_show_int(b, v.hi);");
         break;
     case TY_TUPLE: case TY_STRUCT: {
         TypeInfo *ti = t->kind == TY_STRUCT ? type_info(t) : NULL;

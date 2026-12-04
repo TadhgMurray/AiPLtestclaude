@@ -1,53 +1,53 @@
-// 7.6: generators. Functions that return stream[T] hand back values one at a time.
-stream[int] countdown(int from) {
+// 7.6: generators. Functions that return `seq[T]` hand back values one at a time.
+seq[int] countdown(int from) {
     int n = from;
     while (n > 0) {
-        yield n;
+        give n;
         n--;
     }
 }
 
-stream[string] words(string text) {
+seq[string] words(string text) {
     for w in text.split(" ") {
         if (len(w) == 0) { continue; }
-        yield w;
+        give w;
     }
 }
 
-stream[int] fibs() {
+seq[int] fibs() {
     int a = 0;
     int b = 1;
     while (true) {
-        yield a;
+        give a;
         fixed next = a + b;
         a = b;
         b = next;
     }
 }
 
-stream[T] take(stream[T] s, int n) {
+seq[T] take(seq[T] s, int n) {
     int i = 0;
     if (n <= 0) { return; }
     for x in s {
-        yield x;
+        give x;
         i++;
         if (i >= n) { return; }
     }
 }
 
-stream[(int, string)] numbered(string[] names) {
+seq[(int, string)] numbered(string[] names) {
     for i, name in names {
-        yield (i + 1, name);
+        give (i + 1, name);
     }
 }
 
 struct Grid {
     int w;
     int h;
-    stream[(int, int)] cells() {
-        for y in 0..h {
-            for x in 0..w {
-                yield (x, y);
+    seq[(int, int)] cells() {
+        for y in 0 to h {
+            for x in 0 to w {
+                give (x, y);
             }
         }
     }
@@ -67,12 +67,12 @@ class Tree {
             if (r != none) { r.insert(v); } else { right = Tree(v); }
         }
     }
-    stream[int] walk() {
+    seq[int] walk() {
         fixed l = left;
-        if (l != none) { for v in l.walk() { yield v; } }
-        yield value;
+        if (l != none) { for v in l.walk() { give v; } }
+        give value;
         fixed r = right;
-        if (r != none) { for u in r.walk() { yield u; } }
+        if (r != none) { for u in r.walk() { give u; } }
     }
 }
 
@@ -94,7 +94,7 @@ void main() {
     print(s.next());
     print(s.next());
     print(s.next());
-    // a stream dropped before it is finished
+    // a `seq` dropped before it is finished
     fixed f = fibs();
     print(f.next() ?? -1);
     fixed big = words("a b c d e f");

@@ -36,10 +36,10 @@ int main() {
 
     // literals and ranges
     int n = 7;
-    if (n is 1..10) { print("one digit"); }
+    if (n is 1 to 10) { print("one digit"); }
     if (n is 7) { print("seven"); }
     if (n is 1 | 3 | 5 | 7 | 9) { print("odd digit"); }
-    if ('x' is 'a'..'{') { print("lowercase"); }
+    if ('x' is 'a' to '{') { print("lowercase"); }
     if ("yes" is "yes") { print("yes!"); }
     if (true is false) { print("never"); }
 

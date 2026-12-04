@@ -1186,7 +1186,7 @@ static CExpr *empty_of(FnCtx *ctx, Type *t, Loc loc, const char **why, int depth
     case TY_INTERFACE: *why = xfmt("`%s` is an interface, which has no value of its own", type_str(t)); return NULL;
     case TY_ENUM: *why = xfmt("`%s` is an enum, and none of its cases is the empty one", type_str(t)); return NULL;
     case TY_FUNC: *why = xfmt("a function value (`%s`) has no empty value", type_str(t)); return NULL;
-    case TY_STREAM: *why = xfmt("a stream (`%s`) has no empty value", type_str(t)); return NULL;
+    case TY_STREAM: *why = xfmt("`%s` has no empty value: its values come from a generator", type_str(t)); return NULL;
     default: *why = xfmt("`%s` has no empty value", type_str(t)); return NULL;
     }
 }
@@ -2095,7 +2095,7 @@ static CExpr *check_quant(FnCtx *ctx, Expr *e) {
     if (!ctx->allow_quant) { error_at(loc, "`%s` can only be used in a contract, an `assert` or a `check`", kw); return ce_error(loc); }
     CExpr *rng = check_expr(ctx, e->a, NULL);
     if (rng->type->kind == TY_ERROR) return rng;
-    if (rng->type->kind != TY_RANGE) { error_at(e->a->loc, "`%s` goes through a range, as in `%s (i in 0..n) ...`, but this is `%s`", kw, kw, type_str(rng->type)); return ce_error(loc); }
+    if (rng->type->kind != TY_RANGE) { error_at(e->a->loc, "`%s` goes through a range, as in `%s (i in 0 to n) ...`, but this is `%s`", kw, kw, type_str(rng->type)); return ce_error(loc); }
     StmtVec sv = {0};
     StmtVec *save = ctx->out;
     ctx->out = &sv;
@@ -2281,8 +2281,8 @@ static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
     case E_CORE: return e->core;
     case E_QUANT: return check_quant(ctx, e);
     case E_RANGE: {
-        if (!e->b) { error_at(loc, "a range needs an end: `a..b`"); return ce_error(loc); }
-        if (e->c) { error_at(e->c->loc, "a range with a step can only be gone through by `for`: `for i in a..b by s`\nhelp: to test a number against a step, use `%%`, as in `n in 0..10 && n %% 2 == 0`"); return ce_error(loc); }
+        if (!e->b) { error_at(loc, "a range needs an end: `a to b`"); return ce_error(loc); }
+        if (e->c) { error_at(e->c->loc, "a range with a step can only be gone through by `for`: `for i in a to b step s`\nhelp: to test a number against a step, use `%%`, as in `n in 0 to 10 && n %% 2 == 0`"); return ce_error(loc); }
         CExpr *r = ce_new(CE_RANGE, t_range, loc);
         r->a = check_expr_to(ctx, e->a, t_int, "the start of the range");
         r->b = check_expr_to(ctx, e->b, t_int, "the end of the range");

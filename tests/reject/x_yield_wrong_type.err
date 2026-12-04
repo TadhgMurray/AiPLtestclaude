@@ -1,6 +1,6 @@
-x_yield_wrong_type.csafe:3:11: error: the value handed back by `yield` needs `int`, but this is `string`
+x_yield_wrong_type.csafe:3:10: error: the value handed back by `give` needs `int`, but this is `string`
   |
-3 |     yield "one"; // ERROR
-  |           ^^^^^
+3 |     give "one"; // ERROR
+  |          ^^^^^
 
 csafe: 1 error

@@ -1,0 +1,55 @@
+syntax_old_ranges.csafe:5:15: error: a range is written `a to b`, not `a..b`
+  |
+5 |     for i in 0..len(xs) { n += xs[i]; }
+  |               ^^
+  = help: write `0 to len(xs)`
+
+syntax_old_ranges.csafe:6:25: error: a range with a step is written `a to b step s`, not `a..b by s`
+  |
+6 |     for i in len(xs) - 1..-1 by -1 { n += i; }
+  |                         ^^
+  = help: write `len(xs) - 1 to -1 step -1`
+
+syntax_old_ranges.csafe:7:27: error: the step of a range comes after `step`, not `by`: `a to b step s`
+  |
+7 |     for i in 0 to len(xs) by 2 { n -= i; }
+  |                           ^^
+  = help: write `0 to len(xs) step 2`
+
+syntax_old_ranges.csafe:12:19: error: a slice to the end is written `xs[from a]`, not `xs[a..]`
+   |
+12 |     fixed a = xs[1..];
+   |                  ~^^
+   = help: write `xs[from 1]`
+
+syntax_old_ranges.csafe:13:18: error: a slice from the start is written `xs[0 to b]`, not `xs[..b]`
+   |
+13 |     fixed b = xs[..2];
+   |                  ^^
+   = help: write `xs[0 to 2]`
+
+syntax_old_ranges.csafe:14:24: error: a range is written `a to b`, not `a..b`
+   |
+14 |     return a + b + xs[1..len(xs) - 1];
+   |                        ^^
+   = help: write `1 to len(xs) - 1`
+
+syntax_old_ranges.csafe:19:12: error: a range is written `a to b`, not `a..b`
+   |
+19 |         | 0..10 => "small";
+   |            ^^
+   = help: write `0 to 10`
+
+syntax_old_ranges.csafe:25:26: error: a range is written `a to b`, not `a..b`
+   |
+25 |     check (forall (i in 0..len(xs)) xs[i] >= 0);
+   |                          ^^
+   = help: write `0 to len(xs)`
+
+syntax_old_ranges.csafe:26:18: error: a range is written `a to b`, not `a..b`
+   |
+26 |     return 3 in 0..10;
+   |                  ^^
+   = help: write `0 to 10`
+
+csafe: 9 errors

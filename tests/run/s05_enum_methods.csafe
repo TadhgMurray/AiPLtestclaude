@@ -63,7 +63,7 @@ int main() {
 
     Light l = Red;
     int total = 0;
-    for i in 0..4 {
+    for i in 0 to 4 {
         print("{l} for {l.seconds()}");
         total += l.seconds();
         l = l.next();

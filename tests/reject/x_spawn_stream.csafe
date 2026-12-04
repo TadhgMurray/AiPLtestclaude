@@ -1,9 +1,9 @@
-// 13.6: a stream runs in the thread that made it: it cannot be given to a spawned call.
-stream[int] count(int n) {
-    for i in 0..n { yield i; }
+// 13.6: a `seq` runs in the thread that made it: it cannot be given to a spawned call.
+seq[int] count(int n) {
+    for i in 0 to n { give i; }
 }
 
-int sum(stream[int] s) {
+int sum(seq[int] s) {
     int t = 0;
     for v in s { t += v; }
     return t;

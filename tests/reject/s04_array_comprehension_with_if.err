@@ -1,7 +1,7 @@
 s04_array_comprehension_with_if.csafe:3:22: error: a comprehension makes an array only with one `for` and no `if`, so that how many values it gives is known
   |
-3 |     fixed int[3] a = [i for i in 0..6 if i % 2 == 0]; // ERROR
-  |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+3 |     fixed int[3] a = [i for i in 0 to 6 if i % 2 == 0]; // ERROR
+  |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   = help: make a list and convert it, as in `int[3]([...])`, which tests the length
 
 csafe: 1 error

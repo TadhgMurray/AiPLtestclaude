@@ -44,7 +44,7 @@ int or string key_assign(int i) {
 }
 
 int or string slice_of_temporary(int i) {
-    return Ok(len(tags(i)[0..try p(i)]));
+    return Ok(len(tags(i)[0 to try p(i)]));
 }
 
 int or string index_of_temporary(int i) {

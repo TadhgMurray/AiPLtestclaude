@@ -23,7 +23,7 @@ datatype Shape {
 
 string[3] upper(string[3] words) {
     string[3] out = words;
-    for i in 0..3 { out[i] = words[i] + "!"; }
+    for i in 0 to 3 { out[i] = words[i] + "!"; }
     return out;
 }
 
@@ -32,7 +32,7 @@ int[][2] split(int[] xs) {
     for i, x in xs { halves[i % 2].push(x); }
     int[][2] out = [];
     out.push([len(halves[0]), len(halves[1])]);
-    for i in 0..len(halves[1]) { out.push([halves[0][i], halves[1][i]]); }
+    for i in 0 to len(halves[1]) { out.push([halves[0][i], halves[1][i]]); }
     return out;
 }
 
@@ -52,7 +52,7 @@ int main() {
 
     // lists as elements: each element is a list of its own
     int[3][] buckets = [[]] * 3;
-    for i in 0..10 { buckets[i % 3].push(i); }
+    for i in 0 to 10 { buckets[i % 3].push(i); }
     print(buckets);
     int[3][] snapshot = buckets;
     buckets[0].push(99);

@@ -11,20 +11,20 @@ struct Body {
 // a loop over the positions of an array
 float total(float[n] a) {
     float s = 0.0;
-    for i in 0..len(a) { s += a[i]; }
+    for i in 0 to len(a) { s += a[i]; }
     return s;
 }
 
 // a loop up to the fixed global the length was written with
 void scale(ref float[n] a, float k) {
-    for i in 0..n { a[i] = a[i] * k; }
+    for i in 0 to n { a[i] = a[i] * k; }
 }
 
 // two dimensions: each index is tested against its own dimension
 float[cols][rows] turned(float[rows][cols] m) {
     float[cols][rows] t = [[0.0] * rows] * cols;
-    for i in 0..rows {
-        for j in 0..cols { t[j][i] = m[i][j]; }
+    for i in 0 to rows {
+        for j in 0 to cols { t[j][i] = m[i][j]; }
     }
     return t;
 }
@@ -32,13 +32,13 @@ float[cols][rows] turned(float[rows][cols] m) {
 // a neighbour of a position, inside a narrower range
 float smooth(float[n] a) {
     float s = 0.0;
-    for i in 1..n - 1 { s += a[i - 1] + a[i] + a[i + 1]; }
+    for i in 1 to n - 1 { s += a[i - 1] + a[i] + a[i + 1]; }
     return s;
 }
 
 // arrays inside a struct inside a list: only the list index needs the `requires`
 void step(ref Body[] bodies, int k, float dt) requires 0 <= k < len(bodies) {
-    for d in 0..3 { bodies[k].pos[d] += bodies[k].vel[d] * dt; }
+    for d in 0 to 3 { bodies[k].pos[d] += bodies[k].vel[d] * dt; }
 }
 
 // an index that its caller cannot vouch for is tested when the program runs
@@ -52,7 +52,7 @@ float pick_known(float[n] a, int i) requires 0 <= i < n {
 }
 
 int main() {
-    float[n] a = [float(i) for i in 0..n];
+    float[n] a = [float(i) for i in 0 to n];
     scale(ref a, 0.5);
     print(total(a));
     print(a[0] + a[15] + a[-1]);

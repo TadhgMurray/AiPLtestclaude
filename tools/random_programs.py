@@ -68,7 +68,7 @@ def int_expr(c, t, d=0):
         k = R.random()
         if k < 0.4: return "len(%s)" % l
         if k < 0.8: return "%s[%s]" % (l, int_expr(c, "int", d + 1))
-        return "len(%s[%s..%s])" % (l, int_expr(c, "int", d + 2), int_expr(c, "int", d + 2))
+        return "len(%s[%s to %s])" % (l, int_expr(c, "int", d + 2), int_expr(c, "int", d + 2))
     if r < 0.55:
         src = R.choice(INTS)
         svs = c.ofs(src)
@@ -112,7 +112,7 @@ def cond(c, d=0, quant=False):
     if quant and r < 0.3 and c.ofs("int[]") and d < 2:
         l = R.choice(c.ofs("int[]"))[0]
         q = pick("forall", "exists")
-        return "(%s (q%d in 0..len(%s)) %s[q%d] %s %s)" % (q, d, l, l, d, pick("<", ">=", "!="), lit("int"))
+        return "(%s (q%d in 0 to len(%s)) %s[q%d] %s %s)" % (q, d, l, l, d, pick("<", ">=", "!="), lit("int"))
     if r < 0.5:
         return "%s %s %s %s %s" % (int_expr(c, t, d + 2), pick("<", "<="), int_expr(c, t, d + 2), pick("<", "<="), int_expr(c, t, d + 2))
     return "%s %s %s" % (int_expr(c, t, d + 1), pick("<", "<=", ">", ">=", "==", "!="), int_expr(c, t, d + 1))
@@ -143,7 +143,7 @@ def val_of(c, t, d=0):
         k = R.random()
         if k < 0.4: return "[%s]" % ", ".join(int_expr(c, "int", d + 2) for _ in range(R.randint(0, 5)))
         if k < 0.6: return "[0] * %s" % int_expr(c, "int", d + 2)
-        if vs: return "%s[%s..%s]" % (R.choice(vs)[0], int_expr(c, "int", d + 2), int_expr(c, "int", d + 2))
+        if vs: return "%s[%s to %s]" % (R.choice(vs)[0], int_expr(c, "int", d + 2), int_expr(c, "int", d + 2))
         return "[1, 2, 3]"
     if t == "C":
         return "C{f: %s}" % int_expr(c, "int", d + 1)
@@ -291,7 +291,7 @@ def stmt(c, depth):
             c.vars.append((i, "int", False))
             body = block(c, depth + 1)
             c.vars.pop()
-            out = ["for %s in %s..%s {" % (i, pick("0", "1", int_expr(c, "int")), hi)] + ind(body) + ["}"]
+            out = ["for %s in %s to %s {" % (i, pick("0", "1", int_expr(c, "int")), hi)] + ind(body) + ["}"]
         elif k < 0.5:
             i = c.fresh()
             c.vars.append((i, "int", True))
@@ -331,7 +331,7 @@ def stmt(c, depth):
             if a is not None: return ["%s(%s);" % (f.name, a)]
         return []
     if r < 0.9 and c.in_gen:
-        return ["yield %s;" % int_expr(c, "int")]
+        return ["give %s;" % int_expr(c, "int")]
     if r < 0.93:
         gs = [f for f in c.fns if f.gen]
         if gs:
@@ -408,7 +408,7 @@ def program():
         c.ret = f.ret
         c.in_gen = f.gen
         strict = "strict " if R.random() < 0.08 else ""
-        head = "%s%s %s(%s)" % (strict, "stream[int]" if f.gen else f.ret, f.name,
+        head = "%s%s %s(%s)" % (strict, "seq[int]" if f.gen else f.ret, f.name,
                                ", ".join(("ref " if p[2] else "") + p[1] + " " + p[0] for p in f.params))
         c.pure = True
         cs = contract(c, f)

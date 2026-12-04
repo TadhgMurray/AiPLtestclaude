@@ -27,7 +27,7 @@ struct Ratio : Div {
 // and with them the index tests inside the two methods are left out
 int fill(ref Row row) {
     int sum = 0;
-    for i in 0..len(row.cells) {
+    for i in 0 to len(row.cells) {
         row[i] = i;
         row[i] += 1;
         sum += row[i];

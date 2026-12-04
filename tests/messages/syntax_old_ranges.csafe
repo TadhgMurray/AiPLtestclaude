@@ -1,0 +1,32 @@
+// Ranges and slices as CSafe wrote them before (`a..b`, `a..b by s`, `xs[a..]`, `xs[..b]`):
+// each place gets a message that shows what to write now, and the rest is read as meant.
+int count(int[] xs) {
+    int n = 0;
+    for i in 0..len(xs) { n += xs[i]; }
+    for i in len(xs) - 1..-1 by -1 { n += i; }
+    for i in 0 to len(xs) by 2 { n -= i; }
+    return n;
+}
+
+int[] parts(int[] xs) requires len(xs) > 2 {
+    fixed a = xs[1..];
+    fixed b = xs[..2];
+    return a + b + xs[1..len(xs) - 1];
+}
+
+string size(int n) {
+    return case (n) {
+        | 0..10 => "small";
+        | _ => "large";
+    };
+}
+
+bool ok(int[] xs) {
+    check (forall (i in 0..len(xs)) xs[i] >= 0);
+    return 3 in 0..10;
+}
+
+int main() {
+    print(count([1, 2, 3]));
+    return 0;
+}

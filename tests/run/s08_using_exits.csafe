@@ -21,7 +21,7 @@ int by_return(bool early) {
 }
 
 void in_loop() {
-    for i in 0..4 {
+    for i in 0 to 4 {
         using (Res r = Res{name: "pass {i}"}) {
             if (i == 1) { continue; }
             if (i == 3) { break; }
@@ -30,7 +30,7 @@ void in_loop() {
     }
     // a loop inside the block: leaving the loop does not close it
     using (Res outer = Res{name: "outer"}) {
-        for i in 0..3 {
+        for i in 0 to 3 {
             if (i == 1) { break; }
             outer.use();
         }

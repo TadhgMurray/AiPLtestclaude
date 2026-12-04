@@ -406,13 +406,13 @@ static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
     case CSN_MAP: cs_map_show(b, *(cs_map **)a, &t->elem->td, &t->val->td); return;
     case CSN_SET: cs_map_show(b, *(cs_map **)a, &t->elem->td, NULL); return;
     case CSN_FUNC: cs_buf_puts(b, "<function>"); return;
-    case CSN_STREAM: cs_buf_puts(b, "<stream>"); return;
+    case CSN_STREAM: cs_buf_puts(b, "<seq>"); return;
     case CSN_MUTEX: cs_buf_puts(b, "<mutex>"); return;
     case CSN_ATOMIC: cs_buf_puts(b, "<atomic>"); return;
     case CSN_TASK: cs_buf_puts(b, "<task>"); return;
     case CSN_CHAN: cs_buf_puts(b, "<channel>"); return;
     case CSN_WEAK: { cs_weak *w = *(cs_weak **)a; cs_buf_puts(b, w && w->obj ? "<weak>" : "none"); return; }
-    case CSN_RANGE: cs_show_int(b, ((const int64_t *)a)[0]); cs_buf_puts(b, ".."); cs_show_int(b, ((const int64_t *)a)[1]); return;
+    case CSN_RANGE: cs_show_int(b, ((const int64_t *)a)[0]); cs_buf_puts(b, " to "); cs_show_int(b, ((const int64_t *)a)[1]); return;
     case CSN_TUPLE: cs_buf_putc(b, '('); show_fields(b, t->fields, t->nfields, a, false); cs_buf_putc(b, ')'); return;
     case CSN_STRUCT: cs_buf_puts(b, t->name); cs_buf_putc(b, '{'); show_fields(b, t->fields, t->nfields, a, true); cs_buf_putc(b, '}'); return;
     case CSN_ARRAY:

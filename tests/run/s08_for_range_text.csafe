@@ -1,19 +1,19 @@
 int main() {
     fixed int[] xs = [7, 8, 9];
-    for i in 0..len(xs) {
+    for i in 0 to len(xs) {
         print(xs[i]);
     }
     for c in "héy" {
         print(c);
     }
-    for i in 1..4 {
-        for j in 1..4 {
+    for i in 1 to 4 {
+        for j in 1 to 4 {
             write(i * j);
             write(" ");
         }
         print("");
     }
-    for i in 3..3 {
+    for i in 3 to 3 {
         print("never");
     }
     return 0;

@@ -13,7 +13,7 @@ datatype Tree {
 }
 
 Parcel parcel(int n) {
-    return Parcel { label: "parcel {n}", nums: [k * n for k in 0..6], notes: { "n{n}": ["x{n * n}", "y"] } };
+    return Parcel { label: "parcel {n}", nums: [k * n for k in 0 to 6], notes: { "n{n}": ["x{n * n}", "y"] } };
 }
 
 Tree tree(int depth, string name) {
@@ -28,7 +28,7 @@ int leaves(Tree t) {
 
 // makes values and sends them: the receiver releases them
 void make_parcels(Channel[Parcel] out, int n) {
-    for i in 0..n { out.send(parcel(i)); }
+    for i in 0 to n { out.send(parcel(i)); }
     out.close();
 }
 
@@ -43,7 +43,7 @@ int drop_all(Channel[Tree] incoming) {
 string[] labels(Parcel[] ps) { return [p.label + "!" for p in ps]; }
 
 void fill_and_leave(Channel[string[]] out) {
-    for i in 0..3 { out.send(["left {i}", "behind"]); }
+    for i in 0 to 3 { out.send(["left {i}", "behind"]); }
 }
 
 // holds a copy of what it was given until it is told to finish
@@ -67,7 +67,7 @@ int main() {
     // made here, released there
     Channel[Tree] out_trees = Channel(2);
     fixed dropper = spawn drop_all(out_trees);
-    for i in 0..10 { out_trees.send(tree(i % 5, "t")); }
+    for i in 0 to 10 { out_trees.send(tree(i % 5, "t")); }
     out_trees.close();
     print(dropper.join());
 
@@ -100,7 +100,7 @@ int main() {
     // lambdas carry their values to the thread that runs them
     fixed prefix = "item";
     fixed table = { "a": [1, 2], "b": [3] };
-    Task[string[]][] ts = [spawn ((int n) => [prefix + string(n) + "/" + string(len(table))])(k) for k in 0..5];
+    Task[string[]][] ts = [spawn ((int n) => [prefix + string(n) + "/" + string(len(table))])(k) for k in 0 to 5];
     string[] all = [];
     for t in ts { all += t.join(); }
     print(all);

@@ -5,7 +5,7 @@ import random;
 
 int or string parts(string path) {
     byte[] all = [];
-    for i in 0..256 { all.push(byte(i)); }
+    for i in 0 to 256 { all.push(byte(i)); }
     using (fs.File f = try fs.open(path, "w+")) {
         print(f.write_bytes(all));
         print(f.write_bytes([13, 10, 0]));
@@ -17,7 +17,7 @@ int or string parts(string path) {
         print(f.read_bytes(1));
         try f.seek(0);
         fixed back = f.read_all_bytes();
-        print("{len(back)} bytes, the first 256 the same: {back[..256] == all}");
+        print("{len(back)} bytes, the first 256 the same: {back[0 to 256] == all}");
     }
     return Ok(0);
 }
@@ -35,7 +35,7 @@ void main() {
     print(fs.read_bytes(path));
     // larger than one read: 200,000 bytes
     byte[] big = [];
-    for i in 0..200_000 { big.push(byte(i * 7 % 251)); }
+    for i in 0 to 200_000 { big.push(byte(i * 7 % 251)); }
     print(fs.write_bytes(path, big));
     case (fs.read_bytes(path)) {
         | Ok(b) => print("read {len(b)} bytes, the same: {b == big}");

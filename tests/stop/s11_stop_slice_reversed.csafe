@@ -1,5 +1,5 @@
 int[] part(int[] xs, int lo, int hi) {
-    return xs[lo..hi]; // STOP
+    return xs[lo to hi]; // STOP
 }
 
 int main() {

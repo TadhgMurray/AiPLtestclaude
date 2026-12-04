@@ -21,7 +21,7 @@ class Cursor {
     // after a call that may change the object, the invariant is known again (not the fields)
     int skip(int n) requires 0 <= n <= 1000 {
         int done = 0;
-        for i in 0..n {
+        for i in 0 to n {
             if (!advance()) { break; }
             done++;
         }

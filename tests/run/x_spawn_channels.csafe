@@ -13,13 +13,13 @@ datatype Msg {
 }
 
 void produce(Channel[Reading] out, string name, int count) {
-    for i in 0..count {
+    for i in 0 to count {
         out.send(Reading { from: name, n: i, samples: [i] * (i % 4) });
     }
 }
 
 void numbers(Channel[int] out, int lo, int hi) {
-    for i in lo..hi { out.send(i); }
+    for i in lo to hi { out.send(i); }
     out.close();
 }
 
@@ -66,7 +66,7 @@ int main() {
     Task[void][] producers = [spawn produce(ch, nm, 25) for nm in names];
     string[] got = [];
     int samples = 0;
-    for k in 0..100 {
+    for k in 0 to 100 {
         fixed r = ch.receive();
         if (r == none) { break; }
         got.push("{r.from}:{r.n}");
@@ -77,11 +77,11 @@ int main() {
     print(ch.receive() == none);
     got.sort();
     print(len(got));
-    print(got[0..5]);
+    print(got[0 to 5]);
     print(samples);
 
     // one channel per producer: read in a fixed order
-    Channel[int][] chans = [Channel[int](2) for k in 0..3];
+    Channel[int][] chans = [Channel[int](2) for k in 0 to 3];
     for k, c in chans { spawn numbers(c, k * 10, k * 10 + 5); }
     for c in chans {
         int[] line = [];
@@ -114,7 +114,7 @@ int main() {
     // channels of channels: every request brings the channel for its answer
     Channel[Request] requests = Channel(2);
     fixed srv = spawn server(requests);
-    for n in 1..4 {
+    for n in 1 to 4 {
         Channel[string] reply = Channel(1);
         requests.send(Request { n: n, reply: reply });
         print(reply.receive());
@@ -138,7 +138,7 @@ int main() {
     fl.send(1.5);
     fl.send(2.5 * 3.0);
     bl.send(true);
-    for i in 0..300 { by.send(byte(i % 256)); }
+    for i in 0 to 300 { by.send(byte(i % 256)); }
     print(fl.receive());
     print(fl.try_receive());
     print(bl.receive());

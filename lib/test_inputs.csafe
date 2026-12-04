@@ -44,6 +44,6 @@ char character() {
 
 string text() {
     string s = "";
-    for _ in 0..length() { s = s + string(character()); }
+    for _ in 0 to length() { s = s + string(character()); }
     return s;
 }

@@ -1,13 +1,13 @@
 // FLAGS: --trace
-// A stop inside a stream is traced back to where the stream was read, and a stop inside a
+// A stop inside a generator is traced back to where its `seq` was read, and a stop inside a
 // parallel task to the calls that led to the parallel loop.
 int share(int x) {
     return 100 / (x - 5); // STOP
 }
 
-stream[int] shares(int upto) {
-    for i in 0..upto {
-        yield share(i * 2 + 1);
+seq[int] shares(int upto) {
+    for i in 0 to upto {
+        give share(i * 2 + 1);
     }
 }
 

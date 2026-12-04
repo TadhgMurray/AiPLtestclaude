@@ -29,9 +29,9 @@ struct Menu : Indexed, Sized, Iterable {
     int len() {
         return len(prices);
     }
-    stream[(string, Money)] items() requires len(dishes) == len(prices) {
-        for i in 0..len(dishes) {
-            yield (dishes[i], prices[i]);
+    seq[(string, Money)] items() requires len(dishes) == len(prices) {
+        for i in 0 to len(dishes) {
+            give (dishes[i], prices[i]);
         }
     }
 }

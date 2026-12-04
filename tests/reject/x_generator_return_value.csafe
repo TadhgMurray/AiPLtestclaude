@@ -1,6 +1,6 @@
-// Breaks 7.6: a generator hands back values with `yield`, never with `return`.
-stream[int] numbers() {
-    yield 1;
+// Breaks 7.6: a generator hands back values with `give`, never with `return`.
+seq[int] numbers() {
+    give 1;
     return 2; // ERROR
 }
 

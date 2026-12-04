@@ -5,22 +5,22 @@ fixed int cols = 3;
 
 float trace(float[3][3] m) {
     float t = 0.0;
-    for i in 0..3 { t += m[i][i]; }
+    for i in 0 to 3 { t += m[i][i]; }
     return t;
 }
 
 float[cols][rows] turned(float[rows][cols] m) {
     float[cols][rows] t = [[0.0] * rows] * cols;
-    for i in 0..rows {
-        for j in 0..cols { t[j][i] = m[i][j]; }
+    for i in 0 to rows {
+        for j in 0 to cols { t[j][i] = m[i][j]; }
     }
     return t;
 }
 
 int main() {
     float[rows][cols] m = [[0.0] * cols] * rows;
-    for i in 0..rows {
-        for j in 0..cols { m[i][j] = float(i * 10 + j); }
+    for i in 0 to rows {
+        for j in 0 to cols { m[i][j] = float(i * 10 + j); }
     }
     print(m);
     print(len(m));
@@ -52,9 +52,9 @@ int main() {
 
     // three dimensions: 2 layers of 3 rows of 4
     int[2][3][4] cube = [[[0] * 4] * 3] * 2;
-    for i in 0..2 {
-        for j in 0..3 {
-            for k in 0..4 { cube[i][j][k] = i * 100 + j * 10 + k; }
+    for i in 0 to 2 {
+        for j in 0 to 3 {
+            for k in 0 to 4 { cube[i][j][k] = i * 100 + j * 10 + k; }
         }
     }
     print(cube[1][2][3]);

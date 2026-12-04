@@ -14,8 +14,8 @@ float corner(float[n][n] m) {
 }
 
 void fill(ref float[n][n] m, float v) {
-    for i in 0..n {
-        for j in 0..n { m[i][j] = v + float(i * n + j); }
+    for i in 0 to n {
+        for j in 0 to n { m[i][j] = v + float(i * n + j); }
     }
 }
 
@@ -39,7 +39,7 @@ int main() {
     f.cells[0] = f.cells[999];
     print(f.cells[0][999]);
     float[][n] kept = [];
-    for i in 0..5 { kept.push(a[i]); }
+    for i in 0 to 5 { kept.push(a[i]); }
     print(kept[4][n - 1]);
     float[][n][n] one = [a];
     one[0][1][1] = 0.25;

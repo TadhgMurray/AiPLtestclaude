@@ -1,6 +1,6 @@
 s06_reuse_loop_variable.csafe:4:9: error: `i` is already declared
   |
-4 |     for i in 0..3 { // ERROR
+4 |     for i in 0 to 3 { // ERROR
   |         ^
   = note: a name that is visible cannot be declared again, not even in an inner block
   = help: give this one another name

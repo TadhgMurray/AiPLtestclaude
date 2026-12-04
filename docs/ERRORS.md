@@ -152,6 +152,10 @@ words around that place for a habit it knows:
 | `elif`, `elsif`, `elseif` | write `else if` |
 | `enum Shape { ... }` | write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }` |
 | `Result[int, string]`, `Result<int, string>` | a value or an error is written `T or E`; write `int or string` |
+| `0..n`, `10..0 by -2`, `0 to n by 2` | a range is written `a to b`, with `step s`; write `0 to n`, `10 to 0 step -2` |
+| `xs[1..]`, `xs[..k]` | a slice to the end is written `xs[from a]`; one from the start `xs[0 to b]` |
+| `stream[int] f()` | the values of a generator are a `seq[T]`; write `seq[int]` |
+| `yield x;`, `yield from xs;` | a generator hands back a value with `give`; write `give x;` |
 | `new P()` | there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)` |
 | `let x = 5;`, `auto x = 5;` | a variable starts with its type, or with `var` to take the type from the value |
 | `const int x`, `final int x` | a variable that never changes is declared `fixed` |
@@ -388,7 +392,7 @@ calls.csafe:33:11: note: called from `main`
 | A call is named by the function it is written in: `name`, `Type.name`, `Type` for a constructor | A function value has no name of its own; the function it is written in is where the reader will find it. |
 | The same call many times in a row is one line with a count | A function that calls itself 40,000 times is one fact. |
 | Twelve lines at most, then `and N calls before these` | The program keeps the newest 256 calls; it counts all of them. |
-| A stream is traced to the `for` or `next()` that read it, a parallel task to the calls that led to the parallel loop | These are the two places where the code that runs is not called by the code around it. |
+| A generator is traced to the `for` or `next()` that read its `seq`, a parallel task to the calls that led to the parallel loop | These are the two places where the code that runs is not called by the code around it. |
 | `out of stack` lists the calls too | It has no place of its own, and the calls are the whole answer. |
 | A spawned task lists its own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the `spawn` | The task's thread has no other calls. The `spawn` is where the task came from; without `--trace` it is not shown. |
 | Tasks that stop at the same moment give one report | The first one reports and the rest wait for the exit. Two reports with their lines mixed would be worse than one. |
@@ -521,7 +525,7 @@ Messages are tested on their own:
   first line. 64 of them also have a `NAME.err` holding the whole report: 56 ordinary
   stops, and eight built with `--trace` (a line `// FLAGS: --trace` in the
   program): calls through a method, an interface and a function value, a function that
-  calls itself, a chain longer than the list shows, a stream read inside a parallel
+  calls itself, a chain longer than the list shows, a `seq` read inside a parallel
   loop, a note of values before the calls, a spawned task, and threads that all wait. The `x_note_*` programs cover the values
   of §8: each kind of condition, each type a note shows, long and escaped text, `old(e)`,
   `result`, more than four values, and the operands of each arithmetic stop. The tests

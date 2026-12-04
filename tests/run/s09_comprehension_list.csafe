@@ -2,7 +2,7 @@ int main() {
     fixed int[] xs = [1, 2, 3, 4, 5];
     print([x * x for x in xs]);
     print([x * x for x in xs if x > 2]);
-    print([i * 10 for i in 0..4]);
+    print([i * 10 for i in 0 to 4]);
     print([i + x for i, x in xs]);
     print([c for c in "abc"]);
     print([n for n in xs if n % 2 == 1]);

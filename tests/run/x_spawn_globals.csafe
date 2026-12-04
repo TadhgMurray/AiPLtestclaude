@@ -19,7 +19,7 @@ string card(int n) {
 }
 
 void deal(int from, int count) {
-    for n in from..from + count {
+    for n in from to from + count {
         fixed c = card(n);
         lock (dealt) as d { d[c] = n; }
     }
@@ -27,7 +27,7 @@ void deal(int from, int count) {
 }
 
 int main() {
-    Task[void][] ts = [spawn deal(w * 13, 13) for w in 0..workers];
+    Task[void][] ts = [spawn deal(w * 13, 13) for w in 0 to workers];
     for t in ts {
         t.join();
         rounds += 1;

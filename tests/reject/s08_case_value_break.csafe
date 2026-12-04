@@ -1,6 +1,6 @@
 // Breaks 8.7: an arm of a `case` that gives a value cannot leave a loop around it.
 int main() {
-    for i in 0..5 {
+    for i in 0 to 5 {
         fixed v = case (i) {
             | 3 => { break; } // ERROR
             | k => k * 2;

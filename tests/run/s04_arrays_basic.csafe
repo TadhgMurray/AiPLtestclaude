@@ -22,7 +22,7 @@ int main() {
 
     // the length can be the name of a fixed global
     int[size] xs = [0] * size;
-    for i in 0..len(xs) { xs[i] = i * i; }
+    for i in 0 to len(xs) { xs[i] = i * i; }
     print(xs);
     fixed int[twice] ys = [1, 2] * size;
     print(ys);

@@ -302,7 +302,7 @@ const char *type_str(Type *t) {
     case TY_SET: s = xfmt("set[%s]", type_str_part(t->elem)); break;
     case TY_MAP: s = xfmt("map[%s, %s]", type_str_part(t->elem), type_str_part(t->val)); break;
     case TY_OPT: s = xfmt("%s?", type_str_in(t->elem, true)); break;
-    case TY_STREAM: s = xfmt("stream[%s]", type_str_part(t->elem)); break;
+    case TY_STREAM: s = xfmt("seq[%s]", type_str_part(t->elem)); break;
     case TY_MUTEX: s = xfmt("Mutex[%s]", type_str_part(t->elem)); break;
     case TY_ATOMIC: s = xfmt("Atomic[%s]", type_str_part(t->elem)); break;
     case TY_TASK: s = xfmt("Task[%s]", type_str_part(t->elem)); break;

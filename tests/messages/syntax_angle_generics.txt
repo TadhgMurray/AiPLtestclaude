@@ -58,11 +58,11 @@ syntax_angle_generics.csafe:36:13: error: the type placeholders of `lookup` are 
    |             ^
    = help: write `Value lookup[Key, Value](map[Key, Value] m, Key k)`
 
-syntax_angle_generics.csafe:40:7: error: type arguments are written between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:40:4: error: type arguments are written between `[` and `]`, not `<` and `>`
    |
-40 | stream<int> count_to(int n) {
-   |       ^
-   = help: write `stream[int]`
+40 | seq<int> count_to(int n) {
+   |    ^
+   = help: write `seq[int]`
 
 syntax_angle_generics.csafe:47:8: error: type arguments are written between `[` and `]`, not `<` and `>`
    |

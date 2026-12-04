@@ -5,7 +5,7 @@
 // EXIT: 1
 
 bool is_sorted(int[] xs) {
-    for i in 1..len(xs) {
+    for i in 1 to len(xs) {
         if (xs[i - 1] > xs[i]) { return false; }
     }
     return true;
@@ -37,7 +37,7 @@ int[] careless_insert(int[] xs, int x) requires is_sorted(xs) {
 
 // a `requires` that is not met deeper down is a failure, not an input left out
 int second(int[] xs) requires len(xs) > 0 {
-    return first_of(xs[1..]);
+    return first_of(xs[from 1]);
 }
 
 int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }

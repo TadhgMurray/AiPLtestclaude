@@ -11,7 +11,7 @@ struct Body {
     }
 
     void push(float dt) {
-        for k in 0..3 { pos[k] += vel[k] * dt; }
+        for k in 0 to 3 { pos[k] += vel[k] * dt; }
     }
 }
 
@@ -44,7 +44,7 @@ class Board {
     float[2] lo = pts[0];
     float[2] hi = pts[0];
     for p in pts {
-        for k in 0..2 {
+        for k in 0 to 2 {
             if (p[k] < lo[k]) { lo[k] = p[k]; }
             if (p[k] > hi[k]) { hi[k] = p[k]; }
         }

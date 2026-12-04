@@ -29,7 +29,7 @@ int or string add_half(Mutex[int] total, int n) {
 // leaves by `break` and by `continue`
 int count_small(Mutex[int[]] m, int upto) {
     int seen = 0;
-    for i in 0..upto {
+    for i in 0 to upto {
         lock (m) as xs {
             if (i >= len(xs)) { break; }
             if (xs[i] > 50) { continue; }
@@ -47,7 +47,7 @@ void main() {
     fixed odd = Atomic(0);
     int[] firsts = [0] * n;
     int[] smalls = [0] * n;
-    parallel for i in 0..n {
+    parallel for i in 0 to n {
         firsts[i] = first_over(nums, 5 + i % 100);
         fixed r = add_half(total, i);
         case (r) {

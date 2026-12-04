@@ -1,7 +1,7 @@
 // 11.8: `x *= y` on a sized type names that type.
 i32 power(i32 base, int n) {
     i32 r = 1;
-    for i in 0..n {
+    for i in 0 to n {
         r *= base; // STOP
     }
     return r;

@@ -161,16 +161,16 @@ Lines that start with `///` just before a declaration, or before a field, constr
 ```
 as        assert    bool      break     byte      case      char
 check     class     continue  datatype  decreases else      ensures
-exists    false     fixed     float     for       forall    if
-import    in        int       interface invariant is        lock
-map       none      override  parallel  private   ptr       reduce
-ref       requires  return    set       spawn     stream    strict
-string    struct    super     tail      this      true      try
-using     var       void      weak      where     while     yield
+exists    false     fixed     float     for       forall    give
+if        import    in        int       interface invariant is
+lock      map       none      override  parallel  private   ptr
+reduce    ref       requires  return    seq       set       spawn
+strict    string    struct    super     tail      this      true
+try       using     var       void      weak      where     while
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
-`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `or`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`or` joins two types, as in `int or string` ([5.7](#57-errors-as-values)); between two values it is written `||`. `test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
+`from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `to`, `step`, `with`, `or`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`to` and `step` are words of a range only after its start and after its end, where no name can stand ([4.8](#48-ranges)), so `int to = 3;` and `for i in 0 to to` are fine. `from` starts `give from xs;` ([7.6](#76-generators)) and `xs[from a]` ([4.4](#44-lists)) only when a name, a number, a text or `this` follows it. `or` joins two types, as in `int or string` ([5.7](#57-errors-as-values)); between two values it is written `||`. `test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
 A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `T or E` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
 
@@ -243,7 +243,7 @@ Every expression has one type, known when the program is compiled. In this docum
 | `T?` | Either a `T` or `none` | |
 | `T or E` | Either a value `Ok(v)` of `T` or an error `Err(e)` of `E` ([5.7](#57-errors-as-values)) | `Ok(42)` |
 | `A => B` | Function value taking an `A` and giving a `B` | `x => x * 2` |
-| `stream[T]` | Values produced one at a time ([7.6](#76-generators)) | |
+| `seq[T]` | Values produced one at a time ([7.6](#76-generators)) | |
 | `void` | No value. Only allowed as a return type. | |
 
 Sized number types exist for raw data and foreign code: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` (signed and unsigned whole numbers of that many bits) and `f32`, `f64`. `int` is another name for `i64`, `float` for `f64`, and `byte` for `u8`.
@@ -285,7 +285,7 @@ A `string` is text stored as UTF-8. A string cannot be modified in place; operat
 
 - `len(s)` is the number of **bytes**. For plain English text this equals the number of characters.
 - `s[i]` is the `byte` at position `i`.
-- `s[a..b]` is the part from byte `a` up to but not including byte `b`. Obligation: both ends are in range and fall between characters, never inside one.
+- `s[a to b]` is the part from byte `a` up to but not including byte `b`, and `s[from a]` the part from byte `a` to the end. Obligation: both ends are in range and fall between characters, never inside one.
 - `for c in s` goes through the **characters**, each a `char`.
 - `a + b` joins two strings. `==` and `<` compare them. Building text piece by piece with `s = s + t` or `s += t` costs, over the whole loop, about the length of the result: when nothing else uses the storage of `s`, `t` is added to it in place ([12.2](#122-cheap-copies)).
 - `s * n` is `s` repeated `n` times, the same as `s.repeat(n)`: `"-" * 3` is `"---"`. A negative `n` is a stop.
@@ -301,7 +301,8 @@ A `T[]` is an ordered, growable list. Positions start at 0.
 | `len(xs)` | Number of elements | |
 | `xs[i]` | Element at position `i` | `0 <= i < len(xs)` |
 | `xs[-1]`, `xs[-2]` | Last element, second to last. Only with a literal number. | List is long enough |
-| `xs[a..b]`, `xs[a..]`, `xs[..b]` | The elements from `a` up to but not including `b` | `0 <= a <= b <= len(xs)` |
+| `xs[a to b]` | The elements from `a` up to but not including `b` | `0 <= a <= b <= len(xs)` |
+| `xs[from a]` | The elements from `a` to the end: `xs[a to len(xs)]` | `0 <= a <= len(xs)` |
 | `xs[i] = v;` | Replace an element | `0 <= i < len(xs)` |
 | `xs.push(v);` | Add to the end | |
 | `xs.pop()` | Remove and give the last element | List is not empty |
@@ -309,6 +310,8 @@ A `T[]` is an ordered, growable list. Positions start at 0.
 | `xs * n` | A new list: `xs` repeated `n` times. `[0] * 5` is five zeros. | `n >= 0` |
 | `v in xs` | Whether `v` is an element | |
 | `xs == ys` | Same length and equal elements | |
+
+**Slices.** A slice is a range in the brackets: `xs[a to b]` ([4.8](#48-ranges)). One that goes to the end is written `xs[from a]`, which saves writing the list a second time, as in `xs[a to len(xs)]`, and works where the list is not a variable, as in `f(x)[from 1]`. One that starts at the beginning needs no form of its own: it is `xs[0 to b]`. `from` is that word only right after the `[` and followed by a name, a number, a text or `this`, as in `give from` ([7.6](#76-generators)); `xs[from]` and `xs[from + 1]` index with a variable named `from`. A slice has no step.
 
 More operations are in the standard library ([16](#16-standard-library-provisional)).
 
@@ -319,7 +322,7 @@ A `T[N]` is an array: exactly `N` values of type `T`. The length is part of the 
 ```
 float[3] v = [1.0, 2.0, 3.0];
 float[16] m = [0.0] * 16;                           // sixteen zeros
-int[5] squares = [i * i for i in 0..5];
+int[5] squares = [i * i for i in 0 to 5];
 
 fixed int rows = 4;
 fixed int cols = 3;
@@ -345,11 +348,11 @@ A local array lives on the stack. One that does not fit stops the program with `
 | `a == b`, `a != b`, `a < b` | Compare element by element. Both have the same type. | |
 | `v in a` | Whether `v` is an element | |
 | `for x in a`, `for i, x in a`, `for ref x in a` | Go through the elements ([8.4](#84-for)) | |
-| `a[lo..hi]` | A list of those elements | `0 <= lo <= hi <= N` |
+| `a[lo to hi]` | A list of those elements | `0 <= lo <= hi <= N` |
 | `list(a)` | A list of all the elements | |
 | `T[N](xs)` | An array made from the list `xs`. Stops unless `len(xs) == N`. | |
 
-**Indexes.** An index known when compiling is decided then: a literal, a `fixed` global, or `+`, `-`, `*` of those. Inside the array it costs nothing; outside it is an error. Any other index is an obligation ([11.1](#111-obligations)) with the length a known number, so `for i in 0..len(a)` and `for i in 0..rows` prove theirs without a `requires`.
+**Indexes.** An index known when compiling is decided then: a literal, a `fixed` global, or `+`, `-`, `*` of those. Inside the array it costs nothing; outside it is an error. Any other index is an obligation ([11.1](#111-obligations)) with the length a known number, so `for i in 0 to len(a)` and `for i in 0 to rows` prove theirs without a `requires`.
 
 ```
 float[3] v = [1.0, 2.0, 3.0];
@@ -360,7 +363,7 @@ print(v[3]);        // error: index 3 is out of range for `float[3]`
 
 - A list written out, with exactly `N` elements: `[1.0, 2.0, 3.0]`.
 - A fill: `[0.0] * 16`, or `[1, 2] * 8`. The count is known when compiling. Each element is worked out once and then copied. Fills nest: `[[0.0] * cols] * rows`.
-- A comprehension with one `for` and no `if`, over a range between two known numbers or over an array: `[i * i for i in 0..5]`.
+- A comprehension with one `for` and no `if`, over a range between two known numbers or over an array: `[i * i for i in 0 to 5]`.
 
 A wrong count is an error. Without an expected array type, `[1, 2, 3]` is a list, so `var a = [1, 2, 3];` declares a list. An array gets its first value as a whole ([6.6](#66-assigned-before-use)): after `int[3] a;`, the statement `a[0] = 1;` is an error.
 
@@ -369,7 +372,7 @@ A wrong count is an error. Without an expected array type, `[1, 2, 3]` is a list
 ```
 int[] xs = numbers();
 int[3] all = int[3](xs);                // stops unless len(xs) == 3
-int[3] first = int[3](xs[0..3]);        // the first three; the slice needs len(xs) >= 3
+int[3] first = int[3](xs[0 to 3]);      // the first three; the slice needs len(xs) >= 3
 ```
 
 **With the rest of the language.** An array prints like a list. It can be a map key or a set element when its elements can ([4.5](#45-maps-and-sets)). A pattern `[p, q, r]` takes it apart ([10.1](#101-kinds-of-pattern)). It can be a type argument, as in `Pair[float[3], int]`, and a generic function may take `T[3]`. The length cannot be a placeholder: one function takes arrays of one length.
@@ -428,7 +431,7 @@ A change is anything that changes the value in place through `m[k]`, to any dept
 | struct | each field with a default ([5.1](#51-structs)) takes it; each other field takes its empty value |
 | type with a condition ([5.6](#56-named-types-and-types-with-a-condition)) | the empty value of its type, when it meets the condition |
 
-**No empty value.** A class, an interface, a datatype, a function, a stream, a range, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py` and a foreign type have none: an object exists only where the program makes one, and no case of a datatype is more empty than the others. Nor does a struct, tuple or array that holds one of these outside a `?` and without a default, nor a struct whose default for a field calls a function or makes an object, since filling in a missing key does not run code of the program. Changing `m[k]` of such a `V` is an error, which names the part that has no empty value. Give the entry a whole value with `=` instead, or take a copy, change it and store it back: `var l = lights[k]; next(ref l); lights[k] = l;`, where reading `lights[k]` stops if the key is missing.
+**No empty value.** A class, an interface, a datatype, a function, a `seq`, a range, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py` and a foreign type have none: an object exists only where the program makes one, and no case of a datatype is more empty than the others. Nor does a struct, tuple or array that holds one of these outside a `?` and without a default, nor a struct whose default for a field calls a function or makes an object, since filling in a missing key does not run code of the program. Changing `m[k]` of such a `V` is an error, which names the part that has no empty value. Give the entry a whole value with `=` instead, or take a copy, change it and store it back: `var l = lights[k]; next(ref l); lights[k] = l;`, where reading `lights[k]` stops if the key is missing.
 
 **A type with a condition.** The empty value is the empty value of its type, and the compiler works out the condition on it while compiling, because it is the same value every time. If the condition holds, the empty value is used with no test when the program runs: for `type Index = int where value >= 0`, `idx[k] += 1` adds `0`. If the condition is false, as `value > 0` is for `0`, or the compiler cannot work it out, as when it calls a function, changing `m[k]` is an error, with the help above. A test when the program runs would stop every first change of a missing key, which is the stop this rule removes.
 
@@ -487,19 +490,21 @@ What is known about a variable from a test ends when the variable may have been 
 
 ### 4.8 Ranges
 
-`a..b` is the whole numbers from `a` up to **but not including** `b`. This is the same everywhere: in `for`, in slices, in patterns and in `in` tests.
+`a to b` is the whole numbers from `a` up to **but not including** `b`. This is the same everywhere: in `for`, in slices, in patterns and in `in` tests.
 
 ```
-for i in 0..len(xs) { ... }
-if (i in 0..len(xs)) { ... }
+for i in 0 to len(xs) { ... }
+if (i in 0 to len(xs)) { ... }
 ```
 
-**A step.** In `for`, a range may have a step after `by`: `a..b by s` goes `a`, `a + s`, `a + 2s`, and so on, and stops before it reaches or passes `b`. With a negative step it counts down, and the end is again left out, as in `a..b`:
+`to` binds more loosely than arithmetic and the bit operators, and more tightly than comparisons ([9.1](#91-operators)): `0 to n - 1` is `0 to (n - 1)`, and `i in 0 to n` tests `i` against the range. `to` is a word only here, after the start of a range; elsewhere it is an ordinary name.
+
+**A step.** In `for`, a range may have a step after the word `step`: `a to b step s` goes `a`, `a + s`, `a + 2s`, and so on, and stops before it reaches or passes `b`. With a negative step it counts down, and the end is again left out, as in `a to b`:
 
 ```
-for i in 0..10 by 2 { ... }               // 0, 2, 4, 6, 8
-for i in 10..0 by -1 { ... }              // 10, 9, ..., 1
-for i in len(xs) - 1..-1 by -1 { ... }    // the positions of xs, last first
+for i in 0 to 10 step 2 { ... }               // 0, 2, 4, 6, 8
+for i in 10 to 0 step -1 { ... }              // 10, 9, ..., 1
+for i in len(xs) - 1 to -1 step -1 { ... }    // the positions of xs, last first
 ```
 
 - When the start is already at or past the end, in the direction of the step, there are no passes.
@@ -507,6 +512,7 @@ for i in len(xs) - 1..-1 by -1 { ... }    // the positions of xs, last first
 - The last step never overflows: a range that ends near the largest `int` stops there.
 - The loop variable stays between the start and the end, and the compiler knows it, so `xs[i]` in such a loop is proved as in a loop without a step.
 - A step works in every `for` over a range: loops, comprehensions and `parallel for`. A slice, a pattern and an `in` test have no step.
+- Like `to`, `step` is a word only here, after the end of a range: `for i in 0 to n step step` steps by a variable named `step`.
 
 ### 4.9 Function values
 
@@ -848,7 +854,7 @@ type Date  = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d 
 type Round = Shape where value is Circle(_);
 ```
 
-`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or a datatype, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
+`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or a datatype, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a `seq`, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
 
 The condition is a `bool`, uses `value`, and follows the rules of a contract ([11.3](#113-contracts)): it changes nothing, does not depend on itself, and reads no global that can change. It may call functions that follow the same rules, and read `fixed` globals.
 
@@ -965,7 +971,7 @@ print(sorted([cake, tea]));     // [2.50 EUR, 3.99 EUR]
 | `Add` `Sub` `Mul` `Div` `Rem` | `R add(X other)`, `sub`, `mul`, `div`, `rem` | `+`  `-`  `*`  `/`  `%` and `+=`  `-=`  `*=`  `/=`  `%=` |
 | `Neg` | `T neg()` | `-x` |
 | `Indexed` | `V get(K key)` and, to store, `void set(K key, V value)` | `m[k]`, `m[k] = v`, `m[k] += v`, `m[k]++` |
-| `Iterable` | `stream[E] items()` | `for x in m`, `for i, x in m`, comprehensions |
+| `Iterable` | `seq[E] items()` | `for x in m`, `for i, x in m`, comprehensions |
 | `Sized` | `int len()` | `len(m)` |
 | `Container` | `bool contains(E x)` | `x in m` |
 | `Printable` | `string to_text()` | `print(x)`, `"{x}"`, `string(x)`, and the text of any list, map, tuple, struct or optional that holds one |
@@ -1009,9 +1015,9 @@ Chains work as for numbers: `a < b < c`. A list or a tuple of ordered values is 
 - `m[k]` is `m.get(k)`. `m[k] = v` is `m.set(k, v)`, with the right side worked out first as in every assignment. `m[k] += v` is `m.set(k, m.get(k) + v)`, with `m` and `k` worked out once. It calls `get` also for a key that is missing: the empty value that a change of a map entry starts from ([4.5](#45-maps-and-sets)) is for the built-in `map` only, and a type decides in its own `get` what a missing key gives.
 - `set` takes the key that `get` takes and the value that `get` gives. Without a `set` the type can be read with `[ ]` but not assigned through it.
 - `set` is a reserved word. It is allowed as the name of this method; inside the type the method is called as `this.set(k, v)`.
-- `m[k]` is a value, not a place: `m[k].x = 1`, `ref m[k]` and `for ref` do not work on it. Take the value out, change it, and store it back. There are no slices `m[a..b]`.
+- `m[k]` is a value, not a place: `m[k].x = 1`, `ref m[k]` and `for ref` do not work on it. Take the value out, change it, and store it back. There are no slices `m[a to b]`.
 
-**Looping.** `for x in m` goes through the stream that `m.items()` gives. With two names the first counts from 0. A `parallel for` does not go through an `Iterable`, because a stream gives its values one after the other: collect them into a list first.
+**Looping.** `for x in m` goes through the `seq` that `m.items()` gives. With two names the first counts from 0. A `parallel for` does not go through an `Iterable`, because a `seq` gives its values one after the other: collect them into a list first.
 
 **Printing.**
 
@@ -1203,13 +1209,13 @@ A named function can be used as a value by its name: `xs.map(twice)`.
 
 ### 7.6 Generators
 
-A function whose return type is `stream[T]` produces values one at a time with `yield`.
+A function whose return type is `seq[T]` produces values one at a time with `give`.
 
 ```
-stream[int] countdown(int from) {
+seq[int] countdown(int from) {
     int n = from;
     while (n > 0) {
-        yield n;            // hand back n, pause here, resume on the next request
+        give n;             // hand back n, pause here, resume on the next request
         n--;
     }
 }
@@ -1218,13 +1224,13 @@ for n in countdown(3) { print(n); }     // 3, 2, 1
 ```
 
 - The function body runs only as far as each value is asked for. Calling the function runs none of it; its `requires` are tested when the first value is asked for.
-- A stream can be gone through once. After its last value, asking again gives nothing.
-- `for x in s` and comprehensions take values until the stream ends. `for i, x in s` also counts them from 0. `s.next()` asks for one value by hand and gives a `T?`, which is `none` at the end.
-- A stream is shared, like a class instance: copying it gives another name for the same stream, not a second pass.
-- `yield from xs;` hands on every value of `xs`, a stream or anything else `for` can go through, and is the same as `for x in xs { yield x; }`. A generator that walks a tree calls itself this way: `yield from walk(left);`. Each value goes up through every `yield from` it passes, so with recursion its cost grows with the depth. `from` is part of the statement when a name, a number, a text or `this` follows it; `yield from;` still hands back a variable named `from`.
-- A plain `return;` ends the stream early. `return` with a value, `ensures`, and `ref` parameters are not allowed in a generator. A generator method of a struct works on its own copy of the struct and cannot change it.
-- A generator is compiled into an ordinary function with saved state. It does not use a separate stack. Dropping a stream before its end releases everything it was holding.
-- A generator whose body asks its own stream for a value is a stop ([11.8](#118-stops)).
+- A `seq` can be gone through once. After its last value, asking again gives nothing.
+- `for x in s` and comprehensions take values until the `seq` ends. `for i, x in s` also counts them from 0. `s.next()` asks for one value by hand and gives a `T?`, which is `none` at the end.
+- A `seq` is shared, like a class instance: copying it gives another name for the same `seq`, not a second pass.
+- `give from xs;` hands on every value of `xs`, a `seq` or anything else `for` can go through, and is the same as `for x in xs { give x; }`. A generator that walks a tree calls itself this way: `give from walk(left);`. Each value goes up through every `give from` it passes, so with recursion its cost grows with the depth. `from` is part of the statement when a name, a number, a text or `this` follows it; `give from;` still hands back a variable named `from`.
+- A plain `return;` ends the `seq` early. `return` with a value, `ensures`, and `ref` parameters are not allowed in a generator. A generator method of a struct works on its own copy of the struct and cannot change it.
+- A generator is compiled into an ordinary function with saved state. It does not use a separate stack. Dropping a `seq` before its end releases everything it was holding.
+- A generator whose body asks its own `seq` for a value is a stop ([11.8](#118-stops)).
 
 CSafe does not have `callcc` or any other way to capture "the rest of the program" as a value.
 
@@ -1337,10 +1343,10 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for x in xs { }` | The elements of a list, array or set |
 | `for i, x in xs { }` | Position and element of a list or array |
 | `for k, v in m { }` | Key and value of a map |
-| `for i in a..b { }` | The whole numbers from `a` up to but not including `b` |
-| `for i in a..b by s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
+| `for i in a to b { }` | The whole numbers from `a` up to but not including `b` |
+| `for i in a to b step s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
 | `for c in text { }` | The characters of a string |
-| `for x in stream { }` | The values of a stream |
+| `for x in s { }` | The values of a `seq` ([7.6](#76-generators)) |
 | `for x in mine { }` | The values of `mine.items()`, for a type that lists `Iterable` ([5.8](#58-operators-for-your-own-types)); with two names the first counts from 0 |
 | `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
 | `for ref x in xs { }` | The elements of a list or array, changeable in place |
@@ -1399,7 +1405,7 @@ int first_or(int[] xs) {
 - The value being matched is worked out once, first. Then the guards are worked out in order until an arm is chosen. Only the chosen arm's value is worked out.
 - Every arm gives the same type. When the place the value goes to has a type, as in `float f = case ...` or an argument, each arm is converted to it like any value assigned there. Otherwise the arms must agree, as the two sides of `c ? a : b` do ([9.7](#97-choosing-between-two-values)): an `int` arm next to a `float` arm becomes a `float`, and `none` next to an `int` makes an `int?`.
 - An arm may leave instead of giving a value. After `=>` it is then a statement: `return ...;`, or a `{ }` block whose every path returns or stops the program. Since `{` after `=>` always starts a block, a map or set given as an arm's value goes in parentheses: `| _ => ({});`.
-- `break`, `continue` and `yield` cannot leave a `case` that gives a value. They may be used for loops inside an arm's block.
+- `break`, `continue` and `give` cannot leave a `case` that gives a value. They may be used for loops inside an arm's block.
 - `return case (x) { ... };` returns from each arm, so calls in arms are tail calls ([7.3](#73-returning)).
 
 ### 8.7 `assert` and `check`
@@ -1442,7 +1448,7 @@ using (fs.File src = try fs.open(a), fs.File dst = try fs.open(b, "w")) {
 - `break` and `continue` close only the values of `using` blocks inside the loop they leave.
 - A stop ([11.8](#118-stops)) does not close anything: the program ends at once.
 - A `return` inside `using` is never a tail call: the closes come after the call. `tail return` there is an error ([7.3](#73-returning)).
-- `yield` cannot be used inside `using`. Whoever reads the stream may never ask for the next value, and the value would then never be closed. Collect the values inside the block, and `yield` them after it.
+- `give` cannot be used inside `using`. Whoever reads the `seq` may never ask for the next value, and the value would then never be closed. Collect the values inside the block, and `give` them after it.
 - `using` does not stop the block from calling `close()` itself. Whether a second `close()` does harm is up to the type: the library's `File` and `Process` do nothing the second time.
 
 **Using a value after it is closed.** The language has no rule for it; a type states it with contracts, as the library does. `fs.File` and `process.Process` keep a private field `open`, every method but `close` has `requires open == 1`, and `close` has `ensures open == 0`. Using a file after `close` is then an ordinary obligation ([11.1](#111-obligations)):
@@ -1462,7 +1468,7 @@ From tightest binding to loosest. Operators on the same row bind equally and gro
 
 | Level | Operators | Meaning |
 |---|---|---|
-| 1 | `f(x)`  `xs[i]`  `xs[a..b]`  `p.x`  `t.0`  `p with {...}` | Call, index, slice, field, changed copy |
+| 1 | `f(x)`  `xs[i]`  `xs[a to b]`  `p.x`  `t.0`  `p with {...}` | Call, index, slice, field, changed copy |
 | 2 | `-x`  `!x`  `~x` | Negate, not, flip bits |
 | 3 | `*`  `/`  `%`  `*%` | Multiply, divide, remainder |
 | 4 | `+`  `-`  `+%`  `-%` | Add, subtract |
@@ -1470,7 +1476,7 @@ From tightest binding to loosest. Operators on the same row bind equally and gro
 | 6 | `&` | Bitwise and |
 | 7 | `^` | Bitwise exclusive or |
 | 8 | `\|` | Bitwise or |
-| 9 | `..` | Range |
+| 9 | `a to b` | Range |
 | 10 | `==`  `!=`  `<`  `<=`  `>`  `>=`  `in`  `is` | Compare, membership, pattern test |
 | 11 | `&&` | And |
 | 12 | `\|\|` | Or |
@@ -1489,7 +1495,7 @@ Differences from C:
 - `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
 - `c ? a : b` works out only the side it picks.
 
-**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or datatype that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `..`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
+**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or datatype that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `to`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
 
 ### 9.2 Order of evaluation
 
@@ -1586,7 +1592,7 @@ A pattern describes a shape a value might have, and names the parts to pull out.
 | `_` | Anything | `_` |
 | a lowercase name | Anything, and names it | `n` |
 | a literal | That exact value | `0`, `"yes"`, `'a'`, `true`, `none` |
-| `a..b` | A whole number or character in the range | `1..10`, `'a'..'{'` |
+| `a to b` | A whole number or character in the range | `1 to 10`, `'a' to '{'` |
 | a datatype case | That case; inner patterns match its data | `Circle(r)`, `Red`, `Add(Num(0), x)` |
 | `Type{fields}` | A struct or class with matching fields; fields not mentioned are ignored | `Point{x: 0, y}` |
 | `Type name` | A class instance of that class or a class derived from it | `Savings s` |
@@ -1606,7 +1612,7 @@ In a field pattern, `y` alone is short for `y: y`: it names the field's value `y
 - **Complete.** The arms of a `case` or function body must together match every possible value. An arm with an `if` condition does not count toward completeness, because the condition might be false.
 - **Reachable.** An arm that earlier arms always pre-empt is an error.
 - **New names only.** A lowercase name in a pattern always creates a new variable. If the name is already visible, that is the error in [6.5](#65-no-reuse-of-names). To compare against an existing variable, use a condition: `| n if (n == limit) => ...`.
-- **Facts.** Inside an arm the compiler knows the pattern matched. Inside `[first, ..rest]` it knows the list is not empty; inside `1..10` it knows the number is in that range.
+- **Facts.** Inside an arm the compiler knows the pattern matched. Inside `[first, ..rest]` it knows the list is not empty; inside `1 to 10` it knows the number is in that range.
 
 ### 10.3 Where patterns appear
 
@@ -1634,7 +1640,7 @@ float radius(Shape s) {
     return r;                         // known: s is a Circle
 }
 
-bool small = n is 0..10;
+bool small = n is 0 to 10;
 ```
 
 - The names in `P` are new variables, as in a `case` arm. They hold copies of the parts, taken when the test passes, and cannot be assigned.
@@ -1657,7 +1663,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 |---|---|
 | `xs[i]`, `s[i]` | `0 <= i < len(xs)` |
 | `a[i]` on an array `T[N]` | `0 <= i < N` |
-| `xs[a..b]` | `0 <= a <= b <= len(xs)`; for text, both ends fall between characters |
+| `xs[a to b]` | `0 <= a <= b <= len(xs)`; for text, both ends fall between characters |
 | `xs[-k]`, `xs.pop()` | The list has at least `k` elements; is not empty |
 | `m[k]` when reading | `k in m`; a change through `m[k]` carries none, since a missing `k` gets the empty value ([4.5](#45-maps-and-sets)) |
 | `a / b`, `a % b` on whole numbers | `b != 0`, and the result fits the type |
@@ -1668,7 +1674,7 @@ Each operation in this table carries an obligation: a condition that must hold f
 | `xs * n` | `n >= 0` |
 | `s * n`, `s.repeat(n)` on text | `n >= 0` |
 | `s.char_at(i)` | `0 <= i < len(s)`, and a character starts at byte `i` |
-| `for i in a..b by s` | `s != 0` |
+| `for i in a to b step s` | `s != 0` |
 | Calling `f(...)` | `f`'s `requires` |
 | `return` | The function's `ensures` |
 | A loop with `invariant` | True before the loop and after every pass |
@@ -1722,7 +1728,7 @@ int gcd(int a, int b)
 
 int[] sorted_copy(int[] xs)
     ensures len(result) == len(xs)
-    ensures forall (i in 0..len(result) - 1) result[i] <= result[i + 1]
+    ensures forall (i in 0 to len(result) - 1) result[i] <= result[i + 1]
 { ... }
 ```
 
@@ -1734,7 +1740,7 @@ int[] sorted_copy(int[] xs)
 | `decreases e` | A loop or a recursive function | A whole number that shrinks on every pass or call and never goes below zero, which proves the loop or recursion finishes. |
 
 - Conditions in contracts may only use expressions without side effects. The compiler works out which functions qualify; calling any other in a contract is an error.
-- `forall (i in a..b) c` is true when `c` holds for every `i` in the range. `exists (i in a..b) c` is true when it holds for at least one. They are allowed only in contracts, `assert` and `check`.
+- `forall (i in a to b) c` is true when `c` holds for every `i` in the range. `exists (i in a to b) c` is true when it holds for at least one. They are allowed only in contracts, `assert` and `check`.
 - A contract that is not proved is tested while running ([11.2](#112-proved-checked-or-rejected)). For a `forall` this means running the loop it describes, which can be slow; the compiler warns when it does this.
 - `decreases` on a `while` or C-style `for` loop is compared at the end of every pass with its value at the start of the pass. On a function it is compared at each call the function makes to itself: the measure for the new arguments must be smaller than the measure on entry, which must not be negative. A measure that fails the test at run time is a stop, so a loop or recursion with `decreases` cannot run forever. Functions that call each other in a circle are not covered.
 - A class `invariant` may use the object's own fields. It is tested when the constructor finishes, and at the start and end of every method. Fields changed from outside between method calls are therefore caught at the next call.
@@ -1775,15 +1781,15 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the pattern that matched, in a `case` arm and where `x is P` is known true: a list pattern gives the list's least length, a range its bounds, and the arm's `if` condition holds,
 - `check`, `assert`, and the function's own `requires`,
 - the `ensures` of functions that were called, and the `requires` of a method about the fields of its own object, which holds for the object it was called on once the call is made,
-- a `forall (i in lo..hi) c` known to hold (from a `requires`, `check` or `assert`) about lists that do not change: where an element `xs[j]` is read with `lo <= j < hi` known, `c` holds with `j` for `i`. The lists must be parameters that are not `ref`, or locals given one value and never changed, and `c` may read only numbers, lengths, elements and such variables,
+- a `forall (i in lo to hi) c` known to hold (from a `requires`, `check` or `assert`) about lists that do not change: where an element `xs[j]` is read with `lo <= j < hi` known, `c` holds with `j` for `i`. The lists must be parameters that are not `ref`, or locals given one value and never changed, and `c` may read only numbers, lengths, elements and such variables,
 - what the body of a called function gives at every one of its `return`s, when the result is a whole number, a list or text: the numbers the result (or its length) lies between, and how it stands to the parameters as they were given, as in `0 <= result`, `result == n - 1` or `result <= i`. This holds for a call that is known to run that body: not for a call through an interface, a function value or a method that a subclass overrides, and not for a function's call to itself while its own body is being looked at,
 - loop invariants, written or worked out,
-- the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
+- the bounds of `for i in a to b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
 - the values of `fixed` variables and literals, including `fixed` global variables whose value is a constant, and the lengths of `fixed` global lists and strings,
 - the length of an array, which is the number in its type: `len(a)` is that number, and so is the bound of `for i, x in a`,
 - the limits of types: a `byte` is between 0 and 255, a length is never negative,
 - the conditions of types ([5.6](#56-named-types-and-types-with-a-condition)): wherever a value of a type with a condition is read, from a variable, a parameter, a field, an element, a pattern or a call, its condition holds,
-- how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a..b]) == b - a`, `push` adds one to the length, and so on,
+- how built-in operations behave: `len(xs + ys) == len(xs) + len(ys)`, `len(xs[a to b]) == b - a`, `push` adds one to the length, and so on,
 - a calculation that is tested while running: after the test, its result is known to fit its type,
 - the values a struct or an object was created with, and what an `ensures` says about the fields of an object or of a `ref` argument,
 - the `invariant` of a class, at the start of its methods and after a call before which it was shown to hold ([11.3](#113-contracts)),
@@ -1875,7 +1881,7 @@ shop.csafe:44:11: note: called from `main`
 - A note with the values of a failed condition comes before the calls, under its line of source.
 - After a failed `requires`, the call the report starts with is listed again as the newest call, on one line, since its line of source is shown already.
 - Each line names the function the call is written in: `name`, `Type.name` for a method, `Type` for a constructor. A function value is named by the function it is written in.
-- A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form. A stop inside a spawned task lists the task's own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the place of the `spawn`.
+- A generator's code runs when its `seq` is read, so a stop inside a generator is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form. A stop inside a spawned task lists the task's own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the place of the `spawn`.
 - A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
 - A `tail return` leaves no call behind ([7.3](#73-returning)), so it leaves none in the list either.
 - With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this; only a call that may fail a `requires` writes its place down, as above.
@@ -1883,8 +1889,8 @@ shop.csafe:44:11: note: called from `main`
 | Cause | Message after `stop: ` |
 |---|---|
 | Index | `index 7 is out of range for a list of length 5` (or `a string of length 5`, `an array of length 5`) |
-| Slice | `slice 2..9 is out of range for a list of length 5` (or `a string of length 5`) |
-| Slice inside a character | `slice 1..2 splits a character` |
+| Slice | `slice 2 to 9 is out of range for a list of length 5` (or `a string of length 5`) |
+| Slice inside a character | `slice 1 to 2 splits a character` |
 | `pop`, `xs[-k]` | `the list is empty`; `index -3 is out of range for a list of length 2` |
 | Map key | `key "x" is not in the map` (the key in its quoted text form); only when `m[k]` is read, since a change adds the key ([4.5](#45-maps-and-sets)) |
 | Divide, remainder | `division of 10 by zero`, `remainder of 7 by zero` (the number that was to be divided) |
@@ -1900,7 +1906,7 @@ shop.csafe:44:11: note: called from `main`
 | Foreign code | `Python error: KeyError: 'name'`; `a Python value of type `str` cannot become a whole number`; `C++ exception: ...`; `text with a zero byte in it cannot be passed to C`; `C gave back no text (a null pointer) where a `string` was declared` |
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end`; the values follow in a note |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
-| Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
+| A `seq` asked from inside its own generator | ``a `seq` was asked for its next value while it was still working out the previous one`` |
 | Channel ([13.7](#137-channels)) | `send on a closed channel`; `this channel is closed already`; `a channel needs room for at least one value, but 0 was asked for` |
 | Threads that all wait ([13.8](#138-threads-that-wait-for-each-other)) | `every thread is waiting, so none can go on: this one waits for a value from the channel` (or `for room in the channel`, `for the task to finish`); at the end of `main`, without a place, `` ...: `main` has returned and waits for the tasks it spawned `` |
 | `spawn` | `the system refused to start another thread` |
@@ -2033,9 +2039,9 @@ Anything else is an error. This is decided entirely when compiling ([11.2](#112-
 
 What counts as proved for rule 3:
 
-- **A pass's own element.** In `parallel for i, x in xs` the position `i` is different in every pass, and so is the value in `parallel for i in a..b`. A pass may read and change `out[i]`, and anything inside it (`rows[i][j]`, `rows[i].push(v)`, `bump(ref out[i])`), and the same through fields of an outer struct (`grid.cells[i]`).
+- **A pass's own element.** In `parallel for i, x in xs` the position `i` is different in every pass, and so is the value in `parallel for i in a to b`. A pass may read and change `out[i]`, and anything inside it (`rows[i][j]`, `rows[i].push(v)`, `bump(ref out[i])`), and the same through fields of an outer struct (`grid.cells[i]`).
 - **A pass's own stripe.** For a table kept in one list, `m[i * w + j]` belongs to pass `i` when `w` is the same in every pass and the prover shows `0 <= j < w`. If it cannot show that, the program is rejected. A `fixed` global is the same in every pass.
-- **Arrays.** Both rules hold for an array as they do for a list. With `float[rows][cols] m`, pass `i` of `parallel for i in 0..rows` may read and change `m[i]` and every `m[i][j]`: a row of a two-dimensional array is the pass's own element. A table kept in one array follows the stripe rule.
+- **Arrays.** Both rules hold for an array as they do for a list. With `float[rows][cols] m`, pass `i` of `parallel for i in 0 to rows` may read and change `m[i]` and every `m[i][j]`: a row of a two-dimensional array is the pass's own element. A table kept in one array follows the stripe rule.
 - **Different variables.** The statements of a `parallel { }` block may each change variables, or fields of an outer struct, that no other statement of the block uses. A variable that a statement always assigns counts as assigned after the block.
 - Reading the length of a list whose elements the passes change is allowed. Reading the list as a whole, or an element at some other position, is not.
 
@@ -2043,7 +2049,7 @@ The compiler works out what each called function changes, through every call, an
 
 - change a global variable,
 - change a field of a class instance. Class instances are shared, and in version 1 the compiler does not try to show that an instance is reachable from only one task. Constructors may fill in the object they are creating.
-- take a value from a stream that was made outside the task.
+- take a value from a `seq` that was made outside the task.
 
 ### 13.3 `reduce`
 
@@ -2066,7 +2072,7 @@ parallel for x in xs {
 
 A `Mutex[T]` holds a value that only one task at a time can reach, through `lock`. Inside the body the name stands for the value itself and can be changed. An `Atomic[int]` is a counter: `Atomic(0)`, then `add(n)` (which gives the new value), `get()` and `set(v)`, all safe to call from any task. Both are shared like class instances: copying one gives another name for the same thing.
 
-Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever. `yield` is not allowed inside `lock`.
+Locks make collisions impossible. They do not prevent two tasks from waiting on each other forever. `give` is not allowed inside `lock`.
 
 ### 13.5 Workers
 
@@ -2100,7 +2106,7 @@ print(low.join() + high.join());
 | May go | Stays with the thread that made it |
 |---|---|
 | Numbers, `bool`, `char`, `string`, ranges | Class instances, and interfaces (what they hold may be an object) |
-| Lists, arrays, maps, sets, tuples, optionals, structs and datatypes of these | Streams: a stream runs in the thread that made it |
+| Lists, arrays, maps, sets, tuples, optionals, structs and datatypes of these | A `seq`: it runs in the thread that made it |
 | Values of a named type or a type with a condition on these ([5.6](#56-named-types-and-types-with-a-condition)) | Python values and types from foreign code |
 | `Mutex`, `Atomic`, `Channel` and `Task` of these: they are made to be shared | A value that holds any of the above, at any depth, such as `Account[]` or a struct with a field of a class |
 
@@ -2135,7 +2141,7 @@ A `Channel[T]` is a queue of values between threads, with room for a fixed numbe
 
 ```
 void squares(int n, Channel[int] out) {
-    for i in 1..n + 1 { out.send(i * i); }
+    for i in 1 to n + 1 { out.send(i * i); }
     out.close();
 }
 
@@ -2308,7 +2314,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `print(x)`, `write(x)` | Print the text form of `x`, with or without a line end |
 | `len(x)` | Length of a list, string, map, set or range |
 | `min(a, b)`, `max(a, b)`, `abs(x)` | |
-| `zip(xs, ys)` | Stream of pairs |
+| `zip(xs, ys)` | A `seq` of pairs |
 | `reversed(xs)`, `sorted(xs)`, `sorted_by(xs, key)` | New list; `sorted_by` as `sort_by` below |
 | `parse_int(s)`, `parse_float(s)` | [4.2](#42-numbers) |
 | `read_line()` | One line of input as a `string?` |
@@ -2352,7 +2358,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 
 **Map and set methods**
 
-`get(k)`, `remove(k)`, `contains(k)`, `clear()`, `keys()`, `values()`, `items()` on maps; `add(v)`, `remove(v)`, `contains(v)`, `clear()`, `items()` on sets. `keys()`, `values()` and `items()` give lists, in the order of [4.5](#45-maps-and-sets): `items()` of a map gives its pairs `(k, v)`, of a set its elements. (The `items()` of a type of the program that lists `Iterable` gives a stream instead, which `for` goes through ([5.8](#58-operators-for-your-own-types)).)
+`get(k)`, `remove(k)`, `contains(k)`, `clear()`, `keys()`, `values()`, `items()` on maps; `add(v)`, `remove(v)`, `contains(v)`, `clear()`, `items()` on sets. `keys()`, `values()` and `items()` give lists, in the order of [4.5](#45-maps-and-sets): `items()` of a map gives its pairs `(k, v)`, of a set its elements. (The `items()` of a type of the program that lists `Iterable` gives a `seq` instead, which `for` goes through ([5.8](#58-operators-for-your-own-types)).)
 
 **Modules**
 
@@ -2378,7 +2384,7 @@ A `File` provides `Closable` and is meant to be declared in `using` ([8.9](#89-u
 | Method | Gives | Notes |
 |---|---|---|
 | `read_line()` | `string?` | The next line without its `"\n"`; `none` at the end |
-| `lines()` | `stream[string]` | The lines that are left |
+| `lines()` | `seq[string]` | The lines that are left |
 | `read(n)` | `string` | Up to `n` bytes of text; never ends inside a character unless the file does |
 | `read_all()` | `string` | Everything that is left |
 | `read_bytes(n)` | `byte[]` | Up to `n` bytes; fewer only at the end |
@@ -2457,7 +2463,7 @@ What a message must do:
 - **Say it in the words of the program.** Types are written as in the source, names are quoted, and the message is about the program, not about the compiler's workings.
 - **One mistake, one message.** A mistake is not followed by further errors that it caused, and the same message at the same place is given once.
 - **Offer the nearest name.** When a variable, function, type, field, method, datatype case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
-- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `enum`, `new`, `let`, `const`, `def`, `switch`, `Result<T, E>`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
+- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `enum`, `new`, `let`, `const`, `def`, `switch`, `Result<T, E>`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. So do the spellings CSafe had before: a range `a..b` or `a..b by s`, the slices `xs[a..]` and `xs[..b]`, `stream[T]`, `yield` and `yield from`; the message shows the same code as it is written now ([4.8](#48-ranges), [7.6](#76-generators)). A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
 - **Explain a failed proof** as described in [11.9](#119-the-proof-report).
 
 The compiler does not stop at the first syntax error. It reports the error, moves on to where the next statement, arm of a `case`, member of a type or declaration of the file starts, and goes on from there, so that one run reports every syntax error it can tell apart:
@@ -2651,7 +2657,7 @@ simpletype  = "int" | "float" | "bool" | "byte" | "char" | "string" | "void"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64"
             | "map" "[" argtype "," argtype "]"
             | "set" "[" argtype "]"
-            | "stream" "[" argtype "]"
+            | "seq" "[" argtype "]"
             | Name [ typeargs ]
             | "(" type ")"
             | "(" type "," typelist ")" ;
@@ -2663,7 +2669,7 @@ statement   = vardecl | assignment | if | while | for | case | return
             | "break" ";" | "continue" ";"
             | "assert" "(" expr ")" ";"
             | "check" "(" expr ")" [ "else" expr ] ";"
-            | "yield" [ "from" ] expr ";"
+            | "give" [ "from" ] expr ";"
             | "parallel" ( for | block )
             | "lock" "(" expr ")" "as" name block
             | "using" "(" resource { "," resource } ")" block
@@ -2695,7 +2701,7 @@ return      = [ "tail" ] "return" [ expr ] ";" ;
 
 pattern     = primarypat [ "as" name ] ;
 primarypat  = "_" | name | literal | "none"
-            | rangeend ".." rangeend
+            | rangeend "to" rangeend
             | Name [ "(" [ pattern { "," pattern } ] ")" ]
             | Name "{" [ fieldpat { "," fieldpat } ] "}"
             | Name name
@@ -2713,7 +2719,7 @@ or          = and { "||" and } ;
 and         = compare { "&&" compare } ;
 compare     = range { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) range }
             | range "is" pattern { "|" pattern } ;
-range       = bitor [ ".." bitor [ "by" bitor ] ] ;     (a step only where `for` goes through it)
+range       = bitor [ "to" bitor [ "step" bitor ] ] ;   (a step only where `for` goes through it)
 bitor       = bitxor { "|" bitxor } ;
 bitxor      = bitand { "^" bitand } ;
 bitand      = shift { "&" shift } ;
@@ -2726,7 +2732,7 @@ postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name
 typeargs    = "[" argtype { "," argtype } "]" ;
 args        = arg { "," arg } ;
 arg         = [ "ref" ] expr ;
-index       = expr | [ expr ] ".." [ expr ] ;
+index       = expr | "from" expr ;                      (an `expr` that is a range is a slice)
 primary     = literal | name | "this" | "none"
             | type "(" expr ")"
             | "(" expr ")"
@@ -2761,7 +2767,7 @@ text        = [ "r" ] '"' { textchar } '"'                 (on one line)
             | [ "r" ] '"""' lineend { line } '"""' ;      (on several lines)
 ```
 
-Seven rules settle what the grammar alone leaves open:
+Eight rules settle what the grammar alone leaves open:
 
 1. A statement that can be read as a declaration is a declaration.
 2. A function body or `case` whose first token is `|` consists of arms.
@@ -2770,6 +2776,7 @@ Seven rules settle what the grammar alone leaves open:
 5. In a `case` that gives a value, a `{` after `=>` starts a block, and the `;` after the last arm's value may be left out.
 6. After a type, `[` followed by `]` is the list suffix, and `[` followed by a whole number or a lowercase name and then `]` is the length of an array ([4.4.1](#441-arrays)). After a `Name`, `[` followed by a type starts type arguments. After a lowercase name, `[...]` is type arguments only when it reads as types and `(` follows; where it could also be an index, the name decides ([5.5](#55-generics)).
 7. `type "(" expr ")"` as an expression needs a type that ends in the length of an array, as in `int[3](xs)`: it makes an array from a list ([4.4.1](#441-arrays)). Conversions between numbers, such as `i32(n)`, are calls.
+8. `to` and `step` are not reserved: the name `to` right after a `bitor`, and the name `step` right after the end of a range, are the words of `range` (and `to` the word of a range pattern), since no name can stand there; anywhere else they are names. `from` right after the `[` of an index starts `"from" expr` when a name, a number, a text or `this` follows it, except `from to` followed by more than `]`, which is a range from a variable named `from`. The same holds for `from` after `give`. A `..` that is not in a list pattern is the earlier spelling of a range, and is an error that shows the range as it is written now.
 
 ---
 
@@ -2804,7 +2811,7 @@ Writing this document required choices that had not been discussed. Each can be 
 8. **Whole numbers convert to `float` by themselves; nothing else lossy does ([4.2](#42-numbers)).**
 9. **Lambdas copy what they capture and cannot assign to it ([7.5](#75-lambdas-and-closures)).**
 10. **Errors are values, `T or E`, with `try`; stops cannot be caught ([5.7](#57-errors-as-values)).**
-11. **A generator's return type is `stream[T]` ([7.6](#76-generators)).**
+11. **A generator's return type is `seq[T]` ([7.6](#76-generators)).**
 12. **Bit operators bind tighter than comparisons, and comparisons chain ([9.1](#91-operators)).**
 13. **No function overloading ([7.1](#71-declaring)).**
 14. **Ranges never include their end ([4.8](#48-ranges)).**
@@ -2818,7 +2825,7 @@ Writing this document required choices that had not been discussed. Each can be 
 
 - `callcc` and other first-class continuations. Decided against.
 - Function overloading, and operators that depend on the types of both sides. A type gives an operator by one method ([5.8](#58-operators-for-your-own-types)), so the left side decides: `Vec2 * float` and `Vec2 * Vec2` cannot both exist, and `2.0 * v` is not `v * 2.0`.
-- Operators for your own types beyond those of 5.8: `==` and hashing written by hand, `!`, `~`, the bit and wrapping operators, slices `m[a..b]`, a call `m(x)`, and a `reduce` over a type with its own `add`.
+- Operators for your own types beyond those of 5.8: `==` and hashing written by hand, `!`, `~`, the bit and wrapping operators, slices `m[a to b]`, a call `m(x)`, and a `reduce` over a type with its own `add`.
 - `do ... while`, `goto`, and labelled `break`.
 - User-written code that runs when an object is released. What must be closed is closed by `using`, where the call can be seen ([8.9](#89-using)).
 - Catching a stop. A stop in a spawned task ends the program too; turning it into a value at the task's edge is an idea only (K1 in the design notes).

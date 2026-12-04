@@ -1,6 +1,6 @@
 // Breaks 4.4.1: the comprehension must give exactly as many values as the array has.
 int main() {
-    fixed int[4] a = [i * i for i in 0..5]; // ERROR
+    fixed int[4] a = [i * i for i in 0 to 5]; // ERROR
     print(a);
     return 0;
 }

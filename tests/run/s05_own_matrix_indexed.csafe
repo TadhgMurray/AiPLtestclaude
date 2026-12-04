@@ -16,8 +16,8 @@ struct Matrix : Indexed, Sized, Printable {
     }
     string to_text() {
         string[] lines = [];
-        for r in 0..rows {
-            lines.push(join_cells(" ", cells[r * cols .. (r + 1) * cols]));
+        for r in 0 to rows {
+            lines.push(join_cells(" ", cells[r * cols to (r + 1) * cols]));
         }
         return lines.join("\n");
     }
@@ -33,7 +33,7 @@ Matrix zeros(int rows, int cols) requires rows > 0 && cols > 0 ensures result.ro
 
 Matrix identity(int n) requires n > 0 {
     Matrix m = zeros(n, n);
-    for i in 0..n {
+    for i in 0 to n {
         m[(i, i)] = 1.0;
     }
     return m;

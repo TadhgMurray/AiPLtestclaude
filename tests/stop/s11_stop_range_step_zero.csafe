@@ -1,7 +1,7 @@
-// 4.8 and 11.1: the step of `a..b by s` must not be 0; when that is not proved, it is tested.
+// 4.8 and 11.1: the step of `a to b step s` must not be 0; when that is not proved, it is tested.
 int count(int n, int step) {
     int passes = 0;
-    for i in 0..n by step { // STOP
+    for i in 0 to n step step { // STOP
         passes++;
     }
     return passes;

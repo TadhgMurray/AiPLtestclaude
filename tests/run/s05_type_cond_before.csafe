@@ -21,7 +21,7 @@ int count_right(int[] board, int row, int col)
 
 void main() {
     int[] board = [];
-    for i in 0..64 { board.push(i); }
+    for i in 0 to 64 { board.push(i); }
     print(cell(board, 2, 3));
     print(count_right(board, 7, 7));
 }

@@ -3,7 +3,7 @@ int main() {
     fixed vocab = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa"];
     map[string, int] counts = {};
     int seed = 12345;
-    for _ in 0..3000000 {
+    for _ in 0 to 3000000 {
         seed = (seed * 1103515245 + 12345) % 2147483648;
         fixed w = vocab[seed % 10] + string(seed % 50);
         if (w in counts) { counts[w] += 1; } else { counts[w] = 1; }

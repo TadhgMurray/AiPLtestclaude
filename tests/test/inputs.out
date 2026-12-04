@@ -13,8 +13,8 @@ FAILED  second of a list
     input: xs = [-2]
     inputs.csafe:40:12: stop: requires failed
        |
-    40 |     return first_of(xs[1..]);
-       |            ^^^^^^^^~~~~~~~~~
+    40 |     return first_of(xs[from 1]);
+       |            ^^^^^^^^~~~~~~~~~~~~
     inputs.csafe:43:41: note: `first_of` requires this
        |
     43 | int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }

@@ -13,7 +13,7 @@ int main() {
     parallel for i, x in xs {
         out[0] = x;
     }
-    parallel for i in 1..4 {
+    parallel for i in 1 to 4 {
         out[i] = out[i - 1] + 1;
     }
     parallel for x in xs {

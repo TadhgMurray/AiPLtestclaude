@@ -2,7 +2,7 @@
 // indexes are proved, in either direction; a step that is not a literal must be shown not 0.
 int every_other(int[] xs) {
     int total = 0;
-    for i in 0..len(xs) by 2 {
+    for i in 0 to len(xs) step 2 {
         total +%= xs[i];
     }
     return total;
@@ -10,7 +10,7 @@ int every_other(int[] xs) {
 
 int backwards(int[] xs) {
     int total = 0;
-    for i in len(xs) - 1..-1 by -1 {
+    for i in len(xs) - 1 to -1 step -1 {
         total +%= xs[i];
     }
     return total;
@@ -18,7 +18,7 @@ int backwards(int[] xs) {
 
 int strided(int[] xs, int k) requires k > 0 {
     int total = 0;
-    for i in 0..len(xs) by k {
+    for i in 0 to len(xs) step k {
         total +%= xs[i];
     }
     return total;
@@ -26,7 +26,7 @@ int strided(int[] xs, int k) requires k > 0 {
 
 int any_step(int[] xs, int k) {
     int total = 0;
-    for i in 0..len(xs) by k {
+    for i in 0 to len(xs) step k {
         total +%= xs[i];
     }
     return total;
@@ -35,6 +35,6 @@ int any_step(int[] xs, int k) {
 int main() {
     fixed xs = [1, 2, 3, 4, 5];
     print(every_other(xs) + backwards(xs) + strided(xs, 3) + any_step(xs, 2));
-    print([xs[i] for i in 4..-1 by -2]);
+    print([xs[i] for i in 4 to -1 step -2]);
     return 0;
 }

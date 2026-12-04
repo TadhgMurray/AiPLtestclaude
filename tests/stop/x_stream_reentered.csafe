@@ -1,10 +1,10 @@
-// 7.6, 11.8: a generator that asks its own stream for a value stops the program.
-class Holder { stream[int]? s; Holder() { s = none; } }
-stream[int] evil(Holder h) {
-    yield 1;
+// 7.6, 11.8: a generator that asks its own `seq` for a value stops the program.
+class Holder { seq[int]? s; Holder() { s = none; } }
+seq[int] evil(Holder h) {
+    give 1;
     fixed inner = h.s;
     if (inner != none) { print(inner.next()); } // STOP
-    yield 2;
+    give 2;
 }
 void main() {
     fixed h = Holder();

@@ -2,7 +2,7 @@
 int grow(ref int[] xs, int n)
     ensures len(xs) == old(len(xs)) + n // STOP
 {
-    for i in 0..n {
+    for i in 0 to n {
         if (i < 3) { xs.push(i); }
     }
     return n;

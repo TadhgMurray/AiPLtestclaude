@@ -42,7 +42,7 @@ int main() {
     fixed t = (s, 7);
     fixed p = Pair { left: s, right: s };
     fixed string? opt = s;
-    for i in 0..40 { s = s + string(i % 10); }
+    for i in 0 to 40 { s = s + string(i % 10); }
     print(s);
     print(list);
     print(m);
@@ -56,7 +56,7 @@ int main() {
     // the other way round: the copy grows, the first holder stays
     fixed base = made(3);
     string copy = base;
-    for i in 0..30 { copy += "-"; }
+    for i in 0 to 30 { copy += "-"; }
     print("{base} {len(copy)}");
 
     // an element grows, the variable it was copied from stays, and the other elements too
@@ -92,7 +92,7 @@ int main() {
 
     // a field grows while a list keeps every earlier state
     fixed log = Log();
-    for i in 0..5 { log.add(string(i)); }
+    for i in 0 to 5 { log.add(string(i)); }
     print(log.text);
     print(log.seen);
 
@@ -111,13 +111,13 @@ int main() {
 
     // a slice and a comparison made before the append
     string whole = made(10) + "abcdef";
-    fixed part = whole[1..4];
+    fixed part = whole[1 to 4];
     fixed same = whole;
     whole += "ghi";
     print("{part} {same == whole} {same < whole} {same} {whole}");
 
     // text written in the program is never changed, however often the statement runs
-    for round in 0..3 {
+    for round in 0 to 3 {
         string lit = "lit";
         lit = lit + "!";
         lit += "?";

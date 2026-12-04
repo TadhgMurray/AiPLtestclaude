@@ -1,7 +1,7 @@
-x_generator_ref_param.csafe:2:28: error: a generator cannot take a `ref` parameter
+x_generator_ref_param.csafe:2:25: error: a generator cannot take a `ref` parameter
   |
-2 | stream[int] each(ref int[] xs) { // ERROR
-  |                            ^^
+2 | seq[int] each(ref int[] xs) { // ERROR
+  |                         ^^
   = note: it keeps running after the call returns
 
 csafe: 1 error

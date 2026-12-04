@@ -1,6 +1,6 @@
 strict int total_wrapping(int[] xs) {
     int total = 0;
-    for i in 0..len(xs) {
+    for i in 0 to len(xs) {
         total +%= xs[i];
     }
     return total;

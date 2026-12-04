@@ -3,14 +3,14 @@ datatype Tree : Iterable, Sized, Container, Printable {
     Leaf,
     Node(Tree left, string word, Tree right)
 
-    // the words in order: `for x in tree` takes them from this stream one at a time
-    stream[string] items() {
+    // the words in order: `for x in tree` takes them from this `seq` one at a time
+    seq[string] items() {
         case (this) {
             | Leaf => {}
             | Node(l, w, r) => {
-                for x in l { yield x; }
-                yield w;
-                for x in r { yield x; }
+                for x in l { give x; }
+                give w;
+                for x in r { give x; }
             }
         }
     }
@@ -63,7 +63,7 @@ int main() {
     for i, w in t {
         print("{i}: {w}");
     }
-    // leaving the loop early drops the rest of the stream
+    // leaving the loop early drops the rest of the `seq`
     for w in t {
         if (w > "d") {
             print("first after d: {w}");
@@ -81,7 +81,7 @@ int main() {
     print(lengths);
     string[] long_ones = [w.upper() for w in t if (len(w) > 4)];
     print(long_ones);
-    set[string] initials = {w[0..1] for w in t};
+    set[string] initials = {w[0 to 1] for w in t};
     print(len(initials));
 
     // a tree held in a list and in a struct prints with its own text too
@@ -90,7 +90,7 @@ int main() {
     print([len(x) for x in trees]);
 
     // the method can still be called by its name
-    stream[string] words = t.items();
+    seq[string] words = t.items();
     print(words.next());
     return 0;
 }

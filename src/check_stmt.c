@@ -1204,7 +1204,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         return;
     }
     if (f->is_generator && s->expr) {
-        error_at(loc, "a generator hands back values with `yield`; its `return` cannot have a value");
+        error_at(loc, "a generator hands back values with `give`; its `return` cannot have a value");
         check_expr(ctx, s->expr, NULL);
         ctx->flow.dead = true;
         return;
@@ -1536,18 +1536,18 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
     case S_YIELD: {
         Func *f = ctx->fn;
         if (ctx->in_global_init || !f || !f->is_generator) {
-            error_at(loc, "`yield` can only be used in a function whose return type is `stream[T]`");
+            error_at(loc, "`give` can only be used in a function whose return type is `seq[T]`");
             return;
         }
-        if (ctx->lock_depth) { error_at(loc, "`yield` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }
+        if (ctx->lock_depth) { error_at(loc, "`give` cannot be used inside `lock`\nnote: the lock would stay held while the generator is paused"); return; }
         if (ctx->usings.len) {
-            error_at(loc, "`yield` cannot be used inside `using`\nnote: whoever reads the stream may never ask for the next value, and then `%s` would never be closed\nhelp: collect the values in a list inside the block, and `yield` them after it", ctx->usings.data[ctx->usings.len - 1].var->name);
+            error_at(loc, "`give` cannot be used inside `using`\nnote: whoever reads the `seq` may never ask for the next value, and then `%s` would never be closed\nhelp: collect the values in a list inside the block, and `give` them after it", ctx->usings.data[ctx->usings.len - 1].var->name);
             return;
         }
-        if (ctx->case_loops) { error_at(loc, "`yield` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `yield` it"); return; }
+        if (ctx->case_loops) { error_at(loc, "`give` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `give` it"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
-        bool handed_on = s->expr->kind == E_IDENT && strcmp(s->expr->name, "yield from") == 0;
-        y->e = check_expr_to(ctx, s->expr, f->yield_type, handed_on ? "each value handed on by `yield from`" : "the value handed back by `yield`");
+        bool handed_on = s->expr->kind == E_IDENT && strcmp(s->expr->name, "give from") == 0;
+        y->e = check_expr_to(ctx, s->expr, f->yield_type, handed_on ? "each value handed on by `give from`" : "the value handed back by `give`");
         f->nyields++;
         emit(ctx, y);
         return;

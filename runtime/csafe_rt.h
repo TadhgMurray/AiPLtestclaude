@@ -325,7 +325,7 @@ static __attribute__((noreturn, cold)) void cs_stop_index(int64_t i, int64_t n, 
     cs_stopf(loc, "index %" PRId64 " is out of range for %s of length %" PRId64, i, what == 1 ? "a string" : what == 2 ? "an array" : "a list", n);
 }
 static __attribute__((noreturn, cold)) void cs_stop_slice(int64_t a, int64_t b, int64_t n, int loc, bool is_str) {
-    cs_stopf(loc, "slice %" PRId64 "..%" PRId64 " is out of range for a %s of length %" PRId64, a, b, is_str ? "string" : "list", n);
+    cs_stopf(loc, "slice %" PRId64 " to %" PRId64 " is out of range for a %s of length %" PRId64, a, b, is_str ? "string" : "list", n);
 }
 static __attribute__((noreturn, cold)) void cs_unreachable(int loc) { cs_stopf(loc, "internal error: reached code the compiler believed unreachable"); }
 
@@ -673,7 +673,7 @@ static inline bool cs_is_char_start(cs_str *s, int64_t i) { return i >= s->len |
 static cs_str *cs_str_slice(cs_str *s, int64_t a, int64_t b, int loc, bool checked) {
     if (checked) {
         if (a < 0 || b < a || b > s->len) cs_stop_slice(a, b, s->len, loc, true);
-        if (!cs_is_char_start(s, a) || !cs_is_char_start(s, b)) cs_stopf(loc, "slice %" PRId64 "..%" PRId64 " splits a character", a, b);
+        if (!cs_is_char_start(s, a) || !cs_is_char_start(s, b)) cs_stopf(loc, "slice %" PRId64 " to %" PRId64 " splits a character", a, b);
     }
     return cs_str_new(s->d + a, b - a);
 }
@@ -1279,7 +1279,7 @@ static inline void cs_gen_release(cs_gen *g) {
 }
 static inline bool cs_gen_next(cs_gen *g, void *out, int loc) {
     if (__builtin_expect(g->state < 0, 0)) {
-        if (g->state == -2) cs_stopf(loc, "a stream was asked for its next value while it was still working out the previous one");
+        if (g->state == -2) cs_stopf(loc, "a `seq` was asked for its next value while it was still working out the previous one");
         return false;
     }
     if (cs_trace_on) {

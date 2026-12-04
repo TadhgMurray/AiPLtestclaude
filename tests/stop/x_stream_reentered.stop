@@ -1,1 +1,1 @@
-a stream was asked for its next value while it was still working out the previous one
+a `seq` was asked for its next value while it was still working out the previous one

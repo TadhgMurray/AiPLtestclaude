@@ -1,42 +1,42 @@
-// 7.6: `yield from xs;` hands on every value of a stream, a list or anything else `for` can go
-// through, as `for x in xs { yield x; }` does. `from` is that word only when a value follows it:
-// a variable named `from` is still `yield from;`.
+// 7.6: `give from xs;` hands on every value of a `seq`, a list or anything else `for` can go
+// through, as `for x in xs { give x; }` does. `from` is that word only when a value follows it:
+// a variable named `from` is still `give from;`.
 datatype Tree { Leaf, Node(Tree left, int value, Tree right) }
 
-stream[int] walk(Tree t) {
+seq[int] walk(Tree t) {
     case (t) {
         | Leaf => return;
         | Node(l, v, r) => {
-            yield from walk(l);
-            yield v;
-            yield from walk(r);
+            give from walk(l);
+            give v;
+            give from walk(r);
         }
     }
 }
 
-stream[string] words(string[] xs) {
-    yield "start";
-    yield from xs;
-    yield from "a,b".split(",");
+seq[string] words(string[] xs) {
+    give "start";
+    give from xs;
+    give from "a,b".split(",");
 }
 
-stream[int] count(int from) {
-    yield from;
-    yield from + 1;
-    yield from 10..12;
+seq[int] count(int from) {
+    give from;
+    give from + 1;
+    give from 10 to 12;
 }
 
 // each value goes through every level: here 300 of them
-stream[int] deep(int n) {
-    if (n == 0) { yield 0; return; }
-    yield from deep(n - 1);
-    yield n;
+seq[int] deep(int n) {
+    if (n == 0) { give 0; return; }
+    give from deep(n - 1);
+    give n;
 }
 
-stream[int] first(stream[int] s, int k) {
+seq[int] first(seq[int] s, int k) {
     for i, x in s {
         if (i >= k) { return; }
-        yield x;
+        give x;
     }
 }
 

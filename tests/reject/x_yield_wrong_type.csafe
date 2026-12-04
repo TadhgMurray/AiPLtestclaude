@@ -1,6 +1,6 @@
-// Breaks 7.6: each yielded value must have the stream's element type.
-stream[int] numbers() {
-    yield "one"; // ERROR
+// Breaks 7.6: each value given must have the element type of the `seq`.
+seq[int] numbers() {
+    give "one"; // ERROR
 }
 
 void main() {

@@ -1,12 +1,12 @@
-// Breaks 13.2: a stream is shared; two tasks cannot take values from the same one.
-stream[int] numbers() {
-    yield 1;
-    yield 2;
+// Breaks 13.2: a `seq` is shared; two tasks cannot take values from the same one.
+seq[int] numbers() {
+    give 1;
+    give 2;
 }
 
 void main() {
     fixed s = numbers();
-    parallel for i in 0..4 {
+    parallel for i in 0 to 4 {
         print(s.next()); // ERROR
     }
 }

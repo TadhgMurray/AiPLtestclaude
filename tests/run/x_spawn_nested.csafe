@@ -3,21 +3,21 @@
 // the program waits for the tasks that are still running.
 int work(int n) {
     int s = 0;
-    for i in 0..n * 100 { s += i % 7; }
+    for i in 0 to n * 100 { s += i % 7; }
     return s;
 }
 
 // a parallel loop inside a spawned task
 int[] table(int n) {
     int[] out = [0] * n;
-    parallel for i in 0..n { out[i] = work(i); }
+    parallel for i in 0 to n { out[i] = work(i); }
     return out;
 }
 
 // a parallel sum inside a spawned task
 int total(int n) {
     int sum = 0;
-    parallel for i in 0..n reduce (sum: +) { sum += work(i % 10); }
+    parallel for i in 0 to n reduce (sum: +) { sum += work(i % 10); }
     return sum;
 }
 
@@ -53,21 +53,21 @@ int main() {
     print(t3.join());
 
     // spawn inside a parallel form: each pass gives its task
-    Task[int][] started = parallel [spawn work(i) for i in 0..16];
+    Task[int][] started = parallel [spawn work(i) for i in 0 to 16];
     print([t.join() for t in started]);
     Task[int][] again = [started[0]] * 8;
-    parallel for i in 0..8 { again[i] = spawn work(i * 2); }
+    parallel for i in 0 to 8 { again[i] = spawn work(i * 2); }
     print([t.join() for t in again]);
 
     // join inside a parallel loop: every pass waits for a task started outside
-    Task[int][] ts = [spawn work(k + 3) for k in 0..12];
+    Task[int][] ts = [spawn work(k + 3) for k in 0 to 12];
     int[] joined = [0] * 12;
-    parallel for i in 0..12 { joined[i] = ts[i].join() + ts[(i + 1) % 12].join(); }
+    parallel for i in 0 to 12 { joined[i] = ts[i].join() + ts[(i + 1) % 12].join(); }
     print(joined);
 
     // spawn and join inside a pass, and a channel shared by the passes
     Channel[int] ch = Channel(64);
-    parallel for i in 0..32 {
+    parallel for i in 0 to 32 {
         fixed t = spawn work(i % 5);
         ch.send(t.join());
     }
@@ -75,7 +75,7 @@ int main() {
     int[] sent = [v for v in ch];
     sent.sort();
     print(sent.sum());
-    print(sent[0..6]);
+    print(sent[0 to 6]);
 
     // a parallel block whose statements spawn
     int a = 0;

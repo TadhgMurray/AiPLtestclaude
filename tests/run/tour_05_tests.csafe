@@ -4,7 +4,7 @@
 //> test
 
 bool is_sorted(int[] xs) {
-    for i in 1..len(xs) {
+    for i in 1 to len(xs) {
         if (xs[i - 1] > xs[i]) { return false; }
     }
     return true;
@@ -13,7 +13,7 @@ bool is_sorted(int[] xs) {
 int[] insert(int[] xs, int x) requires is_sorted(xs) {
     int at = 0;
     while (at < len(xs) && xs[at] < x) { at += 1; }
-    return xs[..at] + [x] + xs[at..];
+    return xs[0 to at] + [x] + xs[from at];
 }
 
 int average(int[] xs) requires len(xs) > 0 {

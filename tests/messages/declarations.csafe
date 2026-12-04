@@ -20,7 +20,7 @@ int sign(int n) {
 
 int main() {
     int total = 0;
-    for i in 0..3 {
+    for i in 0 to 3 {
         int total = i;
         print(total);
     }

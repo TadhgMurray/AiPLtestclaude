@@ -357,8 +357,8 @@ known to the compiler, since `lock` needs them.
   they leave. A later resource whose `try` fails closes the earlier ones.
 - `return` inside `using` is never a tail call, and `tail return` there is an error:
   the closes come after the call.
-- `yield` inside `using` is an error. Whoever reads the stream may stop asking, and the
-  value would never be closed. The message says to collect the values and `yield` them
+- `give` inside `using` is an error. Whoever reads the `seq` may stop asking, and the
+  value would never be closed. The message says to collect the values and `give` them
   after the block.
 - The name is fixed inside the block. The value may be a class, a struct or a datatype
   that provides `Closable`, or a variable of the interface itself.
@@ -393,7 +393,7 @@ The specification is 15,600 words. Counted in the repository:
 | Class inheritance (`: Parent`, `override`, `super`) | part of 343 | 11 |
 | Interfaces | 125 | 7 |
 | Generics | 146 | 7 |
-| Generators (`yield`, `stream[T]`) | 281 | 9 |
+| Generators (`give`, `seq[T]`) | 281 | 9 |
 | Function bodies by cases | 123 | 35 |
 | `tail return` | with 7.4 | 7 |
 | Parallel code | 784 | 20 |
@@ -491,7 +491,7 @@ it is the one proposal here that makes the language larger in a way users must l
 - `type Meters = float;` is another name for the same type; `type Grid[T] = ...` may have
   placeholders. `type Index = int where value >= 0;` is a new type, on numbers, text,
   lists, maps, sets, tuples, optionals, structs, datatypes or another such type. Not on
-  classes, interfaces, functions, streams, `Mutex`, `Atomic`, `Py`, foreign types or
+  classes, interfaces, functions, `seq`s, `Mutex`, `Atomic`, `Py`, foreign types or
   `weak`, nor on a struct that holds one: they change from elsewhere, and the fact must
   last as long as the value.
 - The condition follows the rules of a contract: no effects, no recursion, no global that

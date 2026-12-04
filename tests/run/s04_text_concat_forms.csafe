@@ -8,7 +8,7 @@ int count(int n) { said += string(n); return n; }
 
 int main() {
     fixed words = ["alpha", "beta", "", "é"];
-    for i in 0..4 { print(words[i] + string(i)); }
+    for i in 0 to 4 { print(words[i] + string(i)); }
     print(string(1) + string(2) + string(-3) + "/" + string(4.5) + string(true) + string('x'));
     print("[" + "{words[0]:8}" + "|" + "{7:4}" + "{255:x}" + "{3.14159:.2}" + "]");
     fixed p = P { x: 1, y: -2 };
@@ -30,15 +30,15 @@ int main() {
 
     // long parts: past the buffer a text form starts with
     string long = "";
-    for i in 0..50 { long += "0123456789"; }
+    for i in 0 to 50 { long += "0123456789"; }
     fixed both = long + string(len(long)) + long;
-    print("{len(both)} {both[495..505]}");
+    print("{len(both)} {both[495 to 505]}");
     fixed many = string(1) + long + long + long + string(2);
-    print("{len(many)} {many[0..3]} {many[len(many) - 3..]}");
+    print("{len(many)} {many[0 to 3]} {many[from len(many) - 3]}");
 
     // inside a loop that appends
     string out = "";
-    for i in 0..5 { out += "<" + string(i) + ">"; out = out + string(i * i) + ","; }
+    for i in 0 to 5 { out += "<" + string(i) + ">"; out = out + string(i * i) + ","; }
     print(out);
     said = "";                  // (a global is alive until the end: give its text back for the leak check)
     return 0;

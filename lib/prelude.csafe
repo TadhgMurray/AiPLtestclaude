@@ -83,10 +83,10 @@ private string __text(T a) where T: Printable {
     return x.to_text();
 }
 
-stream[(A, B)] zip(A[] xs, B[] ys) {
+seq[(A, B)] zip(A[] xs, B[] ys) {
     fixed n = min(len(xs), len(ys));
-    for i in 0..n {
-        yield (xs[i], ys[i]);
+    for i in 0 to n {
+        give (xs[i], ys[i]);
     }
 }
 
@@ -288,7 +288,7 @@ T? list_min_by(T[] xs, (T => K) key) where K: Ordered {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     K best_key = key(best);
-    for x in xs[1..] {
+    for x in xs[from 1] {
         fixed k = key(x);
         if (k < best_key) {
             best = x;
@@ -302,7 +302,7 @@ T? list_max_by(T[] xs, (T => K) key) where K: Ordered {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     K best_key = key(best);
-    for x in xs[1..] {
+    for x in xs[from 1] {
         fixed k = key(x);
         if (k > best_key) {
             best = x;
@@ -342,7 +342,7 @@ int? string_find(string s, string part) {
 bool string_starts_with(string s, string prefix) {
     fixed m = len(prefix);
     if (m > len(s)) { return false; }
-    for i in 0..m {
+    for i in 0 to m {
         if (s[i] != prefix[i]) { return false; }
     }
     return true;
@@ -352,7 +352,7 @@ bool string_ends_with(string s, string suffix) {
     fixed m = len(suffix);
     fixed n = len(s);
     if (m > n) { return false; }
-    for i in 0..m {
+    for i in 0 to m {
         if (s[n - m + i] != suffix[i]) { return false; }
     }
     return true;
@@ -376,14 +376,14 @@ string[] string_split(string s, string sep) {
             k++;
         }
         if (k == m) {
-            out.push(s[start..i]);
+            out.push(s[start to i]);
             i += m;
             start = i;
         } else {
             i++;
         }
     }
-    out.push(s[start..n]);
+    out.push(s[start to n]);
     return out;
 }
 
@@ -400,7 +400,7 @@ string string_trim(string s) {
     while (hi > lo && is_space_byte(s[hi - 1])) {
         hi--;
     }
-    return s[lo..hi];
+    return s[lo to hi];
 }
 
 string string_replace(string s, string a, string b) {
@@ -416,14 +416,14 @@ string string_replace(string s, string a, string b) {
             k++;
         }
         if (k == m) {
-            out = out + s[start..i] + b;
+            out = out + s[start to i] + b;
             i += m;
             start = i;
         } else {
             i++;
         }
     }
-    return out + s[start..n];
+    return out + s[start to n];
 }
 
 string string_upper(string s) {
@@ -497,15 +497,15 @@ string[] string_lines(string s) {
     string[] out = [];
     fixed n = len(s);
     int start = 0;
-    for i in 0..n {
+    for i in 0 to n {
         if (s[i] == 10) {
             int end = i;
             if (end > start && s[end - 1] == 13) { end--; }
-            out.push(s[start..end]);
+            out.push(s[start to end]);
             start = i + 1;
         }
     }
-    if (start < n) { out.push(s[start..n]); }
+    if (start < n) { out.push(s[start to n]); }
     return out;
 }
 

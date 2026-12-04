@@ -131,8 +131,8 @@ fixed int cols = 3;
 struct Body { float[3] pos; float[3] vel; float mass; }
 
 void clear(ref float[rows][cols] m) {
-    for i in 0..rows {
-        for j in 0..cols { m[i][j] = 0.0; }     // both indexes proved: no test when the program runs
+    for i in 0 to rows {
+        for j in 0 to cols { m[i][j] = 0.0; }     // both indexes proved: no test when the program runs
     }
 }
 ```
@@ -151,7 +151,7 @@ void clear(ref float[rows][cols] m) {
 int count_primes(int lo, int hi) { ... }
 
 void squares(int n, Channel[int] out) {
-    for i in 1..n + 1 { out.send(i * i); }
+    for i in 1 to n + 1 { out.send(i * i); }
     out.close();
 }
 
@@ -164,7 +164,7 @@ void main() {
 }
 ```
 
-- What goes to another thread is a copy, or a value made to be shared (`Mutex`, `Atomic`, `Channel`, `Task`). A class instance, a stream or a lambda that captured one stays with the thread that made it, and the spawned code, through every call it makes, may use only `fixed` globals. The compiler decides all of this; a program that would share something unsafely does not compile.
+- What goes to another thread is a copy, or a value made to be shared (`Mutex`, `Atomic`, `Channel`, `Task`). A class instance, a `seq` or a lambda that captured one stays with the thread that made it, and the spawned code, through every call it makes, may use only `fixed` globals. The compiler decides all of this; a program that would share something unsafely does not compile.
 - A stop in any thread ends the program with one report. When every thread waits for another in `join`, `send` or `receive`, the program stops and says where the first thread waits.
 - Both code generators build it. From the first `spawn` on, counts of users are changed atomically; a program that does not spawn does not pay for it.
 
@@ -205,7 +205,7 @@ shop.csafe:30:17: note: called from `total`
 shop.csafe:44:11: note: called from `main`
 ```
 
-Every program in `tests/reject` and 52 more in `tests/messages` are compared with the full text they should produce, and 69 programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+Every program in `tests/reject` and 54 more in `tests/messages` are compared with the full text they should produce, and 69 programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 

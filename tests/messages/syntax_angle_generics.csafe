@@ -37,9 +37,9 @@ Value lookup<Key, Value>(map<Key, Value> m, Key k) requires k in m {
     return m[k];
 }
 
-stream<int> count_to(int n) {
-    for i in 0..n {
-        yield i;
+seq<int> count_to(int n) {
+    for i in 0 to n {
+        give i;
     }
 }
 

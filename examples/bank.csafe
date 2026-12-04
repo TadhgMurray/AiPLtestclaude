@@ -127,7 +127,7 @@ void main() {
 
     fixed dice = Dice(2024);
     int refused = 0;
-    for day in 1..61 {
+    for day in 1 to 61 {
         fixed a = bank[names[dice.next(3)]];
         fixed b = bank[names[dice.next(3)]];
         fixed amount = 1 + dice.next(40000);

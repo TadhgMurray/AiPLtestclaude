@@ -1,7 +1,7 @@
-s07_yield_from_type.csafe:3:16: error: each value handed on by `yield from` needs `int`, but this is `string`
+s07_yield_from_type.csafe:3:15: error: each value handed on by `give from` needs `int`, but this is `string`
   |
-3 |     yield from words; // ERROR
-  |                ^^^^^
+3 |     give from words; // ERROR
+  |               ^^^^^
   = help: `parse_int(...)` reads a number from text, and gives `none` when the text is not a number
 
 csafe: 1 error

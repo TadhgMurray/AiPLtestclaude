@@ -17,7 +17,7 @@ int count_right(Board board, Coord row, Coord col) {
 
 void main() {
     int[] squares = [];
-    for i in 0..64 { squares.push(i); }
+    for i in 0 to 64 { squares.push(i); }
     fixed board = Board(squares);
     print(cell(board, 2, 3));
     print(count_right(board, 7, 7));

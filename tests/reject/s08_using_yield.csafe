@@ -1,11 +1,11 @@
-// Breaks 8.9: a generator cannot `yield` inside `using`: whoever reads the stream may stop asking, and the block would never be left.
+// Breaks 8.9: a generator cannot `give` inside `using`: whoever reads the `seq` may stop asking, and the block would never be left.
 class Res : Closable {
     void close() { print("closed"); }
 }
 
-stream[int] numbers() {
+seq[int] numbers() {
     using (Res r = Res{}) {
-        yield 1; // ERROR
+        give 1; // ERROR
     }
 }
 

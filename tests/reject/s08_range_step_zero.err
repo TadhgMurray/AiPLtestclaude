@@ -1,6 +1,6 @@
-s08_range_step_zero.csafe:3:23: error: the step of a range cannot be 0
+s08_range_step_zero.csafe:3:27: error: the step of a range cannot be 0
   |
-3 |     for i in 0..10 by 0 { // ERROR
-  |                       ^
+3 |     for i in 0 to 10 step 0 { // ERROR
+  |                           ^
 
 csafe: 1 error

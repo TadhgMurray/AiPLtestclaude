@@ -3,13 +3,13 @@ class C {
     int n = 0;
     C(Mutex[C[]] m, int v) {
         lock (m) as l { l.push(this); }
-        for k in 0..200000 { n = n + v; }
+        for k in 0 to 200000 { n = n + v; }
     }
 }
 void main() {
     fixed Mutex[C[]] m = Mutex([]);
     int[] out = [0] * 64;
-    parallel for i in 0..64 {
+    parallel for i in 0 to 64 {
         C c = C(m, i); // ERROR
         C[] seen = [];
         lock (m) as l { seen = l; }

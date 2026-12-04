@@ -8,7 +8,7 @@ void add_ref(ref string s, string piece) { s += piece; }
 
 string build(string[] pieces, int i) {
     string t = "";
-    for j in 0..20 { t += pieces[(i + j) % len(pieces)]; }
+    for j in 0 to 20 { t += pieces[(i + j) % len(pieces)]; }
     return t;
 }
 
@@ -16,25 +16,25 @@ void main() {
     // every task copies the same text into its own variable and grows the copy
     fixed shared = made("base");
     string[] out = [""] * 8;
-    parallel for i in 0..8 {
+    parallel for i in 0 to 8 {
         string mine = shared;
-        for k in 0..200 { mine += string(k % 10); }
+        for k in 0 to 200 { mine += string(k % 10); }
         mine = mine + "/" + string(i);
         out[i] = mine;
     }
     print(shared);
-    for s in out { print("{len(s)} {s[0..8]} {s[len(s) - 6..]}"); }
+    for s in out { print("{len(s)} {s[0 to 8]} {s[from len(s) - 6]}"); }
 
     // every element starts as the same text; each task grows its own element
     string[] rows = [made("row")] * 6;
     fixed first = rows[0];
-    parallel for i in 0..6 {
-        for k in 0..100 { rows[i] += "ab"; }
+    parallel for i in 0 to 6 {
+        for k in 0 to 100 { rows[i] += "ab"; }
         rows[i] = rows[i] + string(i);
         add_ref(ref rows[i], "!");
     }
     print(first);
-    for r in rows { print("{len(r)} {r[0..6]} {r[len(r) - 3..]}"); }
+    for r in rows { print("{len(r)} {r[0 to 6]} {r[from len(r) - 3]}"); }
 
     // fields of structs in a list, each pass its own
     Rec[] recs = [Rec { name: made("r"), n: 0 }] * 4;
@@ -48,20 +48,20 @@ void main() {
     string left = made("lr");
     string right = left;
     parallel {
-        for k in 0..50 { left += "<"; }
-        for k in 0..50 { right = right + ">"; }
+        for k in 0 to 50 { left += "<"; }
+        for k in 0 to 50 { right = right + ">"; }
     }
-    print("{len(left)} {len(right)} {left[0..4]} {right[0..4]} {left[len(left) - 2..]} {right[len(right) - 2..]}");
+    print("{len(left)} {len(right)} {left[0 to 4]} {right[0 to 4]} {left[from len(left) - 2]} {right[from len(right) - 2]}");
 
     // a text built in each task from pieces another task also reads
     fixed pieces = [made("p"), made("q"), "é", ""];
-    fixed joined = parallel [build(pieces, i) for i in 0..6];
+    fixed joined = parallel [build(pieces, i) for i in 0 to 6];
     print(joined);
     print(pieces);
 
     // a lock around a text that every task grows: the length is the sum
     fixed Mutex[string] log = Mutex("");
-    parallel for i in 0..40 {
+    parallel for i in 0 to 40 {
         lock (log) as t { t += "x" + string(i % 10); }
     }
     lock (log) as t { print(len(t)); }

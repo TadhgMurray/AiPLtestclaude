@@ -27,14 +27,14 @@ int total(int[4] xs) {
 
 float[3] scaled(float[3] v, float k) {
     float[3] r = v;
-    for i in 0..3 { r[i] = v[i] * k; }
+    for i in 0 to 3 { r[i] = v[i] * k; }
     return r;
 }
 
 Index next(Index i) { return Index(i + 1); }
 
 void rows(Channel[int[3]] out) {
-    for i in 0..3 { out.send([i, i * 2, i * 3]); }
+    for i in 0 to 3 { out.send([i, i * 2, i * 3]); }
     out.close();
 }
 
@@ -58,7 +58,7 @@ void show(Money[] ms) { print(ms); }
 
 void count_to(Channel[int] out, int n) {
     using (Sender s = Sender { out: out }) {
-        for i in 1..n + 1 {
+        for i in 1 to n + 1 {
             if (i > 3) { return; }          // `using` closes the channel on this way out too
             s.send(i);
         }

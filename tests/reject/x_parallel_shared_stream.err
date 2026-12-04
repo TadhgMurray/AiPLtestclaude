@@ -1,4 +1,4 @@
-x_parallel_shared_stream.csafe:10:17: error: in parallel code, this takes a value from a stream that other code may share
+x_parallel_shared_stream.csafe:10:17: error: in parallel code, this takes a value from a `seq` that other code may share
    |
 10 |         print(s.next()); // ERROR
    |               ~~^^^^~~

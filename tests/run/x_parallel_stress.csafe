@@ -44,9 +44,9 @@ int weigh(Tree t) {
     | Fork(l, r)  => return weigh(l) + weigh(r) + 1;
 }
 
-stream[string] joined(string[] ws) {
+seq[string] joined(string[] ws) {
     for i, w in ws {
-        yield w + ws[(i + 1) % len(ws)];
+        give w + ws[(i + 1) % len(ws)];
     }
 }
 
@@ -65,8 +65,8 @@ int use(string s, string[] ws, map[string, int] sizes, (string => int) f, Tree t
 void main() {
     fixed n = 6000;
     string stem = "ab";
-    for i in 0..3 { stem = stem + "cd"; }           // made while the program runs: it has a count
-    fixed words = [stem + string(i) for i in 0..8];
+    for i in 0 to 3 { stem = stem + "cd"; }           // made while the program runs: it has a count
+    fixed words = [stem + string(i) for i in 0 to 8];
     map[string, int] sizes = {};
     for w in words { sizes[w] = len(w); }
     fixed (string => int) scale = s => len(s) + len(words) + len(stem);
@@ -81,7 +81,7 @@ void main() {
 
     // each pass writes its own element
     int[] out = [0] * n;
-    parallel for i in 0..n {
+    parallel for i in 0 to n {
         fixed s = stem;
         fixed ws = words;
         fixed t = tree;
@@ -96,7 +96,7 @@ void main() {
     // lists of shared strings, put together in the order of the loop
     string[] picked = [];
     int total = 0;
-    parallel for i in 0..n reduce (picked: +, total: +) {
+    parallel for i in 0 to n reduce (picked: +, total: +) {
         fixed w = words[i % len(words)];
         if (i % 1000 == 0) { picked.push(w + stem); }
         total += len(w) + scale(w);
@@ -106,7 +106,7 @@ void main() {
     print(total);
 
     // a comprehension whose values share their parts
-    fixed made = parallel [(words[i % 8], [stem, words[(i + 1) % 8]]) for i in 0..n if i % 3 == 0];
+    fixed made = parallel [(words[i % 8], [stem, words[(i + 1) % 8]]) for i in 0 to n if i % 3 == 0];
     print(len(made));
     print(made[100]);
 
@@ -114,7 +114,7 @@ void main() {
     fixed Mutex[map[string, int]] seen = Mutex({});
     fixed Mutex[string[]] longest = Mutex([]);
     fixed hits = Atomic(0);
-    parallel for i in 0..n {
+    parallel for i in 0 to n {
         fixed w = words[i % len(words)];
         lock (seen) as m {
             m[w] = (m.get(w) ?? 0) + 1;

@@ -47,7 +47,7 @@ private string fail(string text, int pos, string message)
     int line = 1;
     int col = 1;
     fixed stop = min(pos, len(text));
-    for i in 0..stop {
+    for i in 0 to stop {
         fixed b = int(text[i]);
         if (b == 10) {
             line++;
@@ -70,7 +70,7 @@ private string found(string text, int pos)
     while (end < len(text) && int(text[end]) & 192 == 128) {
         end++;
     }
-    return "`" + text[pos..end] + "`";
+    return "`" + text[pos to end] + "`";
 }
 
 private int skip_space(string text, int pos)
@@ -91,7 +91,7 @@ private bool has_word(string text, int pos, string word)
     ensures !result || pos + len(word) <= len(text)
 {
     if (len(word) > len(text) - pos) { return false; }
-    for i in 0..len(word) {
+    for i in 0 to len(word) {
         if (text[pos + i] != word[i]) { return false; }
     }
     return true;
@@ -140,7 +140,7 @@ private string or string read_string(string text, ref int pos)
         }
         if (c == 34) {
             pos = i + 1;
-            return Ok(out + text[run..i]);
+            return Ok(out + text[run to i]);
         }
         if (c < 32) {
             return Err(fail(text, i, "a control character in a string: write it as `\\u00XX`"));
@@ -148,7 +148,7 @@ private string or string read_string(string text, ref int pos)
         if (c != 92) {
             i++;
         } else {
-            out = out + text[run..i];
+            out = out + text[run to i];
             fixed e = peek(text, i + 1);
             if (e < 0) {
                 return Err(fail(text, len(text), "the string is not closed: expected `\"` before the end of the text"));
@@ -229,7 +229,7 @@ private Json or string read_number(string text, ref int pos)
         }
         while (is_digit(peek(text, i))) { i++; }
     }
-    fixed word = text[pos..i];
+    fixed word = text[pos to i];
     fixed start = pos;
     pos = i;
     if (plain) {
@@ -361,10 +361,10 @@ private void emit(string part, ref string out) {
 private void write_string(string s, ref string out) {
     emit("\"", ref out);
     int run = 0;
-    for i in 0..len(s) {
+    for i in 0 to len(s) {
         fixed b = int(s[i]);
         if (b >= 32 && b != 34 && b != 92) { continue; }
-        emit(s[run..i], ref out);
+        emit(s[run to i], ref out);
         run = i + 1;
         if (b == 34) { emit("\\\"", ref out); }
         else if (b == 92) { emit("\\\\", ref out); }
@@ -373,9 +373,9 @@ private void write_string(string s, ref string out) {
         else if (b == 9) { emit("\\t", ref out); }
         else if (b == 8) { emit("\\b", ref out); }
         else if (b == 12) { emit("\\f", ref out); }
-        else { emit("\\u00" + hex_digits[b / 16..b / 16 + 1] + hex_digits[b % 16..b % 16 + 1], ref out); }
+        else { emit("\\u00" + hex_digits[b / 16 to b / 16 + 1] + hex_digits[b % 16 to b % 16 + 1], ref out); }
     }
-    emit(s[run..len(s)] + "\"", ref out);
+    emit(s[run to len(s)] + "\"", ref out);
 }
 
 private string number_text(float x) {
@@ -455,7 +455,7 @@ string pretty(Json v, int indent = 2)
     requires indent >= 0
 {
     string step = "";
-    for _ in 0..indent {
+    for _ in 0 to indent {
         step = step + " ";
     }
     string out = "";
@@ -555,7 +555,7 @@ Json? lookup(Json v, string path) {
         } else {
             int start = i;
             while (i < len(path) && path[i] != 46 && path[i] != 91) { i++; }
-            next = field(cur, path[start..i]);
+            next = field(cur, path[start to i]);
         }
         if (next == none) { return none; }
         cur = next;

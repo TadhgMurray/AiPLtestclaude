@@ -1,0 +1,24 @@
+// Generators as CSafe wrote them before (`stream[T]`, `yield`, `yield from`): each place
+// gets a message that shows what to write now, and the rest is read as meant.
+stream[int] upto(int n) {
+    for i in 0 to n { yield i; }
+}
+
+stream[int] twice(int n) {
+    yield from upto(n);
+    yield from upto(n);
+}
+
+int total(stream[int] s) {
+    int t = 0;
+    for x in s { t += x; }
+    return t;
+}
+
+int main() {
+    stream[int] s = twice(3);
+    int[] stream = [1, 2];
+    stream[0] = 5;
+    print(total(s) + stream[0]);
+    return 0;
+}

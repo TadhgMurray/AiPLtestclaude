@@ -5,7 +5,7 @@ int main() {
     print("{a} {b}");
     int f1 = 0;
     int f2 = 1;
-    for i in 0..10 {
+    for i in 0 to 10 {
         f1, f2 = f2, f1 + f2;
     }
     print(f1);

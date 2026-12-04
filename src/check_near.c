@@ -9,7 +9,7 @@
 void near_syms(Module *m, int kinds, bool own) {
     static const char *const funcs[] = { "print", "write", "len", "abs", "parse_int", "parse_float", "read_line", "read_all", "eprint", NULL };
     static const char *const types[] = {
-        "int", "float", "bool", "string", "char", "byte", "void", "map", "set", "stream",
+        "int", "float", "bool", "string", "char", "byte", "void", "map", "set", "seq",
         "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", NULL };
     for (int pass = 0; pass < 2; pass++) {
         Module *mm = pass == 0 ? m : prelude;
@@ -58,7 +58,7 @@ void near_builtin_methods(const char *kind) {
         { "string", "contains", NULL },
         { "map", "get", "remove", "clear", "contains", NULL },
         { "set", "add", "remove", "clear", "contains", NULL },
-        { "stream", "next", NULL },
+        { "seq", "next", NULL },
         { "Atomic", "get", "add", "set", NULL },
         { "Task", "join", NULL },
         { "Channel", "send", "receive", "try_receive", "close", NULL },

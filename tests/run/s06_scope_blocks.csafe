@@ -8,11 +8,11 @@ int main() {
         fixed int inner = 7;
         total += inner;
     }
-    for i in 0..2 {
+    for i in 0 to 2 {
         fixed int tmp = i * 10;
         total += tmp;
     }
-    for i in 0..2 {
+    for i in 0 to 2 {
         fixed int tmp = i * 100;
         total += tmp;
     }

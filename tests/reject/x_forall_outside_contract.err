@@ -1,6 +1,6 @@
 x_forall_outside_contract.csafe:4:14: error: `forall` can only be used in a contract, an `assert` or a `check`
   |
-4 |     bool b = forall (i in 0..n) i < n; // ERROR
-  |              ^^^^^^~~~~~~~~~~~~~~~~~~
+4 |     bool b = forall (i in 0 to n) i < n; // ERROR
+  |              ^^^^^^~~~~~~~~~~~~~~~~~~~~
 
 csafe: 1 error

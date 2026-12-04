@@ -1,5 +1,5 @@
 string part(string s, int lo, int hi) {
-    return s[lo..hi]; // STOP
+    return s[lo to hi]; // STOP
 }
 
 int main() {

@@ -12,11 +12,11 @@ void main() {
     int[] out = [0] * 64;
     print("start");
     // deep, but within a worker's stack
-    parallel for i in 0..64 {
+    parallel for i in 0 to 64 {
         out[i] = depth(20000 + i);
     }
     print(out[63]);
-    parallel for i in 0..64 {
+    parallel for i in 0 to 64 {
         out[i] = forever(i);
     }
     print(out);

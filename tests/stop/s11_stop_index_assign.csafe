@@ -1,6 +1,6 @@
 int main() {
     int[] xs = [1, 2, 3];
-    for i in 0..4 {
+    for i in 0 to 4 {
         xs[i] = i * 10; // STOP
         print(xs);
     }

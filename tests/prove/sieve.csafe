@@ -2,7 +2,7 @@
 int count_primes(int n) requires 2 <= n <= 100000000 {
     bool[] composite = [false] * n;
     int count = 0;
-    for i in 2..n {
+    for i in 2 to n {
         if (!composite[i]) {
             count++;
             int j = i * i;

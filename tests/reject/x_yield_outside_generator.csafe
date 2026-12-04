@@ -1,6 +1,6 @@
-// Breaks 7.6: `yield` belongs to functions whose return type is stream[T].
+// Breaks 7.6: `give` belongs to functions whose return type is `seq[T]`.
 int count() {
-    yield 1; // ERROR
+    give 1; // ERROR
     return 2;
 }
 

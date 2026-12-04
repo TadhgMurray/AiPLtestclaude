@@ -16,15 +16,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 GROUPS = {
     # what runs: branches, loops, jumps, and the words that go with them
-    "control": """as assert break case check continue else for if in is lock parallel reduce
-                  return spawn tail try using while yield""",
+    "control": """as assert break case check continue else for give if in is lock parallel reduce
+                  return spawn tail try using while""",
     # what declares
     "declaration": """class datatype fixed import interface override private ref strict struct
                       var weak where""",
     # conditions for the prover
     "contract": "decreases ensures exists forall invariant requires",
     # built-in types
-    "type": """bool byte char float int map ptr set stream string void
+    "type": """bool byte char float int map ptr seq set string void
                i8 i16 i32 i64 u8 u16 u32 u64 f32 f64""",
     # values with a name
     "constant": "false none super this true",
@@ -32,7 +32,7 @@ GROUPS = {
 # Words that are special only in some places (SPEC 3.4). Coloured where the place
 # can be told from the words around them.
 CONTEXTUAL = {
-    "control": ["by", "with", "from"],
+    "control": ["to", "step", "with", "from"],
     "contract": ["old", "result", "stops"],
     "declaration": ["test", "type"],
 }
@@ -92,14 +92,15 @@ def textmate(groups):
         # `test "name" {` at the start of a line, `type Name =`
         {"match": r'^\s*(test)\b(?=\s*")', "captures": {"1": {"name": "keyword.other.csafe"}}},
         {"match": r"^\s*(type)\b(?=\s+[A-Z])", "captures": {"1": {"name": "keyword.other.csafe"}}},
-        {"match": r"\b(yield)\s+(from)\b",
+        {"match": r"\b(give)\s+(from)\b",
          "captures": {"1": {"name": "keyword.control.csafe"}, "2": {"name": "keyword.control.csafe"}}},
         {"match": r"\b(import)\s+(?:(python|c|cpp)\b)?",
          "captures": {"1": {"name": "keyword.other.csafe"}, "2": {"name": "keyword.other.csafe"}}},
         {"name": "keyword.control.csafe", "match": alt(groups["control"])},
         {"name": "keyword.other.csafe", "match": alt(groups["declaration"])},
         {"name": "keyword.other.contract.csafe", "match": alt(groups["contract"] + ["stops"])},
-        {"name": "keyword.control.csafe", "match": r"\b(?:by|with)\b(?=\s*[\w({\[-])"},
+        {"name": "keyword.control.csafe", "match": r"\b(?:to|step|with)\b(?=\s*[\w({\[-])"},
+        {"match": r"\[\s*(from)\s+(?=[\w\"])", "captures": {"1": {"name": "keyword.control.csafe"}}},
         {"name": "variable.language.csafe", "match": r"\b(?:old|result)\b"},
         {"name": "storage.type.csafe", "match": alt(groups["type"])},
         {"name": "constant.language.csafe", "match": alt(groups["constant"])},
@@ -140,8 +141,9 @@ def vim(groups):
         kw("csafeType", groups["type"]),
         kw("csafeConstant", groups["constant"]),
         "syn keyword csafeSpecial old result",
-        r'syn match csafeControl "\<\(by\|with\)\>\ze\s*[A-Za-z0-9_({\[-]"',
-        r'syn match csafeControl "\<yield\s\+from\>"',
+        r'syn match csafeControl "\<\(to\|step\|with\)\>\ze\s*[A-Za-z0-9_({\[-]"',
+        r'syn match csafeControl "\<give\s\+from\>"',
+        r'syn match csafeControl "\[\s*\zsfrom\ze\s\+[A-Za-z0-9_\"]"',
         r'syn match csafeDeclaration "^\s*\zstest\ze\s*\""',
         r'syn match csafeDeclaration "^\s*\zstype\ze\s\+[A-Z]"',
         r'syn match csafeDeclaration "\<import\s\+\zs\(python\|cpp\|c\)\>"',

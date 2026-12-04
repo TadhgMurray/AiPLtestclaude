@@ -1,12 +1,12 @@
-// 7.6, 16: zip is a stream; streams feed loops and comprehensions and stop with the shorter input.
-stream[int] evens(int limit) {
-    for i in 0..limit {
-        if (i % 2 == 0) { yield i; }
+// 7.6, 16: zip gives a `seq`; `seq`s feed loops and comprehensions and stop with the shorter input.
+seq[int] evens(int limit) {
+    for i in 0 to limit {
+        if (i % 2 == 0) { give i; }
     }
 }
 
-stream[string] labels(string[] names) requires len(names) > 0 {
-    for n in names { yield n + "!"; }
+seq[string] labels(string[] names) requires len(names) > 0 {
+    for n in names { give n + "!"; }
 }
 
 void main() {
@@ -18,8 +18,8 @@ void main() {
     print([e * 10 for e in evens(7)]);
     map[string, int] sizes = {l: len(l) for l in labels(["x", "yy"])};
     print(sizes);
-    // a stream held in a list, and shared between two names
-    stream[int][] many = [evens(3), evens(5)];
+    // a `seq` held in a list, and shared between two names
+    seq[int][] many = [evens(3), evens(5)];
     for s in many {
         int total = 0;
         for v in s { total += v; }

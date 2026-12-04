@@ -64,7 +64,7 @@ int main() {
 
     // used in a condition and in arithmetic
     int odd = 0;
-    for i in 0..10 {
+    for i in 0 to 10 {
         odd += case (i % 2) { | 1 => 1; | _ => 0; };
     }
     print(odd);

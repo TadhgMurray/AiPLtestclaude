@@ -3,10 +3,10 @@
 static const char *kw_names[] = {
     "as", "assert", "bool", "break", "byte", "case", "char", "check", "class", "continue",
     "datatype", "decreases", "else", "ensures", "exists", "false", "fixed", "float", "for",
-    "forall", "if", "import", "in", "int", "interface", "invariant", "is", "lock", "map", "none",
-    "override", "parallel", "private", "ptr", "reduce", "ref", "requires", "return", "set",
-    "spawn", "stream", "strict", "string", "struct", "super", "tail", "this", "true", "try", "using", "var",
-    "void", "weak", "where", "while", "yield",
+    "forall", "give", "if", "import", "in", "int", "interface", "invariant", "is", "lock", "map", "none",
+    "override", "parallel", "private", "ptr", "reduce", "ref", "requires", "return", "seq", "set",
+    "spawn", "strict", "string", "struct", "super", "tail", "this", "true", "try", "using", "var",
+    "void", "weak", "where", "while",
     "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
 };
 #define NKW ((int)(sizeof kw_names / sizeof kw_names[0]))

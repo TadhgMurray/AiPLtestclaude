@@ -15,7 +15,7 @@ int collatz_steps(int start) {
 }
 
 void main() {
-    fixed starts = [n for n in 1..2000];
+    fixed starts = [n for n in 1 to 2000];
 
     // each pass writes its own element
     int[] steps = [0] * len(starts);

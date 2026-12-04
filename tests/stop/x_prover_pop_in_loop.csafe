@@ -1,7 +1,7 @@
 // The list shrinks inside the loop, so the index must stay checked.
 int main() {
     int[] xs = [1, 2, 3, 4];
-    for i in 0..len(xs) {
+    for i in 0 to len(xs) {
         print(xs[i]); // STOP
         xs.pop();
     }

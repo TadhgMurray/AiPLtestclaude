@@ -8,7 +8,7 @@ void try_change(int[4] a) {
 }
 
 void fill(ref int[4] a, int v) {
-    for i in 0..len(a) { a[i] = v + i; }
+    for i in 0 to len(a) { a[i] = v + i; }
 }
 
 void swap_ends(ref int[4] a) {
@@ -19,7 +19,7 @@ void swap_ends(ref int[4] a) {
 
 int[4] reversed(int[4] a) {
     int[4] r = a;
-    for i in 0..4 { r[i] = a[3 - i]; }
+    for i in 0 to 4 { r[i] = a[3 - i]; }
     return r;
 }
 
@@ -29,9 +29,9 @@ int[4] plus(int[4] a, int[4] b) {
 
 float[2][2] times(float[2][2] a, float[2][2] b) {
     float[2][2] c = [[0.0] * 2] * 2;
-    for i in 0..2 {
-        for j in 0..2 {
-            for k in 0..2 { c[i][j] += a[i][k] * b[k][j]; }
+    for i in 0 to 2 {
+        for j in 0 to 2 {
+            for k in 0 to 2 { c[i][j] += a[i][k] * b[k][j]; }
         }
     }
     return c;

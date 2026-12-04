@@ -37,13 +37,13 @@ int main() {
     print(cells);
 
     // one value for each number of a range between two known numbers, or for each element of an array
-    fixed int[n] squares = [i * i for i in 0..n];
+    fixed int[n] squares = [i * i for i in 0 to n];
     print(squares);
-    fixed int[3] from_two = [k for k in 2..5];
+    fixed int[3] from_two = [k for k in 2 to 5];
     print(from_two);
     fixed float[n] roots = [float(s) / 2.0 for s in squares];
     print(roots);
-    fixed int[3][3] table = [[i * 3 + j for j in 0..3] for i in 0..3];
+    fixed int[3][3] table = [[i * 3 + j for j in 0 to 3] for i in 0 to 3];
     print(table);
     fixed string[3] texts = ["#{x}" for x in a];
     print(texts);
@@ -59,21 +59,21 @@ int main() {
     l.push(36);
     print(l);
     print(len(l));
-    print(squares[1..4]);
-    print(squares[..2]);
-    print(squares[4..]);
+    print(squares[1 to 4]);
+    print(squares[0 to 2]);
+    print(squares[from 4]);
     print(mean(list(roots)));
-    print(mean(roots[0..2]));
+    print(mean(roots[0 to 2]));
 
     // a list to an array: only by the conversion, which tests the length
-    fixed int[3] head = int[3](l[0..3]);
+    fixed int[3] head = int[3](l[0 to 3]);
     print(head);
     fixed int[7] all = int[7](l);
     print(all);
     fixed float[2] two = float[2]([1.5, 2.5]);
     print(two);
     int[][2] pairs = [];
-    for i in 0..3 { pairs.push([i, i * i]); }
+    for i in 0 to 3 { pairs.push([i, i * i]); }
     fixed int[3][2] fixed_pairs = int[3][2](pairs);
     print(fixed_pairs);
     return 0;

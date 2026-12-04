@@ -1,7 +1,7 @@
 // 11.10: after a list `reduce`, the list's length is not what it was before the loop.
 void main() {
     int[] xs = [];
-    parallel for q in 0..3 reduce (xs: +) {
+    parallel for q in 0 to 3 reduce (xs: +) {
         xs.push(q);
     }
     print(len(xs));

@@ -1,6 +1,6 @@
-// Breaks 7.6: the values `yield from` hands on must be of the stream's element type.
-stream[int] lengths(string[] words) {
-    yield from words; // ERROR
+// Breaks 7.6: the values `give from` hands on must be of the element type of the `seq`.
+seq[int] lengths(string[] words) {
+    give from words; // ERROR
 }
 
 void main() {

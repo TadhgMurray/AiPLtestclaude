@@ -11,7 +11,7 @@ int scan(int[] xs, int n) {
     while (k > 0) {
         var j = k;
         while (j > 0) {
-            check (exists (q in 0..len(xs)) xs[q] != 5);
+            check (exists (q in 0 to len(xs)) xs[q] != 5);
             j = j - 1;
         }
         k = k - 1;

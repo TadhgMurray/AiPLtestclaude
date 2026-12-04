@@ -162,7 +162,7 @@ struct Point { int x; int y; }
 int fib(int n) requires n >= 0 {
     int a = 0;
     int b = 1;
-    for _ in 0..n {
+    for _ in 0 to n {
         (a, b) = (b, a + b);
     }
     return a;
@@ -178,8 +178,8 @@ string table(int[] xs) {
 }
 
 void main() {
-    for i in 0..10 by 3 { print(i); }
-    for i in 10..0 by -4 { print(i); }
+    for i in 0 to 10 step 3 { print(i); }
+    for i in 10 to 0 step -4 { print(i); }
 
     print(table([fib(10), fib(20), fib(30)]));
 
@@ -271,16 +271,16 @@ pear
 
 ## Arrays of a fixed size
 
-`T[N]` is exactly `N` values stored in place: nothing is allocated, and the length is part of the type. Because the length is known when compiling, an index in a loop over `0..N` is proved, and an index that is a plain number out of range is an error rather than a stop.
+`T[N]` is exactly `N` values stored in place: nothing is allocated, and the length is part of the type. Because the length is known when compiling, an index in a loop over `0 to N` is proved, and an index that is a plain number out of range is an error rather than a stop.
 
 ```
 fixed int n = 3;
 
 float[n][n] multiply(float[n][n] a, float[n][n] b) {
     float[n][n] c = [[0.0] * n] * n;
-    for i in 0..n {
-        for j in 0..n {
-            for k in 0..n {
+    for i in 0 to n {
+        for j in 0 to n {
+            for k in 0 to n {
                 c[i][j] += a[i][k] * b[k][j];
             }
         }
@@ -293,7 +293,7 @@ void main() {
     fixed twice = multiply(turn, turn);
     for row in twice { print(row); }
 
-    fixed int[5] squares = [i * i for i in 0..5];
+    fixed int[5] squares = [i * i for i in 0 to 5];
     print("{squares[-1]} is the last of {len(squares)}");
 
     float[n][n] copy = turn;        // an array is a value: this copies nine numbers
@@ -402,9 +402,9 @@ struct Menu : Indexed, Sized, Iterable {
     int len() {
         return len(prices);
     }
-    stream[(string, Money)] items() requires len(dishes) == len(prices) {
-        for i in 0..len(dishes) {
-            yield (dishes[i], prices[i]);
+    seq[(string, Money)] items() requires len(dishes) == len(prices) {
+        for i in 0 to len(dishes) {
+            give (dishes[i], prices[i]);
         }
     }
 }
@@ -607,7 +607,7 @@ Every operation that could go wrong (an index, a division, an overflow) is an *o
 // every index here is proved: no check is left in the loop
 int sum(int[] xs) {
     int total = 0;
-    for i in 0..len(xs) { total = total +% xs[i]; }
+    for i in 0 to len(xs) { total = total +% xs[i]; }
     return total;
 }
 
@@ -672,7 +672,7 @@ A `test` is written in the file it tests and is checked like any function, but l
 
 ```
 bool is_sorted(int[] xs) {
-    for i in 1..len(xs) {
+    for i in 1 to len(xs) {
         if (xs[i - 1] > xs[i]) { return false; }
     }
     return true;
@@ -681,7 +681,7 @@ bool is_sorted(int[] xs) {
 int[] insert(int[] xs, int x) requires is_sorted(xs) {
     int at = 0;
     while (at < len(xs) && xs[at] < x) { at += 1; }
-    return xs[..at] + [x] + xs[at..];
+    return xs[0 to at] + [x] + xs[from at];
 }
 
 int average(int[] xs) requires len(xs) > 0 {
@@ -724,18 +724,18 @@ ok      average of nothing
 
 ## Generators
 
-A function that returns `stream[T]` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless. `yield from` hands on every value of another stream or list.
+A function that returns `seq[T]` hands back values one at a time with `give`. Its body runs only as far as each value is asked for, so a `seq` can be endless. `give from` hands on every value of another `seq` or list.
 
 ```
-stream[int] naturals() {
+seq[int] naturals() {
     int n = 0;
     while (true) {
-        yield n;
+        give n;
         n++;
     }
 }
 
-stream[int] primes() {
+seq[int] primes() {
     for n in naturals() {
         if (n < 2) { continue; }
         bool prime = true;
@@ -744,25 +744,25 @@ stream[int] primes() {
             if (n % d == 0) { prime = false; break; }
             d++;
         }
-        if (prime) { yield n; }
+        if (prime) { give n; }
     }
 }
 
-stream[T] take(stream[T] s, int count) {
+seq[T] take(seq[T] s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
-        yield x;
+        give x;
         if (i + 1 >= count) { return; }
     }
 }
 
 datatype Tree { Leaf, Node(Tree left, string word, Tree right) }
 
-stream[string] in_order(Tree t) {
+seq[string] in_order(Tree t) {
     if (t is Node(left, word, right)) {
-        yield from in_order(left);
-        yield word;
-        yield from in_order(right);
+        give from in_order(left);
+        give word;
+        give from in_order(right);
     }
 }
 
@@ -800,7 +800,7 @@ int collatz_steps(int start) {
 }
 
 void main() {
-    fixed starts = [n for n in 1..2000];
+    fixed starts = [n for n in 1 to 2000];
 
     // each pass writes its own element
     int[] steps = [0] * len(starts);
@@ -852,20 +852,20 @@ bool is_prime(int n) {
 
 int count_primes(int lo, int hi) {
     int n = 0;
-    for k in lo..hi {
+    for k in lo to hi {
         if (is_prime(k)) { n++; }
     }
     return n;
 }
 
 void squares(int n, Channel[int] out) {
-    for i in 1..n + 1 { out.send(i * i); }
+    for i in 1 to n + 1 { out.send(i * i); }
     out.close();
 }
 
 void main() {
     // four calls at once, each on a thread of its own
-    fixed parts = [spawn count_primes(k * 25000, (k + 1) * 25000) for k in 0..4];
+    fixed parts = [spawn count_primes(k * 25000, (k + 1) * 25000) for k in 0 to 4];
     int total = 0;
     for t in parts { total += t.join(); }
     print("primes below 100000: {total}");
@@ -944,7 +944,7 @@ Three things are rejected: an unproved obligation in `strict` code, an `assert` 
 ```
 int main() {
     int total = 0;
-    parallel for x in 0..10 {
+    parallel for x in 0 to 10 {
         total += x;
     }
     print(total);

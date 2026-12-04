@@ -1,7 +1,7 @@
 // Breaks 4.8: only `for` goes through a range with a step; it is not a value of its own.
 int main() {
     fixed n = 4;
-    if (n in 0..10 by 2) { // ERROR
+    if (n in 0 to 10 step 2) { // ERROR
         print("even and small");
     }
     return 0;

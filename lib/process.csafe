@@ -72,11 +72,11 @@ class Process : Closable {
     }
 
     // The lines of the program's output that are left, one at a time.
-    stream[string] lines() requires open == 1 {
+    seq[string] lines() requires open == 1 {
         while (true) {
             fixed line = output.read_line();
             if (line == none) { return; }
-            yield line;
+            give line;
         }
     }
 

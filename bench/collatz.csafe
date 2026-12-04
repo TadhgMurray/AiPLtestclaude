@@ -2,7 +2,7 @@
 int main() {
     int best = 0;
     int best_len = 0;
-    for start in 1..3000000 {
+    for start in 1 to 3000000 {
         int n = start;
         int steps = 1;
         while (n != 1) {

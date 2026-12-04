@@ -36,7 +36,7 @@ map[string, int] count_words(string[] words, set[string] ignore) {
 (string, int)[] top(map[string, int] counts, int n) {
     // the key (-count, word) is the least for the most frequent
     fixed best = sorted_by(counts.items(), p => (-p.1, p.0));
-    return best[0..min(n, len(best))];
+    return best[0 to min(n, len(best))];
 }
 
 int or string report(string path, int n) {
@@ -55,7 +55,7 @@ int or string report(string path, int n) {
 
     // a set operation: words that occur once
     fixed once = {w for w, c in counts if c == 1};
-    print("{len(once)} words occur only once, e.g. {sorted(once.items())[0..4]}");
+    print("{len(once)} words occur only once, e.g. {sorted(once.items())[0 to 4]}");
 
     // words grouped by length, as a map of lists
     map[int, string[]] by_len = {};

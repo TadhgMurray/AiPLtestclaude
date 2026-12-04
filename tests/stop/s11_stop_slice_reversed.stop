@@ -1,1 +1,1 @@
-slice 4..2 is out of range for a list of length 5
+slice 4 to 2 is out of range for a list of length 5
