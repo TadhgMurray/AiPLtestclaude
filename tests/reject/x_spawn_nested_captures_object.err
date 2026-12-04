@@ -1,0 +1,11 @@
+x_spawn_nested_captures_object.csafe:12:21: error: `touch` cannot be given to the new thread: it is declared in a block and uses `c` from the code around it
+   |
+12 |     fixed t = spawn touch(); // ERROR
+   |                     ^^^^^~~
+   = note: `Counter` is a class: an object stays with the thread that made it
+x_spawn_nested_captures_object.csafe:10:10: note: `touch` is declared here
+   |
+10 |     void touch() { c.bump(); }
+   |          ^^^^^
+
+csafe: 1 error

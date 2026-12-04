@@ -1,0 +1,7 @@
+// 13.7, 5.6: a type with a condition cannot hold a channel: what is in it changes from elsewhere.
+type Busy = Channel[int] where value.try_receive() != none; // ERROR
+
+void main() {
+    fixed Channel[int] c = Channel(1);
+    print(c.try_receive());
+}

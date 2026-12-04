@@ -1,0 +1,15 @@
+// 13.6, 7.9: a function declared in a block takes what it uses with it, as a lambda does: one
+// that uses an object cannot be spawned.
+class Counter {
+    int n = 0;
+    void bump() { n += 1; }
+}
+
+void main() {
+    fixed c = Counter();
+    void touch() { c.bump(); }
+    touch();
+    fixed t = spawn touch(); // ERROR
+    t.join();
+    print(c.n);
+}

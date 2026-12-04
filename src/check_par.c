@@ -695,6 +695,41 @@ void cmp_calls(CExpr *e, FuncVec *out) {
 }
 static FuncVec cmp_fns;
 
+// Printing a value, or turning it into text, runs the `to_text` of each type inside it that
+// lists `Printable`, and the run-time library may order values by their `less`: calls that the
+// core form does not show. They change nothing (check_builtin_methods), so the effects need not
+// follow them, but a spawned call must not reach a global that can change through them. Noted
+// only in a program that spawns.
+extern bool program_uses_spawn;
+static VEC(Edge) hidden_edges;
+static VEC(Type *) hidden_visiting;
+static void hidden_calls(Type *t, Loc loc) {
+    if (!t) return;
+    switch (t->kind) {
+    case TY_LIST: case TY_ARRAY: case TY_SET: case TY_OPT: hidden_calls(t->elem, loc); return;
+    case TY_MAP: hidden_calls(t->elem, loc); hidden_calls(t->val, loc); return;
+    case TY_TUPLE: for (int i = 0; i < t->nargs; i++) hidden_calls(t->args[i], loc); return;
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: {
+        for (int i = 0; i < hidden_visiting.len; i++) if (hidden_visiting.data[i] == t) return;
+        vec_push(hidden_visiting, t);
+        for (int bi = 0; bi < BI_COUNT; bi++) {
+            if (bi != BI_ORDERED && bi != BI_PRINTABLE) continue;
+            Func *f = type_provides(t, bi) ? bi_func(t, bi, false) : NULL;
+            if (f && f != cur) { Edge ed = { cur, f, 0, NULL, NULL, loc }; vec_push(hidden_edges, ed); }
+        }
+        if (t->kind != TY_CLASS) {
+            TypeInfo *ti = type_info(t);
+            for (int i = 0; i < ti->nfields; i++) hidden_calls(ti->fields[i].type, loc);
+            for (int i = 0; i < ti->ncases; i++)
+                for (int k = 0; k < ti->cases[i].nfields; k++) hidden_calls(ti->cases[i].fields[k].type, loc);
+        }
+        hidden_visiting.len--;
+        return;
+    }
+    default: return;
+    }
+}
+
 static void eff_stmts(CStmt **ss, int n);
 static void eff_expr(CExpr *e) {
     if (!e) return;
@@ -708,6 +743,10 @@ static void eff_expr(CExpr *e) {
         if (intr_io(e->op)) eff_note(cur, EFF_IO, e->loc, intr_io(e->op));
         if (e->op >= I_PY_IMPORT && e->op <= I_PY_ATTEMPT) bar_note(2, NULL, e->loc);
         if (e->op == I_CHAN_NEW) type_sendable(e->type->elem, e->loc, "a `Channel` cannot carry");
+        if (program_uses_spawn) for (int i = 0; i < e->nargs; i++) hidden_calls(e->args[i]->type, e->loc);
+        break;
+    case CE_STRBUILD:
+        if (program_uses_spawn) for (int i = 0; i < e->nargs; i++) hidden_calls(e->args[i]->type, e->loc);
         break;
     case CE_VAR:
         // a global that can change belongs to the first thread; so does one that holds an object
@@ -1373,7 +1412,7 @@ static void check_contract_conditions(void) {
 
 // ---------------------------------------------------------------- spawn
 
-bool program_uses_spawn;
+bool program_uses_spawn;     // (declared above: hidden_calls)
 
 // What may be given to another thread: values with no object in them. Numbers, text, lists,
 // maps, sets, tuples, structs, enums and optionals of such values share their storage
@@ -1495,7 +1534,7 @@ CExpr *check_spawn(FnCtx *ctx, Expr *e) {
         tmps[i] = new_tmp(ctx, c->args[i]->type);
         emit(ctx, cs_let(tmps[i], c->args[i], c->args[i]->loc));
     }
-    Type *tt = type_task(c->type);
+    Type *tt = type_task(c->full ? c->full : c->type);       // (a result of a type with a condition keeps it)
     CVar *task = new_tmp(ctx, tt);
     emit(ctx, cs_let(task, ce_intr(I_TASK_NEW, tt, loc, 0), loc));
     TaskB t;
@@ -1551,12 +1590,17 @@ static CVar *ftype_bad_capture(Type *ft, Func **lam) {
 
 static bool fn_value_ok(CExpr *v, const char *what) {
     Func *lam = NULL;
-    CVar *bad = v->kind == CE_FUNCREF ? NULL : v->kind == CE_CLOSURE ? lambda_bad_capture(v->fn, &lam) : ftype_bad_capture(v->type, &lam);
+    // (the name of a function declared in a block holds that function and no other)
+    Func *known = v->kind == CE_CLOSURE ? v->fn : v->kind == CE_VAR ? v->var->nested_fn : NULL;
+    CVar *bad = v->kind == CE_FUNCREF ? NULL : known ? lambda_bad_capture(known, &lam) : ftype_bad_capture(v->type, &lam);
     if (!bad) return true;
     const char *why = unsendable_why(bad->type, unsendable_part(bad->type));
     const char *name = bad->is_this ? "this" : bad->name;
     if (v->kind == CE_CLOSURE && lam == v->fn) {
         error_at(v->loc, "this lambda cannot be given to the new thread: it uses `%s` from the code around it\nnote: %s", name, why);
+    } else if (known && lam == known) {
+        error_at(v->loc, "`%s` cannot be given to the new thread: it is declared in a block and uses `%s` from the code around it\nnote: %s", v->var->name, name, why);
+        note_at(known->decl->loc, "`%s` is declared here", v->var->name);
     } else {
         error_at(v->loc, "%s cannot be given to the new thread: it may be a lambda that uses `%s` from the code around it\nnote: %s", what, name, why);
         if (lam->lambda) note_at(lam->lambda->loc, "a lambda of this type that uses `%s` is here", name);
@@ -1603,6 +1647,7 @@ static void check_spawn_reach(Spawn *sp) {
             else note_at(f->own_thread_loc, "Python code is run here");
             return;
         }
+        for (int i = 0; i < hidden_edges.len; i++) if (hidden_edges.data[i].from == f) reach(hidden_edges.data[i].to, f, &q);
         for (int i = 0; i < edges.len; i++) {
             Edge *e = &edges.data[i];
             if (e->from != f) continue;

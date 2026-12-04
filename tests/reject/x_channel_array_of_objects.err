@@ -1,0 +1,7 @@
+x_channel_array_of_objects.csafe:7:26: error: a `Channel` cannot carry `Counter[2]`
+  |
+7 |     fixed Channel[Counter[2]] pairs = Channel(1); // ERROR
+  |                          ^
+  = note: `Counter[2]` holds `Counter`, a class: an object stays with the thread that made it
+
+csafe: 1 error

@@ -1,0 +1,8 @@
+x_channel_with_condition.csafe:2:13: error: a type with a condition cannot hold a `Channel`, but `Busy` is `Channel[int]`
+  |
+2 | type Busy = Channel[int] where value.try_receive() != none; // ERROR
+  |             ^^^^^^^
+  = note: a condition is known to hold for as long as the value exists, and a `Channel` can be changed from elsewhere
+  = help: put the condition in an `invariant` of a class, or in a `requires` where the value is used
+
+csafe: 1 error

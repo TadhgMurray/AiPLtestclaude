@@ -1,0 +1,13 @@
+x_spawn_printable_global.csafe:14:15: error: the spawned code would use the global variable `unit`, which is not `fixed`
+   |
+14 |     fixed t = spawn show([Money { cents: 5 }]); // ERROR
+   |               ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   = note: `show` calls `Money.to_text`, which uses `unit`
+   = note: a global that can change belongs to the first thread: two threads could use it at the same moment
+   = help: give the value as an argument, or share it through a `Mutex`, an `Atomic` or a `Channel`
+x_spawn_printable_global.csafe:8:41: note: `unit` is used here
+  |
+8 |     string to_text() { return "{cents} {unit}"; }
+  |                                         ^^^^
+
+csafe: 1 error

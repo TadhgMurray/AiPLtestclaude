@@ -1040,6 +1040,14 @@ static void check_using(FnCtx *ctx, Stmt *s) {
         FnCtx *owner = NULL;
         CVar *v = lookup_local(ctx, d->name, &owner);
         if (!v || owner != ctx || !v->type || v->type->kind == TY_ERROR) continue;
+        if (v->type->kind == TY_CHANNEL || v->type->kind == TY_TASK) {
+            // (closing a channel is a message to its receivers, which one sender gives when it knows it is the last)
+            if (v->type->kind == TY_CHANNEL)
+                error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nnote: a `Channel` is not `Closable`: closing it tells the receivers that no more values will come, and only the last sender knows when that is\nhelp: call `%s.close()` after the last `send`", v->name, type_str(v->type), v->name);
+            else
+                error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nnote: a `Task` has nothing to close: `join()` waits for its result", v->name, type_str(v->type));
+            continue;
+        }
         if (!type_is_closable(v->type)) {
             error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nhelp: list `Closable` after the type's name and give it a method `void close()`", v->name, type_str(v->type));
             continue;
@@ -1770,6 +1778,7 @@ void check_nested_func(FnCtx *ctx, Stmt *s) {
     vec_push(all_funcs, f);
     CVar *v = declare_local(ctx, d->name, f->ftype, d->loc, true, true);
     v->used = true;
+    v->nested_fn = f;
     CExpr *c = ce_new(CE_CLOSURE, f->ftype, d->loc);
     c->fn = f;
     c->nargs = nc.cap_init.len;

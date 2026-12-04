@@ -1,0 +1,9 @@
+// 13.7, 4.4.1: an array is a value, but what it holds decides whether it may cross: here, objects.
+class Counter {
+    int n = 0;
+}
+
+void main() {
+    fixed Channel[Counter[2]] pairs = Channel(1); // ERROR
+    print(pairs.try_receive() == none);
+}

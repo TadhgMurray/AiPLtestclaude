@@ -1,0 +1,7 @@
+// 13.7, 16: nor can a channel carry an open file to another thread.
+import fs;
+
+void main() {
+    fixed Channel[fs.File?] files = Channel(4); // ERROR
+    print(files.try_receive());
+}

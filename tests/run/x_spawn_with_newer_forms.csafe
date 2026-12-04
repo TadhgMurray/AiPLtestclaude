@@ -1,0 +1,129 @@
+// 13.6, 13.7: spawn and channels with arrays, types with a condition, a struct with operators,
+// functions declared in a block, lambdas, and `using`.
+type Index = int where value >= 0;
+type Word = string where len(value) > 0;
+
+struct Money : Ordered, Add, Printable {
+    int cents;
+
+    bool less(Money other) { return cents < other.cents; }
+    Money add(Money other) { return Money { cents: cents + other.cents }; }
+    string to_text() { return "{cents / 100}.{cents % 100 / 10}{cents % 10} EUR"; }
+}
+
+// a struct of the program that lists `Closable`: `using` closes the channel it sends on
+struct Sender : Closable {
+    Channel[int] out;
+
+    void send(int x) { out.send(x); }
+    void close() { out.close(); }
+}
+
+int total(int[4] xs) {
+    int s = 0;
+    for x in xs { s += x; }
+    return s;
+}
+
+float[3] scaled(float[3] v, float k) {
+    float[3] r = v;
+    for i in 0..3 { r[i] = v[i] * k; }
+    return r;
+}
+
+Index next(Index i) { return Index(i + 1); }
+
+void rows(Channel[int[3]] out) {
+    for i in 0..3 { out.send([i, i * 2, i * 3]); }
+    out.close();
+}
+
+void words(Channel[Word] out, string[] from) {
+    for w in from {
+        if (len(w) > 0) { out.send(Word(w)); }
+    }
+    out.close();
+}
+
+Money sum(Money[] ms) {
+    Money s = Money { cents: 0 };
+    for m in ms { s += m; }
+    return s;
+}
+
+Money cheapest(Money[] ms) { return sorted(ms)[0]; }
+
+// prints a list of Money: each one through its own `to_text`
+void show(Money[] ms) { print(ms); }
+
+void count_to(Channel[int] out, int n) {
+    using (Sender s = Sender { out: out }) {
+        for i in 1..n + 1 {
+            if (i > 3) { return; }          // `using` closes the channel on this way out too
+            s.send(i);
+        }
+    }
+}
+
+void main() {
+    // arrays go by value, both ways
+    fixed int[4] a = [1, 2, 3, 4];
+    fixed t1 = spawn total(a);
+    print(t1.join());
+    fixed t2 = spawn scaled([1.0, 2.0, 3.0], 0.5);
+    print(t2.join());
+    fixed rch = Channel[int[3]](1);
+    spawn rows(rch);
+    for r in rch { print(r); }
+
+    // a value of a type with a condition keeps its type through spawn and channels
+    fixed Index i = Index(4);
+    fixed Task[Index] t3 = spawn next(i);
+    fixed Index j = t3.join();
+    print(j + 1);
+    fixed Channel[Word] wch = Channel(2);
+    spawn words(wch, ["one", "", "three"]);
+    for w in wch { print("{w}: {len(w)}"); }
+    fixed Channel[Index] ich = Channel(2);
+    ich.send(Index(7));
+    ich.close();
+    fixed Index? got = ich.receive();
+    print(got);
+    print(ich.receive());
+
+    // a struct with operators: `+`, sorting and printing call its methods on the other thread
+    fixed m = Money { cents: 250 };
+    fixed t4 = spawn sum([m, m, Money { cents: 99 }]);
+    print(t4.join());
+    fixed t5 = spawn cheapest([m, Money { cents: 5 }, Money { cents: 120 }]);
+    print(t5.join());
+    fixed t6 = spawn show([m, Money { cents: 1 }]);
+    t6.join();
+    fixed Channel[Money] mch = Channel(1);
+    mch.send(m + m);
+    print(mch.receive());
+
+    // a function declared in a block, and a lambda: each takes its own copy of what it uses
+    int base = 10;
+    string[] names = ["a", "b"];
+    int add_base(int x) { return x + base; }
+    int count() { return len(names); }
+    fixed times = (int x) => x * base;
+    base = 1000;                            // the copies were taken before this
+    names.push("c");
+    fixed t7 = spawn add_base(5);
+    fixed t8 = spawn times(3);
+    fixed t9 = spawn count();
+    print([t7.join(), t8.join(), t9.join()]);
+    print([add_base(5), times(3), count()]);
+
+    // spawn inside `using`, and `using` inside the spawned code
+    fixed cch = Channel[int](8);
+    using (Sender s = Sender { out: Channel(1) }) {
+        fixed t10 = spawn count_to(cch, 10);
+        int n = 0;
+        for x in cch { n += x; }
+        t10.join();
+        print(n);
+    }
+}

@@ -1,0 +1,7 @@
+x_channel_of_files.csafe:5:26: error: a `Channel` cannot carry `File?`
+  |
+5 |     fixed Channel[fs.File?] files = Channel(4); // ERROR
+  |                          ^
+  = note: `File?` holds `File`, a class: an object stays with the thread that made it
+
+csafe: 1 error

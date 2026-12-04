@@ -1,0 +1,8 @@
+// 13.6, 8.9: a task has nothing to close.
+int one() { return 1; }
+
+void main() {
+    using (Task[int] t = spawn one()) { // ERROR
+        print(t.join());
+    }
+}
