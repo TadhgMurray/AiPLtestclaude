@@ -1,6 +1,6 @@
 // 5.8 and 11.8: the `requires` of `get` is the obligation of `m[k]`. Where it cannot be proved it is tested,
 // and the report of the stop shows the values and the `m[k]` it was reached from, also without `--trace`.
-struct Shelf : Indexed {
+struct Shelf {
     string[] titles;
     int first;                  // the number of the first place on the shelf
 

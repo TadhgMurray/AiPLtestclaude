@@ -1,13 +1,13 @@
 // 16: sorting by a key. `sort_by` sorts a list in place and `sorted_by` gives a new one; both
 // are stable, so elements with equal keys keep their order. `min_by` and `max_by` give the first
 // element whose key is the least or the largest. The key is any type with an order, also one of
-// the program's own that lists `Ordered`, and is worked out once for each element.
+// the program's own with `bool less(T other)`, and is worked out once for each element.
 struct Person {
     string name;
     int age;
 }
 
-struct Version : Ordered, Printable {
+struct Version {
     int major;
     int minor;
 

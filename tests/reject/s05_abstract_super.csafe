@@ -1,0 +1,14 @@
+// Breaks 5.4: `super.m()` cannot call a method that has no body.
+class Shape {
+    float area();
+}
+
+class Square : Shape {
+    float side;
+    override float area() { return side * side + super.area(); } // ERROR
+}
+
+int main() {
+    print(Square{side: 1.0}.area());
+    return 0;
+}

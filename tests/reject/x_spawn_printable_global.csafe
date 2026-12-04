@@ -2,7 +2,7 @@
 // The spawned code would reach a global that can change through it.
 string unit = "cents";
 
-struct Money : Printable {
+struct Money {
     int cents;
 
     string to_text() { return "{cents} {unit}"; }

@@ -41,7 +41,7 @@ Process or string start(string program, string[] args = []) {
 // `wait` and `close` both end its input and wait for it to end; output that was not read
 // by then is thrown away, so that a program with more to say cannot hold this one up.
 // Every method except `close` requires that neither has happened yet.
-class Process : Closable {
+class Process {
     private int open = 1;            // 1 until it has been waited for, then 0
     private int pid;                 // the system's number for the process
     private fs.File input;

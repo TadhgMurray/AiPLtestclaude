@@ -1,0 +1,8 @@
+// Breaks 5.4: there are no interfaces; the message says what to write instead.
+interface Shape { // ERROR
+    float area();
+}
+
+int main() {
+    return 0;
+}

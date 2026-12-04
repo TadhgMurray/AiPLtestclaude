@@ -2,7 +2,7 @@ import geometry;
 import geometry as geo;
 import dist, Point, Shape from geometry;
 
-interface Animal {
+class Animal {
     string name();
     string speak(int times);
 }
@@ -10,8 +10,8 @@ interface Animal {
 class Dog : Animal {
     fixed string id;
     Dog(string who) { id = who; }
-    string name() { return id; }
-    string speak(int times) { return repeat("woof", times); }
+    override string name() { return id; }
+    override string speak(int times) { return repeat("woof", times); }
     string describe() { return "{name()} says {speak(2)}"; }
 }
 

@@ -199,13 +199,18 @@ bool type_is_ordered(Type *t) {
         for (int i = 0; i < t->nargs; i++) if (!type_is_ordered(t->args[i])) return false;
         return true;
     case TY_LIST: case TY_ARRAY: return type_is_ordered(t->elem);
-    case TY_STRUCT: case TY_CLASS: case TY_ENUM: return type_provides(t, BI_ORDERED);
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: return bi_func(t, BI_ORDERED, false) != NULL;
     default: return type_is_number(t);
     }
 }
 
-// ---------------------------------------------------------------- built-in interfaces
+// ---------------------------------------------------------------- built-in abilities
 
+// A struct, class or datatype takes part in an operator or a built-in use by having the
+// method that goes with it (SPEC 5.8): `less` gives `<`, `add` gives `+`, `to_text` is its
+// text. Nothing is listed. The name is what counts: a method with the name but not the form
+// is an error where the operator is used, and not before (a method named `add` may be meant
+// for something else).
 static const struct { const char *name, *method; } bi_tab[BI_COUNT] = {
     { "Ordered", "less" }, { "Add", "add" }, { "Sub", "sub" }, { "Mul", "mul" }, { "Div", "div" }, { "Rem", "rem" },
     { "Neg", "neg" }, { "Indexed", "get" }, { "Iterable", "items" }, { "Sized", "len" }, { "Container", "contains" },
@@ -232,7 +237,8 @@ int bi_of_operator(int tok) {
 
 bool type_is_user(Type *t) { return t->kind == TY_STRUCT || t->kind == TY_CLASS || t->kind == TY_ENUM; }
 
-bool type_provides(Type *t, int bi) { return type_is_user(t) && (type_info(t)->builtins & 1u << bi); }
+// Has the type (or, for a class, a class it extends) a method with the name the ability goes by?
+bool type_provides(Type *t, int bi) { return type_is_user(t) && find_method(t, intern(bi_tab[bi].method)) != NULL; }
 
 const char *bi_form(Type *t, int bi) {
     const char *n = type_str(t);
@@ -248,146 +254,174 @@ const char *bi_form(Type *t, int bi) {
     }
 }
 
+static const char *params_text(int n) {
+    return n == 0 ? "it takes no parameter" : n == 1 ? "it takes one parameter" : xfmt("it takes %d parameters", n);
+}
+
+// The method a type has for an ability, when it has the form the ability needs. Otherwise
+// NULL, and *why says what is wrong with it ("" when the type has no such method).
+static Func *bi_check(Type *t, int bi, const char **why) {
+    *why = "";
+    if (!type_is_user(t)) return NULL;
+    Method *m = find_method(t, intern(bi_tab[bi].method));
+    if (!m) return NULL;
+    if (m->decl->is_private) { *why = "it is `private`"; return NULL; }
+    if (m->decl->ntparams) { *why = "it has type placeholders of its own"; return NULL; }
+    Func *f = m->impl ? m->impl : method_instance(m->owner, m->decl, NULL, 0);
+    for (int i = 0; i < f->nparams; i++) if (f->params[i]->is_ref) { *why = "it has a `ref` parameter"; return NULL; }
+    int np = f->nparams;
+    Type *p0 = np ? f->params[0]->type : NULL;
+    switch (bi) {
+    case BI_ORDERED:
+        if (np != 1) *why = params_text(np);
+        else if (f->ret != t_bool) *why = xfmt("it gives `%s`, not `bool`", type_str(f->ret));
+        else if (!(p0 == t || (t->kind == TY_CLASS && p0->kind == TY_CLASS && class_is_subclass(t, p0))))
+            *why = xfmt("it takes %s, not %s", a_type(p0), a_type(t));
+        break;
+    case BI_NEG:
+        if (np != 0) *why = params_text(np);
+        else if (f->ret != t) *why = xfmt("it gives %s, not %s", a_type(f->ret), a_type(t));
+        break;
+    case BI_INDEXED: case BI_CONTAINER: case BI_ADD: case BI_SUB: case BI_MUL: case BI_DIV: case BI_REM:
+        if (np != 1) *why = params_text(np);
+        else if (f->ret == t_void) *why = "it gives nothing (`void`)";
+        else if (bi == BI_CONTAINER && f->ret != t_bool) *why = xfmt("it gives `%s`, not `bool`", type_str(f->ret));
+        break;
+    case BI_ITERABLE:
+        if (np != 0) *why = params_text(np);
+        else if (f->ret->kind != TY_STREAM) *why = xfmt("it gives `%s`, not a `seq`", type_str(f->ret));
+        break;
+    case BI_SIZED:
+        if (np != 0) *why = params_text(np);
+        else if (f->ret != t_int) *why = xfmt("it gives `%s`, not `int`", type_str(f->ret));
+        break;
+    case BI_PRINTABLE:
+        if (np != 0) *why = params_text(np);
+        else if (f->ret != t_string) *why = xfmt("it gives `%s`, not `string`", type_str(f->ret));
+        break;
+    }
+    return **why ? NULL : f;
+}
+
+// `set`, which `x[key] = value` calls, fits the `get` of the type.
+static Func *bi_check_set(Type *t, Func *get, const char **why) {
+    *why = "";
+    Method *sm = find_method(t, intern("set"));
+    if (!sm) return NULL;
+    Func *sf = sm->decl->ntparams ? NULL : sm->impl ? sm->impl : method_instance(sm->owner, sm->decl, NULL, 0);
+    if (!sf || sm->decl->is_private) *why = sf ? "it is `private`" : "it has type placeholders of its own";
+    else if (sf->nparams != 2) *why = params_text(sf->nparams);
+    else if (sf->ret != t_void) *why = xfmt("it gives `%s`, not nothing (`void`)", type_str(sf->ret));
+    else if (sf->params[0]->is_ref || sf->params[1]->is_ref) *why = "it has a `ref` parameter";
+    else if (sf->params[0]->type != get->params[0]->type) *why = xfmt("its key is %s where `get` takes %s", a_type(sf->params[0]->type), a_type(get->params[0]->type));
+    else if (sf->params[1]->type != get->ret) *why = xfmt("its value is %s where `get` gives %s", a_type(sf->params[1]->type), a_type(get->ret));
+    return **why ? NULL : sf;
+}
+
 Func *bi_func(Type *t, int bi, bool setter) {
-    if (!type_provides(t, bi)) return NULL;
-    Method *m = find_method(t, intern(setter ? "set" : bi_tab[bi].method));
-    if (!m || m->decl->ntparams) return NULL;
-    return m->impl ? m->impl : method_instance(m->owner, m->decl, NULL, 0);
+    const char *why;
+    Func *f = bi_check(t, bi, &why);
+    if (!f || !setter) return f;
+    return bi_check_set(t, f, &why);
+}
+
+// What an ability gives, as said in a message.
+const char *bi_use_text(int bi) {
+    switch (bi) {
+    case BI_ORDERED: return "`<`";
+    case BI_NEG: return "`-` in front of a value";
+    case BI_INDEXED: return "`x[key]`";
+    case BI_ITERABLE: return "`for ... in`";
+    case BI_SIZED: return "`len(...)`";
+    case BI_CONTAINER: return "`in`";
+    case BI_PRINTABLE: return "the text";
+    case BI_ADD: return "`+`";
+    case BI_SUB: return "`-`";
+    case BI_MUL: return "`*`";
+    case BI_DIV: return "`/`";
+    default: return "`%`";
+    }
+}
+
+// The method of `t` for the ability, used at `loc`. A method with the name but not the form
+// is an error here, which shows the form needed; NULL then.
+Func *bi_use(Type *t, int bi, Loc loc) {
+    const char *why;
+    Func *f = bi_check(t, bi, &why);
+    if (f || !*why) return f;
+    Method *m = find_method(t, intern(bi_tab[bi].method));
+    error_at(loc, "%s of %s is its method `%s`, but %s\nhelp: write it as `%s`%s", bi_use_text(bi), a_type(t), bi_tab[bi].method, why, bi_form(t, bi),
+             bi >= BI_ADD && bi <= BI_REM ? xfmt(" (the parameter and the result may have other types than `%s`)", type_str(t)) : "");
+    if (m) note_at(m->decl->loc, "`%s` is declared here", bi_tab[bi].method);
+    return NULL;
+}
+
+// The same for `set`, which `x[key] = value` calls: NULL with an error when the type has a
+// `set` that does not fit its `get`, and NULL without one when it has none.
+Func *bi_use_set(Type *t, Func *get, Loc loc) {
+    const char *why;
+    Func *f = bi_check_set(t, get, &why);
+    if (f || !*why) return f;
+    error_at(loc, "`x[key] = value` on %s is its method `set`, but %s\nnote: `x[key] = value` is `x.set(key, value)`, with the key and the value that `get` has\nhelp: write it as `void set(%s key, %s value)`",
+             a_type(t), why, type_str(get->params[0]->type), type_str(get->ret));
+    note_at(find_method(t, intern("set"))->decl->loc, "`set` is declared here");
+    return NULL;
 }
 
 // What to say to someone who used `gives` (an operator, `for`, `len`) on a type of the
-// program that does not provide the interface behind it.
+// program that does not have the method behind it.
 const char *bi_hint(Type *t, int bi, const char *gives) {
     if (!type_is_user(t) || type_is_or(t)) return "";
-    const char *kind = t->kind == TY_STRUCT ? "struct" : t->kind == TY_CLASS ? "class" : "datatype";
-    if (find_method(t, intern(bi_tab[bi].method)))
-        return xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s` and it gives %s",
-                    t->decl->name, bi_tab[bi].method, bi_tab[bi].name, kind, t->decl->name, bi_tab[bi].name, gives);
-    return xfmt("\nhelp: a type gives %s by listing `%s` and having the method `%s`", gives, bi_tab[bi].name, bi_form(t, bi));
+    return xfmt("\nhelp: a type has %s by having the method `%s`", gives, bi_form(t, bi));
 }
 
-// Is `te`, written after the `:` of a type, one of the built-in interfaces? A type of the
-// program with the same name comes first. (BI_COUNT: `Equal` or `Hashable`, which are not listed.)
-static int builtin_super(TypeDecl *d, TypeExpr *te) {
-    if (te->kind != TE_NAME || te->tok || te->qual) return -1;
-    int bi = builtin_iface(te->name);
-    if (bi < 0 && strcmp(te->name, "Equal") != 0 && strcmp(te->name, "Hashable") != 0) return -1;
-    Sym *s = mod_lookup(d->module, te->name);
-    if (s && s->kind == SYM_TYPE) return -1;
-    return bi < 0 ? BI_COUNT : bi;
+// `struct Point : Add, Printable`: what to write instead of a name after `:` that is not a
+// parent class. (Abilities are not listed, and there are no interfaces.)
+static const char *listed_help(TypeDecl *d, const char *name) {
+    const char *t = d->name;
+    int bi = builtin_iface(name);
+    if (bi >= 0) {
+        const char *form = bi == BI_INDEXED ? "V get(K key)" : bi == BI_ITERABLE ? "seq[T] items()" : bi == BI_CONTAINER ? "bool contains(T x)" :
+                           bi == BI_ORDERED ? xfmt("bool less(%s other)", t) : bi == BI_NEG ? xfmt("%s neg()", t) : bi == BI_SIZED ? "int len()" :
+                           bi == BI_PRINTABLE ? "string to_text()" : xfmt("%s %s(%s other)", t, bi_tab[bi].method, t);
+        if (bi == BI_PRINTABLE) return xfmt("`%s` is printed by its method `%s` when it has one", t, form);
+        return xfmt("`%s` has %s by having the method `%s`", t, bi_use_text(bi), form);
+    }
+    if (strcmp(name, "Closable") == 0) return xfmt("`using` takes a `%s` when it has the method `void close()`", t);
+    if (strcmp(name, "Equal") == 0 || strcmp(name, "Hashable") == 0) return "`==` and use as a map key come by themselves";
+    return NULL;
 }
 
-// The built-in interfaces a declaration lists. Done before its fields are resolved, so that
-// a field whose type asks `T: Ordered` of this very type finds the answer.
-static void list_builtins(TypeDecl *d, TypeInfo *ti) {
-    for (int i = 0; i < d->nsupers; i++) {
+// The names after the `:` of a type from `from` on. Only a class has one there: the class it
+// extends. A name of a built-in interface of before is an error that says what to write now.
+static void check_listed(TypeDecl *d, int from) {
+    if (d->nsupers <= from) return;
+    const char *kind = d->kind == D_STRUCT ? "a struct" : d->kind == D_CLASS ? "a class" : "a datatype";
+    SB names = {0}, helps = {0};
+    for (int i = from; i < d->nsupers; i++) {
         TypeExpr *te = d->supers[i];
-        int bi = builtin_super(d, te);
-        if (bi < 0) continue;
-        if (bi == BI_COUNT) error_at(te->loc, "`%s` is not listed: every type that can provide it does so by itself", te->name);
-        else if (te->nargs) {
-            error_at(te->loc, "`%s` does not take type arguments\nnote: the types are those of the method `%s`", te->name, bi_tab[bi].method);
-            ti->own_builtins |= 1u << bi;
-        } else if (ti->own_builtins & 1u << bi) error_at(te->loc, "`%s` is listed twice", te->name);
-        else ti->own_builtins |= 1u << bi;
+        const char *n = te->kind == TE_NAME && te->name ? te->name : "...";
+        sb_printf(&names, "%s%s", i > from ? ", " : "", n);
+        const char *h = listed_help(d, n);
+        if (h) sb_printf(&helps, "\nhelp: %s", h);
     }
-    ti->builtins = ti->own_builtins;
+    TypeExpr *first = d->supers[from];
+    if (from > 0)
+        error_at(first->loc, "a class extends at most one class, and lists nothing else after it%s\nhelp: remove `, %s`", sb_str(&helps), sb_str(&names));
+    else
+        error_at(first->loc, "%s lists nothing after its name%s\nhelp: remove `: %s`%s", kind, sb_str(&helps), sb_str(&names),
+                 d->kind == D_CLASS ? "" : "\nnote: a class has the class it extends after `:`; a struct and a datatype have nothing there");
 }
 
-static void drop_builtin(TypeInfo *ti, int bi) {
-    ti->builtins &= ~(1u << bi);
-    ti->own_builtins &= ~(1u << bi);
-    ti->bad_builtins |= 1u << bi;
-}
-
-// The type lists the interface, but with a mistake that was reported where the type is declared.
-// A use of the operator then has nothing to add.
-bool bi_broken(Type *t, int bi) {
-    return type_is_user(t) && (type_info(t)->bad_builtins & 1u << bi) != 0;
-}
-
-// A type that lists a built-in interface has the method it stands for, in the form it needs.
-static void check_builtin_conformance(Type *t, TypeInfo *ti) {
-    TypeDecl *d = t->decl;
-    for (int bi = 0; bi < BI_COUNT; bi++) {
-        if (!(ti->own_builtins & 1u << bi)) continue;
-        const char *mn = intern(bi_tab[bi].method);
-        Method *m = find_method(t, mn);
-        if (!m) {
-            Loc at = d->loc;
-            for (int i = 0; i < d->nsupers; i++) if (builtin_super(d, d->supers[i]) == bi) at = d->supers[i]->loc;
-            error_at(at, "`%s` lists `%s` but has no method `%s`\nhelp: add `%s`", d->name, bi_tab[bi].name, mn, bi_form(t, bi));
-            drop_builtin(ti, bi);
-            continue;
-        }
-        Func *f = m->decl->ntparams ? NULL : m->impl ? m->impl : method_instance(m->owner, m->decl, NULL, 0);
-        bool ok = f && !m->decl->is_private;
-        for (int i = 0; ok && i < f->nparams; i++) if (f->params[i]->is_ref) ok = false;
-        if (ok) {
-            int np = f->nparams;
-            Type *p0 = np ? f->params[0]->type : NULL;
-            switch (bi) {
-            case BI_ORDERED: ok = np == 1 && f->ret == t_bool && (p0 == t || (t->kind == TY_CLASS && p0->kind == TY_CLASS && class_is_subclass(t, p0))); break;
-            case BI_NEG: ok = np == 0 && f->ret == t; break;
-            case BI_INDEXED: ok = np == 1 && f->ret != t_void; break;
-            case BI_ITERABLE: ok = np == 0 && f->ret->kind == TY_STREAM; break;
-            case BI_SIZED: ok = np == 0 && f->ret == t_int; break;
-            case BI_CONTAINER: ok = np == 1 && f->ret == t_bool; break;
-            case BI_PRINTABLE: ok = np == 0 && f->ret == t_string; break;
-            default: ok = np == 1 && f->ret != t_void; break;
-            }
-        }
-        if (!ok) {
-            error_at(m->decl->loc, "the method `%s` of `%s` does not have the form that `%s` needs\nhelp: write it as `%s`%s", mn, d->name, bi_tab[bi].name, bi_form(t, bi),
-                     bi >= BI_ADD && bi <= BI_REM ? xfmt(" (the parameter and the result may have other types than `%s`)", type_str(t)) :
-                     m->decl->is_private ? ", and not `private`" : "");
-            drop_builtin(ti, bi);
-            continue;
-        }
-        if (bi == BI_INDEXED) {
-            Method *sm = find_method(t, intern("set"));
-            Func *sf = !sm || sm->decl->ntparams ? NULL : sm->impl ? sm->impl : method_instance(sm->owner, sm->decl, NULL, 0);
-            if (sm && !(sf && !sm->decl->is_private && sf->nparams == 2 && sf->ret == t_void && sf->params[0]->type == f->params[0]->type &&
-                        sf->params[1]->type == f->ret && !sf->params[0]->is_ref && !sf->params[1]->is_ref)) {
-                error_at(sm->decl->loc, "the method `set` of `%s` does not fit its `get`\nnote: `x[key] = value` is `x.set(key, value)`, with the key and the value that `get` has\nhelp: write it as `void set(%s key, %s value)`",
-                         d->name, type_str(f->params[0]->type), type_str(f->ret));
-                drop_builtin(ti, bi);
-            }
-        }
-    }
-    // printing and ordering reach the type also from inside the run-time library (a list of them
-    // is printed, two tuples of them are compared): through these two functions of the library
-    FuncDecl *of = prelude_func("__order"), *tf = prelude_func("__text");
-    if (type_has_param(t)) return;
-    if ((ti->builtins & 1u << BI_ORDERED) && of) ti->order_fn = func_instance(of, &t, 1);
-    if ((ti->builtins & 1u << BI_PRINTABLE) && tf) ti->text_fn = func_instance(tf, &t, 1);
-}
-
-// Does `arg` provide the built-in interface when it is asked of a placeholder (`where T: Add`)?
-// The built-in types provide what their operators give; a type of the program must list it,
-// and for the arithmetic ones in the form `T add(T other)`.
+// Is `arg` ordered or printable when a placeholder is asked for it (`where T: Ordered`)? The
+// built-in types are what their operators give; a type of the program has the method.
 static bool bound_holds(Type *arg, int bi, const char **why) {
     *why = "";
     if (type_is_user(arg)) {
-        if (bi_broken(arg, bi)) return true;
-        if (!type_provides(arg, bi)) {
-            const char *kind = arg->kind == TY_STRUCT ? "struct" : arg->kind == TY_CLASS ? "class" : "datatype";
-            if (type_is_or(arg)) return false;          // the library's: nothing can be listed on it
-            if (find_method(arg, intern(bi_tab[bi].method)))
-                *why = xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s`", arg->decl->name, bi_tab[bi].method, bi_tab[bi].name,
-                            kind, arg->decl->name, bi_tab[bi].name);
-            else
-                *why = xfmt("\nhelp: write `%s %s : %s` and give it the method `%s`", kind, arg->decl->name, bi_tab[bi].name, bi_form(arg, bi));
-            return false;
-        }
-        if (bi >= BI_ADD && bi <= BI_NEG) {
-            Func *f = bi_func(arg, bi, false);
-            if (!f || f->ret != arg || (f->nparams && f->params[0]->type != arg)) {
-                *why = xfmt("\nnote: asked of a placeholder, `%s` means `%s`", bi_tab[bi].name, bi_form(arg, bi));
-                return false;
-            }
-        }
-        return true;
+        if (type_is_or(arg)) return false;
+        if (bi_func(arg, bi, false)) return true;
+        *why = xfmt("\nhelp: give `%s` the method `%s`", arg->decl->name, bi_form(arg, bi));
+        return false;
     }
     switch (bi) {
     case BI_ORDERED: return type_is_ordered(arg);
@@ -407,30 +441,12 @@ bool class_is_subclass(Type *sub, Type *sup) {
     return false;
 }
 
-bool type_implements(Type *t, Type *iface) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_ENUM) return false;
-    TypeInfo *ti = type_info(t);
-    for (int i = 0; i < ti->nifaces; i++) if (ti->ifaces[i] == iface) return true;
-    return false;
-}
-
 bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what) {
     if (!constraint || arg->kind == TY_ERROR || type_has_param(arg)) return true;
-    bool ok;
+    bool ok = true;
     const char *why = "";
-    Sym *s = mod_lookup(m, constraint);
-    bool own = s && s->kind == SYM_TYPE;            // a type of the program with this name comes before the built-in one
-    if (!own && builtin_iface(constraint) >= 0) ok = bound_holds(arg, builtin_iface(constraint), &why);
-    else if (!own && strcmp(constraint, "Hashable") == 0) ok = type_is_hashable(arg);
-    else if (!own && strcmp(constraint, "Equal") == 0) ok = true;
-    else {
-        if (!s || s->kind != SYM_TYPE || s->type->kind != D_INTERFACE) {
-            error_at(loc, "`%s` is not an interface", constraint);
-            return false;
-        }
-        if (s->type->ntparams) { error_at(loc, "a generic interface cannot be used as a requirement here"); return false; }
-        ok = type_implements(arg, type_nominal(s->type, NULL, 0));
-    }
+    if (builtin_iface(constraint) >= 0) ok = bound_holds(arg, builtin_iface(constraint), &why);
+    else if (strcmp(constraint, "Hashable") == 0) ok = type_is_hashable(arg);
     if (!ok) error_at(loc, "%s must provide `%s`, but `%s` does not%s", what, constraint, type_str(arg), why);
     return ok;
 }
@@ -593,7 +609,6 @@ static const char *cond_base_bad(Type *t, int depth) {
     if (depth > 40) return NULL;
     switch (t->kind) {
     case TY_CLASS: return "a class";
-    case TY_INTERFACE: return "an interface";
     case TY_FUNC: return "a function";
     case TY_STREAM: return "a `seq`";
     case TY_MUTEX: return "a `Mutex`";
@@ -965,7 +980,7 @@ TBind *type_tbinds(Type *t, TBind *next) {
 TBind *func_tbinds(Func *f) {
     TBind *tb = NULL;
     if (f->is_lambda && f->outer) return func_tbinds(f->outer);
-    if (f->owner) tb = type_tbinds(f->from_iface ? f->from_iface : f->owner, NULL);
+    if (f->owner) tb = type_tbinds(f->owner, NULL);
     if (f->decl) {
         for (int i = f->decl->ntparams - 1; i >= 0; i--) {
             TBind *b = xalloc(sizeof *b);
@@ -1098,10 +1113,6 @@ Func *method_instance(Type *owner, FuncDecl *d, Type **targs, int n) {
     tv->da = -1;
     tv->cname = "v_this";
     f->this_var = tv;
-    if (d->owner && d->owner->kind == D_INTERFACE && owner->decl != d->owner) {
-        TypeInfo *ti = type_info(owner);
-        for (int i = 0; i < ti->nifaces; i++) if (ti->ifaces[i]->decl == d->owner) f->from_iface = ti->ifaces[i];
-    }
     fill_signature(f);
     vec_push(all_funcs, f);
     vec_push(worklist, f);
@@ -1147,7 +1158,7 @@ void ensure_checked(Func *f) {
 // ---------------------------------------------------------------- declared types
 
 Method *find_method(Type *t, const char *name) {
-    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_INTERFACE && t->kind != TY_ENUM) return NULL;
+    if (t->kind != TY_STRUCT && t->kind != TY_CLASS && t->kind != TY_ENUM) return NULL;
     TypeInfo *ti = type_info(t);
     for (int i = 0; i < ti->nmethods; i++) if (ti->methods[i].name == name) return &ti->methods[i];
     return NULL;
@@ -1247,57 +1258,22 @@ static void check_value_cycle(Type *root, Type *t, int depth) {
     }
 }
 
-static void check_iface_conformance(Type *t, TypeInfo *ti) {
-    for (int i = 0; i < ti->nifaces; i++) {
-        Type *it = ti->ifaces[i];
-        TypeInfo *ii = type_info(it);
-        TBind *tb = type_tbinds(it, NULL);
-        for (int k = 0; k < ii->nmethods; k++) {
-            FuncDecl *sig = ii->methods[k].decl;
-            Method *m = find_method(t, sig->name);
-            if (!m || !m->impl) {
-                error_at(t->decl->loc, "`%s` says it provides `%s` but has no method `%s`", t->decl->name, type_str(it), sig->name);
-                note_at(sig->loc, "the interface lists `%s` here", sig->name);
-                continue;
-            }
-            bool ok = m->impl->nparams == sig->nparams && m->impl->ret == resolve_type(sig->module, tb, sig->ret);
-            for (int a = 0; ok && a < sig->nparams; a++)
-                if (m->impl->params[a]->type != resolve_type(sig->module, tb, sig->params[a].type) ||
-                    m->impl->params[a]->is_ref != sig->params[a].is_ref) ok = false;
-            if (!ok) {
-                error_at(m->decl->loc, "the method `%s` does not match the one listed in the interface `%s`\nhelp: it must take the same parameters and return the same type", sig->name, type_str(it));
-                note_at(sig->loc, "the interface lists it here");
-            }
-        }
-    }
+// The library's `__order` and `__text` for a type whose `less` or `to_text` has the form
+// of the ability: the run-time library reaches them through these, when it orders or prints
+// a value of the type inside another value (a list of them, a tuple).
+static void ability_fns(Type *t, TypeInfo *ti) {
+    FuncDecl *of = prelude_func("__order"), *tf = prelude_func("__text");
+    if (type_has_param(t)) return;
+    if (of && bi_func(t, BI_ORDERED, false)) ti->order_fn = func_instance(of, &t, 1);
+    if (tf && bi_func(t, BI_PRINTABLE, false)) ti->text_fn = func_instance(tf, &t, 1);
 }
 
-// Room for the methods of a type: its own, the ones it inherits and the ones its interfaces may give it.
-static Method *method_room(TypeInfo *ti, int n) {
-    for (int i = 0; i < ti->nifaces; i++) n += type_info(ti->ifaces[i])->nmethods;
-    return xalloc(sizeof(Method) * (size_t)(n + 1));
-}
-
-// A method with a body in an interface is given to each type that lists the interface and
-// does not have a method of that name (of its own or inherited). In a class it takes a place
-// in the method table, so that a subclass can override it.
-static void add_given_methods(Type *t, TypeInfo *ti, bool in_table) {
-    for (int i = 0; i < ti->nifaces; i++) {
-        TypeInfo *ii = type_info(ti->ifaces[i]);
-        for (int k = 0; k < ii->nmethods; k++) {
-            FuncDecl *g = ii->methods[k].decl;
-            if (g->is_sig) continue;
-            Method *have = NULL;
-            for (int j = 0; j < ti->nmethods; j++) if (ti->methods[j].name == g->name) have = &ti->methods[j];
-            if (have && have->decl != g && have->decl->owner && have->decl->owner->kind == D_INTERFACE && !have->decl->is_sig) {
-                error_at(t->decl->loc, "`%s` is given a method `%s` by both `%s` and `%s`\nhelp: write `%s` in `%s`",
-                         t->decl->name, g->name, have->decl->owner->name, g->owner->name, g->name, t->decl->name);
-                note_at(g->loc, "`%s` gives it here", g->owner->name);
-            }
-            if (have || find_field(t, g->name, NULL)) continue;
-            ti->methods[ti->nmethods++] = (Method){ g->name, g, t, in_table ? ti->nvtable++ : -1, NULL };
-        }
-    }
+// A method of a class declared with `;` instead of a body: each class that extends it and can
+// be made writes it. The first such method a class does not write, if any.
+static void note_abstract(TypeInfo *ti) {
+    ti->abstract = NULL;
+    for (int i = 0; i < ti->nmethods; i++)
+        if (ti->methods[i].decl->is_abstract) { ti->abstract = &ti->methods[i]; return; }
 }
 
 TypeInfo *type_info(Type *t) {
@@ -1309,9 +1285,9 @@ TypeInfo *type_info(Type *t) {
     TypeDecl *d = t->decl;
     TBind *tb = type_tbinds(t, NULL);
     bool concrete = !type_has_param(t);
-    if (type_is_user(t)) list_builtins(d, ti);
     switch (t->kind) {
     case TY_ENUM: {
+        if (concrete || d->ntparams == 0) check_listed(d, 0);
         ti->ncases = d->ncases;
         ti->cases = xalloc(sizeof(Case) * (size_t)(d->ncases + 1));
         for (int i = 0; i < d->ncases; i++) {
@@ -1327,85 +1303,47 @@ TypeInfo *type_info(Type *t) {
             if (cd->nfields) ti->has_payload = true;
             ti->cases[i] = c;
         }
-        // interfaces and methods, as for a struct
-        VEC(Type *) ifs = {0};
-        for (int i = 0; i < d->nsupers; i++) {
-            if (builtin_super(d, d->supers[i]) >= 0) continue;
-            Type *s = resolve_type(d->module, tb, d->supers[i]);
-            if (s->kind == TY_ERROR) continue;
-            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "a datatype can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
-            vec_push(ifs, s);
-        }
-        ti->ifaces = ifs.data;
-        ti->nifaces = ifs.len;
         ti->nmethods = d->nmethods;
-        ti->methods = method_room(ti, d->nmethods);
+        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
         for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
         check_method_names(t, ti);
-        add_given_methods(t, ti, false);
         ti->state = 2;
         if (concrete) {
             for (int i = 0; i < ti->nmethods; i++)
                 if (ti->methods[i].decl->ntparams == 0) ti->methods[i].impl = method_instance(t, ti->methods[i].decl, NULL, 0);
-            check_iface_conformance(t, ti);
-            check_builtin_conformance(t, ti);
+            ability_fns(t, ti);
         }
-        break;
-    }
-    case TY_INTERFACE: {
-        ti->nmethods = d->nmethods;
-        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
-        for (int i = 0; i < d->nmethods; i++) {
-            ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, i, NULL };
-            if (d->methods[i]->ntparams) error_at(d->methods[i]->loc, "a method listed in an interface cannot have its own type placeholders");
-        }
-        check_method_names(t, ti);
-        for (int i = 0; i < d->nsupers; i++)
-            if (builtin_super(d, d->supers[i]) >= 0)
-                error_at(d->supers[i]->loc, "an interface cannot list `%s`\nnote: a built-in interface is listed by the struct, class or datatype that has its method", d->supers[i]->name);
-        ti->state = 2;
         break;
     }
     case TY_STRUCT: {
+        if (concrete || d->ntparams == 0) check_listed(d, 0);
         resolve_fields(t, ti, NULL, 0);
-        VEC(Type *) ifs = {0};
-        for (int i = 0; i < d->nsupers; i++) {
-            if (builtin_super(d, d->supers[i]) >= 0) continue;
-            Type *s = resolve_type(d->module, tb, d->supers[i]);
-            if (s->kind == TY_ERROR) continue;
-            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "a struct can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
-            vec_push(ifs, s);
-        }
-        ti->ifaces = ifs.data;
-        ti->nifaces = ifs.len;
         ti->nmethods = d->nmethods;
-        ti->methods = method_room(ti, d->nmethods);
+        ti->methods = xalloc(sizeof(Method) * (size_t)(d->nmethods + 1));
         for (int i = 0; i < d->nmethods; i++) ti->methods[i] = (Method){ d->methods[i]->name, d->methods[i], t, -1, NULL };
         check_method_names(t, ti);
-        add_given_methods(t, ti, false);
         ti->state = 2;
         if (concrete) {
             check_value_cycle(t, t, 0);
             for (int i = 0; i < ti->nmethods; i++)
                 if (ti->methods[i].decl->ntparams == 0) ti->methods[i].impl = method_instance(t, ti->methods[i].decl, NULL, 0);
-            check_iface_conformance(t, ti);
-            check_builtin_conformance(t, ti);
+            ability_fns(t, ti);
         }
         break;
     }
     case TY_CLASS: {
         Type *parent = NULL;
-        VEC(Type *) ifs = {0};
-        for (int i = 0; i < d->nsupers; i++) {
-            if (builtin_super(d, d->supers[i]) >= 0) continue;
-            Type *s = resolve_type(d->module, tb, d->supers[i]);
-            if (s->kind == TY_ERROR) continue;
-            if (s->kind == TY_CLASS) {
-                if (i != 0) { error_at(d->supers[i]->loc, "a class has at most one parent class, and it is listed first"); continue; }
-                if (s == t) { error_at(d->supers[i]->loc, "a class cannot be its own parent"); continue; }
-                parent = s;
-            } else if (s->kind == TY_INTERFACE) vec_push(ifs, s);
-            else error_at(d->supers[i]->loc, "`%s` is neither a class nor an interface", type_str(s));
+        if (d->nsupers) {
+            TypeExpr *pe = d->supers[0];
+            bool listed = pe->kind == TE_NAME && !pe->tok && !pe->qual && pe->name && !pe->nargs && listed_help(d, pe->name) &&
+                          !(mod_lookup(d->module, pe->name) && mod_lookup(d->module, pe->name)->kind == SYM_TYPE);
+            Type *s = listed ? NULL : resolve_type(d->module, tb, pe);
+            if (listed) check_listed(d, 0);
+            else if (s->kind == TY_ERROR) {}
+            else if (s->kind != TY_CLASS) error_at(pe->loc, "a class extends a class, and `%s` is not one", type_str(s));
+            else if (s == t) error_at(pe->loc, "a class cannot be its own parent");
+            else parent = s;
+            if (!listed) check_listed(d, 1);
         }
         TypeInfo *pi = NULL;
         if (parent) {
@@ -1417,15 +1355,9 @@ TypeInfo *type_info(Type *t) {
             }
         }
         ti->parent = parent;
-        if (pi) ti->builtins |= pi->builtins;
         resolve_fields(t, ti, pi ? pi->fields : NULL, pi ? pi->nfields : 0);
-        VEC(Type *) all_ifs = {0};
-        if (pi) for (int i = 0; i < pi->nifaces; i++) vec_push(all_ifs, pi->ifaces[i]);
-        for (int i = 0; i < ifs.len; i++) vec_push(all_ifs, ifs.data[i]);
-        ti->ifaces = all_ifs.data;
-        ti->nifaces = all_ifs.len;
         int ninh = pi ? pi->nmethods : 0;
-        ti->methods = method_room(ti, ninh + d->nmethods);
+        ti->methods = xalloc(sizeof(Method) * (size_t)(ninh + d->nmethods + 1));
         for (int i = 0; i < ninh; i++) ti->methods[i] = pi->methods[i];
         ti->nmethods = ninh;
         ti->nvtable = pi ? pi->nvtable : 0;
@@ -1435,12 +1367,18 @@ TypeInfo *type_info(Type *t) {
             int found = -1;
             for (int k = 0; k < ninh; k++) if (ti->methods[k].name == m->name) found = k;
             if (found >= 0) {
+                bool abstract = ti->methods[found].decl->is_abstract;
                 if (!m->is_override) {
-                    error_at(m->loc, "`%s` replaces a method inherited from `%s`\nhelp: if that is meant, mark it `override`; if not, give it another name", m->name, type_str(ti->methods[found].owner));
+                    if (abstract)
+                        error_at(m->loc, "`%s` writes the method `%s` that `%s` declares without a body\nhelp: mark it `override`, as every method that replaces one of a parent class is", d->name, m->name, type_str(ti->methods[found].owner));
+                    else
+                        error_at(m->loc, "`%s` replaces a method inherited from `%s`\nhelp: if that is meant, mark it `override`; if not, give it another name", m->name, type_str(ti->methods[found].owner));
                     note_at(ti->methods[found].decl->loc, "the inherited method is declared here");
                 }
                 if (ti->methods[found].slot < 0)
                     error_at(m->loc, "the inherited method `%s` is private or generic and cannot be replaced", m->name);
+                if (m->is_abstract && !abstract)
+                    error_at(m->loc, "`%s` cannot take away the body of the method `%s` it inherits from `%s`", d->name, m->name, type_str(ti->methods[found].owner));
                 ti->methods[found].decl = m;
                 ti->methods[found].owner = t;
                 ti->methods[found].impl = NULL;
@@ -1454,7 +1392,7 @@ TypeInfo *type_info(Type *t) {
                 ti->methods[ti->nmethods++] = (Method){ m->name, m, t, slot, NULL };
             }
         }
-        add_given_methods(t, ti, true);
+        note_abstract(ti);
         ti->state = 2;
         if (parent) {
             VEC(Type *) subs = {0};
@@ -1489,8 +1427,7 @@ TypeInfo *type_info(Type *t) {
             ti->ctors = xalloc(sizeof(Func *) * (size_t)(d->nctors + 1));
             for (int i = 0; i < d->nctors; i++) ti->ctors[i] = method_instance(t, d->ctors[i], NULL, 0);
             if (d->nctors > 1) error_at(d->ctors[1]->loc, "a class can have only one constructor (there is no overloading)");
-            check_iface_conformance(t, ti);
-            check_builtin_conformance(t, ti);
+            ability_fns(t, ti);
         }
         break;
     }
@@ -1736,7 +1673,6 @@ static bool bound_known(Module *m, TParam *tp, int i) {
     for (int k = 0; k < i; k++)
         if (tp->bounds[k] == c) { error_at(loc, "`%s` is named twice in what `%s` must provide", c, tp->name); return false; }
     Sym *s = mod_lookup(m, c);
-    if (s && s->kind == SYM_TYPE && s->type->kind == D_INTERFACE) return true;
     if (!(s && s->kind == SYM_TYPE) && (builtin_iface(c) >= 0 || strcmp(c, "Hashable") == 0 || strcmp(c, "Equal") == 0)) return true;
     if (s && s->kind == SYM_TYPE) {
         error_at(loc, "`%s` is not an interface\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", c, tp->name);
@@ -1744,7 +1680,6 @@ static bool bound_known(Module *m, TParam *tp, int i) {
         near_start(c);
         near_try("Hashable"); near_try("Equal");
         for (int i = 0; i < BI_COUNT; i++) near_try(bi_tab[i].name);
-        for (int i = 0; i < m->ntypes; i++) if (m->types[i]->kind == D_INTERFACE) near_try(m->types[i]->name);
         const char *h = near_help();
         error_at(loc, "there is no interface named `%s`%s", c,
                  h[0] ? h : xfmt("\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", tp->name));
@@ -1770,8 +1705,8 @@ static const char *bounds_text(TParam *tp) {
 // implies, and what its `where` asks of them.
 static void settle_placeholders(FuncDecl *f) {
     if (f->foreign) return;
-    bool in_iface = f->owner && f->owner->kind == D_INTERFACE;
-    if (!f->listed && !f->is_ctor && !in_iface) {
+
+    if (!f->listed && !f->is_ctor) {
         TParamVec v = {0};
         implied_placeholders(f, f->ret, &v);
         for (int i = 0; i < f->nparams; i++) implied_placeholders(f, f->params[i].type, &v);

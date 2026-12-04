@@ -1,8 +1,8 @@
-x_channel_using.csafe:4:25: error: `using` closes what it declares, so `ch` must be of a type that provides `Closable`, but it is `Channel[int]`
+x_channel_using.csafe:4:25: error: `using` closes what it declares, but `ch` is a `Channel[int]`
   |
 4 |     using (Channel[int] ch = Channel(2)) { // ERROR
   |                         ^^
-  = note: a `Channel` is not `Closable`: closing it tells the receivers that no more values will come, and only the last sender knows when that is
+  = note: closing a channel tells the receivers that no more values will come, and only the last sender knows when that is
   = help: call `ch.close()` after the last `send`
 
 csafe: 1 error

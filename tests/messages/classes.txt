@@ -1,18 +1,8 @@
-classes.csafe:7:7: error: `Square` says it provides `HasArea` but has no method `label`
-  |
-7 | class Square : HasArea {
-  |       ^^^^^^
-classes.csafe:4:12: note: the interface lists `label` here
-  |
-4 |     string label(int width);
-  |            ^^^^^
-
-classes.csafe:15:12: error: the method `label` does not match the one listed in the interface `HasArea`
+classes.csafe:15:21: error: `label` must take the same parameters and return the same type as the method it overrides
    |
-15 |     string label() { return "disc"; }
-   |            ^^^^^
-   = help: it must take the same parameters and return the same type
-classes.csafe:4:12: note: the interface lists it here
+15 |     override string label() { return "disc"; }
+   |                     ^^^^^
+classes.csafe:4:12: note: the method it overrides is declared here
   |
 4 |     string label(int width);
   |            ^^^^^
@@ -61,4 +51,4 @@ classes.csafe:24:7: note: `Dog` is declared here
 24 | class Dog : Animal {
    |       ^^^
 
-csafe: 7 errors
+csafe: 6 errors

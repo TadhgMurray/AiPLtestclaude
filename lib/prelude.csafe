@@ -51,11 +51,6 @@ T or E optional_ok_or(T? x, E error) {
     return Ok(x);
 }
 
-// What `using (T name = ...) { ... }` closes on every way out of its block.
-interface Closable {
-    void close();
-}
-
 T min(T a, T b) where T: Ordered {
     if (b < a) { return b; }
     return a;
@@ -66,8 +61,8 @@ T max(T a, T b) where T: Ordered {
     return a;
 }
 
-// What the run-time library calls for a type of the program that provides `Ordered` or
-// `Printable`, where a value of it is ordered or printed inside another value. (The values are
+// What the run-time library calls for a type of the program that has `less` or
+// `to_text`, where a value of it is ordered or printed inside another value. (The values are
 // copied into variables so that a `less` or `to_text` that wrongly changes its own value is
 // reported where it is written, not here.)
 private int __order(T a, T b) where T: Ordered {

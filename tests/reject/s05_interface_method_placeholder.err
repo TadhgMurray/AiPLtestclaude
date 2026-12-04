@@ -1,6 +1,0 @@
-s05_interface_method_placeholder.csafe:3:9: error: a method listed in an interface cannot have its own type placeholders
-  |
-3 |     T[] take[T](int n); // ERROR
-  |         ^^^^
-
-csafe: 1 error

@@ -1,8 +1,12 @@
-s05_own_set_form.csafe:7:10: error: the method `set` of `Row` does not fit its `get`
+s05_own_set_form.csafe:15:8: error: `x[key] = value` on a `Row` is its method `set`, but its value is a `string` where `get` gives an `int`
+   |
+15 |     row[0] = 5; // ERROR
+   |     ~~~^~~
+   = note: `x[key] = value` is `x.set(key, value)`, with the key and the value that `get` has
+   = help: write it as `void set(int key, int value)`
+s05_own_set_form.csafe:7:10: note: `set` is declared here
   |
-7 |     void set(int i, string v) { // ERROR
+7 |     void set(int i, string v) {
   |          ^^^
-  = note: `x[key] = value` is `x.set(key, value)`, with the key and the value that `get` has
-  = help: write it as `void set(int key, int value)`
 
 csafe: 1 error

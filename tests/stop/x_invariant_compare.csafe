@@ -1,6 +1,6 @@
-// 11.3: `<=` on a class that lists `Ordered` runs its `less` method. A method that compares
+// 11.3: `<=` on a class with `bool less(T other)` runs that method. A method that compares
 // while its object's invariant is broken finds the invariant false on the way into `less`.
-class Gauge : Ordered {
+class Gauge {
     int n = 0;
     invariant n >= 0; // STOP
     bool less(Gauge other) { return n < other.n; }

@@ -1,5 +1,5 @@
 // Breaks 11.4 and 5.8: in a `strict` function the `requires` of `get` must be proved at each `m[k]`.
-struct Row : Indexed {
+struct Row {
     int[] cells;
     int get(int i) requires 0 <= i < len(cells) {
         return cells[i];

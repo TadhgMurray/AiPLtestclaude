@@ -2,7 +2,7 @@ x_trace_calls.csafe:13:21: stop: division of 10 by zero
    |
 13 |         return side / by; // STOP
    |                ~~~~~^~~~
-x_trace_calls.csafe:22:14: note: called from `through_interface`
+x_trace_calls.csafe:22:14: note: called from `through_parent`
    |
 22 |     return s.scaled(by);
    |            ~~^^^^^^~~~~

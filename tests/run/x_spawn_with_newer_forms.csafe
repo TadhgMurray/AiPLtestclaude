@@ -3,7 +3,7 @@
 type Index = int where value >= 0;
 type Word = string where len(value) > 0;
 
-struct Money : Ordered, Add, Printable {
+struct Money {
     int cents;
 
     bool less(Money other) { return cents < other.cents; }
@@ -11,8 +11,8 @@ struct Money : Ordered, Add, Printable {
     string to_text() { return "{cents / 100}.{cents % 100 / 10}{cents % 10} EUR"; }
 }
 
-// a struct of the program that lists `Closable`: `using` closes the channel it sends on
-struct Sender : Closable {
+// a struct of the program with `void close()`: `using` closes the channel it sends on
+struct Sender {
     Channel[int] out;
 
     void send(int x) { out.send(x); }

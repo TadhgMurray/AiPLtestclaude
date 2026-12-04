@@ -3,7 +3,7 @@
 static const char *kw_names[] = {
     "as", "assert", "bool", "break", "byte", "case", "char", "check", "class", "continue",
     "datatype", "decreases", "else", "ensures", "exists", "false", "fixed", "float", "for",
-    "forall", "give", "if", "import", "in", "int", "interface", "invariant", "is", "lock", "map", "none",
+    "forall", "give", "if", "import", "in", "int", "invariant", "is", "lock", "map", "none",
     "override", "parallel", "private", "ptr", "reduce", "ref", "requires", "return", "seq", "set",
     "spawn", "strict", "string", "struct", "super", "tail", "this", "true", "try", "using", "var",
     "void", "weak", "where", "while",

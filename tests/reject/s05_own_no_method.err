@@ -1,7 +1,7 @@
-s05_own_no_method.csafe:2:16: error: `Money` lists `Ordered` but has no method `less`
+s05_own_no_method.csafe:7:27: error: `<` cannot be used on `Money`: it has no order
   |
-2 | struct Money : Ordered { // ERROR
-  |                ^^^^^^^
-  = help: add `bool less(Money other)`
+7 |     print(Money{cents: 1} < Money{cents: 2}); // ERROR
+  |           ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~
+  = help: a type has `<`, `>`, `<=` and `>=` by having the method `bool less(Money other)`
 
 csafe: 1 error

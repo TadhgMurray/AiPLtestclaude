@@ -1,7 +1,7 @@
-// A local of a Closable type that nothing closes, returns, stores or passes on is warned about.
+// A local of a type with `void close()` that nothing closes, returns, stores or passes on is warned about.
 import fs;
 
-class Res : Closable {
+class Res {
     fixed string name;
     void use() { print("use {name}"); }
     void close() { print("close {name}"); }

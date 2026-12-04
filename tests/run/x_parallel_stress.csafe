@@ -6,7 +6,7 @@ datatype Tree {
     Fork(Tree left, Tree right)
 }
 
-interface Shape {
+class Shape {
     int sides();
 }
 
@@ -14,13 +14,13 @@ class Poly : Shape {
     int n;
     string name;
 
-    int sides() { return n + len(name); }
+    override int sides() { return n + len(name); }
 }
 
-struct Dot : Shape {
+class Dot : Shape {
     string name;
 
-    int sides() { return len(name); }
+    override int sides() { return len(name); }
 }
 
 class Node {

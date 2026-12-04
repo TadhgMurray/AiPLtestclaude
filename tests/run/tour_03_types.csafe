@@ -1,8 +1,8 @@
 //# Your own types
 //| Structs are plain values. Datatypes can carry data, and `case` takes them apart; the
 //| compiler checks that every possibility is covered. Classes are shared objects with
-//| constructors, methods and inheritance. Interfaces say what a type can do, and can
-//| give it methods written with what they list.
+//| constructors, methods and inheritance. A method declared with `;` in place of a body
+//| is written by each class that extends it, and a class that has one cannot be made.
 struct Point { float x; float y; }
 
 datatype Shape {
@@ -17,15 +17,15 @@ float area(Shape s) {
     | Empty => return 0.0;
 }
 
-interface Named {
+class Named {
     string name();
-    string label() { return "the {name()}"; }     // given to each type that lists `Named`
+    string label() { return "the {name()}"; }     // each class that extends `Named` has it
 }
 
 class Animal : Named {
     string kind;
     Animal(string k) { kind = k; }
-    string name() { return kind; }
+    override string name() { return kind; }
     string sound() { return "..."; }
 }
 

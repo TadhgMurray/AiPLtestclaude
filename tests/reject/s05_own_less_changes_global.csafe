@@ -1,7 +1,7 @@
 // Breaks 5.8: `less` is called from inside sorting and comparing, so it must not change anything.
 int comparisons = 0;
 
-struct Money : Ordered {
+struct Money {
     int cents;
     bool less(Money other) {
         comparisons += 1; // ERROR

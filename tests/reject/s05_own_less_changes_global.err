@@ -1,4 +1,4 @@
-s05_own_less_changes_global.csafe:7:9: error: `less` of `Money`, which lists `Ordered`, must not change anything, but this changes the global variable `comparisons`
+s05_own_less_changes_global.csafe:7:9: error: `less` of `Money` gives `<` and sorting, so it must not change anything, but this changes the global variable `comparisons`
   |
 7 |         comparisons += 1; // ERROR
   |         ^^^^^^^^^^^

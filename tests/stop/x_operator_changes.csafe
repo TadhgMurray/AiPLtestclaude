@@ -1,6 +1,6 @@
 // An operator on a class is a call of its method, which may change the object: what was
 // known about the object's fields before the operator is not known after it.
-class Slot : Add {
+class Slot {
     int n;
     Slot add(Slot other) { n = n - 5; return this; }
 }

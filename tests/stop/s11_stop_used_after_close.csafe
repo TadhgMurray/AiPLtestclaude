@@ -1,7 +1,7 @@
 // 11.1: using a resource after `close` is an ordinary obligation, the way the library's
 // File and Process state it: each method requires `open == 1`. Here the compiler cannot
 // show it for the last call, so it is tested when the program runs, and the program stops.
-class Ledger : Closable {
+class Ledger {
     private int open = 1;
     private int[] entries = [];
 

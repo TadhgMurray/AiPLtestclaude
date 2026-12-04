@@ -1,7 +1,11 @@
-s05_own_wrong_form.csafe:4:9: error: the method `less` of `Money` does not have the form that `Ordered` needs
+s05_own_wrong_form.csafe:10:27: error: `<` of a `Money` is its method `less`, but it gives `int`, not `bool`
+   |
+10 |     print(Money{cents: 1} < Money{cents: 2}); // ERROR
+   |           ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~
+   = help: write it as `bool less(Money other)`
+s05_own_wrong_form.csafe:4:9: note: `less` is declared here
   |
-4 |     int less(Money other) { // ERROR
+4 |     int less(Money other) {
   |         ^^^^
-  = help: write it as `bool less(Money other)`
 
 csafe: 1 error

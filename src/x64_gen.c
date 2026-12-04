@@ -5,7 +5,7 @@
 //
 // Code shape: every variable and temporary lives in a slot of the stack frame
 // (rbp-relative); scalar results travel in rax / xmm0; values bigger than a word
-// (tuples, structs, ranges, interface values, optionals held by value) live in
+// (tuples, structs, ranges, optionals held by value) live in
 // memory and are passed by pointer. Calls follow the System V convention for
 // scalars; a result bigger than a word is written through a hidden first pointer.
 #include "x64_gen.h"
@@ -387,7 +387,7 @@ static void release_rax(Type *t) {
     case TY_TASK: xcall(rt("csn_task_free")); break;
     case TY_CHANNEL: xcall(rt("csn_chan_free")); break;
     case TY_WEAK: xcall(rt("csn_weak_free")); break;
-    default: xcall(rt("csn_obj_free")); break;     // classes, interface objects
+    default: xcall(rt("csn_obj_free")); break;     // classes
     }
     bind_label(done);
 }
@@ -395,7 +395,6 @@ static void release_rax(Type *t) {
 static void retain_at(VL l, Type *t) {
     if (!managed(t)) return;
     switch (t->kind) {
-    case TY_INTERFACE: load_int(RAX, l, t_int); retain_rax(); return;
     case TY_ARRAY:
         if (t->alen <= 4) {
             for (int i = 0; i < (int)t->alen; i++) retain_at(lplus(l, i * L(t->elem)->size), t->elem);
@@ -433,7 +432,6 @@ static void retain_at(VL l, Type *t) {
 static void release_at(VL l, Type *t) {
     if (!managed(t)) return;
     switch (t->kind) {
-    case TY_INTERFACE: load_int(RAX, l, t_int); release_rax(t); return;
     case TY_ARRAY:
         if (t->alen <= 2) {
             for (int i = 0; i < (int)t->alen; i++) release_at(lplus(l, i * L(t->elem)->size), t->elem);
@@ -578,7 +576,7 @@ static bool is_path(CExpr *e) {
 static bool has_effects(CExpr *e) {
     if (!e) return false;
     switch (e->kind) {
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_BLOCK:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: case CE_BLOCK:
         return true;
     case CE_MAP_GET:
         if (e->empty) return true;      // may add the key
@@ -2964,71 +2962,6 @@ static void funcref_x(CExpr *e) {
     x_lea_label(RAX, *p);
 }
 
-static void to_iface_x(CExpr *e, VL *dst) {
-    Type *t = e->type;
-    VL d = *dst;
-    if (e->a->type->kind == TY_STRUCT || e->a->type->kind == TY_ENUM) {
-        Type *st = e->a->type;
-        TL *s = L(st);
-        bool pre = has_block(e->a);     // can leave early: worked out before the box exists
-        VL sv = { 0 };
-        if (pre) sv = ev_tmp(e->a);
-        Args a = { 0 };
-        arg_imm(&a, al(CSN_OBJ_HDR + s->size, 8));
-        call_rt("csn_alloc0", &a, NULL);
-        x_mov_mi(mb(RAX, 0), 1, 8);
-        x_lea_label(RCX, cls_label(st));
-        x_store(mb(RAX, 8), RCX, 8);
-        VL v = tmp8();
-        x_store(mb(RBP, v.off), RAX, 8);
-        if (pre) copy_loc(lind(v.off, CSN_OBJ_HDR), sv, st);
-        else ev_to(e->a, lind(v.off, CSN_OBJ_HDR));
-        a.len = 0;
-        arg_lab(&a, cls_label(st));
-        arg_imm(&a, t->id);
-        call_rt("csn_find_itab", &a, NULL);
-        x_store(lmem(lplus(d, 8), R10), RAX, 8);
-        load_int(RAX, v, t_int);
-        x_store(lmem(d, R10), RAX, 8);
-        return;
-    }
-    VL v = tmp8();
-    ev(e->a);
-    x_store(mb(RBP, v.off), RAX, 8);
-    x_load(RDI, mb(RAX, 8), 8, false);
-    x_mov_ri(RSI, t->id);
-    xcall(rt("csn_find_itab"));
-    x_store(lmem(lplus(d, 8), R10), RAX, 8);
-    load_int(RAX, v, t_int);
-    x_store(lmem(d, R10), RAX, 8);
-}
-
-static void call_iface_x(CExpr *e, VL *dst) {
-    Type *t = e->type;
-    Post q = { 0 };
-    VL r = ev_tmp(e->args[0]);
-    Args a = { 0 };
-    VL res = { 0 };
-    bool mem_ret = vc(t) == VC_AGG;
-    if (mem_ret) { res = *dst; arg_ptr(&a, res); }
-    arg_word(&a, r);
-    // what is already worked out is released if a later argument leaves early (`try`)
-    push_sc(0);
-    sc_add(r, e->args[0]->type);
-    for (int i = 1; i < e->nargs; i++) {
-        if (e->refs && e->refs[i]) { VL l = lv(e->args[i], &q); arg_ptr(&a, l); }
-        else { VL tn = ev_tmp(e->args[i]); sc_add(tn, e->args[i]->type); arg_val(&a, e->args[i]->type, tn); }
-    }
-    pop_sc(false);
-    VL fp = tmp8();
-    x_load(RAX, lmem(lplus(r, 8), R11), 8, false);
-    x_load(RAX, mb(RAX, 8 * e->index), 8, false);
-    x_store(mb(RBP, fp.off), RAX, 8);
-    trace_call(e);
-    do_call(&a, -1, fp);
-    run_post(&q, t);
-}
-
 static void call_closure_x(CExpr *e, VL *dst) {
     Type *t = e->type;
     Post q = { 0 };
@@ -3243,7 +3176,6 @@ static void gen(CExpr *e, VL *dst) {
         break;
     }
     case CE_CALL: case CE_CALL_VIRT: call_x(e, dst); break;
-    case CE_CALL_IFACE: call_iface_x(e, dst); break;
     case CE_CALL_CLOSURE: call_closure_x(e, dst); break;
     case CE_INTR: intr_x(e, dst); break;
     case CE_LIST: list_x(e); break;
@@ -3287,7 +3219,6 @@ static void gen(CExpr *e, VL *dst) {
         run_post(&q, t_bool);
         break;
     }
-    case CE_TO_IFACE: to_iface_x(e, dst); break;
     case CE_BLOCK: block_x(e, dst); break;
     case CE_STRBUILD: strbuild_x(e); break;
     case CE_RANGE: {
@@ -3339,7 +3270,7 @@ static CExpr **find_place_read(CExpr **pe, bool *others_have_effects) {
         CExpr **f = find_place_read(&e->args[i], others_have_effects);
         if (f) found = f; else if (has_effects(e->args[i])) *others_have_effects = true;
     }
-    if (e->kind == CE_BLOCK || e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE) *others_have_effects = true;
+    if (e->kind == CE_BLOCK || e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE) *others_have_effects = true;
     return found;
 }
 
@@ -3910,7 +3841,7 @@ static void ra_stmts(CStmt **ss, int n, double w);
 static void ra_expr(CExpr *e, double w) {
     if (!e) return;
     if (e->kind == CE_VAR) { Cand *c = ra_get(e->var); if (c) c->w += w; return; }
-    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE || e->kind == CE_CLOSURE) && e->refs)
+    if ((e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CLOSURE) && e->refs)
         for (int i = 0; i < e->nargs; i++)
             if (e->refs[i] && e->args[i]->kind == CE_VAR) { Cand *c = ra_get(e->args[i]->var); if (c) c->bad = true; }
     ra_expr(e->a, w);
@@ -4263,25 +4194,20 @@ static void emit_func(Func *f) {
     epilogue();
 }
 
-// A function with the closure calling convention (self first) that calls `target`
-// (mode 0, for a named function used as a value), or a struct method reached
-// through an interface box (mode 1: the box comes first; the method gets a pointer
-// to the struct inside it, and the box is released afterwards), or an enum method
-// reached the same way (mode 3: the method gets its own count of the enum inside).
-static int forwarder_at(int l, Func *target, int mode) {
+// A function with the closure calling convention (self first) that calls `target`, for a
+// named function used as a value.
+static int forwarder_at(int l, Func *target) {
     Func *saved = fn;
     begin_function(target);
     fn = NULL;
     prologue(l);
     InArgs ia = in_args(target, false);
-    // incoming: [sret] self/box, then the target's arguments (without `this` in mode 1)
+    // incoming: [sret] self, then the target's arguments
     InArgs in = { 0 };
     int k = 0;
     if (ret_in_mem(target)) vec_push(in, ia.data[k++]);
     InArg first = { VC_INT, NULL, IN_SELF };
     vec_push(in, first);
-    bool boxed = mode == 1 || mode == 3;
-    if (boxed) k++;    // the target's `this` is the box's content
     for (; k < ia.len; k++) vec_push(in, ia.data[k]);
     int ng = 0, nx = 0, ns = 0;
     int *slots = xalloc(sizeof(int) * (size_t)(in.len + 1));
@@ -4294,36 +4220,12 @@ static int forwarder_at(int l, Func *target, int mode) {
         } else slots[i] = 16 + 8 * ns++;
     }
     Args out = { 0 };
-    int box_slot = 0;
     for (int i = 0; i < in.len; i++) {
         Arg a = { in.data[i].cls, lframe(slots[i]), false, NULL };
-        if (in.data[i].what == IN_SELF) {
-            if (mode == 0) continue;
-            box_slot = slots[i];
-            VL p = tmp8();
-            x_load(RAX, mb(RBP, slots[i]), 8, false);
-            if (mode == 3) {
-                Type *et = target->owner;
-                x_load(RAX, mb(RAX, CSN_OBJ_HDR), L(et)->size, false);
-                if (managed(et)) retain_rax();
-            } else x_lea(RAX, mb(RAX, CSN_OBJ_HDR));
-            x_store(mb(RBP, p.off), RAX, 8);
-            a.src = p;
-        }
+        if (in.data[i].what == IN_SELF) continue;
         vec_push(out, a);
     }
     do_call(&out, func_label(target), (VL){ 0 });
-    if (boxed) {
-        Type *rt_ = target->ret;
-        VL save = { 0 };
-        int k2 = vc(rt_);
-        if (k2 == VC_INT || k2 == VC_F64 || k2 == VC_F32) save = save_v(rt_);
-        else if (k2 == VC_AGG) { save = tmp8(); x_store(mb(RBP, save.off), RAX, 8); }
-        x_load(RAX, mb(RBP, box_slot), 8, false);
-        release_rax(mode == 1 ? target->owner : t_error);     // the box: a counted object
-        if (k2 == VC_INT || k2 == VC_F64 || k2 == VC_F32) load_v(save, rt_);
-        else if (k2 == VC_AGG) x_load(RAX, mb(RBP, save.off), 8, false);
-    }
     bind_label(ret_label);
     x_leave();
     x_ret();
@@ -4331,17 +4233,6 @@ static int forwarder_at(int l, Func *target, int mode) {
     finish_frame();
     fn = saved;
     return l;
-}
-
-static PMap box_thunks;
-int box_thunk(Func *impl) {
-    int *p = pmap_get(&box_thunks, impl);
-    if (p) return *p;
-    p = xalloc(sizeof(int));
-    // generated now: we are between functions
-    *p = forwarder_at(new_label(), impl, impl->owner->kind == TY_ENUM ? 3 : 1);
-    pmap_put(&box_thunks, impl, p);
-    return *p;
 }
 
 // ---------------------------------------------------------------- the program
@@ -4403,9 +4294,9 @@ void x64_build(const char *out) {
     for (int i = 0; i < pending.len; i++) {
         Pending *pd = &pending.data[i];
         if (pd->kind == 2) rec_drop_thunk_at(pd->label, pd->rec);
-        else forwarder_at(pd->label, pd->f, pd->kind);
+        else forwarder_at(pd->label, pd->f);
     }
-    // per-type tables (they can bring in more code: interface boxes)
+    // per-type tables
     emit_type_tables();
 
     // the location table used by stops

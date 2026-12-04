@@ -1,10 +1,10 @@
 //# Things that must be closed
-//| `using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by listing `Closable` and having `close()`, as the library's `File` does.
+//| `using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by having the method `void close()`, as the library's `File` does.
 
 import fs;
 import random;
 
-class Step : Closable {
+class Step {
     string name;
     Step(string what) {
         name = what;

@@ -1,5 +1,5 @@
 // Breaks 13.3: `reduce` combines numbers, lists and `bool` values only, not a type with its own `add`.
-struct Vec2 : Add {
+struct Vec2 {
     float x;
     float y;
     Vec2 add(Vec2 other) {

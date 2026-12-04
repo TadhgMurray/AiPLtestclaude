@@ -8,8 +8,8 @@
 enum {
     CSN_BOOL = 1, CSN_I8, CSN_I16, CSN_I32, CSN_I64, CSN_U8, CSN_U16, CSN_U32, CSN_U64,
     CSN_F64, CSN_F32, CSN_CHAR, CSN_STR, CSN_LIST, CSN_MAP, CSN_SET, CSN_FUNC, CSN_STREAM,
-    CSN_RANGE, CSN_TUPLE, CSN_STRUCT, CSN_OPTP, CSN_OPTV, CSN_CLASS, CSN_IFACE, CSN_ENUM, CSN_BENUM,
-    CSN_RECORD,          // a plain list of fields (closure captures, boxes)
+    CSN_RANGE, CSN_TUPLE, CSN_STRUCT, CSN_OPTP, CSN_OPTV, CSN_CLASS, CSN_ENUM, CSN_BENUM,
+    CSN_RECORD,          // a plain list of fields (closure captures)
     CSN_MUTEX, CSN_ATOMIC, CSN_WEAK,
     CSN_ARRAY,           // `nfields` values of type `elem`, one after another
     CSN_TASK, CSN_CHAN,
@@ -31,11 +31,11 @@ enum {
 #define CSN_T_FIELDS    96    // csn_field[]: { off, type, name }
 #define CSN_T_NCASES    104
 #define CSN_T_CASES     112   // csn_case[]: { name, nfields, fields }
-#define CSN_T_CMPFN     120   // a type that lists `Ordered`: its order, `int f(T a, T b)` (the prelude's `__order` for the type)
-#define CSN_T_CLS       128   // cs_class of a class, or of a struct's interface box
+#define CSN_T_CMPFN     120   // a type that has `bool less(T other)`: its order, `int f(T a, T b)` (the prelude's `__order` for the type)
+#define CSN_T_CLS       128   // cs_class of a class
 #define CSN_T_VOFF      136   // optional held by value: offset of the value
 #define CSN_T_OBJSIZE   144   // boxed enum: size of the block
-#define CSN_T_SHOWFN    152   // a type that lists `Printable`: its text, `string f(T x)` (the prelude's `__text` for the type)
+#define CSN_T_SHOWFN    152   // a type that has `string to_text()`: its text, `string f(T x)` (the prelude's `__text` for the type)
 #define CSN_T_WORDS     20
 
 // the program header the image's main() reads (symbol `csn_prog`)

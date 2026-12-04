@@ -1,7 +1,7 @@
-x_task_using.csafe:5:22: error: `using` closes what it declares, so `t` must be of a type that provides `Closable`, but it is `Task[int]`
+x_task_using.csafe:5:22: error: `using` closes what it declares, but `t` is a `Task[int]`, which has nothing to close
   |
 5 |     using (Task[int] t = spawn one()) { // ERROR
   |                      ^
-  = note: a `Task` has nothing to close: `join()` waits for its result
+  = note: `join()` waits for its result
 
 csafe: 1 error

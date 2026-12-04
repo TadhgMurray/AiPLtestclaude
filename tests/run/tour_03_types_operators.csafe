@@ -1,9 +1,9 @@
 //# Operators for your own types
-//| A type takes part in the operators and built-in functions by listing a built-in interface and having its method.
+//| A type takes part in the operators and built-in functions by having the method they go by.
 //| `a + b` is then the call `a.add(b)`, `m[k]` is `m.get(k)`, and `for x in m` goes through `m.items()`.
 //| There is no overloading: the left side decides, and a `requires` on the method is checked or proved at each use.
 
-struct Money : Ordered, Add, Mul, Printable {
+struct Money {
     int cents;
 
     bool less(Money other) { return cents < other.cents; }
@@ -16,7 +16,7 @@ struct Money : Ordered, Add, Mul, Printable {
 }
 
 // a price list that is read and written with [ ], measured with len, and gone through with for
-struct Menu : Indexed, Sized, Iterable {
+struct Menu {
     string[] dishes;
     Money[] prices;
 
@@ -50,7 +50,7 @@ int main() {
 
     print(tea < cake);                      // tea.less(cake)
     print(tea + cake * 2);                  // tea.add(cake.mul(2)), printed with to_text
-    print(sorted([cake, tea, tea + tea]));  // sort, min and max come with Ordered
+    print(sorted([cake, tea, tea + tea]));  // sort, min and max come with `less`
     print(largest([tea, cake]));            // and so does `where T: Ordered`
 
     Menu menu = Menu{dishes: ["tea", "cake"], prices: [tea, cake]};

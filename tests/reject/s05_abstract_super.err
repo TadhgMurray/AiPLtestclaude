@@ -1,0 +1,10 @@
+s05_abstract_super.csafe:8:56: error: `super.area()` calls the method of `Shape`, which has no body
+  |
+8 |     override float area() { return side * side + super.area(); } // ERROR
+  |                                                  ~~~~~~^^^^~~
+s05_abstract_super.csafe:3:11: note: `area` is declared here without a body
+  |
+3 |     float area();
+  |           ^^^^
+
+csafe: 1 error

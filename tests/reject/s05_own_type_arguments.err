@@ -1,7 +1,0 @@
-s05_own_type_arguments.csafe:2:14: error: `Indexed` does not take type arguments
-  |
-2 | struct Row : Indexed[int, string] { // ERROR
-  |              ^^^^^^^
-  = note: the types are those of the method `get`
-
-csafe: 1 error

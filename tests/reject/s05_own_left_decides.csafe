@@ -1,5 +1,5 @@
 // Breaks 5.8: the left operand decides what an operator does. `Vec2 * float` is given, `float * Vec2` is not.
-struct Vec2 : Mul {
+struct Vec2 {
     float x;
     float y;
     Vec2 mul(float k) {

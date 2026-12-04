@@ -1,4 +1,4 @@
-// Breaks 8.9: `using` closes what it declares, so its type must provide `Closable`.
+// Breaks 8.9: `using` closes what it declares, so its type must have the method `void close()`.
 class Log {
     string[] lines = [];
 }

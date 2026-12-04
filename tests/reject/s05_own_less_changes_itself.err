@@ -1,4 +1,4 @@
-s05_own_less_changes_itself.csafe:5:10: error: `less` of `Money`, which lists `Ordered`, must not change the value it is called on
+s05_own_less_changes_itself.csafe:5:10: error: `less` of `Money` gives `<` and sorting, so it must not change the value it is called on
   |
 5 |     bool less(Money other) { // ERROR
   |          ^^^^

@@ -95,7 +95,6 @@ Func *new_nested_func(FnCtx *ctx, FuncDecl *d);
 bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc);
 void check_nested_func(FnCtx *ctx, Stmt *s);
 void note_nested_elsewhere(FnCtx *ctx, const char *name);
-const char *given_note(FnCtx *ctx);
 void ensure_checked(Func *f);
 Method *find_method(Type *t, const char *name);
 Field *find_field(Type *t, const char *name, int *index);
@@ -106,15 +105,16 @@ Type *nominal_template(TypeDecl *d, Type ***params);
 void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Type **ret);
 bool type_is_ordered(Type *t);
 bool type_is_hashable(Type *t);
-bool type_implements(Type *t, Type *iface);
-int builtin_iface(const char *name);                 // BI_* for `Ordered`, `Add`, ..., or -1
+int builtin_iface(const char *name);                 // BI_* for the old names `Ordered`, `Add`, ..., or -1
 const char *bi_name(int bi);
 const char *bi_method(int bi);                       // `less`, `add`, ..., `get`, `items`, `len`, `contains`, `to_text`
 const char *bi_form(Type *t, int bi);                // how the method is written, as in `bool less(Money other)`
 bool type_is_user(Type *t);                          // a struct, class or enum of the program
-bool type_provides(Type *t, int bi);
-bool bi_broken(Type *t, int bi);
-Func *bi_func(Type *t, int bi, bool setter);         // the method behind the interface (`set` of Indexed with setter), or NULL
+bool type_provides(Type *t, int bi);                 // has a method of the name the ability goes by
+Func *bi_func(Type *t, int bi, bool setter);         // that method when it has the form (`set` of `get` with setter), or NULL
+Func *bi_use(Type *t, int bi, Loc loc);              // the same, with an error at loc for a method of the name but not the form
+Func *bi_use_set(Type *t, Func *get, Loc loc);       // `set`, with an error at loc when it does not fit `get`
+const char *bi_use_text(int bi);                     // what the ability gives, as `+` or `len(...)`
 const char *bi_hint(Type *t, int bi, const char *gives);   // a help line for a use the type does not provide, or ""
 int bi_of_operator(int tok);                         // BI_ADD for `+`, ..., or -1
 bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what);

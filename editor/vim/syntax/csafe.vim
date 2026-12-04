@@ -5,7 +5,7 @@ if exists("b:current_syntax")
 endif
 
 syn keyword csafeControl as assert break case check continue else for give if in is lock parallel reduce return spawn tail try using while
-syn keyword csafeDeclaration class datatype fixed import interface override private ref strict struct var weak where
+syn keyword csafeDeclaration class datatype fixed import override private ref strict struct var weak where
 syn keyword csafeContract decreases ensures exists forall invariant requires stops
 syn keyword csafeType bool byte char f32 f64 float i16 i32 i64 i8 int map ptr seq set string u16 u32 u64 u8 void
 syn keyword csafeConstant false none super this true

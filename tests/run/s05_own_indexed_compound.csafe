@@ -1,6 +1,6 @@
-// 5.8: `m[k] += v` through `Indexed` is `m.set(k, m.get(k) + v)`: the object and the key are worked out once.
+// 5.8: `m[k] += v` through `get` and `set` is `m.set(k, m.get(k) + v)`: the object and the key are worked out once.
 // The values here are strings and lists, which have to be released at the right moments (`make leaks`).
-struct Tally : Indexed, Sized, Container, Printable {
+struct Tally {
     map[string, int] counts;
 
     // a word never seen counts as 0, so `tally[w] += 1` needs no test first
@@ -22,7 +22,7 @@ struct Tally : Indexed, Sized, Container, Printable {
 }
 
 // a class is shared: writing through `[ ]` is seen by everyone who holds the object
-class Notes : Indexed {
+class Notes {
     map[string, string[]] lines;
 
     Notes() {
@@ -36,7 +36,7 @@ class Notes : Indexed {
     }
 }
 
-struct Word : Add {
+struct Word {
     string text;
 
     Word add(string more) {
@@ -44,7 +44,7 @@ struct Word : Add {
     }
 }
 
-struct Shelf : Indexed {
+struct Shelf {
     Word[] words;
 
     Word get(int i) requires 0 <= i < len(words) {

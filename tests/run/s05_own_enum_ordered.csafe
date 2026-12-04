@@ -1,5 +1,5 @@
-// 5.8: a datatype can list `Ordered` and `Printable` like a struct: with data in its cases or without.
-datatype Level : Ordered, Printable {
+// 5.8: a datatype can have `less` and `to_text` like a struct: with data in its cases or without.
+datatype Level {
     Low, Mid, High
 
     int rank() {
@@ -14,7 +14,7 @@ datatype Level : Ordered, Printable {
 }
 
 // cases with data: a version number, or a named build that comes after every number
-datatype Version : Ordered, Printable {
+datatype Version {
     Numbered(int major, int minor),
     Named(string name)
 

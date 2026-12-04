@@ -1,6 +1,0 @@
-s05_own_equal_listed.csafe:2:16: error: `Equal` is not listed: every type that can provide it does so by itself
-  |
-2 | struct Point : Equal { // ERROR
-  |                ^^^^^
-
-csafe: 1 error

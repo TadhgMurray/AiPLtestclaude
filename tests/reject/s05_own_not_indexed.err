@@ -1,7 +1,0 @@
-s05_own_not_indexed.csafe:14:14: error: a `Bag` cannot be indexed
-   |
-14 |     print(bag[0]); // ERROR
-   |           ~~~^~~
-   = help: `Bag` has a method `get`, but does not list `Indexed`: write `class Bag : Indexed` and it gives `[ ]`
-
-csafe: 1 error

@@ -2,12 +2,12 @@ s05_generic_two_bounds_type.csafe:11:21: error: the type for `T` must provide `O
    |
 11 |     fixed s = Shelf[Box](); // ERROR
    |                     ^^^
-   = help: write `struct Box : Ordered` and give it the method `bool less(Box other)`
+   = help: give `Box` the method `bool less(Box other)`
 
 s05_generic_two_bounds_type.csafe:11:21: error: the type for `T` must provide `Printable`, but `Box` does not
    |
 11 |     fixed s = Shelf[Box](); // ERROR
    |                     ^^^
-   = help: write `struct Box : Printable` and give it the method `string to_text()`
+   = help: give `Box` the method `string to_text()`
 
 csafe: 2 errors

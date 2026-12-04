@@ -1,6 +1,6 @@
 // 5.8 and 11: an operator on a type of the program is a call of its method, so the `requires`
 // of the method is an obligation at each use: proved where the index is known, tested where not.
-struct Row : Indexed, Sized {
+struct Row {
     int[] cells;
 
     int get(int i) requires 0 <= i < len(cells) {
@@ -14,7 +14,7 @@ struct Row : Indexed, Sized {
     }
 }
 
-struct Ratio : Div {
+struct Ratio {
     int top;
     int bottom;
 

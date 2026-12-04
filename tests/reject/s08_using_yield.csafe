@@ -1,5 +1,5 @@
 // Breaks 8.9: a generator cannot `give` inside `using`: whoever reads the `seq` may stop asking, and the block would never be left.
-class Res : Closable {
+class Res {
     void close() { print("closed"); }
 }
 

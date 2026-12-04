@@ -1,5 +1,5 @@
 // Breaks 5.8: an operator of a type is not an operator of its maybe-nothing type.
-struct Money : Add {
+struct Money {
     int cents;
     Money add(Money other) {
         return Money{cents: cents + other.cents};

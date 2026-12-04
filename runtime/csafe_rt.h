@@ -1292,15 +1292,12 @@ static inline bool cs_gen_next(cs_gen *g, void *out, int loc) {
     return g->resume(g, out);
 }
 
-typedef struct { int id; const void *const *tab; } cs_itab_entry;
 typedef struct cs_class {
     const struct cs_class *parent;
     const char *name;
     void (*drop)(void *obj);
     void (*show)(cs_buf *b, void *obj);
     const void *const *vtable;
-    const cs_itab_entry *itabs;
-    int nitabs;
     size_t size;
 #ifdef CS_LEAK_CHECK
     int64_t *live;              // how many objects of exactly this class exist
@@ -1399,11 +1396,6 @@ static inline void cs_obj_release(cs_obj *o) {
 static inline bool cs_obj_is(cs_obj *o, const cs_class *c) {
     for (const cs_class *k = o->cls; k; k = k->parent) if (k == c) return true;
     return false;
-}
-typedef struct { cs_obj *obj; const void *const *tab; } cs_iface;
-static inline const void *const *cs_find_itab(const cs_class *c, int id) {
-    for (int i = 0; i < c->nitabs; i++) if (c->itabs[i].id == id) return c->itabs[i].tab;
-    cs_stopf(-1, "internal error: missing interface table");
 }
 
 typedef struct { int64_t lo, hi; } cs_range;

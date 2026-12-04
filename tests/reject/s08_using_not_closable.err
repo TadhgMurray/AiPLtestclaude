@@ -1,7 +1,7 @@
-s08_using_not_closable.csafe:7:16: error: `using` closes what it declares, so `log` must be of a type that provides `Closable`, but it is `Log`
+s08_using_not_closable.csafe:7:16: error: `using` closes what it declares, so `log` must have a method `void close()`, but `Log` has none
   |
 7 |     using (Log log = Log{}) { // ERROR
   |                ^^^
-  = help: list `Closable` after the type's name and give it a method `void close()`
+  = help: give `Log` the method `void close()`
 
 csafe: 1 error

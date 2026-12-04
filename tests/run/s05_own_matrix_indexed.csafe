@@ -1,6 +1,6 @@
-// 5.8: a struct that lists `Indexed` is read with `m[k]` and, with a `set`, written with `m[k] = v`.
+// 5.8: a struct with `get` is read with `m[k]` and, with a `set`, written with `m[k] = v`.
 // The `requires` of `get` and `set` is the obligation of every `m[k]`: proved where it can be, tested where not.
-struct Matrix : Indexed, Sized, Printable {
+struct Matrix {
     int rows;
     int cols;
     float[] cells;

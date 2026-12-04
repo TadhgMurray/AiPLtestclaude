@@ -989,7 +989,7 @@ static bool need_holds(Func *f, int idx, int depth) {
 }
 
 static bool needs_possible(Func *f) {
-    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->decl->foreign && f != main_func;
+    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->decl->foreign && !f->decl->is_abstract && f != main_func;
 }
 
 // ---------------------------------------------------------------- what a function gives its callers
@@ -1005,7 +1005,7 @@ typedef struct { int sign; Lin rhs; bool rel; } Give;      // sign * (result - r
 typedef struct { Give g[20]; int n; bool seen; } Gives;
 
 static bool gives_possible(Func *f) {
-    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->is_ctor && !f->decl->foreign
+    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->is_ctor && !f->decl->foreign && !f->decl->is_abstract
         && f->ret && (int_like(f->ret) || seq_like(f->ret));
 }
 static bool give_holds(State *st, const Give *g, const Lin *v) {
@@ -1480,8 +1480,8 @@ static void inv_scan_expr(Func *g, CExpr *e, CallInfo *ci) {
     case CE_CALL: case CE_CALL_VIRT:
         if (e->fn) vec_push(ci->callees, e->fn); else ci->unknown = true;
         // fall through
-    case CE_CALL_IFACE: case CE_CALL_CLOSURE:
-        if (e->kind == CE_CALL_IFACE || e->kind == CE_CALL_CLOSURE) ci->unknown = true;
+    case CE_CALL_CLOSURE:
+        if (e->kind == CE_CALL_CLOSURE) ci->unknown = true;
         for (int i = 0; i < e->nargs; i++) {
             bool recv = i == 0 && e->fn && e->fn->is_method && !e->fn->is_ctor && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->fn->mutates_this;
             if ((e->refs && e->refs[i]) || recv) inv_note_write(g, e->args[i], false);
@@ -1773,7 +1773,7 @@ static void tm_stmts(ThisMods *tm, CVar *self, CStmt **ss, int n);
 static void tm_expr(ThisMods *tm, CVar *self, CExpr *e) {
     if (!e || tm->all) return;
     switch (e->kind) {
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE:
         for (int i = 0; i < e->nargs; i++) {
             bool recv = i == 0 && e->fn && e->fn->is_method && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->nargs > e->fn->nparams && e->fn->mutates_this;
             if ((e->refs && e->refs[i]) || recv) tm_place(tm, self, e->args[i]);
@@ -2724,7 +2724,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
     }
     case CE_CALL: case CE_CALL_VIRT:
         return ev_call(st, e);
-    case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+    case CE_CALL_CLOSURE:
         if (e->kind == CE_CALL_CLOSURE) ev(st, e->a, true);
         for (int i = 0; i < e->nargs; i++) ev(st, e->args[i], true);
         {
@@ -2769,7 +2769,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         optmade.payload = a;
         return NOVAL;
     }
-    case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS: case CE_TO_IFACE:
+    case CE_OPT_HAS: case CE_ENUM_TAG: case CE_IS:
         ev(st, e->a, true);
         return NOVAL;
     case CE_RANGE:
@@ -3023,7 +3023,7 @@ static void mods_expr(CExpr *e, ModSet *m) {
         for (int i = 0; i < fs.len; i++) if (!effects_known || (fs.data[i]->effects & EFF_HEAP)) m->clobber = true;
         break;
     }
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE:
         if (call_changes_objects(e)) m->clobber = true;
         for (int i = 0; i < e->nargs; i++) {
             bool recv = i == 0 && e->fn && e->fn->is_method && e->fn->owner && e->fn->owner->kind == TY_STRUCT && e->nargs > e->fn->nparams;
@@ -3573,6 +3573,7 @@ static VEC(Func *) proving;         // functions whose callees are being worked 
 static void prove_ordered(Func *f) {
     if (f->state != 2 || f->prove_done) return;
     if (f->decl && f->decl->foreign) return;           // nothing to prove about foreign code: its declaration is trusted
+    if (f->decl && f->decl->is_abstract) return;       // a method without a body: never run
     for (int i = 0; i < proving.len; i++) if (proving.data[i] == f) return;     // a circle of calls: this one is finished by whoever started it
     vec_push(proving, f);
     FuncVec cs = {0};
@@ -3598,12 +3599,6 @@ void prove_program(void) {
         // sorting, comparing and printing in the run-time library call these
         if (ti->order_fn) ti->order_fn->unknown_callers = true;
         if (ti->text_fn) ti->text_fn->unknown_callers = true;
-        for (int k = 0; k < ti->nifaces; k++) {
-            TypeInfo *ii = type_info(ti->ifaces[k]);
-            for (int m = 0; m < ii->nmethods; m++)
-                for (int q = 0; q < ti->nmethods; q++)
-                    if (ti->methods[q].name == ii->methods[m].name && ti->methods[q].impl) ti->methods[q].impl->unknown_callers = true;
-        }
     }
     // callees before callers, so that what a callee needs is known when its callers are looked at
     class_invs_init();

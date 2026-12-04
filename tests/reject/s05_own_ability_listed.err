@@ -1,0 +1,10 @@
+s05_own_ability_listed.csafe:2:16: error: a struct lists nothing after its name
+  |
+2 | struct Point : Equal, Ordered { // ERROR
+  |                ^^^^^
+  = help: `==` and use as a map key come by themselves
+  = help: `Point` has `<` by having the method `bool less(Point other)`
+  = help: remove `: Equal, Ordered`
+  = note: a class has the class it extends after `:`; a struct and a datatype have nothing there
+
+csafe: 1 error

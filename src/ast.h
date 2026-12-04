@@ -146,6 +146,7 @@ struct FuncDecl {
     Arm *arms; int narms;       // body written by cases
     Loc end_loc;
     bool is_strict, is_private, is_override, is_ctor, is_sig;
+    bool is_abstract;           // a method of a class declared with `;` instead of a body
     TypeDecl *owner;
     Module *module;
     void *insts;                // checker: instantiations
@@ -172,7 +173,7 @@ typedef struct {
 } FieldDecl;
 typedef struct { const char *name; Loc loc; FieldDecl *fields; int nfields; } CaseDecl;
 
-typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_INTERFACE, D_FOREIGN, D_ALIAS } TDKind;
+typedef enum { D_STRUCT, D_CLASS, D_ENUM, D_FOREIGN, D_ALIAS } TDKind;
 struct TypeDecl {
     TDKind kind;
     const char *name;

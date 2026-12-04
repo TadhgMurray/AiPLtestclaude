@@ -1,5 +1,5 @@
 // Breaks 5.8: `less` must not change the value it is called on.
-struct Money : Ordered {
+struct Money {
     int cents;
     int asked;
     bool less(Money other) { // ERROR

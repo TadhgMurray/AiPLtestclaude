@@ -566,11 +566,6 @@ CExpr *try_coerce(FnCtx *ctx, CExpr *e, Type *to) {
         c->a = e;
         return c;
     }
-    if (to->kind == TY_INTERFACE && type_implements(from, to)) {
-        CExpr *c = ce_new(CE_TO_IFACE, to, e->loc);
-        c->a = e;
-        return c;
-    }
     if (to->kind == TY_ARRAY) return array_from_literal(ctx, e, to);
     // a literal collection whose parts convert
     if (e->kind == CE_LIST && to->kind == TY_LIST) {
@@ -795,17 +790,6 @@ CExpr *resolve_this(FnCtx *ctx, Loc loc, FnCtx **method_ctx) {
     return NULL;
 }
 
-// Said where a name is not found in a method that an interface gives a type.
-const char *given_note(FnCtx *ctx) {
-    for (FnCtx *c = ctx; c; c = c->outer)
-        if (c->this_type) {
-            if (c->this_type->kind != TY_INTERFACE) return "";
-            const char *i = type_str(c->this_type);
-            return xfmt("\nnote: a method that the interface `%s` gives is written once for all the types that provide `%s`, so of the type it can use only the methods `%s` lists", i, i, i);
-        }
-    return "";
-}
-
 static bool inside_type(FnCtx *ctx, Type *owner) {
     for (FnCtx *c = ctx; c; c = c->outer)
         if (c->this_type && c->this_type->decl == owner->decl) return true;
@@ -899,7 +883,7 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
         near_start(name);
         near_locals(ctx);
         near_syms(ctx->mod, 13, false);
-        error_at(loc, "there is no variable or function named `%s` here%s%s", name, near_help(), given_note(ctx));
+        error_at(loc, "there is no variable or function named `%s` here%s", name, near_help());
         note_nested_elsewhere(ctx, name);
     }
     return ce_error(loc);
@@ -926,7 +910,7 @@ const char *a_type(Type *t) {
 static bool plain_value(CExpr *e) {
     if (!e) return true;
     switch (e->kind) {
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_CLOSURE:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: case CE_NEW: case CE_CLOSURE:
     case CE_INTR: case CE_STRBUILD: case CE_DOWNCAST:
         return false;
     case CE_VAR: return e->var->is_tmp || (e->var->is_global && e->var->is_fixed);
@@ -1183,7 +1167,6 @@ static CExpr *empty_of(FnCtx *ctx, Type *t, Loc loc, const char **why, int depth
     }
     case TY_PARAM: case TY_ERROR: return ce_error(loc);
     case TY_CLASS: *why = xfmt("`%s` is a class, which has no empty value: its objects are made only where the program makes them", type_str(t)); return NULL;
-    case TY_INTERFACE: *why = xfmt("`%s` is an interface, which has no value of its own", type_str(t)); return NULL;
     case TY_ENUM: *why = xfmt("`%s` is an enum, and none of its cases is the empty one", type_str(t)); return NULL;
     case TY_FUNC: *why = xfmt("a function value (`%s`) has no empty value", type_str(t)); return NULL;
     case TY_STREAM: *why = xfmt("`%s` has no empty value: its values come from a generator", type_str(t)); return NULL;
@@ -1327,11 +1310,8 @@ CExpr *field_access(FnCtx *ctx, CExpr *base, const char *name, Loc loc) {
         error_at(loc, "this `%s` may be `none`, so `.%s` cannot be used on it yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt), name);
         return ce_error(loc);
     }
-    if (bt->kind == TY_INTERFACE) error_at(loc, "an interface has methods only; `%s` has no field `%s`", type_str(bt), name);
-    else {
-        near_start(name);
-        error_at(loc, "%s`%s` has no field named `%s`%s", type_is_or(bt) ? "" : "a ", type_str(bt), name, member_help(bt, name));
-    }
+    near_start(name);
+    error_at(loc, "%s`%s` has no field named `%s`%s", type_is_or(bt) ? "" : "a ", type_str(bt), name, member_help(bt, name));
     return ce_error(loc);
 }
 
@@ -1407,10 +1387,6 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         if (e->a->kind == E_THIS && (base = resolve_this(ctx, e->a->loc, &own)) != NULL) {
             // `this.field` reads or sets one field; it does not need the whole object (unless a lambda takes the object along)
             if (own != ctx) ctor_this_used(ctx, loc);
-            if (own->this_type->kind == TY_INTERFACE) {
-                error_at(loc, "`this.%s` cannot be used in a method that the interface `%s` gives%s", e->name, type_str(own->this_type), given_note(ctx));
-                return ce_error(loc);
-            }
         } else base = place_expr(ctx, e->a, false);
         if (base->type->kind == TY_ERROR) return base;
         CExpr *f = field_access(ctx, base, e->name, loc);
@@ -1481,7 +1457,7 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         }
         if (type_provides(bt, BI_INDEXED)) {
             // `m[k]` is `m.get(k)`
-            Func *g = bi_func(bt, BI_INDEXED, false);
+            Func *g = bi_use(bt, BI_INDEXED, loc);
             if (!g) { check_expr(ctx, e->b, NULL); return ce_error(loc); }
             CExpr *k = check_expr_to(ctx, e->b, g->params[0]->type, xfmt("the index of a `%s`", type_str(bt)));
             if (k->type->kind == TY_ERROR) return k;
@@ -1489,7 +1465,7 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
         }
         check_expr(ctx, e->b, NULL);
         if (type_is_user(bt)) {
-            if (!bi_broken(bt, BI_INDEXED)) error_at(loc, "a `%s` cannot be indexed%s", type_str(bt), bi_hint(bt, BI_INDEXED, "`[ ]`"));
+            error_at(loc, "a `%s` cannot be indexed%s", type_str(bt), bi_hint(bt, BI_INDEXED, "`[ ]`"));
             return ce_error(loc);
         }
         if (bt->kind == TY_OPT) error_at(loc, "this `%s` may be `none`, so it cannot be indexed yet\nhelp: test it against `none` first, as in `if (x != none) { ... }`", type_str(bt));
@@ -1546,6 +1522,7 @@ CExpr *show_expr(FnCtx *ctx, CExpr *e, Loc loc) {
     if (e->type == t_string || e->type->kind == TY_ERROR) return e;
     if (type_provides(e->type, BI_PRINTABLE)) {
         // the text the type gives itself
+        if (!bi_use(e->type, BI_PRINTABLE, loc)) return ce_error(loc);
         if (e->kind == CE_VAR && e->var->is_this && ctx->fn && ctx->fn->is_method && ctx->fn->decl && strcmp(ctx->fn->decl->name, "to_text") == 0 &&
             bi_func(e->type, BI_PRINTABLE, false) == ctx->fn) {
             error_at(loc, "`to_text` cannot turn its own value into text: that would call `to_text` again, without end\nhelp: build the text from the parts of the value");
@@ -1637,6 +1614,7 @@ static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     Type *u = unify_types(l->type, r->type);
     if (u && type_provides(u, BI_ORDERED)) {
         // all four come from `less`: a < b is a.less(b), a > b is b.less(a), a <= b is !b.less(a), a >= b is !a.less(b)
+        if (!bi_use(u, BI_ORDERED, loc)) return ce_bool(false, loc);
         l = coerce(ctx, l, u, loc, NULL);
         r = coerce(ctx, r, u, loc, NULL);
         bool swap = tok == T_GT || tok == T_LE, neg = tok == T_LE || tok == T_GE;
@@ -1649,8 +1627,7 @@ static CExpr *ordering(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     }
     if (!u || !type_is_ordered(u) || u->kind == TY_PARAM) {
         if (l->type->kind != TY_ERROR && r->type->kind != TY_ERROR) {
-            if (u && bi_broken(u, BI_ORDERED)) {}
-            else if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order%s", op_text(tok), type_str(u), bi_hint(u, BI_ORDERED, "`<`, `>`, `<=` and `>=`"));
+            if (u) error_at(loc, "`%s` cannot be used on `%s`: it has no order%s", op_text(tok), type_str(u), bi_hint(u, BI_ORDERED, "`<`, `>`, `<=` and `>=`"));
             else error_at(loc, "cannot compare `%s` with `%s`\nnote: only two values of the same type can be compared", type_str(l->type), type_str(r->type));
         }
         return ce_bool(false, loc);
@@ -1676,7 +1653,7 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
     default:
         if (type_provides(rt, BI_CONTAINER)) {
             // `x in c` is `c.contains(x)`
-            Func *f = bi_func(rt, BI_CONTAINER, false);
+            Func *f = bi_use(rt, BI_CONTAINER, loc);
             if (!f) return ce_bool(false, loc);
             l = coerce(ctx, l, f->params[0]->type, loc, "the value before `in`");
             if (l->type->kind == TY_ERROR) return ce_bool(false, loc);
@@ -1686,8 +1663,7 @@ static CExpr *membership(FnCtx *ctx, CExpr *l, CExpr *r, Loc loc) {
             if (c->type->kind == TY_ERROR) return ce_bool(false, loc);
             return sv.len ? ce_block(sv, c, t_bool, loc) : c;
         }
-        if (!bi_broken(rt, BI_CONTAINER))
-            error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`%s", type_str(rt), bi_hint(rt, BI_CONTAINER, "`in`"));
+        error_at(loc, "`in` needs a list, set, map, string or range on its right, but this is `%s`%s", type_str(rt), bi_hint(rt, BI_CONTAINER, "`in`"));
         return ce_bool(false, loc);
     }
 }
@@ -1707,12 +1683,12 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
     int bi = bi_of_operator(tok);
     if (bi >= 0 && type_provides(lt, bi)) {
         // `a + b` is `a.add(b)`: the left side decides, and the right side is what its method takes
-        Func *f = bi_func(lt, bi, false);
+        Func *f = bi_use(lt, bi, loc);
         if (!f) return ce_error(loc);
         CExpr *arg = try_coerce(ctx, r, f->params[0]->type);
         if (!arg) {
-            error_at(loc, "`%s` on a `%s` needs `%s` on its right, but this is `%s`\nnote: `%s` on a `%s` is its method `%s`", op_text(tok), type_str(lt),
-                     type_str(f->params[0]->type), type_str(rt), op_text(tok), type_str(lt), bi_method(bi));
+            error_at(loc, "`%s` on %s is its method `%s`, which takes %s, but this is %s\nhelp: for `%s %s %s`, `%s` must take %s, as in `%s %s(%s other)`", op_text(tok), a_type(lt), bi_method(bi),
+                     a_type(f->params[0]->type), a_type(rt), type_str(lt), op_text(tok), type_str(rt), bi_method(bi), a_type(rt), type_str(f->ret), bi_method(bi), type_str(rt));
             if (f->decl) note_at(f->decl->loc, "`%s` is declared here", bi_method(bi));
             return ce_error(loc);
         }
@@ -1724,7 +1700,6 @@ CExpr *binary_values(FnCtx *ctx, int tok, CExpr *l, CExpr *r, Loc loc) {
         return ce_error(loc);
     }
     if (bi >= 0 && (type_is_user(lt) || type_is_user(rt)) && !(tok == T_PLUS && (lt == t_string || rt == t_string))) {
-        if (bi_broken(lt, bi)) return ce_error(loc);
         Func *rf = bi_func(rt, bi, false);
         const char *more = bi_hint(lt, bi, xfmt("`%s`", op_text(tok)));
         if (rf && !type_is_user(lt))
@@ -1903,9 +1878,10 @@ static CExpr *check_unary(FnCtx *ctx, Expr *e, Type *expected) {
     CExpr *a = check_expr(ctx, e->a, expected && type_is_number(expected) ? expected : NULL);
     if (a->type->kind == TY_ERROR) return a;
     if (e->op == T_MINUS) {
-        if (type_provides(a->type, BI_NEG)) return call_method_values(ctx, a, "neg", NULL, 0, loc);     // `-a` is `a.neg()`
+        if (type_provides(a->type, BI_NEG))     // `-a` is `a.neg()`
+            return bi_use(a->type, BI_NEG, loc) ? call_method_values(ctx, a, "neg", NULL, 0, loc) : ce_error(loc);
         if (!type_is_number(a->type)) {
-            if (!bi_broken(a->type, BI_NEG)) error_at(loc, "`-` needs a number, but this is `%s`%s", type_str(a->type), bi_hint(a->type, BI_NEG, "`-` in front of a value"));
+            error_at(loc, "`-` needs a number, but this is `%s`%s", type_str(a->type), bi_hint(a->type, BI_NEG, "`-` in front of a value"));
             return ce_error(loc);
         }
         if (a->kind == CE_FLOAT) { CExpr *f = ce_new(CE_FLOAT, a->type, loc); f->fval = -a->fval; return f; }
@@ -2192,12 +2168,7 @@ static CExpr *check_expr_inner(FnCtx *ctx, Expr *e, Type *expected) {
         CExpr *t = resolve_this(ctx, loc, &mc);
         if (!t) { error_at(loc, "`this` can only be used inside a method"); return ce_error(loc); }
         ctor_this_used(ctx, loc);
-        if (mc->this_type->kind == TY_INTERFACE) {
-            // in a method an interface gives, `this` as a value is a value of the interface
-            CExpr *c = ce_new(CE_TO_IFACE, mc->this_type, loc);
-            c->a = t;
-            return c;
-        }
+        (void)mc;
         return t;
     }
     case E_SUPER:

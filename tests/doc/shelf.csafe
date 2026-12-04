@@ -31,7 +31,7 @@ class Shelf {
 }
 
 /// Anything that can be read aloud.
-interface Readable {
+class Readable {
     /// The text to read.
     string text();
 }

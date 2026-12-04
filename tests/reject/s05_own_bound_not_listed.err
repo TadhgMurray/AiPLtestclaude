@@ -1,7 +1,0 @@
-s05_own_bound_not_listed.csafe:17:11: error: the type used for `T` must provide `Add`, but `Money` does not
-   |
-17 |     print(total([Money{cents: 1}], Money{cents: 0}).cents); // ERROR
-   |           ^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   = help: `Money` has a method `add`, but does not list `Add`: write `struct Money : Add`
-
-csafe: 1 error

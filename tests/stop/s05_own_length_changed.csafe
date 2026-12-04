@@ -1,6 +1,6 @@
 // 5.8 and 11.6: after a method that may change the length of the list, `m[k]` is not proved from what
 // was known before it. (`set` stores into an element and leaves the length alone; `drop_last` does not.)
-struct Row : Indexed {
+struct Row {
     int[] cells;
 
     int get(int i) requires 0 <= i && i < len(cells) {

@@ -29,7 +29,7 @@ Puts a book at the end.
 
 How many books there are.
 
-## `interface Readable`
+## `class Readable`
 
 Anything that can be read aloud.
 

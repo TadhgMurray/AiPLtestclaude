@@ -4,13 +4,13 @@
 //  - After that the requirement is known, and later uses are proved, for as long as nothing
 //    runs that may change `open`: a method that changes other fields keeps it known.
 //  - A call that may change the `open` of some Ledger drops it; one that changes only
-//    fields of other classes, even through an interface, does not.
+//    fields of other classes, even through a method a subclass writes, does not.
 
-interface Sink {
+class Sink {
     void put(int x);
 }
 
-class Ledger : Closable {
+class Ledger {
     private int open = 1;
     private int[] entries = [];
 
@@ -21,7 +21,7 @@ class Ledger : Closable {
 
 class Counter : Sink {
     int seen = 0;
-    void put(int x) { seen = x; }
+    override void put(int x) { seen = x; }
 }
 
 Ledger make() { return Ledger{}; }

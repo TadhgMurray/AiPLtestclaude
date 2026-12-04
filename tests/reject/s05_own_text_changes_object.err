@@ -1,4 +1,4 @@
-s05_own_text_changes_object.csafe:8:9: error: `to_text` of `Counter`, which lists `Printable`, must not change anything, but this changes the field `shown` of a `Counter`, which other code may share
+s05_own_text_changes_object.csafe:8:9: error: `to_text` of `Counter` gives the text of the value, so it must not change anything, but this changes the field `shown` of a `Counter`, which other code may share
   |
 8 |         shown += 1; // ERROR
   |         ^^^^^

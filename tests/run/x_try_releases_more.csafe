@@ -10,11 +10,11 @@ struct Holder {
     int size() { return len(tag.name); }
 }
 
-interface Sized { int size(); }
-struct Boxed : Sized {
+class Sized { int size(); }
+class Boxed : Sized {
     Tag tag;
     int extra;
-    int size() { return len(tag.name) + extra; }
+    override int size() { return len(tag.name) + extra; }
 }
 
 class Pair {

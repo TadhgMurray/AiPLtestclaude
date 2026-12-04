@@ -1,6 +1,0 @@
-s05_where_not_provided.csafe:19:11: error: the type used for `V` must provide `Named`, but `int` does not
-   |
-19 |     print(first_name({"a": 5}, "a")); // ERROR
-   |           ^^^^^^^^^^~~~~~~~~~~~~~~~
-
-csafe: 1 error

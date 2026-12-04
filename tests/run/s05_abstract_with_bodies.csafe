@@ -1,0 +1,74 @@
+// 5.4: a class with methods without a body can also have methods with one. Those call the
+// ones without a body, which run as each subclass writes them; a subclass can override them too.
+class Shape {
+    float area();
+    string name();
+    string describe() { return "{name()} of area {this.area()}"; }
+    bool bigger(Shape other) { return area() > other.area(); }
+    Shape[] with(Shape other) { return [this, other]; }     // `this` as a value is a `Shape`
+}
+
+class Square : Shape {
+    float side;
+    override float area() { return side * side; }
+    override string name() { return "square"; }
+}
+
+class Circle : Shape {
+    float r;
+    Circle(float radius) { r = radius; }
+    override float area() { return 3.0 * r * r; }
+    override string name() { return "circle"; }
+    override string describe() { return "a circle of radius {r}"; }    // its own
+}
+
+class Ring : Shape {
+    float r;
+    Ring(float radius) { r = radius; }
+    override float area() { return r; }
+    override string name() { return "ring"; }
+}
+
+class Thick : Ring {
+    Thick(float radius) { super(radius); }
+    override string describe() { return "thick, " + super.describe(); }
+}
+
+// a class between: it writes one of the two, and its own subclass the other
+class Named : Shape {
+    override string name() { return "named"; }
+}
+
+class Dot : Named {
+    override float area() { return 0.0; }
+}
+
+int counted(Shape x) { return len(x.describe()); }
+
+class Limited {
+    int size();
+    int at_least(int n) requires n >= 0 { return max(size(), n); }    // contracts are kept
+}
+
+class Pair : Limited {
+    override int size() { return 2; }
+}
+
+void main() {
+    fixed s = Square{side: 2.0};
+    print(s.describe());
+    fixed Shape c = Circle(1.0);
+    print(c.describe());
+    print(s.bigger(c));
+    print(c.bigger(s));
+    for x in s.with(Thick(5.0)) { print(x.describe()); }
+    print(Ring(2.0).describe());
+    print(Dot{}.describe());
+    fixed Shape[] all = [s, c, Dot{}, Thick(0.5)];
+    print([x.describe() for x in all]);
+    print(counted(s));
+
+    print(Pair{}.at_least(5));
+    fixed Limited l = Pair{};
+    print(l.at_least(1));
+}

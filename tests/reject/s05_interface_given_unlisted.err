@@ -1,7 +1,0 @@
-s05_interface_given_unlisted.csafe:5:34: error: there is no function named `label`
-  |
-5 |     string describe() { return "{label()}: {area()}"; } // ERROR
-  |                                  ^^^^^~~
-  = note: a method that the interface `Shape` gives is written once for all the types that provide `Shape`, so of the type it can use only the methods `Shape` lists
-
-csafe: 1 error

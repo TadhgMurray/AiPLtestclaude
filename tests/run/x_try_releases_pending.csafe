@@ -1,8 +1,8 @@
 // 9.8, 12.1: when `try` leaves an expression early, what was already worked out is released.
-interface Sink { int put(string key, int value); }
-struct Box : Sink {
+class Sink { int put(string key, int value); }
+class Box : Sink {
     string label;
-    int put(string key, int value) { return len(label) + len(key) + value; }
+    override int put(string key, int value) { return len(label) + len(key) + value; }
 }
 
 int or string p(int x) {
@@ -20,7 +20,7 @@ int or string in_function_value(int i) {
     return Ok(g("q{i}", try p(i)));
 }
 
-int or string in_interface_call(int i) {
+int or string in_parent_call(int i) {
     Sink s = Box { label: "box{i}" };
     return Ok(s.put("q{i}", try p(i)));
 }
@@ -33,7 +33,7 @@ void main() {
     for i in [1, 2] {
         print(in_map(i));
         print(in_function_value(i));
-        print(in_interface_call(i));
+        print(in_parent_call(i));
         print(on_temporary(i));
     }
 }

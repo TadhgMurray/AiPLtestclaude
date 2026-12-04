@@ -1,16 +1,17 @@
-// Breaks 5.8: `set` takes the key that `get` takes and the value that `get` gives.
-struct Row : Indexed {
+// Breaks 5.8: for `x[key] = value`, `set` takes the key that `get` takes and the value that `get` gives.
+struct Row {
     int[] cells;
     int get(int i) requires 0 <= i < len(cells) {
         return cells[i];
     }
-    void set(int i, string v) { // ERROR
+    void set(int i, string v) {
         cells[i] = len(v);
     }
 }
 
 int main() {
-    Row row = Row{cells: [1, 2, 3]};
+    var row = Row{cells: [1, 2, 3]};
     print(row[0]);
+    row[0] = 5; // ERROR
     return 0;
 }

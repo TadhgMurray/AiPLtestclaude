@@ -1,20 +1,21 @@
-interface HasArea {
+// 5.4: a method declared with `;` in place of a body; each class that extends it and is made writes it.
+class HasArea {
     float area();
 }
 
 class Square : HasArea {
     float side;
 
-    float area() {
+    override float area() {
         return side * side;
     }
 }
 
-struct Rect : HasArea {
+class Rect : HasArea {
     float w;
     float h;
 
-    float area() {
+    override float area() {
         return w * h;
     }
 }

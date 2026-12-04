@@ -1,5 +1,5 @@
 // Breaks 5.5 and 5.8: asked of a placeholder, `Mul` means `T mul(T other)`. A `mul` that takes a `float` does not fit.
-struct Vec2 : Mul {
+struct Vec2 {
     float x;
     float y;
     Vec2 mul(float k) {
@@ -8,11 +8,11 @@ struct Vec2 : Mul {
 }
 
 T squared(T x) where T: Mul {
-    return x * x;
+    return x * x; // ERROR
 }
 
 int main() {
     print(squared(3));
-    print(squared(Vec2{x: 1.0, y: 2.0}).x); // ERROR
+    print(squared(Vec2{x: 1.0, y: 2.0}).x);
     return 0;
 }

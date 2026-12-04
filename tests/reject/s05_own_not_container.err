@@ -2,6 +2,6 @@ s05_own_not_container.csafe:11:13: error: `in` needs a list, set, map, string or
    |
 11 |     print(2 in bag); // ERROR
    |           ~~^^~~~~
-   = help: a type gives `in` by listing `Container` and having the method `bool contains(T x)`
+   = help: a type has `in` by having the method `bool contains(T x)`
 
 csafe: 1 error

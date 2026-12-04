@@ -1,0 +1,11 @@
+// Breaks 5.4: a class with a method without a body cannot be made.
+class Shape {
+    float area();
+    string name() { return "shape"; }
+}
+
+int main() {
+    fixed Shape s = Shape{}; // ERROR
+    print(s.name());
+    return 0;
+}

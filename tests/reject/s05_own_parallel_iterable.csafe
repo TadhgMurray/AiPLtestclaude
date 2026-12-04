@@ -1,5 +1,5 @@
-// Breaks 13.1: a parallel loop goes through a list or a range, not through the `seq` of an `Iterable` type.
-struct Bag : Iterable {
+// Breaks 13.1: a parallel loop goes through a list or a range, not through the `seq` that a type's `items()` gives.
+struct Bag {
     int[] cells;
     seq[int] items() {
         for c in cells { give c; }

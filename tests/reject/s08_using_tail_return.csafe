@@ -1,5 +1,5 @@
 // Breaks 8.9 and 7.3: inside `using` the close comes after the call, so the call is not a tail call.
-class Res : Closable {
+class Res {
     void close() { print("closed"); }
 }
 

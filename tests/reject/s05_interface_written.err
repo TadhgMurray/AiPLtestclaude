@@ -1,0 +1,8 @@
+s05_interface_written.csafe:2:1: error: there are no interfaces: a type has `+`, `<`, `len`, printing and the rest by having methods of the names they go by
+  |
+2 | interface Shape { // ERROR
+  | ^^^^^^^^^
+  = help: for `+` give the type `Point add(Point other)`, for `<` and sorting `bool less(Point other)`, for printing `string to_text()`, for `using` `void close()`
+  = help: to call one method on values of several types, make them subclasses of one class, and declare the method in that class with `;` in place of a body, as in `class Shape { float area(); }`
+
+csafe: 1 error

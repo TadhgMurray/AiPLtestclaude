@@ -1,6 +1,6 @@
 // 5.8 and 9.2: an operator on a type of the program is a call of its method, and the two sides
 // are worked out in the order they are written, also where the method is called the other way round.
-struct Amount : Ordered, Add, Neg, Indexed, Printable {
+struct Amount {
     int n;
 
     bool less(Amount other) {
@@ -22,7 +22,7 @@ struct Amount : Ordered, Add, Neg, Indexed, Printable {
     }
 }
 
-struct Row : Indexed {
+struct Row {
     int[] cells;
 
     int get(int i) requires 0 <= i < len(cells) {

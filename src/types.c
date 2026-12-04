@@ -98,7 +98,7 @@ static int64_t type_bytes_(Type *t) {
     case TY_BOOL: case TY_I8: case TY_U8: return 1;
     case TY_I16: case TY_U16: return 2;
     case TY_I32: case TY_U32: case TY_F32: case TY_CHAR: return 4;
-    case TY_RANGE: case TY_INTERFACE: return 16;
+    case TY_RANGE: return 16;
     case TY_ARRAY: {
         int64_t e = type_bytes(t->elem), r;
         if (__builtin_mul_overflow(e, t->alen, &r)) return INT64_MAX;
@@ -144,7 +144,7 @@ Type *type_tuple(Type **parts, int n) { return intern_type(TY_TUPLE, NULL, NULL,
 Type *type_func(Type **params, int n, Type *ret) { return intern_type(TY_FUNC, NULL, NULL, params, n, ret, NULL, NULL); }
 Type *type_nominal(TypeDecl *decl, Type **args, int n) {
     TyKind k = decl->kind == D_STRUCT ? TY_STRUCT : decl->kind == D_CLASS ? TY_CLASS :
-               decl->kind == D_ENUM ? TY_ENUM : TY_INTERFACE;
+               TY_ENUM;
     return intern_type(k, NULL, NULL, args, n, NULL, decl, NULL);
 }
 Type *type_param(const char *name, void *owner, int index) {
@@ -328,7 +328,7 @@ const char *type_str(Type *t) {
         s = xstrndup(b.data, b.len);
         break;
     }
-    case TY_STRUCT: case TY_CLASS: case TY_ENUM: case TY_INTERFACE: {
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: {
         if (type_is_or(t)) { s = xfmt("%s or %s", type_str_in(t->args[0], true), type_str_in(t->args[1], true)); break; }
         if (t->nargs == 0) { s = t->decl->name; break; }
         SB b = {0};
@@ -403,7 +403,7 @@ Type *type_subst(Type *t, Type **from, Type **to, int n) {
     }
     case TY_TUPLE: return type_tuple(args, na);
     case TY_FUNC: return type_func(args, na, type_subst(t->ret, from, to, n));
-    case TY_STRUCT: case TY_CLASS: case TY_ENUM: case TY_INTERFACE: return type_nominal(t->decl, args, na);
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM: return type_nominal(t->decl, args, na);
     default: return t;
     }
 }
@@ -413,7 +413,7 @@ bool type_is_managed(Type *t) {
     bool m = false;
     switch (t->kind) {
     case TY_STRING: case TY_LIST: case TY_MAP: case TY_SET: case TY_FUNC: case TY_STREAM: case TY_MUTEX: case TY_ATOMIC:
-    case TY_CLASS: case TY_INTERFACE: case TY_PY: case TY_WEAK: case TY_TASK: case TY_CHANNEL:
+    case TY_CLASS: case TY_PY: case TY_WEAK: case TY_TASK: case TY_CHANNEL:
         m = true;
         break;
     case TY_FOREIGN:

@@ -82,7 +82,7 @@ File or string open(string path, string mode = "r") {
 // stops the program, unless the compiler shows that it cannot happen.
 // Reading goes through a buffer of its own; writing goes to the system at once.
 // A failure to read ends the reading as the end of the file does; `failure()` then says why.
-class File : Closable {
+class File {
     private int open = 1;           // 1 while the file is open, 0 once it is closed
     private int fd;                 // the system's number for the open file
     private string name;            // the path it was opened with, for messages

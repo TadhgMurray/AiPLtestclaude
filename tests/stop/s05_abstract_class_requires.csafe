@@ -1,0 +1,17 @@
+// 5.4 and 11.8: a method with a body, in a class that also has methods without one, keeps its
+// `requires`. A call that fails it is the place of the stop, with the `requires` as a note.
+class Limited {
+    int size();
+    int at_least(int n) requires n >= 0 { return max(size(), n); }
+}
+
+class Pair : Limited {
+    override int size() { return 2; }
+}
+
+void main() {
+    fixed p = Pair{};
+    print(p.at_least(3));
+    fixed k = parse_int("-1") ?? 0;
+    print(p.at_least(k)); // STOP
+}

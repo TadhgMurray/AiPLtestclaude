@@ -34,7 +34,7 @@ static PMap layouts;
 
 bool is_agg(Type *t) {
     switch (t->kind) {
-    case TY_RANGE: case TY_TUPLE: case TY_STRUCT: case TY_INTERFACE: case TY_ARRAY: return true;
+    case TY_RANGE: case TY_TUPLE: case TY_STRUCT: case TY_ARRAY: return true;
     case TY_OPT: return !type_opt_is_pointer(t);
     default: return false;
     }
@@ -99,7 +99,6 @@ TL *tl(Type *t) {
         }
         break;
     case TY_RANGE: l->vc = VC_AGG; l->size = 16; break;
-    case TY_INTERFACE: l->vc = VC_AGG; l->size = 16; break;
     case TY_TUPLE: case TY_STRUCT: {
         l->vc = VC_AGG;
         Type **ft;
@@ -317,7 +316,6 @@ static int kind_of(Type *t) {
     case TY_STRUCT: return CSN_STRUCT;
     case TY_OPT: return type_opt_is_pointer(t) ? CSN_OPTP : CSN_OPTV;
     case TY_CLASS: return CSN_CLASS;
-    case TY_INTERFACE: return CSN_IFACE;
     case TY_ENUM: return type_is_boxed_enum(t) ? CSN_BENUM : CSN_ENUM;
     default: return CSN_I64;
     }
@@ -342,7 +340,7 @@ static int fields_table(int n, int *off, Type **ft, const char **names) {
     return l;
 }
 
-// the drop and show functions, method table and interface tables of a class
+// the drop and show functions and the method table of a class
 static void class_info(Type *t, int td) {
     TL *l = tl(t);
     TypeInfo *ti = type_info(t);
@@ -355,25 +353,6 @@ static void class_info(Type *t, int td) {
     bind_label_at(vt, SEG_RO, d->len);
     for (int i = 0; i < ti->nvtable; i++) put_addr(SEG_RO, ti->vtable[i] ? func_label_of(ti->vtable[i]) : -1);
     put64(d, 0);
-    // interface tables
-    int *tabs = xalloc(sizeof(int) * (size_t)(ti->nifaces + 1));
-    for (int i = 0; i < ti->nifaces; i++) {
-        TypeInfo *ii = type_info(ti->ifaces[i]);
-        tabs[i] = new_label();
-        bind_label_at(tabs[i], SEG_RO, d->len);
-        for (int k = 0; k < ii->nmethods; k++) {
-            Func *impl = NULL;
-            for (int q = 0; q < ti->nmethods; q++)
-                if (ti->methods[q].name == ii->methods[k].name)
-                    impl = ti->methods[q].slot >= 0 ? ti->vtable[ti->methods[q].slot] : ti->methods[q].impl;
-            put_addr(SEG_RO, impl ? func_label_of(impl) : -1);
-        }
-        put64(d, 0);
-    }
-    int itabs = new_label();
-    bind_label_at(itabs, SEG_RO, d->len);
-    for (int i = 0; i < ti->nifaces; i++) { put64(d, (uint64_t)ti->ifaces[i]->id); put_addr(SEG_RO, tabs[i]); }
-    put64(d, 0); put64(d, 0);
     int parent = ti->parent ? cls_label(ti->parent) : -1;
     int nm = name_label(t->decl->name);
     bytes_align(d, 8);
@@ -383,55 +362,7 @@ static void class_info(Type *t, int td) {
     put_addr(SEG_RO, drop);
     put_addr(SEG_RO, show);
     put_addr(SEG_RO, vt);
-    put_addr(SEG_RO, itabs);
-    put64(d, (uint64_t)ti->nifaces);
     put64(d, (uint64_t)l->objsize);
-}
-
-// A struct or enum held in an interface value lives in a counted box { cs_obj hdr; T v; }.
-static void box_info(Type *t, int td) {
-    TL *l = tl(t);
-    TypeInfo *ti = type_info(t);
-    // drop: release the value at offset 16
-    bytes_align(CODE, 16);
-    int drop = new_label();
-    bind_label(drop);
-    x_lea(RSI, mb(RDI, CSN_OBJ_HDR));
-    x_lea_label(RDI, td);
-    x_jmp(rt("csn_g_release"));
-    int show = thunk(td, 2, "csn_box_show");
-    Bytes *d = &segs[SEG_RO];
-    bytes_align(d, 8);
-    int *tabs = xalloc(sizeof(int) * (size_t)(ti->nifaces + 1));
-    for (int i = 0; i < ti->nifaces; i++) {
-        Type *it = ti->ifaces[i];
-        TypeInfo *ii = type_info(it);
-        int *fns = xalloc(sizeof(int) * (size_t)(ii->nmethods + 1));
-        for (int k = 0; k < ii->nmethods; k++) {
-            Func *impl = NULL;
-            for (int q = 0; q < ti->nmethods; q++) if (ti->methods[q].name == ii->methods[k].name) impl = ti->methods[q].impl;
-            fns[k] = impl ? box_thunk(impl) : -1;
-        }
-        tabs[i] = new_label();
-        bind_label_at(tabs[i], SEG_RO, d->len);
-        for (int k = 0; k < ii->nmethods; k++) put_addr(SEG_RO, fns[k]);
-        put64(d, 0);
-    }
-    int itabs = new_label();
-    bind_label_at(itabs, SEG_RO, d->len);
-    for (int i = 0; i < ti->nifaces; i++) { put64(d, (uint64_t)ti->ifaces[i]->id); put_addr(SEG_RO, tabs[i]); }
-    put64(d, 0); put64(d, 0);
-    int nm = name_label(t->decl->name);
-    bytes_align(d, 8);
-    bind_label_at(l->cls, SEG_RO, d->len);
-    put64(d, 0);
-    put_addr(SEG_RO, nm);
-    put_addr(SEG_RO, drop);
-    put_addr(SEG_RO, show);
-    put64(d, 0);
-    put_addr(SEG_RO, itabs);
-    put64(d, (uint64_t)ti->nifaces);
-    put64(d, (uint64_t)al(CSN_OBJ_HDR + l->size, l->align > 8 ? l->align : 8));
 }
 
 static void emit_td(Type *t) {
@@ -464,7 +395,6 @@ static void emit_td(Type *t) {
         fields = fields_table(ti->nfields, l->foff, ft, nm);
         name = name_label(t->decl->name);
         if (t->kind == TY_CLASS) { cls_label(t); class_info(t, td); }
-        else if (ti->nifaces) { cls_label(t); box_info(t, td); }
         break;
     }
     case TY_ENUM: {
@@ -491,7 +421,6 @@ static void emit_td(Type *t) {
             put64(d, boxed ? (uint64_t)ti->cases[i].nfields : 0);
             put_addr(SEG_RO, cf[i]);
         }
-        if (ti->nifaces) { cls_label(t); box_info(t, td); }
         break;
     }
     default: break;

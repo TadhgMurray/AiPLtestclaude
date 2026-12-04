@@ -213,7 +213,6 @@ static void g_retain(const csn_type *t, void *p) {
         if (o && CS_RC(o) >= 0) CS_RC_INC(o);
         return;
     }
-    case CSN_IFACE: { cs_obj *o = *(cs_obj **)p; cs_obj_retain(o); return; }
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: fields_retain(t->fields, t->nfields, p); return;
     case CSN_OPTV: if (*(bool *)p && t->elem->td.retain) g_retain(t->elem, (char *)p + t->voff); return;
     case CSN_ARRAY:
@@ -255,7 +254,7 @@ static void g_release(const csn_type *t, void *p) {
     case CSN_SET: cs_map_release(*(cs_map **)p, &t->elem->td, NULL); return;
     case CSN_FUNC: cs_clo_release(*(cs_closure **)p); return;
     case CSN_STREAM: cs_gen_release(*(cs_gen **)p); return;
-    case CSN_CLASS: case CSN_IFACE: cs_obj_release(*(cs_obj **)p); return;
+    case CSN_CLASS: cs_obj_release(*(cs_obj **)p); return;
     case CSN_BENUM: benum_release(t, *(char **)p); return;
     case CSN_MUTEX: cs_mutex_release(*(cs_mutex **)p); return;
     case CSN_ATOMIC: cs_atomic_release(*(cs_atomic **)p); return;
@@ -298,7 +297,7 @@ static bool g_eq(const csn_type *t, const void *a, const void *b) {
     case CSN_LIST: return cs_list_eq(*(cs_list **)a, *(cs_list **)b, &t->elem->td);
     case CSN_MAP: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, &t->val->td);
     case CSN_SET: return cs_map_eq(*(cs_map **)a, *(cs_map **)b, &t->elem->td, NULL);
-    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
         return *(void **)a == *(void **)b;
     case CSN_RANGE: return ((const int64_t *)a)[0] == ((const int64_t *)b)[0] && ((const int64_t *)a)[1] == ((const int64_t *)b)[1];
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: return fields_eq(t->fields, t->nfields, a, b);
@@ -340,7 +339,7 @@ static uint64_t g_hash(const csn_type *t, const void *a) {
     case CSN_LIST: return cs_list_hash(*(cs_list **)a, &t->elem->td);
     case CSN_MAP: return cs_map_hash(*(cs_map **)a, &t->elem->td, &t->val->td);
     case CSN_SET: return cs_map_hash(*(cs_map **)a, &t->elem->td, NULL);
-    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_IFACE: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
+    case CSN_FUNC: case CSN_STREAM: case CSN_CLASS: case CSN_MUTEX: case CSN_ATOMIC: case CSN_WEAK: case CSN_TASK: case CSN_CHAN:
         return cs_hash_u64((uint64_t)(uintptr_t) * (void **)a);
     case CSN_RANGE: return cs_hash_u64((uint64_t)((const int64_t *)a)[0] * 31u + (uint64_t)((const int64_t *)a)[1]);
     case CSN_TUPLE: case CSN_STRUCT: case CSN_RECORD: {
@@ -425,7 +424,7 @@ static void g_show(const csn_type *t, cs_buf *b, const void *a, bool q) {
         return;
     case CSN_OPTP: if (!*(void **)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, a, q); return;
     case CSN_OPTV: if (!*(const bool *)a) cs_buf_puts(b, "none"); else g_show(t->elem, b, (const char *)a + t->voff, q); return;
-    case CSN_CLASS: case CSN_IFACE: { cs_obj *o = *(cs_obj **)a; o->cls->show(b, o); return; }
+    case CSN_CLASS: { cs_obj *o = *(cs_obj **)a; o->cls->show(b, o); return; }
     case CSN_ENUM: cs_buf_puts(b, t->cases[*(const int32_t *)a].name); return;
     case CSN_BENUM: {
         const char *v = *(char **)a;
@@ -611,7 +610,6 @@ CSN void *csn_map_val_at(cs_map *m, int64_t i, const cs_tdesc *kd, const cs_tdes
 CSN cs_gen *csn_gen_new(int64_t size, bool (*resume)(cs_gen *, void *), void (*drop)(cs_gen *)) { return cs_gen_new((size_t)size, resume, drop); }
 CSN bool csn_gen_next(cs_gen *g, void *out, int loc) { return cs_gen_next(g, out, loc); }
 CSN bool csn_obj_is(cs_obj *o, const cs_class *c) { return cs_obj_is(o, c); }
-CSN const void *const *csn_find_itab(const cs_class *c, int id) { return cs_find_itab(c, id); }
 
 // ---------------------------------------------------------------- text building
 

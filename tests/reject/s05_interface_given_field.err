@@ -1,7 +1,0 @@
-s05_interface_given_field.csafe:5:39: error: `this.side` cannot be used in a method that the interface `Shape` gives
-  |
-5 |     string describe() { return "{this.side} wide, area {area()}"; } // ERROR
-  |                                  ~~~~~^^^^
-  = note: a method that the interface `Shape` gives is written once for all the types that provide `Shape`, so of the type it can use only the methods `Shape` lists
-
-csafe: 1 error

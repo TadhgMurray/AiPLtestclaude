@@ -1,0 +1,14 @@
+// Breaks 5.4: a method that writes one declared without a body in the parent is marked `override`.
+class Shape {
+    float area();
+}
+
+class Square : Shape {
+    float side;
+    float area() { return side * side; } // ERROR
+}
+
+int main() {
+    print(Square{side: 1.0}.area());
+    return 0;
+}

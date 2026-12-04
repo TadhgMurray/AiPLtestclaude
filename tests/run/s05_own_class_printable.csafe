@@ -1,16 +1,16 @@
-// 5.8: a class that lists `Printable` or `Ordered` passes it on to the classes that extend it.
+// 5.8: the `to_text` and `less` of a class are those of the classes that extend it too.
 // The method is an ordinary method: a class further down can override it.
-interface HasArea {
+class HasArea {
     float area();
 }
 
-class Shape : HasArea, Printable, Ordered {
+class Shape : HasArea {
     string name;
 
     Shape(string name0) {
         name = name0;
     }
-    float area() {
+    override float area() {
         return 0.0;
     }
     string to_text() {
@@ -63,7 +63,7 @@ int main() {
     print(s);
     print("{blob}, then {s}");
 
-    // held as the parent class or as an interface, the object still prints as what it is
+    // held as the parent class, the object still prints as what it is
     Shape[] shapes = [c, s, blob];
     print(shapes);
     HasArea h = s;

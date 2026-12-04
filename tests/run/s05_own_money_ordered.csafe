@@ -1,5 +1,5 @@
-// 5.8: a struct that lists `Ordered` gets `<`, `>`, `<=`, `>=`, and with them `min`, `max`, `sort` and `sorted`.
-struct Money : Ordered, Add, Printable {
+// 5.8: a struct with `bool less(T other)` gets `<`, `>`, `<=`, `>=`, and with them `min`, `max`, `sort` and `sorted`.
+struct Money {
     string currency;
     int cents;
 

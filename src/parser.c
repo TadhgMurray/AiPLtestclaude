@@ -355,7 +355,7 @@ static void guarded(Parser *p, int level, ItemFn *item, void *arg) {
     p->item_start = item_start;
 }
 
-static bool is_type_keyword(Tok k) { return k == K_STRUCT || k == K_CLASS || k == K_DATATYPE || k == K_INTERFACE; }
+static bool is_type_keyword(Tok k) { return k == K_STRUCT || k == K_CLASS || k == K_DATATYPE; }
 
 static bool is_ident(Parser *p, const char *word) {
     return at(p, T_IDENT) && strcmp(cur(p)->text, word) == 0;
@@ -2634,9 +2634,14 @@ static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
     f->ensures = ens.data;
     f->nensures = ens.len;
     f->sig_end = loc_here(p);
-    if (sig_only && !at(p, T_LBRACE)) {     // in an interface: a method with a body is one it gives
-        f->is_sig = true;
-        expect(p, T_SEMI, "after the method's signature");
+    if (sig_only && at(p, T_SEMI)) {
+        // a method without a body: each class that extends this one and can be made writes it
+        if (!f->owner || f->owner->kind != D_CLASS)
+            perr(p, loc_here(p), "only a method of a class can be declared without a body\nhelp: give `%s` a body; for a method that each kind of value writes in its own way, use a class with `%s` declared this way and classes that extend it", f->name, f->name);
+        if (f->is_private) perr(p, f->loc, "a method without a body cannot be `private`: the classes that extend this one must write it");
+        if (f->nrequires || f->nensures || f->decreases) perr(p, f->loc, "a method without a body cannot have contracts\nnote: the methods that the extending classes write have their own");
+        f->is_abstract = true;
+        p->pos++;
         return;
     }
     if (!at(p, T_LBRACE)) perr(p, loc_here(p), "expected `{` to start the body of `%s`", f->name);
@@ -2753,10 +2758,9 @@ static void member_item(Parser *p, void *arg) {
         if (is_fixed || is_weak) perr(p, loc, "a method cannot be `%s`", is_fixed ? "fixed" : "weak");
         if (at(p, T_LBRACKET)) { f->tparams = parse_tparams(p, &f->ntparams); f->listed = true; }
         else if (at(p, T_LT)) old_function_skip(p);
-        parse_func_tail(p, f, d->kind == D_INTERFACE);
+        parse_func_tail(p, f, true);
         vec_push(ms->methods, f);
     } else {
-        if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
         if (d->kind == D_ENUM) perr(p, name->loc, "a datatype cannot have fields\nnote: the data of a datatype is carried by its cases\nhelp: give the cases the data, as in `Circle(float r)`");
         if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
         FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak, doc, loc, loc };
@@ -2815,7 +2819,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     Token *kw = cur(p);
     p->pos++;
     TypeDecl *d = xalloc(sizeof *d);
-    d->kind = kw->kind == K_STRUCT ? D_STRUCT : kw->kind == K_CLASS ? D_CLASS : kw->kind == K_DATATYPE ? D_ENUM : D_INTERFACE;
+    d->kind = kw->kind == K_STRUCT ? D_STRUCT : kw->kind == K_CLASS ? D_CLASS : D_ENUM;
     d->is_private = is_private;
     d->module = p->mod;
     Token *name = cur(p);
@@ -3230,7 +3234,18 @@ static void top_item(Parser *p, void *arg) {
         vec_push(tops->types, d);
         return;
     }
-    if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_DATATYPE) || at(p, K_INTERFACE)) {
+    if (is_ident(p, "interface") && peekn(p, 1)->kind == T_TYPENAME) {
+        // the first method it declares, for the example
+        const char *first = "int area()";
+        if (peekn(p, 2)->kind == T_LBRACE)
+            for (int i = 3; i < 40 && peekn(p, i)->kind != T_EOF && peekn(p, i)->kind != T_RBRACE; i++)
+                if (peekn(p, i)->kind == T_SEMI) { if (i > 3) first = source_between(peekn(p, 3)->loc, peekn(p, i)->loc); break; }
+        perr(p, loc, "there are no interfaces: a type has `+`, `<`, `len`, printing and the rest by having methods of the names they go by\n"
+                     "help: for `+` give the type `Point add(Point other)`, for `<` and sorting `bool less(Point other)`, for printing `string to_text()`, for `using` `void close()`\n"
+                     "help: to call one method on values of several types, make them subclasses of one class, and declare the method in that class with `;` in place of a body, as in `class %s { %s; }`",
+             peekn(p, 1)->text, first);
+    }
+    if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_DATATYPE)) {
         if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
         TypeDecl *d = parse_typedecl(p, is_private);
         d->doc = doc;

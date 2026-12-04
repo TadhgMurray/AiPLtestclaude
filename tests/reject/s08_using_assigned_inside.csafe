@@ -1,5 +1,5 @@
 // Breaks 8.9: the name `using` declares is fixed inside the block, so what is closed is what it was given.
-class Res : Closable {
+class Res {
     void close() { print("closed"); }
 }
 

@@ -16,7 +16,7 @@ typedef enum {
     TY_INT, TY_I8, TY_I16, TY_I32, TY_U8, TY_U16, TY_U32, TY_U64,   // TY_INT is i64, TY_U8 is byte
     TY_FLOAT, TY_F32, TY_CHAR, TY_STRING,
     TY_LIST, TY_MAP, TY_SET, TY_TUPLE, TY_OPT, TY_FUNC, TY_STREAM, TY_RANGE,
-    TY_STRUCT, TY_CLASS, TY_ENUM, TY_INTERFACE,
+    TY_STRUCT, TY_CLASS, TY_ENUM,
     TY_PARAM,          // a type placeholder that is not bound yet
     TY_NONE,           // `none` before it meets a T?
     TY_EMPTY_LIST,     // `[]` before its element type is known
@@ -39,7 +39,7 @@ struct Type {
     Type *val;                // value of a map
     Type **args; int nargs;   // tuple parts, function parameters, generic arguments
     Type *ret;                // function result
-    TypeDecl *decl;           // struct, class, enum, interface
+    TypeDecl *decl;           // struct, class, enum
     const char *name;         // TY_PARAM
     TypeInfo *info;
     Type *next;               // intern chain
@@ -78,7 +78,6 @@ struct TypeInfo {
     Field *fields; int nfields;
     Case *cases; int ncases;
     Type *parent;
-    Type **ifaces; int nifaces;
     Method *methods; int nmethods;
     Func **vtable; int nvtable;
     Func **ctors; int nctors;
@@ -87,15 +86,13 @@ struct TypeInfo {
     Func *compare;
     Type **subclasses; int nsubclasses;
     bool body_checked;
-    unsigned builtins;        // bit per BI_*: the built-in interfaces the type provides (a class also its parents')
-    unsigned bad_builtins;    // listed, but with a mistake that is reported at the type: uses of them say nothing more
-    unsigned own_builtins;    // the ones this declaration lists itself
-    Func *order_fn;           // provides Ordered: the library's `__order` for this type, giving -1, 0 or 1
-    Func *text_fn;            // provides Printable: the library's `__text` for this type, giving its `to_text()`
+    Func *order_fn;           // has `bool less(T other)`: the library's `__order` for this type, giving -1, 0 or 1
+    Func *text_fn;            // has `string to_text()`: the library's `__text` for this type, giving its `to_text()`
+    Method *abstract;         // class: the first of its methods that has no body (declared with `;`), or NULL
 };
 
-// The built-in interfaces a struct, class or enum can list to take part in the operators,
-// `for`, `len`, `in` and printing. Each has methods with fixed names (bi_method).
+// The built-in abilities: a struct, class or enum takes part in the operators, `for`, `len`,
+// `in` and printing by having the method of the name that goes with each (bi_method).
 enum { BI_ORDERED, BI_ADD, BI_SUB, BI_MUL, BI_DIV, BI_REM, BI_NEG, BI_INDEXED, BI_ITERABLE, BI_SIZED, BI_CONTAINER, BI_PRINTABLE, BI_COUNT };
 
 struct CVar {
@@ -136,10 +133,10 @@ typedef enum {
     CE_INT, CE_FLOAT, CE_BOOL, CE_STR, CE_NONE,
     CE_VAR, CE_FIELD, CE_TUPLE_GET, CE_INDEX, CE_MAP_GET, CE_OPT_GET, CE_ENUM_GET,
     CE_UNOP, CE_BINOP, CE_CMP, CE_AND, CE_OR, CE_NOT, CE_COND,
-    CE_CALL, CE_CALL_VIRT, CE_CALL_IFACE, CE_CALL_CLOSURE, CE_INTR,
+    CE_CALL, CE_CALL_VIRT, CE_CALL_CLOSURE, CE_INTR,
     CE_LIST, CE_MAP, CE_SET, CE_TUPLE, CE_STRUCT, CE_ENUM, CE_NEW,
     CE_CLOSURE, CE_FUNCREF,
-    CE_CONV, CE_OPT_WRAP, CE_OPT_HAS, CE_ENUM_TAG, CE_IS, CE_DOWNCAST, CE_UPCAST, CE_TO_IFACE,
+    CE_CONV, CE_OPT_WRAP, CE_OPT_HAS, CE_ENUM_TAG, CE_IS, CE_DOWNCAST, CE_UPCAST,
     CE_BLOCK, CE_STRBUILD, CE_RANGE, CE_SLICE,
     CE_ARRAY               // an array made from its elements (`args`); with `index` 1, from `args` repeated to fill it
 } CEKind;
@@ -229,7 +226,7 @@ struct CExpr {
     CExpr **args; int nargs;
     bool *refs;
     Func *fn;
-    Type *type2;              // CE_IS: class tested for; CE_CALL_IFACE: the interface
+    Type *type2;              // CE_IS: class tested for
     int index, index2;        // field / case / slot numbers
     CStmt **stmts; int nstmts;   // CE_BLOCK
     const char **fmts;        // CE_STRBUILD
@@ -279,7 +276,6 @@ struct Func {
     Expr *lambda;
     Module *module;
     Type *owner;              // type a method belongs to
-    Type *from_iface;         // for a method an interface gives the owner: that interface, as the owner lists it
     Type **targs; int ntargs;
     CVar **params; int nparams;
     CVar *this_var;
@@ -393,7 +389,7 @@ extern int opt_tests;
 extern FuncVec test_funcs;
 extern Func *test_runner;
 void check_program(const char *main_path);
-TypeInfo *type_info(Type *t);     // resolved members of a struct, class, enum or interface
+TypeInfo *type_info(Type *t);     // resolved members of a struct, class or enum
 bool type_is_boxed_enum(Type *t);
 bool type_opt_is_pointer(Type *t);   // T? stored as a nullable pointer
 bool class_is_subclass(Type *sub, Type *sup);
@@ -425,7 +421,6 @@ extern bool opt_whole_library;    // `check --library`: check every declaration 
 // ---- tools.c
 int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`
 int print_doc(const char *path);
-const char *source_between(Loc a, Loc b);   // the text from `a` up to `b` on one line, without comments
 
 // ---- stop_values.c: what a stop says about the values that made it fail
 // The plain reads in a failed condition that its note shows ("`lo` is 9, `hi` is 4"): variables,

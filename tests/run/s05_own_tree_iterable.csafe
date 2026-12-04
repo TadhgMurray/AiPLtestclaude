@@ -1,5 +1,5 @@
-// 5.8: a datatype that lists `Iterable`, `Sized`, `Container` and `Printable`: `for x in t`, comprehensions, `len(t)`, `x in t`.
-datatype Tree : Iterable, Sized, Container, Printable {
+// 5.8: a datatype with `items`, `len`, `contains` and `to_text`: `for x in t`, comprehensions, `len(t)`, `x in t`.
+datatype Tree {
     Leaf,
     Node(Tree left, string word, Tree right)
 

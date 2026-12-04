@@ -1,9 +1,9 @@
-// A small bank: classes, inheritance, an interface, and a class `invariant`.
+// A small bank: classes, inheritance, a method without a body, and a class `invariant`.
 //
 // Shows: `invariant` on a class (balance never negative, proved wherever the
 // compiler can and tested otherwise), `requires` on methods, a type with a
 // condition (`Amount`) in place of a `requires` repeated on each method that
-// moves money, `override` and `super`, an interface used as a type, `T or E` for business-rule failures,
+// moves money, `override` and `super`, a class with a method without a body used as a type, `T or E` for business-rule failures,
 // a map of objects (shared, not copied), `case` on a class type, and a
 // deterministic simulation driven by a hand-written random generator.
 //
@@ -11,7 +11,7 @@
 // An amount of money that is moved: positive, and at most ten million in cents.
 type Amount = int where 0 < value && value <= 1000000000;
 
-interface Describable {
+class Describable {
     string describe();
 }
 
@@ -42,7 +42,7 @@ class Account : Describable {
 
     int available() { return balance; }
 
-    string describe() { return "{owner}: {money(balance)}"; }
+    override string describe() { return "{owner}: {money(balance)}"; }
 
     void month_end() { }
 }

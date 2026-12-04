@@ -1,4 +1,4 @@
-// 13.7, 8.9: a channel is not `Closable`. Closing it tells the receivers that no more values will
+// 13.7, 8.9: `using` does not take a channel. Closing it tells the receivers that no more values will
 // come, and only the last sender knows when that is.
 void main() {
     using (Channel[int] ch = Channel(2)) { // ERROR

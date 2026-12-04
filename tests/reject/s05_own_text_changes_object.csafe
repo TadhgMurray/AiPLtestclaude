@@ -1,5 +1,5 @@
 // Breaks 5.8: `to_text` is called from inside printing, so it must not change an object.
-class Counter : Printable {
+class Counter {
     int shown;
     Counter() {
         shown = 0;

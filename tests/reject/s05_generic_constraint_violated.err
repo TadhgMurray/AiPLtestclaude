@@ -2,6 +2,6 @@ s05_generic_constraint_violated.csafe:18:21: error: the type used for `T` must p
    |
 18 |     fixed Point p = largest([Point{x: 1, y: 2}, Point{x: 3, y: 4}]); // ERROR
    |                     ^^^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   = help: write `struct Point : Ordered` and give it the method `bool less(Point other)`
+   = help: give `Point` the method `bool less(Point other)`
 
 csafe: 1 error

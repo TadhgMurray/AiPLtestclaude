@@ -19,7 +19,7 @@ GROUPS = {
     "control": """as assert break case check continue else for give if in is lock parallel reduce
                   return spawn tail try using while""",
     # what declares
-    "declaration": """class datatype fixed import interface override private ref strict struct
+    "declaration": """class datatype fixed import override private ref strict struct
                       var weak where""",
     # conditions for the prover
     "contract": "decreases ensures exists forall invariant requires",

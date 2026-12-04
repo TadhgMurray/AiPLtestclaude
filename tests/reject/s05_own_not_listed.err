@@ -1,7 +1,0 @@
-s05_own_not_listed.csafe:12:16: error: `+` cannot be used on `Vec2` and `Vec2`
-   |
-12 |     Vec2 b = a + a; // ERROR
-   |              ~~^~~
-   = help: `Vec2` has a method `add`, but does not list `Add`: write `struct Vec2 : Add` and it gives `+`
-
-csafe: 1 error

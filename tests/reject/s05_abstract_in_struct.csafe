@@ -1,0 +1,9 @@
+// Breaks 5.4: only a method of a class can be declared without a body.
+struct Shape {
+    float side;
+    float area(); // ERROR
+}
+
+int main() {
+    return 0;
+}

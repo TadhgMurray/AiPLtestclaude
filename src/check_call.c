@@ -44,7 +44,7 @@ static bool unify(Type *t, Type *a, Type **tps, Type **bound, int n) {
         if (t->nargs != a->nargs) return true;
         for (int i = 0; i < t->nargs; i++) if (!unify(t->args[i], a->args[i], tps, bound, n)) return false;
         return t->kind == TY_TUPLE || unify(t->ret, a->ret, tps, bound, n);
-    case TY_STRUCT: case TY_CLASS: case TY_ENUM: case TY_INTERFACE:
+    case TY_STRUCT: case TY_CLASS: case TY_ENUM:
         if (t->decl != a->decl) return true;
         for (int i = 0; i < t->nargs; i++) if (!unify(t->args[i], a->args[i], tps, bound, n)) return false;
         return true;
@@ -177,7 +177,7 @@ static bool mentions_var(CExpr *e, CVar *v) {
 static bool runs_code(CExpr *e) {
     if (!e) return false;
     switch (e->kind) {
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_BLOCK: case CE_INTR: return true;
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: case CE_NEW: case CE_BLOCK: case CE_INTR: return true;
     default: break;
     }
     if (runs_code(e->a) || runs_code(e->b) || runs_code(e->c)) return true;
@@ -420,30 +420,6 @@ static CExpr *call_closure(FnCtx *ctx, CExpr *callee, Expr *call) {
     return c;
 }
 
-static CExpr *call_iface(FnCtx *ctx, Type *iface, Method *m, CExpr *recv, Expr *call) {
-    Loc loc = call->loc;
-    FuncDecl *sig = m->decl;
-    TBind *tb = type_tbinds(iface, NULL);
-    if (call->nitems != sig->nparams) {
-        error_at(loc, "`%s` takes %d argument%s, but %d %s given", sig->name, sig->nparams, sig->nparams == 1 ? "" : "s", call->nitems, call->nitems == 1 ? "was" : "were");
-        return ce_error(loc);
-    }
-    CExpr *c = ce_new(CE_CALL_IFACE, resolve_type(sig->module, tb, sig->ret), loc);
-    c->type2 = iface;
-    c->index = m->slot;
-    c->nargs = sig->nparams + 1;
-    c->args = xalloc(sizeof(CExpr *) * (size_t)(c->nargs + 1));
-    c->refs = xalloc(sizeof(bool) * (size_t)(c->nargs + 1));
-    c->args[0] = recv;
-    for (int i = 0; i < sig->nparams; i++) {
-        Type *pt = resolve_type(sig->module, tb, sig->params[i].type);
-        bool given_ref = call->refs && call->refs[i];
-        c->args[i + 1] = finish_arg(ctx, sig, i, pt, sig->params[i].is_ref, call->items[i], given_ref, NULL, loc);
-        c->refs[i + 1] = sig->params[i].is_ref;
-    }
-    return c;
-}
-
 // ---------------------------------------------------------------- built-in functions
 
 static const struct { const char *name; const char *cfn; int nargs; } cmath_tab[] = {
@@ -486,10 +462,10 @@ static CExpr *check_builtin(FnCtx *ctx, const char *name, Expr *call) {
         if (t->kind == TY_ERROR) return a;
         if (t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES) return ce_int(0, t_int, loc);
         if (t->kind == TY_PY) return ce_intr(I_PY_LEN, t_int, loc, 1, a);
-        if (type_provides(t, BI_SIZED)) return call_method_values(ctx, a, "len", NULL, 0, loc);
+        if (type_provides(t, BI_SIZED))
+            return bi_use(t, BI_SIZED, call->items[0]->loc) ? call_method_values(ctx, a, "len", NULL, 0, loc) : ce_error(loc);
         if (type_is_user(t)) {
-            if (!bi_broken(t, BI_SIZED))
-                error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
+            error_at(call->items[0]->loc, "`len` needs a list, string, map, set or range, but this is `%s`%s", type_str(t), bi_hint(t, BI_SIZED, "`len(...)`"));
             return ce_error(loc);
         }
         if (t->kind == TY_ARRAY) {
@@ -959,8 +935,7 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
             int idx;
             if (!find_case(ctx->mod, name, NULL, expected, &ed, &idx, loc, true)) {
                 if (s->type->kind == D_STRUCT) error_at(loc, "`%s` is a type, not a value\nhelp: create one with `%s{...}`", name, name);
-                else if (s->type->kind == D_CLASS) error_at(loc, "`%s` is a type, not a value\nhelp: create one with `%s{...}` or `%s(...)`", name, name, name);
-                else error_at(loc, "`%s` is an interface, not a value", name);
+                else error_at(loc, "`%s` is a type, not a value\nhelp: create one with `%s{...}` or `%s(...)`", name, name, name);
                 return ce_error(loc);
             }
         } else if (s && s->kind == SYM_TYPE) {
@@ -1087,7 +1062,7 @@ static CExpr *struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         lit_via = via;
     }
     if (d->kind != D_STRUCT && d->kind != D_CLASS) {
-        error_at(loc, "`%s{...}` creates a struct or class, but `%s` is %s", d->name, d->name, d->kind == D_ENUM ? "a datatype" : "an interface");
+        error_at(loc, "`%s{...}` creates a struct or class, but `%s` is a datatype", d->name, d->name);
         return ce_error(loc);
     }
     int n = e->nitems;
@@ -1121,11 +1096,31 @@ static CExpr *struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
 }
 
 // The value of `T{...}` once T is known; pre holds the values already checked while working out T.
+// A class that has a method without a body, its own or inherited and not written, cannot be made.
+static bool abstract_made(Type *T, Loc loc) {
+    if (T->kind != TY_CLASS) return false;
+    Method *m = type_info(T)->abstract;
+    if (!m) return false;
+    if (m->owner == T)
+        error_at(loc, "`%s` cannot be made: it declares the method `%s` without a body\nhelp: make a class that extends `%s` and writes `%s`, and make that one",
+                 type_str(T), m->name, type_str(T), m->name);
+    else
+        error_at(loc, "`%s` cannot be made: it does not write the method `%s` that `%s` declares without a body\nhelp: give `%s` the method, as in `override %s { ... }`",
+                 type_str(T), m->name, type_str(m->owner), type_str(T),
+                 m->decl->ret ? source_between(m->decl->ret->loc, m->decl->sig_end) : m->name);
+    note_at(m->decl->loc, "`%s` is declared here without a body", m->name);
+    return true;
+}
+
 static CExpr *struct_lit_of(FnCtx *ctx, Expr *e, TypeDecl *d, Type *T, CExpr **pre) {
     Loc loc = e->loc;
     int n = e->nitems;
     TypeInfo *ti = type_info(T);
     Type *ctor_class;
+    if (abstract_made(T, loc)) {
+        for (int i = 0; i < n; i++) if (!pre || !pre[i]) check_expr(ctx, e->vals[i], NULL);
+        return ce_error(loc);
+    }
     if (T->kind == TY_CLASS && class_needs_ctor(T, &ctor_class)) {
         if (ctor_class == T) error_at(loc, "`%s` has a constructor, so it cannot be created by naming its fields\nhelp: create it with `%s(...)`", d->name, d->name);
         else error_at(loc, "`%s` cannot be created by naming its fields, because its parent `%s` has a constructor; give `%s` a constructor", d->name, type_str(ctor_class), d->name);
@@ -1305,6 +1300,7 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
     }
     TypeInfo *ti = type_info(T);
     Type *ctor_class;
+    if (abstract_made(T, loc)) { check_refused_args(ctx, call->items, call->nitems); return ce_error(loc); }
     if (ti->nctors == 0 && !class_needs_ctor(T, &ctor_class)) {
         // `C()` is `C{}` when every field has a default value; otherwise it says what to write
         const char *need = fields_to_name(ctx, T, true);
@@ -1384,7 +1380,7 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
     Loc loc = call->loc;
     Type *bt = recv->type;
     if (bt->kind == TY_ERROR) { check_refused_args(ctx, call->items, call->nitems); return recv; }
-    if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS && bt->kind != TY_INTERFACE && bt->kind != TY_ENUM)
+    if (bt->kind != TY_STRUCT && bt->kind != TY_CLASS && bt->kind != TY_ENUM)
         return builtin_method(ctx, recv, recv_ast, name, call, expected);
     Method *m = find_method(bt, name);
     if (!m) {
@@ -1410,7 +1406,6 @@ static CExpr *method_call(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char *n
         check_refused_args(ctx, call->items, call->nitems);
         return ce_error(loc);
     }
-    if (bt->kind == TY_INTERFACE) return call_iface(ctx, bt, m, recv, call);
     return call_function(ctx, m->decl, m->owner, recv, recv_ast, false, call, expected, targs, ntargs);
 }
 
@@ -1445,8 +1440,6 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             if (m) {
                 ctor_this_used(ctx, loc);
                 CExpr *self = read_var(ctx, c->this_var, c, loc);
-                // in a method an interface gives: the type's own method (the type is told when it has none)
-                if (c->this_type->kind == TY_INTERFACE && !(m = find_method(c->fn->owner, name))) return ce_error(loc);
                 return call_function(ctx, m->decl, m->owner, self, NULL, false, e, expected, callee->targs, callee->ntargs);
             }
             int idx;
@@ -1472,7 +1465,7 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             near_start(name);
             near_locals(ctx);
             near_syms(ctx->mod, 9, false);
-            error_at(loc, "there is no function named `%s`%s%s", name, near_help(), given_note(ctx));
+            error_at(loc, "there is no function named `%s`%s", name, near_help());
             note_nested_elsewhere(ctx, name);
         }
         check_refused_args(ctx, e->items, e->nitems);
@@ -1592,6 +1585,12 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
             error_at(loc, "`%s` has no method named `%s`%s", type_str(parent), name, near_help());
             return ce_error(loc);
         }
+            if (m->decl->is_abstract) {
+                error_at(loc, "`super.%s()` calls the method of `%s`, which has no body", name, type_str(parent));
+                note_at(m->decl->loc, "`%s` is declared here without a body", name);
+                check_refused_args(ctx, e->items, e->nitems);
+                return ce_error(loc);
+            }
             return call_function(ctx, m->decl, m->owner, self, NULL, true, e, expected, callee->targs, callee->ntargs);
         }
         if (base->kind == E_TYPENAME && callee->op == 1) {
@@ -1627,23 +1626,6 @@ CExpr *check_call(FnCtx *ctx, Expr *e, Type *expected) {
                 error_at(loc, "the module `%s` has no function named `%s`%s", base->name, name, near_help());
                 check_refused_args(ctx, e->items, e->nitems);
                 return ce_error(loc);
-            }
-        }
-        if (base->kind == E_THIS) {
-            FnCtx *mc = NULL;
-            CExpr *self = resolve_this(ctx, base->loc, &mc);
-            if (self && mc->this_type->kind == TY_INTERFACE) {
-                // in a method an interface gives: one of the interface's methods, which is the type's own
-                Method *m = find_method(mc->this_type, name);
-                if (!m) {
-                    near_start(name);
-                    near_members(mc->this_type, 2);
-                    error_at(loc, "`%s` has no method named `%s`%s%s", type_str(mc->this_type), name, near_help(), given_note(ctx));
-                    check_refused_args(ctx, e->items, e->nitems);
-                    return ce_error(loc);
-                }
-                if (!(m = find_method(mc->fn->owner, name))) return ce_error(loc);
-                return call_function(ctx, m->decl, m->owner, self, base, false, e, expected, callee->targs, callee->ntargs);
             }
         }
         CExpr *recv = strip_cond(place_expr(ctx, base, false));     // a method of `Sorted` is a method of `int[]`: what it gives back has no condition

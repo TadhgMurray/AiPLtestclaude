@@ -1,9 +1,9 @@
-// Breaks 5.8: a type that lists `Ordered` must have the method `less`.
-struct Money : Ordered { // ERROR
+// Breaks 5.8: `<` on a type of the program needs its method `bool less(T other)`.
+struct Money {
     int cents;
 }
 
 int main() {
-    print(Money{cents: 1} < Money{cents: 2});
+    print(Money{cents: 1} < Money{cents: 2}); // ERROR
     return 0;
 }

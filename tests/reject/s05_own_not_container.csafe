@@ -1,5 +1,5 @@
-// Breaks 5.8: `x in value` needs a type that lists `Container`.
-struct Bag : Sized {
+// Breaks 5.8: `x in value` needs a type with the method `bool contains(T x)`.
+struct Bag {
     int[] cells;
     int len() {
         return len(cells);

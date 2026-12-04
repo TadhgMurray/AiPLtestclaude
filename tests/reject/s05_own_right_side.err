@@ -1,8 +1,8 @@
-s05_own_right_side.csafe:12:16: error: `*` on a `Vec2` needs `float` on its right, but this is `Vec2`
+s05_own_right_side.csafe:12:16: error: `*` on a `Vec2` is its method `mul`, which takes a `float`, but this is a `Vec2`
    |
 12 |     Vec2 w = v * v; // ERROR
    |              ~~^~~
-   = note: `*` on a `Vec2` is its method `mul`
+   = help: for `Vec2 * Vec2`, `mul` must take a `Vec2`, as in `Vec2 mul(Vec2 other)`
 s05_own_right_side.csafe:5:10: note: `mul` is declared here
   |
 5 |     Vec2 mul(float k) {

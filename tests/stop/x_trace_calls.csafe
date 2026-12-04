@@ -1,6 +1,6 @@
 // FLAGS: --trace
 // With `--trace`, a stop lists the calls that led to it, the newest first.
-interface Shape {
+class Shape {
     int scaled(int by);
 }
 
@@ -9,7 +9,7 @@ class Box : Shape {
 
     Box(int s) { side = pick(s); }
 
-    int scaled(int by) {
+    override int scaled(int by) {
         return side / by; // STOP
     }
 }
@@ -18,7 +18,7 @@ int pick(int s) {
     return s + 1;
 }
 
-int through_interface(Shape s, int by) {
+int through_parent(Shape s, int by) {
     return s.scaled(by);
 }
 
@@ -29,7 +29,7 @@ int apply((int => int) f, int v) {
 int main() {
     fixed b = Box(9);
     fixed Shape s = b;
-    print(apply(by => through_interface(s, by), 5));
-    print(apply(by => through_interface(s, by), pick(-1)));
+    print(apply(by => through_parent(s, by), 5));
+    print(apply(by => through_parent(s, by), pick(-1)));
     return 0;
 }

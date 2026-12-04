@@ -205,7 +205,7 @@ Output:
 
 ## Your own types
 
-Structs are plain values. Datatypes can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. Interfaces say what a type can do, and can give it methods written with what they list.
+Structs are plain values. Datatypes can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. A method declared with `;` in place of a body is written by each class that extends it, and a class that has one cannot be made.
 
 ```
 struct Point { float x; float y; }
@@ -222,15 +222,15 @@ float area(Shape s) {
     | Empty => return 0.0;
 }
 
-interface Named {
+class Named {
     string name();
-    string label() { return "the {name()}"; }     // given to each type that lists `Named`
+    string label() { return "the {name()}"; }     // each class that extends `Named` has it
 }
 
 class Animal : Named {
     string kind;
     Animal(string k) { kind = k; }
-    string name() { return kind; }
+    override string name() { return kind; }
     string sound() { return "..."; }
 }
 
@@ -373,10 +373,10 @@ Err("`250` is not a percentage")
 
 ## Operators for your own types
 
-A type takes part in the operators and built-in functions by listing a built-in interface and having its method. `a + b` is then the call `a.add(b)`, `m[k]` is `m.get(k)`, and `for x in m` goes through `m.items()`. There is no overloading: the left side decides, and a `requires` on the method is checked or proved at each use.
+A type takes part in the operators and built-in functions by having the method they go by. `a + b` is then the call `a.add(b)`, `m[k]` is `m.get(k)`, and `for x in m` goes through `m.items()`. There is no overloading: the left side decides, and a `requires` on the method is checked or proved at each use.
 
 ```
-struct Money : Ordered, Add, Mul, Printable {
+struct Money {
     int cents;
 
     bool less(Money other) { return cents < other.cents; }
@@ -389,7 +389,7 @@ struct Money : Ordered, Add, Mul, Printable {
 }
 
 // a price list that is read and written with [ ], measured with len, and gone through with for
-struct Menu : Indexed, Sized, Iterable {
+struct Menu {
     string[] dishes;
     Money[] prices;
 
@@ -423,7 +423,7 @@ int main() {
 
     print(tea < cake);                      // tea.less(cake)
     print(tea + cake * 2);                  // tea.add(cake.mul(2)), printed with to_text
-    print(sorted([cake, tea, tea + tea]));  // sort, min and max come with Ordered
+    print(sorted([cake, tea, tea + tea]));  // sort, min and max come with `less`
     print(largest([tea, cake]));            // and so does `where T: Ordered`
 
     Menu menu = Menu{dishes: ["tea", "cake"], prices: [tea, cake]};
@@ -542,13 +542,13 @@ cannot read `/no/such/file`
 
 ## Things that must be closed
 
-`using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by listing `Closable` and having `close()`, as the library's `File` does.
+`using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by having the method `void close()`, as the library's `File` does.
 
 ```
 import fs;
 import random;
 
-class Step : Closable {
+class Step {
     string name;
     Step(string what) {
         name = what;

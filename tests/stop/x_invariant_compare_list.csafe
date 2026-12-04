@@ -1,6 +1,6 @@
-// 11.3: `<=` on lists of a class that lists `Ordered` runs its `less` method, though no call
+// 11.3: `<=` on lists of a class with `bool less(T other)` runs that method, though no call
 // is written. Comparing while the invariant is broken finds it false on the way into `less`.
-class Gauge : Ordered {
+class Gauge {
     int n = 0;
     invariant n >= 0; // STOP
     bool less(Gauge other) { return n < other.n; }

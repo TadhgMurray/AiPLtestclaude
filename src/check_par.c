@@ -558,7 +558,7 @@ void check_lock(FnCtx *ctx, Stmt *s) {
 
 // ---------------------------------------------------------------- what functions change
 
-typedef struct { Func *from, *to; int kind; const char *name; Type *ftype; Loc loc; } Edge;   // kind: 0 direct, 1 virtual, 2 by method name, 3 by function type
+typedef struct { Func *from, *to; int kind; const char *name; Type *ftype; Loc loc; } Edge;   // kind: 0 direct, 1 virtual, 3 by function type
 static VEC(Edge) edges;
 static Func *cur;
 
@@ -664,7 +664,7 @@ static bool call_writes_arg(CExpr *e, int i) {
     return false;
 }
 
-// `<`, `<=`, `>` and `>=` on lists and tuples that hold values of a type that lists `Ordered`
+// `<`, `<=`, `>` and `>=` on lists and tuples that hold values of a type with `bool less(T other)`
 // run the `less` method of that type: calls that the core form does not show as calls. (On
 // two such values themselves the comparison is written as the call it is.) A `less` may
 // change nothing, but it is a call into its class all the same.
@@ -696,7 +696,7 @@ void cmp_calls(CExpr *e, FuncVec *out) {
 static FuncVec cmp_fns;
 
 // Printing a value, or turning it into text, runs the `to_text` of each type inside it that
-// lists `Printable`, and the run-time library may order values by their `less`: calls that the
+// has `to_text`, and the run-time library may order values by their `less`: calls that the
 // core form does not show. They change nothing (check_builtin_methods), so the effects need not
 // follow them, but a spawned call must not reach a global that can change through them. Noted
 // only in a program that spawns.
@@ -752,15 +752,10 @@ static void eff_expr(CExpr *e) {
         // a global that can change belongs to the first thread; so does one that holds an object
         if (e->var->is_global && (!e->var->is_fixed || unsendable_part(e->var->type))) bar_note(1, e->var, e->loc);
         break;
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: {
         for (int i = 0; i < e->nargs; i++) if (call_writes_arg(e, i)) eff_write(e->args[i]);
         Edge ed = { cur, e->fn, 0, NULL, NULL, e->loc };
         if (e->kind == CE_CALL_VIRT) ed.kind = 1;
-        if (e->kind == CE_CALL_IFACE) {
-            ed.kind = 2;
-            ed.to = NULL;
-            ed.name = type_info(e->type2)->methods[e->index].name;
-        }
         if (e->kind == CE_CALL_CLOSURE) { ed.kind = 3; ed.to = NULL; ed.ftype = e->a->type; }
         vec_push(edges, ed);
         break;
@@ -841,7 +836,6 @@ static void compute_effects(void) {
                 Func *g = all_funcs.data[k];
                 if (g->state != 2 || !g->effects) continue;
                 bool hit = e->kind == 1 ? overrides(g, e->to)
-                         : e->kind == 2 ? (g->is_method && g->decl && g->decl->name == e->name)
                          : (g->address_taken && g->ftype == e->ftype);
                 if (hit) changed |= eff_flow(e->from, g, e->loc);
             }
@@ -972,7 +966,7 @@ static void an_expr(CExpr *e) {
             else an_expr(e->args[i]);
         }
         return;
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE:
         an_expr(e->a);
         for (int i = 0; i < e->nargs; i++) {
             if (call_writes_arg(e, i) && is_path_kind(e->args[i])) an_path(e->args[i], 1);
@@ -1215,7 +1209,7 @@ static void cond_expr(CExpr *e) {
         if (intr_io(e->op)) cond_fail(e->loc, intr_io(e->op));
         if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) cond_fail(e->loc, "takes a value from a `seq`");
         break;
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: {
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: {
         for (int i = 0; i < e->nargs; i++)
             if (call_writes_arg(e, i) && !cond_own_place(e->args[i])) cond_fail(e->loc, "calls a function that changes what it is given");
         int eff = 0;
@@ -1226,7 +1220,6 @@ static void cond_expr(CExpr *e) {
             if (g->state != 2 || !g->effects) continue;
             bool hit = e->kind == CE_CALL ? g == e->fn
                      : e->kind == CE_CALL_VIRT ? overrides(g, e->fn)
-                     : e->kind == CE_CALL_IFACE ? (g->is_method && g->decl && g->decl->name == type_info(e->type2)->methods[e->index].name)
                      : (g->address_taken && g->ftype == e->a->type);
             if (hit && !eff) { eff = g->effects; what = g->eff_what; who = g; }
         }
@@ -1275,7 +1268,7 @@ static void fx_expr(CExpr *e) {
         if (intr_io(e->op)) fx_bits |= EFF_IO;
         if (e->op == I_STREAM_NEXT && !(e->args[0]->kind == CE_VAR && e->args[0]->var->fresh_stream)) fx_bits |= EFF_HEAP;
         break;
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE:
         for (int i = 0; i < e->nargs; i++)
             if (call_writes_arg(e, i) && !cond_own_place(e->args[i])) fx_bits |= EFF_LOCAL | EFF_HEAP;
         for (int k = 0; k < all_funcs.len; k++) {
@@ -1283,7 +1276,6 @@ static void fx_expr(CExpr *e) {
             if (g->state != 2 || !g->effects) continue;
             bool hit = e->kind == CE_CALL ? g == e->fn
                      : e->kind == CE_CALL_VIRT ? overrides(g, e->fn)
-                     : e->kind == CE_CALL_IFACE ? (g->is_method && g->decl && g->decl->name == type_info(e->type2)->methods[e->index].name)
                      : (g->address_taken && g->ftype == e->a->type);
             if (hit) fx_bits |= g->effects;
         }
@@ -1383,7 +1375,7 @@ static void check_ctor_this_uses(void) {
     }
 }
 
-// `less` and `to_text` of a type that lists `Ordered` or `Printable` are also called from inside
+// `bool less(T other)` and `string to_text()` of a type are also called from inside
 // sorting, comparing and printing, which are in the middle of going through the values. So
 // they may not change a global, an object or the value they are called on.
 static void check_builtin_methods(void) {
@@ -1393,10 +1385,11 @@ static void check_builtin_methods(void) {
         int bi = strcmp(f->decl->name, "less") == 0 ? BI_ORDERED : strcmp(f->decl->name, "to_text") == 0 ? BI_PRINTABLE : -1;
         if (bi < 0 || !type_provides(f->owner, bi) || bi_func(f->owner, bi, false) != f) continue;
         const char *why = "\nnote: sorting, comparing and printing call it while they are going through the values";
+        const char *gives = bi == BI_ORDERED ? "gives `<` and sorting" : "gives the text of the value";
         if (f->mutates_this)
-            error_at(f->decl->loc, "`%s` of `%s`, which lists `%s`, must not change the value it is called on%s", f->decl->name, type_str(f->owner), bi_name(bi), why);
+            error_at(f->decl->loc, "`%s` of `%s` %s, so it must not change the value it is called on%s", f->decl->name, type_str(f->owner), gives, why);
         else if (f->effects & (EFF_GLOBAL | EFF_HEAP))
-            error_at(f->eff_loc, "`%s` of `%s`, which lists `%s`, must not change anything, but this %s%s", f->decl->name, type_str(f->owner), bi_name(bi), f->eff_what, why);
+            error_at(f->eff_loc, "`%s` of `%s` %s, so it must not change anything, but this %s%s", f->decl->name, type_str(f->owner), gives, f->eff_what, why);
     }
 }
 
@@ -1424,7 +1417,7 @@ static VEC(Type *) send_visiting;
 static Type *unsendable_part(Type *t) {
     if (!t) return NULL;
     switch (t->kind) {
-    case TY_CLASS: case TY_INTERFACE: case TY_STREAM: case TY_FUNC: case TY_PY: case TY_FOREIGN: case TY_WEAK:
+    case TY_CLASS: case TY_STREAM: case TY_FUNC: case TY_PY: case TY_FOREIGN: case TY_WEAK:
         return t;
     case TY_LIST: case TY_ARRAY: case TY_SET: case TY_OPT: case TY_MUTEX: case TY_TASK: case TY_CHANNEL:
         return unsendable_part(t->elem);
@@ -1458,7 +1451,6 @@ static const char *unsendable_why(Type *whole, Type *part) {
     const char *kind, *rule;
     switch (part->kind) {
     case TY_CLASS: kind = "a class"; rule = "an object stays with the thread that made it"; break;
-    case TY_INTERFACE: kind = "an interface"; rule = "what it holds may be an object, and an object stays with the thread that made it"; break;
     case TY_STREAM: kind = "a generator's `seq`"; rule = "a generator runs in the thread that made it"; break;
     case TY_FUNC: kind = "a function value"; rule = "it may carry an object with it"; break;
     case TY_PY: kind = "a Python value"; rule = "Python values stay with the first thread"; break;
@@ -1508,7 +1500,7 @@ CExpr *check_spawn(FnCtx *ctx, Expr *e) {
         for (int i = 0; i < c->nstmts; i++) emit(ctx, c->stmts[i]);
         c = c->a;
     }
-    bool is_call = c->kind == CE_CALL || c->kind == CE_CALL_VIRT || c->kind == CE_CALL_IFACE || c->kind == CE_CALL_CLOSURE;
+    bool is_call = c->kind == CE_CALL || c->kind == CE_CALL_VIRT || c->kind == CE_CALL_CLOSURE;
     if (!is_call || (c->kind == CE_CALL && c->fn && c->fn->is_ctor)) {
         error_at(e->a->loc, "`spawn` needs a call of a function, a method or a lambda\nhelp: put this in a function of its own, and spawn that");
         ctx->out = save;
@@ -1656,7 +1648,6 @@ static void check_spawn_reach(Spawn *sp) {
                 Func *g = all_funcs.data[k];
                 if (g->state != 2) continue;
                 bool hit = e->kind == 1 ? overrides(g, e->to)
-                         : e->kind == 2 ? (g->is_method && g->decl && g->decl->name == e->name)
                          : (g->address_taken && g->ftype == e->ftype);
                 if (hit) reach(g, f, &q);
             }
@@ -1671,7 +1662,7 @@ static void check_spawn_site(Spawn *sp) {
         error_at(sp->loc, "`spawn` cannot call `%s`, which changes the struct it is called on: the new thread has a copy of the struct\nhelp: let the method give the new value back, and take it with `join()`", fn->name);
         return;
     }
-    int extra = fn ? c->nargs - fn->nparams : c->kind == CE_CALL_IFACE ? 1 : 0;
+    int extra = fn ? c->nargs - fn->nparams : 0;
     for (int i = 0; i < c->nargs; i++) {
         CExpr *v = sp->vals[i];
         const char *what = i < extra ? "the value the method is called on"

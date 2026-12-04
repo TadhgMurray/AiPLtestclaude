@@ -1,0 +1,7 @@
+s05_abstract_in_struct.csafe:4:17: error: only a method of a class can be declared without a body
+  |
+4 |     float area(); // ERROR
+  |                 ^
+  = help: give `area` a body; for a method that each kind of value writes in its own way, use a class with `area` declared this way and classes that extend it
+
+csafe: 1 error

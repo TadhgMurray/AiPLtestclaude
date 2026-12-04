@@ -19,7 +19,7 @@ typedef struct TL {
     int objsize;              // class, boxed enum: size of the block
     int voff;                 // optional held by value: offset of the value
     int td;                   // csn_type label
-    int cls;                  // cs_class label: a class, or a struct's interface box
+    int cls;                  // cs_class label of a class
     int *consts;              // boxed enum: constant blocks for cases without data
 } TL;
 
@@ -41,5 +41,4 @@ void emit_type_tables(void);
 
 // x64_gen.c
 int func_label(Func *f);
-int box_thunk(Func *impl);
 #endif

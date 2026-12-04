@@ -464,12 +464,13 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
         if (type_provides(it, BI_ITERABLE)) {
             // `for x in mine` goes through the stream that `mine.items()` gives
+            if (!bi_use(it, BI_ITERABLE, iter_ast->loc)) { pop_scope(ctx); return; }
             iter = call_method_values(ctx, iter, "items", NULL, 0, iter_ast->loc);
             it = iter->type;
             if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         }
         if (it->kind != TY_LIST && it->kind != TY_ARRAY && it->kind != TY_SET && it->kind != TY_MAP && it->kind != TY_STRING && it->kind != TY_RANGE && it->kind != TY_STREAM && it->kind != TY_PY && it->kind != TY_CHANNEL) {
-            if (!bi_broken(it, BI_ITERABLE)) error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
+            error_at(iter_ast->loc, "cannot loop over a `%s`%s", type_str(it), bi_hint(it, BI_ITERABLE, "`for ... in`"));
             pop_scope(ctx);
             return;
         }
@@ -755,11 +756,11 @@ static void assign_tuple(FnCtx *ctx, Stmt *s) {
     store_parts(ctx, s->targets[0], ce_var(tmp, loc), places.data, &k, loc);
 }
 
-// `x[key] = value` where the type of `x` provides `Indexed`: the method `set` that stores, or NULL with the mistake reported.
+// `x[key] = value` where the type of `x` has `get`: the method `set` that stores, or NULL with the mistake reported.
 static Func *index_setter(CExpr *recv, Loc loc) {
-    Func *set = bi_func(recv->type, BI_INDEXED, true);
-    if (!set) {
-        Func *get = bi_func(recv->type, BI_INDEXED, false);
+    Func *get = bi_func(recv->type, BI_INDEXED, false);
+    Func *set = get ? bi_use_set(recv->type, get, loc) : NULL;
+    if (!set && get && !find_method(recv->type, intern("set"))) {
         error_at(loc, "cannot assign into a `%s`: it has `get` but no `set`\nnote: `x[key] = value` is `x.set(key, value)`\nhelp: add `void set(%s key, %s value)` to `%s`",
                  type_str(recv->type), type_str(get->params[0]->type), type_str(get->ret), type_str(recv->type));
     }
@@ -984,19 +985,24 @@ static void loop_dec_step(FnCtx *ctx, LoopDec *ld, StmtVec *step) {      // goes
 
 // ---------------------------------------------------------------- using
 
-static Type *closable_iface(void) {
-    Sym *s = prelude ? mod_lookup_own(prelude, intern("Closable")) : NULL;
-    if (!s || s->kind != SYM_TYPE || s->type->kind != D_INTERFACE) return NULL;
-    return type_nominal(s->type, NULL, 0);
+// The method `close` of a type, when it has the form `void close()` that `using` calls (SPEC 8.9).
+// Otherwise NULL, with *why saying what is wrong with it ("" when there is none).
+static Func *close_method(Type *t, const char **why) {
+    *why = "";
+    if (!t || !type_is_user(t)) return NULL;
+    Method *m = find_method(t, intern("close"));
+    if (!m) return NULL;
+    if (m->decl->is_private) { *why = "it is `private`"; return NULL; }
+    if (m->decl->ntparams) { *why = "it has type placeholders of its own"; return NULL; }
+    Func *f = m->impl ? m->impl : method_instance(m->owner, m->decl, NULL, 0);
+    if (f->nparams) *why = f->nparams == 1 ? "it takes one parameter" : xfmt("it takes %d parameters", f->nparams);
+    else if (f->ret != t_void) *why = xfmt("it gives `%s`", type_str(f->ret));
+    return **why ? NULL : f;
 }
 
 bool type_is_closable(Type *t) {
-    Type *c = closable_iface();
-    if (!c || !t) return false;
-    if (t == c) return true;
-    for (Type *x = t; x; x = x->kind == TY_CLASS ? type_info(x)->parent : NULL)
-        if (type_implements(x, c)) return true;
-    return false;
+    const char *why;
+    return close_method(t, &why) != NULL;
 }
 
 // `name.close();` for a resource of a `using` block. The statement closes it, though the
@@ -1046,13 +1052,20 @@ static void check_using(FnCtx *ctx, Stmt *s) {
         if (v->type->kind == TY_CHANNEL || v->type->kind == TY_TASK) {
             // (closing a channel is a message to its receivers, which one sender gives when it knows it is the last)
             if (v->type->kind == TY_CHANNEL)
-                error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nnote: a `Channel` is not `Closable`: closing it tells the receivers that no more values will come, and only the last sender knows when that is\nhelp: call `%s.close()` after the last `send`", v->name, type_str(v->type), v->name);
+                error_at(d->loc, "`using` closes what it declares, but `%s` is a `%s`\nnote: closing a channel tells the receivers that no more values will come, and only the last sender knows when that is\nhelp: call `%s.close()` after the last `send`", v->name, type_str(v->type), v->name);
             else
-                error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nnote: a `Task` has nothing to close: `join()` waits for its result", v->name, type_str(v->type));
+                error_at(d->loc, "`using` closes what it declares, but `%s` is a `%s`, which has nothing to close\nnote: `join()` waits for its result", v->name, type_str(v->type));
             continue;
         }
-        if (!type_is_closable(v->type)) {
-            error_at(d->loc, "`using` closes what it declares, so `%s` must be of a type that provides `Closable`, but it is `%s`\nhelp: list `Closable` after the type's name and give it a method `void close()`", v->name, type_str(v->type));
+        const char *why;
+        if (!close_method(v->type, &why)) {
+            if (*why) {
+                error_at(d->loc, "`using` closes `%s` with its method `close`, but %s\nhelp: write it as `void close()`", v->name, why);
+                note_at(find_method(v->type, intern("close"))->decl->loc, "`close` is declared here");
+            } else if (type_is_user(v->type) && !type_is_or(v->type))
+                error_at(d->loc, "`using` closes what it declares, so `%s` must have a method `void close()`, but `%s` has none\nhelp: give `%s` the method `void close()`", v->name, type_str(v->type), type_str(v->type));
+            else
+                error_at(d->loc, "`using` closes what it declares, so `%s` must have a method `void close()`, but it is `%s`", v->name, type_str(v->type));
             continue;
         }
         v->is_fixed = true;
@@ -1086,7 +1099,7 @@ static Unclosed *unclosed_of(CVar *v) {
 }
 static bool makes_value(CExpr *e) {
     switch (e->kind) {
-    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_IFACE: case CE_CALL_CLOSURE: case CE_NEW: case CE_STRUCT: case CE_ENUM:
+    case CE_CALL: case CE_CALL_VIRT: case CE_CALL_CLOSURE: case CE_NEW: case CE_STRUCT: case CE_ENUM:
     case CE_BLOCK: case CE_INTR:
         return true;
     default: return false;
@@ -1100,7 +1113,7 @@ static void unclosed_expr(CExpr *e, int pass) {
         if (u) u->away = true;
         return;
     }
-    if (pass == 1 && (e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE) && e->fn && e->fn->is_method && e->nargs > 0) {
+    if (pass == 1 && (e->kind == CE_CALL || e->kind == CE_CALL_VIRT) && e->fn && e->fn->is_method && e->nargs > 0) {
         // a method called on it: not handing it on, unless the method is `close`
         CExpr *r = e->args[0];
         while (r->kind == CE_UPCAST) r = r->a;
@@ -1247,7 +1260,7 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         e = ce_var(r, loc);
     }
     // a call in tail position
-    bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE || e->kind == CE_CALL_IFACE;
+    bool is_call = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE;
     nens += ninv;           // either kind of test runs after the call comes back
     bool self = !in_using && e->kind == CE_CALL && e->fn == f && !f->is_lambda && e->type == ctx->ret_type && nens == 0;
     if (!in_using && e->kind == CE_CALL_CLOSURE && ctx->self_fn && e->a->kind == CE_VAR && e->a->var == ctx->self_fn && e->type == ctx->ret_type && nens == 0) {
@@ -1576,7 +1589,7 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
     case S_EXPR: {
         CExpr *e = check_expr(ctx, s->expr, NULL);
         if (e->type->kind == TY_ERROR) return;
-        bool ok = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_IFACE || e->kind == CE_CALL_CLOSURE ||
+        bool ok = e->kind == CE_CALL || e->kind == CE_CALL_VIRT || e->kind == CE_CALL_CLOSURE ||
                   e->kind == CE_INTR || e->kind == CE_BLOCK;
         if (!ok) { error_at(loc, "the value of this expression is not used\nhelp: a statement must do something: keep the value in a variable, pass it on, or remove the line"); return; }
         emit(ctx, cs_expr(e));
@@ -1807,8 +1820,7 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
             if (f->params[i]->is_ref) error_at(f->params[i]->loc, "a generator cannot take a `ref` parameter\nnote: it keeps running after the call returns");
     }
     f->is_strict = d->is_strict;
-    // in a method an interface gives, `this` is seen as the interface: only its methods can be used
-    if (f->is_method) { ctx.this_type = f->from_iface ? f->from_iface : f->owner; ctx.this_var = f->this_var; }
+    if (f->is_method) { ctx.this_type = f->owner; ctx.this_var = f->this_var; }
     ctx.in_ctor = f->is_ctor;
     StmtVec body = {0};
     ctx.out = &body;
@@ -1845,7 +1857,7 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
         ctx.class_inv = inv.data;
         ctx.nclass_inv = inv.len;
     }
-    if (!f->is_ctor) emit_class_invariants(&ctx);
+    if (!f->is_ctor && !d->is_abstract) emit_class_invariants(&ctx);
     emit_contract_checks(&ctx, d->requires, d->nrequires, STOP_REQUIRES);
     if (d->decreases && !f->is_ctor && !f->is_generator) {
         ctx.in_contract = true;
@@ -1923,6 +1935,10 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
         for (int i = 0; i < d->body->nstmts; i++) {
             check_stmt(&ctx, d->body->stmts[i]);
         }
+    } else if (d->is_abstract) {
+        // a method declared without a body: no object it could run on can be made
+        emit(&ctx, cs_new(CS_UNREACHABLE, d->loc));
+        ctx.flow.dead = true;
     }
     if (f->is_ctor) {
         TypeInfo *ti = type_info(f->owner);

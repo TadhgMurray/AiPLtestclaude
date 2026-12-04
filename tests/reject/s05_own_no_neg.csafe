@@ -1,5 +1,5 @@
-// Breaks 5.8: unary `-` needs a type that lists `Neg`; `Sub` gives only the `-` between two values.
-struct Vec2 : Sub {
+// Breaks 5.8: unary `-` needs a type with the method `neg()`; `sub` gives only the `-` between two values.
+struct Vec2 {
     float x;
     float y;
     Vec2 sub(Vec2 other) {

@@ -1,0 +1,11 @@
+s05_abstract_not_written.csafe:9:22: error: `Square` cannot be made: it does not write the method `area` that `HasArea` declares without a body
+  |
+9 |     fixed Square s = Square{side: 2.0}; // ERROR
+  |                      ^^^^^^~~~~~~~~~~~
+  = help: give `Square` the method, as in `override float area() { ... }`
+s05_abstract_not_written.csafe:3:11: note: `area` is declared here without a body
+  |
+3 |     float area();
+  |           ^^^^
+
+csafe: 1 error

@@ -1,6 +1,6 @@
 // 8.9: `using` closes what it declares on every way out of its block, innermost first.
 
-class Res : Closable {
+class Res {
     fixed string name;
     void use() { print("  use {name}"); }
     void close() { print("  close {name}"); }
@@ -75,19 +75,19 @@ string describe(Res r) {
     return "described {r.name}";
 }
 
-struct Tally : Closable {
+struct Tally {
     int n;
     void close() { print("  tally closed at {n}"); }
 }
 
-datatype Door : Closable {
+datatype Door {
     Front,
     Back
 
     void close() { print("  {this} door shut"); }
 }
 
-class Base : Closable {
+class Base {
     void close() { print("  base close"); }
 }
 class Derived : Base {
@@ -114,7 +114,7 @@ void main() {
     print("value first:");
     print(read_then_close());
     print("other kinds of type:");
-    using (Tally t = Tally{n: 3}, Door d = Front, Closable x = Derived{}) {
+    using (Tally t = Tally{n: 3}, Door d = Front, Derived x = Derived{}) {
         using (var b = Back) {
             print("  inside");
         }

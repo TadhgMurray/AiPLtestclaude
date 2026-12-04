@@ -1,0 +1,11 @@
+s05_abstract_made.csafe:8:21: error: `Shape` cannot be made: it declares the method `area` without a body
+  |
+8 |     fixed Shape s = Shape{}; // ERROR
+  |                     ^^^^^~~
+  = help: make a class that extends `Shape` and writes `area`, and make that one
+s05_abstract_made.csafe:3:11: note: `area` is declared here without a body
+  |
+3 |     float area();
+  |           ^^^^
+
+csafe: 1 error

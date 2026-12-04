@@ -1,0 +1,11 @@
+s05_abstract_not_override.csafe:8:11: error: `Square` writes the method `area` that `Shape` declares without a body
+  |
+8 |     float area() { return side * side; } // ERROR
+  |           ^^^^
+  = help: mark it `override`, as every method that replaces one of a parent class is
+s05_abstract_not_override.csafe:3:11: note: the inherited method is declared here
+  |
+3 |     float area();
+  |           ^^^^
+
+csafe: 1 error

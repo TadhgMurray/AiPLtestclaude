@@ -1,8 +1,0 @@
-// Breaks 5.8: a built-in interface is listed by a struct, class or datatype, not by another interface.
-interface Shape : Ordered { // ERROR
-    float area();
-}
-
-int main() {
-    return 0;
-}

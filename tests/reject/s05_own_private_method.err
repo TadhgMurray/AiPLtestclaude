@@ -1,7 +1,11 @@
-s05_own_private_method.csafe:4:20: error: the method `to_text` of `Money` does not have the form that `Printable` needs
+s05_own_private_method.csafe:10:5: error: the text of a `Money` is its method `to_text`, but it is `private`
+   |
+10 |     print(Money{cents: 1}); // ERROR
+   |     ^^^^^~~~~~~~~~~~~~~~~~
+   = help: write it as `string to_text()`
+s05_own_private_method.csafe:4:20: note: `to_text` is declared here
   |
-4 |     private string to_text() { // ERROR
+4 |     private string to_text() {
   |                    ^^^^^^^
-  = help: write it as `string to_text()`, and not `private`
 
 csafe: 1 error

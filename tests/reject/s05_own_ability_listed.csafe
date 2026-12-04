@@ -1,0 +1,10 @@
+// Breaks 5.8: a struct lists nothing after its name. Abilities come from methods, and `==` comes by itself.
+struct Point : Equal, Ordered { // ERROR
+    int x;
+    int y;
+}
+
+int main() {
+    print(Point{x: 1, y: 2} == Point{x: 1, y: 2});
+    return 0;
+}

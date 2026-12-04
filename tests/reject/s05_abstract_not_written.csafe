@@ -1,0 +1,12 @@
+// Breaks 5.4: a class that is made must write every method that a class it extends declares without a body.
+class HasArea {
+    float area();
+}
+
+class Square : HasArea { float side; }
+
+int main() {
+    fixed Square s = Square{side: 2.0}; // ERROR
+    print(s.side);
+    return 0;
+}
