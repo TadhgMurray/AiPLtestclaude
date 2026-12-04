@@ -1924,10 +1924,10 @@ void check_program(const char *main_path) {
         check_global_inits(init_func, (void *)&order);
     }
 
-    // every declaration the programmer wrote is checked, used or not
+    // every declaration the programmer wrote is checked, used or not (and the library's, when asked)
     for (int i = 0; i < modules.len; i++) {
         Module *m = modules.data[i];
-        if (m->is_lib) continue;
+        if (m->is_lib && !opt_whole_library) continue;
         for (int k = 0; k < m->ntypes; k++) {
             TypeDecl *d = m->types[k];
             if (d->kind == D_ALIAS) alias_check(d);

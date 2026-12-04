@@ -50,6 +50,7 @@ Options go before the file name:
 | `--strict` | Every unproved obligation is an error, as if all code were `strict` |
 | `--checked` | Keep a run-time test on everything the prover claims, to test the prover itself |
 | `--no-prove` | Turn the prover off: every obligation is checked at run time |
+| `--library` | With `check`: also check the functions of the imported standard library modules that the program does not use (`make lib-check` does this for every module) |
 | `--leak-check` | Report class instances still alive when `main` returns |
 | `--trace` | When the program stops, it also lists the calls that led there. Calls get slower |
 | `--backend native` | Write the executable directly, without clang (see below). The default is `--backend c`. |

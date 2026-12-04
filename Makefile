@@ -39,7 +39,15 @@ test-all: all
 	CSAFE_FLAGS="--trace" ./tests/run_tests.sh
 	CSAFE_FLAGS="--backend native --trace" ./tests/run_tests.sh
 	CSAFE_FLAGS="--checked" ./tests/run_tests.sh
+	$(MAKE) lib-check
 	$(MAKE) docs-check
+
+# every declaration of every standard library module is checked, used by a program or not
+# (a generic function is checked for each type it is used with, so only through the tests)
+lib-check: all
+	@mkdir -p build
+	@{ for m in $(filter-out prelude,$(notdir $(basename $(wildcard lib/*.csafe)))); do echo "import $$m;"; done; echo "void main() {}"; } > build/lib_check.csafe
+	cd build && ./csafe check --library --quiet lib_check.csafe && echo "the standard library checks"
 
 # docs/TOUR.md is written from the programs tests/run/tour_*.csafe, and the colouring
 # files in editor/ from the compiler's reserved words
@@ -124,4 +132,4 @@ leaks: all build/csafe_rt_debug.bin
 clean:
 	rm -rf build
 
-.PHONY: all test test-all docs docs-check examples install uninstall clean asm compare asm-check asm-layouts leaks fuzz
+.PHONY: all test test-all lib-check docs docs-check examples install uninstall clean asm compare asm-check asm-layouts leaks fuzz

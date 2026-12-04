@@ -7,7 +7,7 @@
 // every execution reaching that point; when in doubt the prover forgets.
 #include "core.h"
 
-bool opt_strict, opt_checked, opt_no_prove;
+bool opt_strict, opt_checked, opt_no_prove, opt_whole_library;
 
 typedef __int128 i128;
 

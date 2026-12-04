@@ -2352,6 +2352,7 @@ csafe doc main.csafe               print the documentation of the file (17.7)
 | `--explain` | Print the proof report ([11.9](#119-the-proof-report)). |
 | `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
 | `--no-prove` | Turn the prover off: every obligation is tested at run time. |
+| `--library` | Only with `check`: also check the declarations of the imported standard library modules that the program does not use. (The program's own declarations are always checked, used or not; a function with type placeholders is checked for each type it is used with.) |
 | `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
 | `--trace` | When the program stops, it also lists the calls that led there ([11.8](#118-stops)). Calls get slower. |
 | `--emit-c PATH` | Keep the generated C. |

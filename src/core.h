@@ -413,6 +413,7 @@ extern bool effects_known;           // every function's `effects` has been work
 void prove_program(void);
 void prove_report(bool library);
 extern bool opt_strict, opt_checked, opt_no_prove;
+extern bool opt_whole_library;    // `check --library`: check every declaration of the standard library modules imported, used or not
 
 // ---- tools.c
 int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`

@@ -33,6 +33,8 @@ static void usage(void) {
         "  --strict        every obligation must be proved\n"
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
         "  --no-prove      skip the prover: every obligation is checked at run time\n"
+        "  --library       (`check` only) also check the functions of the standard library modules\n"
+        "                  it imports that the program does not use\n"
         "  --trace         when the program stops, it also lists the calls that led there (calls get slower)\n"
         "  --leak-check    the program says at its end which objects were never let go (needs `--backend c`)\n"
         "options of `test`:\n"
@@ -129,6 +131,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--explain") == 0) explain = true;
         else if (strcmp(argv[i], "--explain-library") == 0) explain = explain_lib = true;
         else if (strcmp(argv[i], "--strict") == 0) opt_strict = true;
+        else if (strcmp(argv[i], "--library") == 0 && is_check) opt_whole_library = true;
         else if (strcmp(argv[i], "--checked") == 0) opt_checked = true;
         else if (strcmp(argv[i], "--leak-check") == 0) opt_leak_check = true;
         else if (strcmp(argv[i], "--trace") == 0) opt_trace = true;
