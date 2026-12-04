@@ -2,6 +2,6 @@ s05_where_said_twice.csafe:2:38: error: what `T` must provide is said twice
   |
 2 | T larger[T: Ordered](T a, T b) where T: Hashable { // ERROR
   |                                      ^
-  = help: a placeholder takes one: keep `T: Ordered` or `T: Hashable`
+  = help: say it once, joining what it must provide with `+`: `T: Ordered + Hashable`
 
 csafe: 1 error

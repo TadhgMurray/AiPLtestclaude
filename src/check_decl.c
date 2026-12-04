@@ -433,6 +433,13 @@ bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, con
     return ok;
 }
 
+// Whether a type argument provides all that its placeholder must; an error names each bound it does not.
+bool check_bounds(Type *arg, TParam *tp, Module *m, Loc loc, const char *what) {
+    bool ok = true;
+    for (int i = 0; i < tp->nbounds; i++) if (!check_constraint(arg, tp->bounds[i], m, loc, what)) ok = false;
+    return ok;
+}
+
 // The value of a whole number that is known when compiling: a literal, a `fixed` global whose
 // starting value is one, or `+ - * / %` of those. (This is what the length of an array may be.)
 bool const_int_expr(Module *m, Expr *e, int64_t *out, int depth) {
@@ -529,7 +536,7 @@ static Type *resolve_alias(TypeDecl *d, Module *m, TBind *tb, TypeExpr *te) {
         args[i] = resolve_type(m, tb, te->args[i]);
         if (args[i]->kind == TY_ERROR) return t_error;
         if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
-        check_constraint(args[i], d->tparams[i].constraint, d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
+        check_bounds(args[i], &d->tparams[i], d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
     }
     return alias_of_args(d, args, te->nargs, te->loc);
 }
@@ -898,7 +905,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         args[i] = resolve_type(m, tb, te->args[i]);
         if (args[i]->kind == TY_ERROR) return t_error;
         if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
-        check_constraint(args[i], d->tparams[i].constraint, d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
+        check_bounds(args[i], &d->tparams[i], d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
     }
     return type_nominal(d, args, te->nargs);
 }
@@ -1566,7 +1573,7 @@ static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
             known = s && s->kind == SYM_TYPE;
         }
         if (!known) {
-            TParam tp = { t->name, NULL, t->loc, { 0, 0, 0 } };
+            TParam tp = { t->name, NULL, NULL, 0, t->loc };
             vec_push(*out, tp);
         }
     }
@@ -1596,24 +1603,40 @@ bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc) {
 }
 
 // What a placeholder must provide is an interface, or one of the four built-in ones.
-static void check_bound(Module *m, TParam *tp) {
-    const char *c = tp->constraint;
-    if (!c) return;
+static bool bound_known(Module *m, TParam *tp, int i) {
+    const char *c = tp->bounds[i];
+    Loc loc = tp->bound_locs[i];
+    for (int k = 0; k < i; k++)
+        if (tp->bounds[k] == c) { error_at(loc, "`%s` is named twice in what `%s` must provide", c, tp->name); return false; }
     Sym *s = mod_lookup(m, c);
-    if (s && s->kind == SYM_TYPE && s->type->kind == D_INTERFACE) return;
-    if (!(s && s->kind == SYM_TYPE) && (builtin_iface(c) >= 0 || strcmp(c, "Hashable") == 0 || strcmp(c, "Equal") == 0)) return;
+    if (s && s->kind == SYM_TYPE && s->type->kind == D_INTERFACE) return true;
+    if (!(s && s->kind == SYM_TYPE) && (builtin_iface(c) >= 0 || strcmp(c, "Hashable") == 0 || strcmp(c, "Equal") == 0)) return true;
     if (s && s->kind == SYM_TYPE) {
-        error_at(tp->bound_loc, "`%s` is not an interface\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", c, tp->name);
+        error_at(loc, "`%s` is not an interface\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", c, tp->name);
     } else {
         near_start(c);
         near_try("Hashable"); near_try("Equal");
         for (int i = 0; i < BI_COUNT; i++) near_try(bi_tab[i].name);
         for (int i = 0; i < m->ntypes; i++) if (m->types[i]->kind == D_INTERFACE) near_try(m->types[i]->name);
         const char *h = near_help();
-        error_at(tp->bound_loc, "there is no interface named `%s`%s", c,
+        error_at(loc, "there is no interface named `%s`%s", c,
                  h[0] ? h : xfmt("\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", tp->name));
     }
-    tp->constraint = NULL;      // said once, here; uses of the placeholder are not told again
+    return false;
+}
+
+static void check_bound(Module *m, TParam *tp) {
+    int n = 0;
+    for (int i = 0; i < tp->nbounds; i++)
+        if (bound_known(m, tp, i)) { tp->bounds[n] = tp->bounds[i]; tp->bound_locs[n] = tp->bound_locs[i]; n++; }
+    tp->nbounds = n;        // a wrong one is said once, here; uses of the placeholder are not told again
+}
+
+// `Ordered + Printable`: the bounds of a placeholder as they are written.
+static const char *bounds_text(TParam *tp) {
+    SB b = {0};
+    for (int i = 0; i < tp->nbounds; i++) sb_printf(&b, "%s%s", i ? " + " : "", tp->bounds[i]);
+    return sb_str(&b);
 }
 
 // Settles the placeholders of a function: the ones it lists, or else the ones its signature
@@ -1637,7 +1660,7 @@ static void settle_placeholders(FuncDecl *f) {
             Sym *s = mod_lookup(f->module, w->name);
             if (of_owner)
                 error_at(w->loc, "`%s` is a type placeholder of `%s`, not of `%s`\nhelp: say what it must provide where `%s` lists it, as in `%s[%s: %s]`",
-                         w->name, f->owner->name, f->name, f->owner->name, f->owner->name, w->name, w->constraint);
+                         w->name, f->owner->name, f->name, f->owner->name, f->owner->name, w->name, bounds_text(w));
             else if (s && s->kind == SYM_TYPE)
                 error_at(w->loc, "`%s` is a type, not a type placeholder of `%s`\nnote: `where` says what a placeholder of the function must provide", w->name, f->name);
             else if (f->ntparams == 0)
@@ -1650,12 +1673,14 @@ static void settle_placeholders(FuncDecl *f) {
             }
             continue;
         }
-        if (tp->constraint) {
-            error_at(w->loc, "what `%s` must provide is said twice\nhelp: a placeholder takes one: keep `%s: %s` or `%s: %s`", w->name, w->name, tp->constraint, w->name, w->constraint);
+        if (tp->nbounds) {
+            const char *both = xfmt("%s + %s", bounds_text(tp), bounds_text(w));
+            error_at(w->loc, "what `%s` must provide is said twice\nhelp: say it once, joining what it must provide with `+`: `%s: %s`", w->name, w->name, both);
             continue;
         }
-        tp->constraint = w->constraint;
-        tp->bound_loc = w->bound_loc;
+        tp->bounds = w->bounds;
+        tp->bound_locs = w->bound_locs;
+        tp->nbounds = w->nbounds;
     }
     for (int i = 0; i < f->ntparams; i++) check_bound(f->module, &f->tparams[i]);
 }

@@ -118,6 +118,7 @@ Func *bi_func(Type *t, int bi, bool setter);         // the method behind the in
 const char *bi_hint(Type *t, int bi, const char *gives);   // a help line for a use the type does not provide, or ""
 int bi_of_operator(int tok);                         // BI_ADD for `+`, ..., or -1
 bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what);
+bool check_bounds(Type *arg, TParam *tp, Module *m, Loc loc, const char *what);
 int next_id(void);
 
 // ---- check_stmt.c

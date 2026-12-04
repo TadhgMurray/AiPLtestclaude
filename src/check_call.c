@@ -117,7 +117,7 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
             error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...]%s`", tdecls[i].name, name, name, infer_bare_case ? "" : "(...)");
             return false;
         }
-        if (!check_constraint(bound[i], tdecls[i].constraint, dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
+        if (!check_bounds(bound[i], &tdecls[i], dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
     }
     return true;
 }
@@ -1199,7 +1199,11 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
     else if (ntargs) {
         Type *b[32];
         if (ntargs != d->ntparams) { error_at(loc, "`%s` takes %d type argument%s", d->name, d->ntparams, d->ntparams == 1 ? "" : "s"); return ce_error(loc); }
-        for (int i = 0; i < ntargs && i < 32; i++) { b[i] = resolve_type(ctx->mod, ctx->tbinds, targs[i]); if (b[i]->kind == TY_ERROR) return ce_error(loc); }
+        for (int i = 0; i < ntargs && i < 32; i++) {
+            b[i] = resolve_type(ctx->mod, ctx->tbinds, targs[i]);
+            if (b[i]->kind == TY_ERROR) return ce_error(loc);
+            if (!check_bounds(b[i], &d->tparams[i], d->module, targs[i]->loc, xfmt("the type for `%s`", d->tparams[i].name))) return ce_error(loc);
+        }
         T = type_nominal(d, b, ntargs);
     } else {
         Type *exp = expected && expected->kind == TY_OPT ? expected->elem : expected;

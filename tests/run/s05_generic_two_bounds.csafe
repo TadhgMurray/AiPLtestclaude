@@ -1,0 +1,48 @@
+// 5.5: a placeholder can be asked for several things at once, joined by `+`, in `where` and in
+// the list of a function or a type.
+interface Named {
+    string name();
+}
+
+struct Fruit : Named, Ordered {
+    string label;
+    int weight;
+    string name() { return label; }
+    bool less(Fruit other) { return weight < other.weight; }
+}
+
+string heaviest(T[] xs) where T: Named + Ordered requires len(xs) > 0 {
+    T best = xs[0];
+    for x in xs { if (x > best) { best = x; } }
+    return best.name();
+}
+
+string spread[T: Ordered + Printable](T[] xs) requires len(xs) > 0 {
+    fixed ys = sorted(xs);
+    return "{ys[0]} to {ys[-1]}";
+}
+
+V[] values_by_key(map[K, V] m) where K: Ordered + Hashable + Printable, V: Printable {
+    return [m[k] for k in sorted(m.keys())];
+}
+
+class Sorted[T: Ordered + Printable] {
+    T[] items = [];
+    void add(T x) {
+        items.push(x);
+        items.sort();
+    }
+    string text() { return [string(x) for x in items].join(", "); }
+}
+
+void main() {
+    fixed fruit = [Fruit{label: "fig", weight: 40}, Fruit{label: "melon", weight: 900}, Fruit{label: "plum", weight: 70}];
+    print(heaviest(fruit));
+    print(spread([3, 1, 2]));
+    print(spread(["pear", "apple"]));
+    print(values_by_key({"b": 2, "a": 1, "c": 3}));
+    fixed s = Sorted[string]();
+    s.add("kiwi");
+    s.add("apple");
+    print(s.text());
+}

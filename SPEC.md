@@ -729,7 +729,7 @@ enum Tree[T] {
 
 Type arguments are written between `[` and `]`: `Pair[int, string]`, `Tree[int]`, `map[string, int[]]`. A list of `T` is still `T[]`, so `Tree[int][]` is a list of trees and `Tree[int[]]` is a tree of lists.
 
-**Placeholders of a type.** A struct, class, enum or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`.
+**Placeholders of a type.** A struct, class, enum or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`. Several things are joined with `+`: `class Sorted[T: Ordered + Printable]`.
 
 **Placeholders of a function.** In the return type and the parameter types of a function, a type named by one capital letter is a placeholder of that function, unless a type of that name is in scope or the function is a method of a type that has a placeholder of that name. Nothing has to be listed. The placeholders are ordered by where they first appear, reading the signature from the return type on: `U[] each(T[] xs, (T => U) f)` has `U` first, then `T`.
 
@@ -753,6 +753,8 @@ V[] sorted_values(map[K, V] m) where K: Hashable, V: Ordered {
 ```
 
 `T: Ordered` means "any type `T` that provides `Ordered`". The name after `:` is an interface or one of the built-in `Ordered`, `Hashable`, `Equal` and `Printable`. Naming something in `where` that is not a placeholder of the function is an error.
+
+A placeholder can be asked for several things, joined with `+`: `where T: Ordered + Printable`. The type used for it must provide each of them, and an error names each one it does not provide. What a placeholder must provide is said in one place: in the list or in `where`, not in both, and not in two parts of one `where`.
 
 **A list on a function.** A function may list its placeholders after its name instead, which is needed when they have longer names or when their order should differ from the order of first appearance:
 
@@ -2553,7 +2555,7 @@ contract    = ( "requires" | "ensures" | "decreases" ) expr ;
 body        = block | "{" arm { arm } "}" ;
 generics    = "[" bound { "," bound } "]" ;
 where       = "where" bound { "," bound } ;
-bound       = Name [ ":" Name ] ;
+bound       = Name [ ":" Name { "+" Name } ] ;
 
 struct      = "struct" Name [ generics ] [ ":" typelist ] "{" { field | function } "}" [ ";" ] ;
 class       = "class" Name [ generics ] [ ":" typelist ]

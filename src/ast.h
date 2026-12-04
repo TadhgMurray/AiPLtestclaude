@@ -124,7 +124,8 @@ struct Stmt {
     FuncDecl *fn;                                                                    // S_FUNC: a function declared in a block
 };
 
-typedef struct { const char *name; const char *constraint; Loc loc; Loc bound_loc; } TParam;
+// A type placeholder and what it must provide: `T: Ordered + Printable` has two bounds.
+typedef struct { const char *name; const char **bounds; Loc *bound_locs; int nbounds; Loc loc; } TParam;
 
 struct FuncDecl {
     const char *name;

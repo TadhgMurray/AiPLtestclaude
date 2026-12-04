@@ -2362,6 +2362,22 @@ static Stmt *parse_stmt(Parser *p) {
 
 // ---------------------------------------------------------------- declarations
 
+// What a placeholder must provide, after its `:`: one or more interfaces joined by `+`.
+static void parse_bounds(Parser *p, TParam *tp) {
+    VEC(const char *) names = {0};
+    VEC(Loc) locs = {0};
+    do {
+        Token *c = cur(p);
+        if (c->kind != T_TYPENAME) perr(p, c->loc, "expected an interface name after %s", names.len ? "`+`" : "`:`");
+        p->pos++;
+        vec_push(names, c->text);
+        vec_push(locs, c->loc);
+    } while (accept(p, T_PLUS));
+    tp->bounds = names.data;
+    tp->bound_locs = locs.data;
+    tp->nbounds = names.len;
+}
+
 static TParam *parse_tparams(Parser *p, int *n) {
     VEC(TParam) v = {0};
     expect(p, T_LBRACKET, "to start the type placeholders");
@@ -2372,13 +2388,7 @@ static TParam *parse_tparams(Parser *p, int *n) {
         p->pos++;
         tp.name = t->text;
         tp.loc = t->loc;
-        if (accept(p, T_COLON)) {
-            Token *c = cur(p);
-            if (c->kind != T_TYPENAME) perr(p, c->loc, "expected an interface name after `:`");
-            p->pos++;
-            tp.constraint = c->text;
-            tp.bound_loc = c->loc;
-        }
+        if (accept(p, T_COLON)) parse_bounds(p, &tp);
         vec_push(v, tp);
     } while (accept(p, T_COMMA));
     expect(p, T_RBRACKET, "to close the type placeholders");
@@ -2386,7 +2396,7 @@ static TParam *parse_tparams(Parser *p, int *n) {
     return v.data;
 }
 
-// `where T: Ordered, K: Hashable` after the parameters: what the placeholders must provide.
+// `where T: Ordered + Printable, K: Hashable` after the parameters: what the placeholders must provide.
 static void parse_where(Parser *p, FuncDecl *f) {
     VEC(TParam) v = {0};
     do {
@@ -2398,11 +2408,7 @@ static void parse_where(Parser *p, FuncDecl *f) {
         tp.loc = t->loc;
         if (!at(p, T_COLON)) perr(p, loc_here(p), "expected `:` and what `%s` must provide, as in `where %s: Ordered`, but found %s", t->text, t->text, found_text(cur(p)));
         p->pos++;
-        Token *c = cur(p);
-        if (c->kind != T_TYPENAME) perr(p, c->loc, "expected an interface name after `:`");
-        p->pos++;
-        tp.constraint = c->text;
-        tp.bound_loc = c->loc;
+        parse_bounds(p, &tp);
         vec_push(v, tp);
     } while (accept(p, T_COMMA));
     f->wheres = v.data;

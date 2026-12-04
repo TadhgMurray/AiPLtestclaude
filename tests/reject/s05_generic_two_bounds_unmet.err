@@ -1,0 +1,7 @@
+s05_generic_two_bounds_unmet.csafe:17:11: error: the type used for `T` must provide `Ordered`, but `Tool` does not
+   |
+17 |     print(first_name([Tool{label: "saw"}])); // ERROR
+   |           ^^^^^^^^^^~~~~~~~~~~~~~~~~~~~~~~
+   = help: write `struct Tool : Ordered` and give it the method `bool less(Tool other)`
+
+csafe: 1 error
