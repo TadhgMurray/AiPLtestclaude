@@ -1,0 +1,20 @@
+true false false true
+42 none none not a number: 4x2
+42 0
+Ok(84)
+Err("not a number: 4x2")
+#42
+Err(17)
+Ok(7)
+Err(Problem{text: "not a number: seven", code: 2})
+true
+42
+none
+6!
+Ok(6)
+Err("missing")
+Ok(80)
+Err("no even number")
+2
+Err(405)
+Box{item: 4.5}

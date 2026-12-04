@@ -1,0 +1,61 @@
+// 5.7 and 4.7: the methods of `Result` and of an optional. On `Result[T, E]`: `is_ok()`,
+// `is_err()`, `ok()` and `err()` giving an optional, `value_or(fallback)`, and `map(f)` and
+// `map_err(f)`, which change one case and pass the other on. On `T?`: `map(f)` and
+// `ok_or(error)`; `??` is its `value_or`.
+Result[int, string] number(string text) {
+    fixed n = parse_int(text);
+    if (n == none) { return Err("not a number: {text}"); }
+    return Ok(n);
+}
+
+// a type of the program may have a method `map`, as lists, optionals and `Result` do
+struct Box[T] {
+    T item;
+
+    Box[U] map((T => U) f) { return Box[U]{item: f(item)}; }
+}
+
+struct Problem {
+    string text;
+    int code;
+}
+
+Result[int, Problem] checked(string text) {
+    return number(text).map_err(why => Problem{text: why, code: 2});
+}
+
+// a function that gives a `Result` can pass on what an optional lacks
+Result[int, string] first_even(int[] xs) {
+    fixed found = [x for x in xs if x % 2 == 0].first();
+    fixed n = try found.ok_or("no even number");
+    return Ok(n * 10);
+}
+
+void main() {
+    fixed good = number("42");
+    fixed bad = number("4x2");
+    print("{good.is_ok()} {good.is_err()} {bad.is_ok()} {bad.is_err()}");
+    print("{good.ok()} {bad.ok()} {good.err()} {bad.err()}");
+    print("{good.value_or(0)} {bad.value_or(0)}");
+    print(good.map(n => n * 2));
+    print(bad.map(n => n * 2));
+    print(good.map(n => "#{n}").value_or("?"));
+    print(bad.map_err(why => len(why)));
+    print(checked("7"));
+    print(checked("seven"));
+    print(number("5").map(n => n > 3).ok() ?? false);
+
+    fixed int? some = 6;
+    fixed int? nothing = none;
+    print(some.map(n => n * 7));
+    print(nothing.map(n => n * 7));
+    print(some.map(n => "{n}!") ?? "none");
+    print(some.ok_or("missing"));
+    print(nothing.ok_or("missing"));
+    print(first_even([3, 5, 8, 9]));
+    print(first_even([3, 5]));
+    fixed m = {"a": 1};
+    print(m.get("a").map(v => v + 1));
+    print(m.get("b").ok_or(404).map_err(c => c + 1));
+    print(Box[int]{item: 3}.map(n => n * 1.5));
+}

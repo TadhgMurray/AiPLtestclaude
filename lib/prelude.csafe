@@ -3,6 +3,50 @@
 enum Result[T, E] {
     Ok(T value),
     Err(E error)
+
+    bool is_ok() { return this is Ok(_); }
+    bool is_err() { return this is Err(_); }
+
+    // The value, or `none` for an error; the error, or `none` for a value.
+    T? ok() {
+        if (this is Ok(v)) { return v; }
+        return none;
+    }
+    E? err() {
+        if (this is Err(e)) { return e; }
+        return none;
+    }
+
+    T value_or(T fallback) {
+        if (this is Ok(v)) { return v; }
+        return fallback;
+    }
+
+    // `f` applied to the value, or to the error; the other case is passed on as it is.
+    Result[U, E] map((T => U) f) {
+        return case (this) {
+            | Ok(v) => Ok(f(v));
+            | Err(e) => Err(e);
+        };
+    }
+    Result[T, F] map_err((E => F) f) {
+        return case (this) {
+            | Ok(v) => Ok(v);
+            | Err(e) => Err(f(e));
+        };
+    }
+}
+
+// The methods of an optional, `x.map(f)` and `x.ok_or(error)`: `f` applied to the value, or `none`;
+// the value as `Ok`, or `Err(error)`.
+U? optional_map[T, U](T? x, (T => U) f) {
+    if (x == none) { return none; }
+    return f(x);
+}
+
+Result[T, E] optional_ok_or(T? x, E error) {
+    if (x == none) { return Err(error); }
+    return Ok(x);
 }
 
 // What `using (T name = ...) { ... }` closes on every way out of its block.

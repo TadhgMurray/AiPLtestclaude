@@ -172,7 +172,7 @@ i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 
 `from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `by`, `with`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
-A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)).
+A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `Result` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
 
 ### 3.5 Literals
 
@@ -423,6 +423,20 @@ print(found + 1);              // found is an int from here on
 ```
 
 This narrowing happens after `if`, `while`, `case`, `check`, `assert` and `requires`.
+
+An optional has two methods. They can be called on it whether or not it holds a value; where it is known to hold one, it is a `T` and has the methods of `T` instead.
+
+| Method | Gives |
+|---|---|
+| `x.map(f)` | `f` applied to the value, or `none`: a `U?` for `f` of type `T => U` |
+| `x.ok_or(error)` | `Ok` with the value, or `Err(error)`: a `Result[T, E]` ([5.7](#57-errors-as-values)) |
+
+```
+fixed age = ages.get("ada").map(a => a + 1) ?? 0;
+fixed n = try parse_int(text).ok_or("not a number: {text}");
+```
+
+`x ?? fallback` is the value or the fallback; there is no method for it.
 
 What is known about a variable from a test ends when the variable may have been given a new value: by an assignment, by passing it with `ref` (also later in the same condition), or by a loop, `lock` or `parallel` body that does either.
 
@@ -824,6 +838,21 @@ Result[int, string] read_number(string path) {
 ```
 
 `try e` requires `e` to be a `Result`. If it is `Ok(v)` the value is `v`. If it is `Err(x)` the enclosing function returns `Err(x)` at once, so that function must itself return a `Result` with the same error type.
+
+`Result` has these methods, written in the library as the methods of any enum are ([5.2](#52-enums)):
+
+| Method | Gives |
+|---|---|
+| `r.is_ok()`, `r.is_err()` | `bool` |
+| `r.ok()`, `r.err()` | The value, or the error, as an optional: `T?`, `E?` |
+| `r.value_or(fallback)` | The value, or `fallback` for an error |
+| `r.map(f)` | `Ok(f(v))` for `Ok(v)`; an `Err` as it is. A `Result[U, E]` |
+| `r.map_err(f)` | `Err(f(x))` for `Err(x)`; an `Ok` as it is. A `Result[T, F]`: the way to give an error the type `try` needs |
+
+```
+fixed port = parse_port(text).value_or(8080);
+fixed config = try read_config(path).map_err(why => "{path}: {why}");
+```
 
 A stop ([11.8](#118-stops)) is different: it means a bug or an exhausted resource, and it cannot be caught.
 
@@ -2619,7 +2648,7 @@ literal     = wholenumber | decimalnumber | character | text | "true" | "false" 
 digits      = wholenumber ;
 ```
 
-The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals). The name of a method may also be the word `set` ([3.4](#34-reserved-words)). In short:
+The forms of `wholenumber`, `decimalnumber`, `character` and `text` are given in [3.5](#35-literals). The name of a method may also be the word `set` or `map` ([3.4](#34-reserved-words)). In short:
 
 ```
 text        = [ "r" ] '"' { textchar } '"'                 (on one line)

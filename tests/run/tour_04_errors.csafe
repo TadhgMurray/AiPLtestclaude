@@ -2,11 +2,12 @@
 //| There are no exceptions. A function that can fail returns a `Result`, and `try`
 //| passes a failure up to the caller. A run-time check that fails is a *stop*: the
 //| program ends with a message and a location, and never continues in a broken state.
+//| `ok_or` turns an optional into a `Result`; `value_or`, `map` and `map_err` work on one
+//| without taking it apart.
 import fs;
 
 Result[int, string] parse_positive(string text) {
-    fixed n = parse_int(text.trim());
-    if (n == none) { return Err("`{text}` is not a number"); }
+    fixed n = try parse_int(text.trim()).ok_or("`{text}` is not a number");
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
@@ -22,6 +23,8 @@ Result[int, string] total(string[] items) {
 void main() {
     print(total(["4", " 10 ", "7"]));
     print(total(["4", "x", "7"]));
+    print(total(["4", "-1"]).map_err(why => "bad input: {why}"));
+    print(parse_positive("12").value_or(1) * parse_positive("x").value_or(1));
     case (fs.read_file("/no/such/file")) {
         | Ok(text) => print(len(text));
         | Err(why) => print(why);

@@ -768,6 +768,11 @@ static CExpr *builtin_method(FnCtx *ctx, CExpr *recv, Expr *recv_ast, const char
         }
         break;
     case TY_EMPTY_LIST: kind = "list"; break;
+    case TY_OPT:
+        // an optional has the methods the library gives it (`optional_map`, `optional_ok_or`); for
+        // any other name the value has to be tested against `none` first, as below
+        if (prelude_func(xfmt("optional_%s", name))) kind = "optional";
+        break;
     default: break;
     }
 #undef IS

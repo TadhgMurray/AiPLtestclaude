@@ -1,3 +1,5 @@
 Ok(21)
 Err("`x` is not a number")
+Err("bad input: -1 is not positive")
+12
 cannot read `/no/such/file`
