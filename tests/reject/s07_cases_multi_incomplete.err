@@ -1,0 +1,8 @@
+s07_cases_multi_incomplete.csafe:5:8: error: the cases of `pair` do not cover every value
+  |
+5 | string pair(Light a, bool b) { // ERROR
+  |        ^^^^
+  = note: nothing matches: (Amber, _)
+  = help: add an arm for each, or end with `| _ => ...` to take everything else
+
+csafe: 1 error

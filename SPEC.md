@@ -1125,7 +1125,7 @@ int add_up(int[] xs, int total) {
 }
 ```
 
-The arms follow the same rules as a `case` statement ([8.6](#86-case)). They match the parameters, not `this`: a method that takes `this` apart uses `case (this)`.
+The arms follow the same rules as a `case` statement ([8.6](#86-case)). Together they must cover every value of the arguments, every combination of them when there are several; otherwise the error at the function shows one that nothing matches, as in `(Amber, _)`. They match the parameters, not `this`: a method that takes `this` apart uses `case (this)`.
 
 ### 7.5 Lambdas and closures
 
