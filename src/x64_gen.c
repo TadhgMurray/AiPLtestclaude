@@ -1439,7 +1439,12 @@ static void map_put_x(VL m, Type *mt, CExpr *key, VL *val) {
     if (val) copy_loc(lind(slot.off, 0), *val, mt->val);
 }
 
+static void strbuild_x(CExpr *e);
 static void intr_x(CExpr *e, VL *dst) {
+    if (e->op == I_STR_CONCAT) {
+        CExpr *b = concat_build(e);
+        if (b) { strbuild_x(b); return; }
+    }
     for (size_t i = 0; i < sizeof simple_intrs / sizeof simple_intrs[0]; i++)
         if (simple_intrs[i].op == (Intr)e->op) {
             // tasks run on threads, and only a program generated with the tests of cs_par_active may run them
@@ -2019,6 +2024,11 @@ static void strbuild_x(CExpr *e) {
                 arg_imm(&w, type_is_number(t) ? 0 : 1);
                 call_rt("csn_pad", &w, NULL);
             }
+        } else if (t == t_int || t == t_string) {
+            // the commonest parts, without the general function that first looks at the type
+            arg_ptr(&a, b);
+            arg_val(&a, t, v);
+            call_rt(t == t_int ? "csn_show_int" : "csn_show_text", &a, NULL);
         } else {
             arg_lab(&a, td_label(t));
             arg_ptr(&a, b);

@@ -1,0 +1,5 @@
+s04_text_concat_stop.csafe:9:32: stop: index 3 is out of range for a list of length 3
+  |
+9 |     print(loud("d") + string(xs[3 + len(args)]) + loud("e"));      // STOP
+  |                              ~~^~~~~~~~~~~~~~~
+  = help: build with `--trace` to see the calls that led here

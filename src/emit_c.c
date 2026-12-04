@@ -1499,6 +1499,43 @@ static const struct { Intr op; const char *fn; int flags; } plain_intrs[] = {
     { I_PROC_WAIT, "cs_proc_wait", 0 },
 };
 
+// `a + b` on text, perhaps in a chain of `+`, where some part is made by a text form
+// (`string(n)`, `"{x}..."`): one text form of all the parts, so that they go into one buffer
+// and only the result is allocated. The parts are worked out left to right as before. NULL
+// when no part is a text form. (The native code generator uses it too.)
+typedef VEC(CExpr *) PartVec;
+static void concat_parts(CExpr *e, PartVec *args, NameVec *fmts, bool *any) {
+    if (e->kind == CE_INTR && e->op == I_STR_CONCAT && e->nargs == 2) {
+        concat_parts(e->args[0], args, fmts, any);
+        concat_parts(e->args[1], args, fmts, any);
+    } else if (e->kind == CE_STRBUILD) {
+        *any = true;
+        for (int i = 0; i < e->nargs; i++) {
+            vec_push(*args, e->args[i]);
+            vec_push(*fmts, e->fmts ? e->fmts[i] : NULL);
+        }
+    } else {
+        vec_push(*args, e);
+        vec_push(*fmts, (const char *)NULL);
+    }
+}
+CExpr *concat_build(CExpr *e) {
+    PartVec args = {0};
+    NameVec fmts = {0};
+    bool any = false;
+    concat_parts(e, &args, &fmts, &any);
+    if (!any) return NULL;
+    CExpr *s = xalloc(sizeof *s);
+    s->kind = CE_STRBUILD;
+    s->type = t_string;
+    s->loc = e->loc;
+    s->nargs = args.len;
+    s->args = args.data;
+    s->fmts = fmts.data;
+    return s;
+}
+static char *strbuild_x(CExpr *e);
+
 static char *intr_x(CExpr *e) {
     Seq q = {0};
     char *c[4] = {0};
@@ -1586,9 +1623,12 @@ static char *intr_x(CExpr *e) {
         pop_escope(false);
         return wrap(t_bool, &q, xfmt("cs_list_contains(%s, %s, %s)", l, v, td(a[0]->type->elem)));
     }
-    case I_STR_CONCAT:
+    case I_STR_CONCAT: {
+        CExpr *b = concat_build(e);
+        if (b) return strbuild_x(b);
         borrow_all(a, 2, c, &q);
         return wrap(t_string, &q, xfmt("cs_str_concat(%s, %s)", c[0], c[1]));
+    }
     case I_STR_CONTAINS:
         borrow_all(a, 2, c, &q);
         return wrap(t_bool, &q, xfmt("cs_str_contains(%s, %s)", c[0], c[1]));

@@ -286,7 +286,7 @@ A `string` is text stored as UTF-8. A string cannot be modified in place; operat
 - `s[i]` is the `byte` at position `i`.
 - `s[a..b]` is the part from byte `a` up to but not including byte `b`. Obligation: both ends are in range and fall between characters, never inside one.
 - `for c in s` goes through the **characters**, each a `char`.
-- `a + b` joins two strings. `==` and `<` compare them.
+- `a + b` joins two strings. `==` and `<` compare them. Building text piece by piece with `s = s + t` or `s += t` costs, over the whole loop, about the length of the result: when nothing else uses the storage of `s`, `t` is added to it in place ([12.2](#122-cheap-copies)).
 - `s * n` is `s` repeated `n` times, the same as `s.repeat(n)`: `"-" * 3` is `"---"`. A negative `n` is a stop.
 - `s.char_at(i)` is the `char` that starts at byte `i`. Obligation: `0 <= i < len(s)`. A byte inside a character is a stop.
 - `"ab" in s` tests whether `s` contains `"ab"`.
@@ -1808,6 +1808,8 @@ Memory is obtained and released automatically. There is no `malloc`, `free`, `ne
 ### 12.2 Cheap copies
 
 Copying a list, map, set or string ([4.10](#410-values-and-shared-objects)) only adds a user to the shared storage. The storage is actually copied when one user changes it while others remain. Where the compiler can show there is only one user, as with a local list that was never copied, a change costs nothing extra.
+
+Text cannot be changed, but `s = s + t` and `s += t` add `t` to the storage of `s` itself when `s` is its only user, as `push` does for a list; the storage keeps room to spare for the next addition. Nothing a program can see differs from making a new string: any other user of the old text (a variable, an element, a task) means it is copied first.
 
 ### 12.3 Cycles
 

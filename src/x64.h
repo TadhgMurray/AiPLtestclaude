@@ -111,6 +111,7 @@ void write_executable(const char *out, uint64_t entry, uint64_t locs, uint64_t p
 // ---------------------------------------------------------------- emit_c.c helpers this generator shares
 void find_unique_locals(Func *f);
 bool uq_is_fresh(CExpr *e);
+CExpr *concat_build(CExpr *e);                   // `a + string(n)` and the like as one text form, or NULL
 
 // ---------------------------------------------------------------- entry
 void x64_build(const char *out);

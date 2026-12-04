@@ -433,22 +433,36 @@ static inline int64_t cs_idx_end(int64_t k, int64_t n, int loc) {
 
 typedef struct { char *p; int64_t len, cap; char small[104]; } cs_buf;    // start as {0}; short text needs no allocation
 
+// A buffer that outgrows `small` lives in a block from malloc that starts with CS_BUF_HDR bytes
+// kept free: the header of a long string (cs_str_alloc), so that cs_buf_take can make the block
+// the string's own instead of copying the text.
+#define CS_BUF_HDR 40
 static void cs_buf_need(cs_buf *b, int64_t extra) {
     if (b->len + extra <= b->cap) return;
     if (!b->p && b->len + extra <= (int64_t)sizeof b->small) { b->p = b->small; b->cap = sizeof b->small; return; }
     int64_t nc = b->cap ? b->cap * 2 : 64;
     while (nc < b->len + extra) nc *= 2;
     char *np;
-    if (b->p == b->small) { np = malloc((size_t)nc); if (np) memcpy(np, b->small, (size_t)b->len); }
-    else np = realloc(b->p, (size_t)nc);
+    if (b->p == b->small) { np = malloc((size_t)nc + CS_BUF_HDR); if (np) memcpy(np + CS_BUF_HDR, b->small, (size_t)b->len); }
+    else np = realloc(b->p ? b->p - CS_BUF_HDR : NULL, (size_t)nc + CS_BUF_HDR);
     if (!np) cs_stopf(-1, "out of memory");
-    b->p = np;
+    b->p = np + CS_BUF_HDR;
     b->cap = nc;
 }
-static inline void cs_buf_free(cs_buf *b) { if (b->p != b->small) free(b->p); b->p = NULL; b->len = b->cap = 0; }
+static inline void cs_buf_free(cs_buf *b) { if (b->p && b->p != b->small) free(b->p - CS_BUF_HDR); b->p = NULL; b->len = b->cap = 0; }
+// memcpy for the short runs that text is mostly made of, without a call: the run is moved as
+// two pieces of 8, 4 or 1 bytes that may overlap
+static inline void cs_copy(void *dst, const void *src, int64_t n) {
+    char *d = dst;
+    const char *s = src;
+    if (n > 16) memcpy(d, s, (size_t)n);
+    else if (n >= 8) { uint64_t x, y; memcpy(&x, s, 8); memcpy(&y, s + n - 8, 8); memcpy(d, &x, 8); memcpy(d + n - 8, &y, 8); }
+    else if (n >= 4) { uint32_t x, y; memcpy(&x, s, 4); memcpy(&y, s + n - 4, 4); memcpy(d, &x, 4); memcpy(d + n - 4, &y, 4); }
+    else if (n > 0) { char x = s[0], y = s[n / 2], z = s[n - 1]; d[0] = x; d[n / 2] = y; d[n - 1] = z; }
+}
 static inline void cs_buf_put(cs_buf *b, const char *s, int64_t n) {
-    cs_buf_need(b, n);
-    memcpy(b->p + b->len, s, (size_t)n);
+    if (b->len + n > b->cap) cs_buf_need(b, n);
+    cs_copy(b->p + b->len, s, n);
     b->len += n;
 }
 static inline void cs_buf_putc(cs_buf *b, char c) { cs_buf_need(b, 1); b->p[b->len++] = c; }
@@ -497,21 +511,36 @@ static inline void cs_str_release(cs_str *s) { if (s && CS_RC(s) > 0 && CS_RC_DE
 static cs_str *cs_str_new(const void *p, int64_t n) {
     if (n == 0) return cs_empty_str;
     cs_str *s = cs_str_alloc(n, n);
-    memcpy(s->d, p, (size_t)n);
+    cs_copy(s->d, p, n);
     s->d[n] = 0;
     return s;
 }
 static cs_str *cs_buf_take(cs_buf *b) {
-    cs_str *s = cs_str_new(b->p, b->len);
-    cs_buf_free(b);
+    if (b->p == b->small || !b->p || cs_str_size(b->len) <= CS_STR_SMALL) {
+        cs_str *s = cs_str_new(b->p, b->len);
+        cs_buf_free(b);
+        return s;
+    }
+    // a long text keeps the buffer's block, with what is left over as room to grow in
+    if (b->len == b->cap) cs_buf_need(b, 1);
+    _Static_assert(CS_BUF_HDR == 16 + sizeof(cs_str), "the buffer keeps room for a string's header");
+    int64_t *p = (int64_t *)(b->p - CS_BUF_HDR);
+    p[0] = b->cap - 1;
+    cs_str *s = (cs_str *)(p + 2);
+    s->rc = 1;
+    s->len = b->len;
+    s->hash = 0;
+    s->d[s->len] = 0;
+    b->p = NULL;
+    b->len = b->cap = 0;
     return s;
 }
 static cs_str *cs_str_concat(cs_str *a, cs_str *b) {
     if (a->len == 0) return cs_str_retain(b);
     if (b->len == 0) return cs_str_retain(a);
     cs_str *s = cs_str_alloc(a->len + b->len, a->len + b->len);
-    memcpy(s->d, a->d, (size_t)a->len);
-    memcpy(s->d + a->len, b->d, (size_t)b->len);
+    cs_copy(s->d, a->d, a->len);
+    cs_copy(s->d + a->len, b->d, b->len);
     s->d[s->len] = 0;
     return s;
 }
@@ -544,13 +573,28 @@ static cs_str *cs_str_append(cs_str *a, cs_str *b) {
         if (b == a) b = s;          // `s = s + s`
         a = s;
     }
-    memcpy(a->d + an, b->d, (size_t)bn);
+    cs_copy(a->d + an, b->d, bn);
     a->len = n;
     a->hash = 0;
     a->d[n] = 0;
     return a;
 }
-static inline bool cs_str_eq(cs_str *a, cs_str *b) { return a == b || (a->len == b->len && memcmp(a->d, b->d, (size_t)a->len) == 0); }
+// memcmp(a, b, n) == 0 without a call for short runs, read the way cs_copy reads them
+static inline bool cs_bytes_eq(const uint8_t *a, const uint8_t *b, int64_t n) {
+    if (n > 16) return memcmp(a, b, (size_t)n) == 0;
+    if (n >= 8) {
+        uint64_t a1, a2, b1, b2;
+        memcpy(&a1, a, 8); memcpy(&a2, a + n - 8, 8); memcpy(&b1, b, 8); memcpy(&b2, b + n - 8, 8);
+        return ((a1 ^ b1) | (a2 ^ b2)) == 0;
+    }
+    if (n >= 4) {
+        uint32_t a1, a2, b1, b2;
+        memcpy(&a1, a, 4); memcpy(&a2, a + n - 4, 4); memcpy(&b1, b, 4); memcpy(&b2, b + n - 4, 4);
+        return ((a1 ^ b1) | (a2 ^ b2)) == 0;
+    }
+    return n == 0 || (a[0] == b[0] && a[n / 2] == b[n / 2] && a[n - 1] == b[n - 1]);
+}
+static inline bool cs_str_eq(cs_str *a, cs_str *b) { return a == b || (a->len == b->len && cs_bytes_eq(a->d, b->d, a->len)); }
 static inline int cs_str_cmp(cs_str *a, cs_str *b) {
     int64_t n = a->len < b->len ? a->len : b->len;
     int c = memcmp(a->d, b->d, (size_t)n);
@@ -567,8 +611,13 @@ static inline uint64_t cs_hash_bytes(const uint8_t *p, int64_t n) {
         p += 8;
         n -= 8;
     }
-    uint64_t k = 0;
-    if (n) memcpy(&k, p, (size_t)n);
+    uint64_t k = 0;         // the last 0 to 7 bytes, the first in the lowest byte (without a call to memcpy)
+    if (n >= 4) {
+        uint32_t lo, hi;
+        memcpy(&lo, p, 4);
+        memcpy(&hi, p + n - 4, 4);
+        k = lo | (uint64_t)hi >> (8 * (8 - n)) << 32;
+    } else if (n > 0) k = (uint64_t)p[0] | (uint64_t)p[n / 2] << (8 * (n / 2)) | (uint64_t)p[n - 1] << (8 * (n - 1));
     h = (h ^ k) * 0xc4ceb9fe1a85ec53ull;
     h ^= h >> 29;
     return h;

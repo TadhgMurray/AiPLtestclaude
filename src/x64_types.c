@@ -437,12 +437,13 @@ static void emit_td(Type *t) {
     int td = l->td;
     bool m = managed(t);
     bool cmp = has_cmp(t);
-    int th_ret = m ? thunk(td, 1, "csn_g_retain") : -1;
-    int th_rel = m ? thunk(td, 1, "csn_g_release") : -1;
-    int th_eq = thunk(td, 2, "csn_g_eq");
-    int th_hash = thunk(td, 1, "csn_g_hash");
+    bool str = t == t_string;       // (its entries go straight to the string functions)
+    int th_ret = str ? rt("csn_str_tretain") : m ? thunk(td, 1, "csn_g_retain") : -1;
+    int th_rel = str ? rt("csn_str_trelease") : m ? thunk(td, 1, "csn_g_release") : -1;
+    int th_eq = str ? rt("csn_str_teq") : thunk(td, 2, "csn_g_eq");
+    int th_hash = str ? rt("csn_str_thash") : thunk(td, 1, "csn_g_hash");
     int th_show = thunk(td, 3, "csn_g_show");
-    int th_cmp = cmp ? thunk(td, 2, "csn_g_cmp") : -1;
+    int th_cmp = str ? rt("csn_str_tcmp") : cmp ? thunk(td, 2, "csn_g_cmp") : -1;
     int elem = -1, val = -1, name = -1, fields = -1, cases = -1;
     int cmpfn = order_func(t) ? func_label_of(order_func(t)) : -1, showfn = text_func(t) ? func_label_of(text_func(t)) : -1;
     int64_t nfields = 0, ncases = 0;

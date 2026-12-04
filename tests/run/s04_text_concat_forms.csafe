@@ -1,0 +1,45 @@
+// 4.3, 9.4: `a + string(n)`, `"{x}" + b` and chains of them are put together in one buffer.
+// The result, the order the parts are worked out in, and the formats are those of `+` part by part.
+struct P { int x; int y; }
+
+string said = "";
+string note(string s) { said += s; return s; }
+int count(int n) { said += string(n); return n; }
+
+int main() {
+    fixed words = ["alpha", "beta", "", "é"];
+    for i in 0..4 { print(words[i] + string(i)); }
+    print(string(1) + string(2) + string(-3) + "/" + string(4.5) + string(true) + string('x'));
+    print("[" + "{words[0]:8}" + "|" + "{7:4}" + "{255:x}" + "{3.14159:.2}" + "]");
+    fixed p = P { x: 1, y: -2 };
+    print("p = " + string(p) + ", list " + string([1, 2]) + ", map " + string({ "k": "v" }) + string((1, "t")));
+    print(("(" + string(1)) + (string(2) + ")"));
+    print("" + string(0) + "");
+    string? maybe = none;
+    print("maybe " + string(maybe) + " " + string(words[1] == "beta"));
+
+    // the parts are worked out left to right, each once
+    said = "";
+    fixed r = note("a") + string(count(1)) + note("b") + "{count(2)}" + note("c");
+    print("{r} {said}");
+
+    // a part that changes a global another part reads
+    said = "x";
+    fixed r2 = said + string(count(5)) + said;
+    print("{r2} {said}");
+
+    // long parts: past the buffer a text form starts with
+    string long = "";
+    for i in 0..50 { long += "0123456789"; }
+    fixed both = long + string(len(long)) + long;
+    print("{len(both)} {both[495..505]}");
+    fixed many = string(1) + long + long + long + string(2);
+    print("{len(many)} {many[0..3]} {many[len(many) - 3..]}");
+
+    // inside a loop that appends
+    string out = "";
+    for i in 0..5 { out += "<" + string(i) + ">"; out = out + string(i * i) + ","; }
+    print(out);
+    said = "";                  // (a global is alive until the end: give its text back for the leak check)
+    return 0;
+}

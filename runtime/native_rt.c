@@ -482,6 +482,13 @@ CSN void csn_note_val(const char *label, const csn_type *t, const void *a) {
     cs_buf_free(&b);
 }
 CSN int csn_g_cmp(const csn_type *t, const void *a, const void *b) { return g_cmp(t, a, b); }
+// The entries of the type table of `string` (x64_types.c emit_td): straight to the string
+// functions, where the general ones above would first look at the kind of the type.
+CSN void csn_str_tretain(void *p) { cs_str_retain(*(cs_str **)p); }
+CSN void csn_str_trelease(void *p) { cs_str_release(*(cs_str **)p); }
+CSN bool csn_str_teq(const void *a, const void *b) { return cs_str_eq(*(cs_str *const *)a, *(cs_str *const *)b); }
+CSN uint64_t csn_str_thash(const void *a) { return cs_str_hash(*(cs_str *const *)a); }
+CSN int csn_str_tcmp(const void *a, const void *b) { return cs_str_cmp(*(cs_str *const *)a, *(cs_str *const *)b); }
 // a record's fields, at their offsets from `p` (class objects, closures, boxes)
 CSN void csn_rec_drop(const csn_type *t, void *p) { fields_release(t->fields, t->nfields, p); }
 // A class object's fields. The last field that holds another object is left in
@@ -588,6 +595,8 @@ CSN const void *const *csn_find_itab(const cs_class *c, int id) { return cs_find
 
 CSN void csn_buf_put(cs_buf *b, const char *s, int64_t n) { cs_buf_put(b, s, n); }
 CSN void csn_show_hex(cs_buf *b, uint64_t v) { cs_show_hex(b, v); }
+CSN void csn_show_int(cs_buf *b, int64_t v) { cs_show_int(b, v); }
+CSN void csn_show_text(cs_buf *b, cs_str *s) { cs_buf_put(b, (const char *)s->d, s->len); }
 CSN void csn_show_fixed(cs_buf *b, double d, int prec) { cs_show_fixed(b, d, prec); }
 CSN void csn_pad(cs_buf *b, int64_t start, int64_t width, int left) { cs_pad(b, start, width, left != 0); }
 CSN cs_str *csn_buf_take(cs_buf *b) { return cs_buf_take(b); }

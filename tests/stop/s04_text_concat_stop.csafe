@@ -1,0 +1,11 @@
+// 4.3, 11.8: a text put together from parts with `+` stops at the part that fails, after the
+// parts before it have been worked out, and the stop names that part.
+string loud(string s) { print("made " + s); return s; }
+
+int main(string[] args) {
+    fixed xs = [1, 2, 3];
+    print(loud("a") + string(xs[1]) + "!");
+    print(loud("b") + string(xs[2 + len(args)]) + loud("c"));
+    print(loud("d") + string(xs[3 + len(args)]) + loud("e"));      // STOP
+    return 0;
+}
