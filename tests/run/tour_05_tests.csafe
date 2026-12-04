@@ -1,0 +1,38 @@
+//# Tests next to the code
+//| A `test` is written in the file it tests and is checked like any function, but left out of the program that `build` and `run` make. `check` is its assertion. `stops` marks a test that must stop, and `for (...)` runs a test on made-up inputs: those that do not meet a `requires` of what the test calls are not used.
+//>| `csafe test` runs each test in a process of its own:
+//> test
+
+bool is_sorted(int[] xs) {
+    for i in 1..len(xs) {
+        if (xs[i - 1] > xs[i]) { return false; }
+    }
+    return true;
+}
+
+int[] insert(int[] xs, int x) requires is_sorted(xs) {
+    int at = 0;
+    while (at < len(xs) && xs[at] < x) { at += 1; }
+    return xs[..at] + [x] + xs[at..];
+}
+
+int average(int[] xs) requires len(xs) > 0 {
+    return xs.sum() / len(xs);
+}
+
+test "insert in the middle" {
+    check (insert([1, 3], 2) == [1, 2, 3]);
+}
+
+test "insert keeps the order" for (int[] xs, int x) {
+    check (is_sorted(insert(xs, x)));
+}
+
+test "average of nothing" stops "requires" {
+    print(average([]));
+}
+
+void main() {
+    print(insert([1, 2, 5, 8], 4));
+    print(average([2, 4, 9]));
+}

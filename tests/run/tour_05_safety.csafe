@@ -4,6 +4,8 @@
 //| at run time, and an unproved one becomes a run-time check. Contracts let a function
 //| say what it needs and what it gives back, and `strict` code must be fully proved.
 //| Build with `--explain` to see what was proved.
+//>| The proof report for this program (`csafe check --explain`):
+//> check --explain
 
 // every index here is proved: no check is left in the loop
 int sum(int[] xs) {

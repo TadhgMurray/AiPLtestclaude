@@ -1,0 +1,11 @@
+Dear Zoë,
+  you owe 12.50 EUR.
+^\d{3}-\d{4}$
+| Dear Zoë,
+| you owe 12.50 EUR.
+========================
+tea.............    2.50
+cake............    4.20
+THE QUICK BROWN FOX
+true
+Zoë: 3 characters in 4 bytes

@@ -1,0 +1,42 @@
+//# Things that must be closed
+//| `using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by listing `Closable` and having `close()`, as the library's `File` does.
+
+import fs;
+import random;
+
+class Step : Closable {
+    string name;
+    Step(string what) {
+        name = what;
+        print("begin {name}");
+    }
+    void close() { print("end {name}"); }
+}
+
+Result[int, string] save(string path, string[] lines) {
+    using (fs.File f = try fs.open(path, "w")) {
+        for line in lines { try f.write(line + "\n"); }
+    }
+    return Ok(len(lines));
+}
+
+Result[int, string] longest(string path) {
+    using (Step s = Step("reading"), fs.File f = try fs.open(path)) {
+        int best = 0;
+        for line in f.lines() {
+            if (len(line) > best) { best = len(line); }
+        }
+        return Ok(best);        // worked out first; then the file is closed, then the step
+    }
+}
+
+void main() {
+    fixed path = "/tmp/csafe-tour-{random.rand_int(0, 1_000_000_000)}.txt";
+    print(save(path, ["one", "three", "five"]));
+    print(longest(path));
+    print(fs.remove(path));
+    case (longest(path)) {      // the file is gone: `try` leaves the block, and the step is still closed
+        | Ok(n) => print(n);
+        | Err(_) => print("could not open it");
+    }
+}

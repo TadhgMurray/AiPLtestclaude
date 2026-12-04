@@ -1,0 +1,44 @@
+//# Types with a condition
+//| `type Name = T;` gives a type another name. With `where`, it is a new type: the values of `T` that meet the condition. The condition is proved or tested once, where a value goes in; every function that takes the type then knows it holds and needs no `requires`.
+
+type Celsius = float;
+type Index = int where value >= 0;
+type Percent = int where 0 <= value && value <= 100;
+type Name = string where len(value) > 0;
+
+struct Player { Name name; Percent health; }
+
+string bar(Percent p) {
+    return "#" * (p / 10) + "." * (10 - p / 10);      // both counts are proved not to be negative
+}
+
+int at(int[] xs, Index i) {
+    return i < len(xs) ? xs[i] : -1;                  // `i >= 0` is known here
+}
+
+Percent heal(Percent p, int by) requires -100 <= by && by <= 100 {
+    fixed more = p + by;                              // arithmetic gives a plain `int`
+    return more > 100 ? 100 : more < 0 ? 0 : more;    // which is proved to fit on the way back
+}
+
+void main() {
+    fixed Celsius today = 21.5;
+    print(today + 1.0);
+
+    var ada = Player{name: "ada", health: 40};
+    print("{ada.name} {bar(ada.health)}");
+    ada = ada with { health = heal(ada.health, 75) };
+    print("{ada.name} {bar(ada.health)}");
+
+    print(at([10, 20, 30], 2));
+
+    print(percent("85"));
+    print(percent("250"));
+}
+
+// a number from outside: after the test, the compiler knows that it fits
+Result[Percent, string] percent(string text) {
+    fixed n = parse_int(text) ?? -1;
+    if (n < 0 || n > 100) { return Err("`{text}` is not a percentage"); }
+    return Ok(n);
+}

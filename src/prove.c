@@ -481,6 +481,29 @@ static bool lin_shares(const Lin *x, const Lin *y) {
     for (int i = 0; i < x->n; i++) for (int k = 0; k < y->n; k++) if (x->sym[i] == y->sym[k]) return true;
     return false;
 }
+// The numbers a value is known to lie between, read off the facts that are about it
+// alone: those with the same names as the value, each as many times (`p + by <= 100`
+// for the value `p + by + 1`). Used where two ways of getting here give different
+// values: the wider of the two ranges holds for both.
+static int lin_dir(const Lin *f, const Lin *v) {        // +1: the same names; -1: each negated; 0: neither
+    if (f->n != v->n || f->n == 0) return 0;
+    int dir = f->coef[0] == v->coef[0] ? 1 : f->coef[0] == -v->coef[0] ? -1 : 0;
+    for (int i = 0; i < f->n && dir; i++)
+        if (f->sym[i] != v->sym[i] || f->coef[i] != dir * v->coef[i]) dir = 0;
+    return dir;
+}
+static void const_bounds(State *st, const Lin *v, bool *has_lo, i128 *lo, bool *has_hi, i128 *hi) {
+    *has_lo = *has_hi = false;
+    if (v->n == 0) { *has_lo = *has_hi = true; *lo = *hi = v->c; return; }
+    int budget = 400;
+    for (FactNode *f = st->facts; f && budget > 0; f = f->next, budget--) {
+        int dir = lin_dir(&f->l, v);
+        // the fact is `names + c >= 0` or `c - names >= 0`, and the value is `names + v->c`
+        if (dir == 1) { i128 b = v->c - f->l.c; if (!*has_lo || b > *lo) { *has_lo = true; *lo = b; } }
+        else if (dir == -1) { i128 b = v->c + f->l.c; if (!*has_hi || b < *hi) { *has_hi = true; *hi = b; } }
+    }
+}
+
 static void join(State *out, State *a, State *b) {
     if (a->dead) { *out = st_copy(b); return; }
     if (b->dead) { *out = st_copy(a); return; }
@@ -536,6 +559,23 @@ static void join(State *out, State *a, State *b) {
                 if (ent_ge(a, &diffs[k].va, &u, 1) && ent_ge(b, &diffs[k].vb, &u, 1)) add_ge(&r, &s, &u, 1);
                 if (ent_ge(a, &u, &diffs[k].va, 1) && ent_ge(b, &u, &diffs[k].vb, 1)) add_ge(&r, &u, &s, 1);
             }
+        }
+    }
+    // ... and with plain numbers: after `x > 100 ? 100 : x < 0 ? 0 : x` neither side's value is
+    // the other's bound, but each side has a range, and the value lies in the wider of the two.
+    for (int k = 0; k < ndiff; k++) {
+        Lin s = lin_sym(diffs[k].sym);
+        bool la, ha, lb, hb;
+        i128 loa, hia, lob, hib;
+        const_bounds(a, &diffs[k].va, &la, &loa, &ha, &hia);
+        const_bounds(b, &diffs[k].vb, &lb, &lob, &hb, &hib);
+        if (la && lb) {
+            Lin c = lin_const(loa < lob ? loa : lob), d;
+            if (lin_addmul(&d, &s, &c, -1) && !entails_raw(&r, &d, false)) add_fact(&r, d);
+        }
+        if (ha && hb) {
+            Lin c = lin_const(hia > hib ? hia : hib), d;
+            if (lin_addmul(&d, &c, &s, -1) && !entails_raw(&r, &d, false)) add_fact(&r, d);
         }
     }
     // Two values that both differ are compared with each other as well: `lo <= hi` holds after
@@ -1952,8 +1992,19 @@ static Val ev_call(State *st, CExpr *e) {
         res = fresh_val(st, natural(e));
         // the library's min and max, on whole numbers
         if (f->decl && f->module && f->module->is_lib && n == 2 && res.has && av[0].has && av[1].has && int_like(e->type)) {
-            if (strcmp(f->name, "min") == 0) { add_ge(st, &av[0].lin, &res.lin, 0); add_ge(st, &av[1].lin, &res.lin, 0); }
-            else if (strcmp(f->name, "max") == 0) { add_ge(st, &res.lin, &av[0].lin, 0); add_ge(st, &res.lin, &av[1].lin, 0); }
+            bool is_min = strcmp(f->name, "min") == 0, is_max = strcmp(f->name, "max") == 0;
+            if (is_min) { add_ge(st, &av[0].lin, &res.lin, 0); add_ge(st, &av[1].lin, &res.lin, 0); }
+            else if (is_max) { add_ge(st, &res.lin, &av[0].lin, 0); add_ge(st, &res.lin, &av[1].lin, 0); }
+            if (is_min || is_max) {
+                // the result is one of the two, so it is no lower than both can be, and no higher
+                bool l0, h0, l1, h1;
+                i128 lo0, hi0, lo1, hi1;
+                const_bounds(st, &av[0].lin, &l0, &lo0, &h0, &hi0);
+                const_bounds(st, &av[1].lin, &l1, &lo1, &h1, &hi1);
+                Lin c;
+                if (l0 && l1) { c = lin_const(lo0 < lo1 ? lo0 : lo1); add_ge(st, &res.lin, &c, 0); }
+                if (h0 && h1) { c = lin_const(hi0 > hi1 ? hi0 : hi1); add_ge(st, &c, &res.lin, 0); }
+            }
         }
     }
     // what the call may have changed: when every field of an object that it may write is known,

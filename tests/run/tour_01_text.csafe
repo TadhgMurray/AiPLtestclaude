@@ -1,0 +1,31 @@
+//# Text
+//| Text is UTF-8 and is never changed in place. `{...}` puts a value in, with a format after `:` where one is wanted. Text between `"""` runs over several lines and loses the indentation its lines share; in `r"..."` a `\` and a `{` mean themselves. `for` goes through the characters; `len` counts bytes.
+
+void main() {
+    fixed name = "Zoë";
+    fixed owed = 12.5;
+    fixed letter = """
+        Dear {name},
+          you owe {owed:.2} EUR.
+        """;
+    print(letter);
+
+    fixed pattern = r"^\d{3}-\d{4}$";
+    print(pattern);
+
+    for line in letter.lines() {
+        print("| " + line.trim());
+    }
+    print("=" * 24);
+    for item, price in {"tea": 2.5, "cake": 4.2} {
+        print(item.pad_right(16, '.') + "{price:.2}".pad_left(8));
+    }
+
+    fixed words = "the quick brown fox".split(" ");
+    print(words.map(w => w.upper()).join(" "));
+    print("quick" in "the quick brown fox");
+
+    int chars = 0;
+    for c in name { chars += 1; }
+    print("{name}: {chars} characters in {len(name)} bytes");
+}

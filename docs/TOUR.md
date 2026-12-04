@@ -50,6 +50,57 @@ one
 -1
 ```
 
+## Text
+
+Text is UTF-8 and is never changed in place. `{...}` puts a value in, with a format after `:` where one is wanted. Text between `"""` runs over several lines and loses the indentation its lines share; in `r"..."` a `\` and a `{` mean themselves. `for` goes through the characters; `len` counts bytes.
+
+```
+void main() {
+    fixed name = "Zoë";
+    fixed owed = 12.5;
+    fixed letter = """
+        Dear {name},
+          you owe {owed:.2} EUR.
+        """;
+    print(letter);
+
+    fixed pattern = r"^\d{3}-\d{4}$";
+    print(pattern);
+
+    for line in letter.lines() {
+        print("| " + line.trim());
+    }
+    print("=" * 24);
+    for item, price in {"tea": 2.5, "cake": 4.2} {
+        print(item.pad_right(16, '.') + "{price:.2}".pad_left(8));
+    }
+
+    fixed words = "the quick brown fox".split(" ");
+    print(words.map(w => w.upper()).join(" "));
+    print("quick" in "the quick brown fox");
+
+    int chars = 0;
+    for c in name { chars += 1; }
+    print("{name}: {chars} characters in {len(name)} bytes");
+}
+```
+
+Output:
+
+```
+Dear Zoë,
+  you owe 12.50 EUR.
+^\d{3}-\d{4}$
+| Dear Zoë,
+| you owe 12.50 EUR.
+========================
+tea.............    2.50
+cake............    4.20
+THE QUICK BROWN FOX
+true
+Zoë: 3 characters in 4 bytes
+```
+
 ## Functions and cases
 
 A function body can be written as cases, in the style of SML: each `|` arm matches the arguments. `tail return` insists that a call reuses the current stack frame, so the loop below runs in constant space. Lambdas are written with `=>`.
@@ -97,6 +148,57 @@ negative
 large
 16
 [9, 16]
+```
+
+## Small things
+
+A range can have a step. A function can be declared inside another and use its fixed locals. Several variables can be given values at once, so a swap needs no third variable. `with` makes a changed copy of a struct.
+
+```
+struct Point { int x; int y; }
+
+int fib(int n) requires n >= 0 {
+    int a = 0;
+    int b = 1;
+    for _ in 0..n {
+        (a, b) = (b, a + b);
+    }
+    return a;
+}
+
+string table(int[] xs) {
+    fixed width = 6;
+    string cell(int v) { return "{v}".pad_left(width); }
+
+    string out = "";
+    for x in xs { out += cell(x); }
+    return out;
+}
+
+void main() {
+    for i in 0..10 by 3 { print(i); }
+    for i in 10..0 by -4 { print(i); }
+
+    print(table([fib(10), fib(20), fib(30)]));
+
+    fixed p = Point{x: 1, y: 2};
+    fixed q = p with { y = 20 };
+    print("{p.x},{p.y} and {q.x},{q.y}");
+}
+```
+
+Output:
+
+```
+0
+3
+6
+9
+10
+6
+2
+    55  6765832040
+1,2 and 1,20
 ```
 
 ## Your own types
@@ -160,6 +262,108 @@ fish says ...
 dog says woof
 9
 pear
+```
+
+## Arrays of a fixed size
+
+`T[N]` is exactly `N` values stored in place: nothing is allocated, and the length is part of the type. Because the length is known when compiling, an index in a loop over `0..N` is proved, and an index that is a plain number out of range is an error rather than a stop.
+
+```
+fixed int n = 3;
+
+float[n][n] multiply(float[n][n] a, float[n][n] b) {
+    float[n][n] c = [[0.0] * n] * n;
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                c[i][j] += a[i][k] * b[k][j];
+            }
+        }
+    }
+    return c;
+}
+
+void main() {
+    fixed float[n][n] turn = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    fixed twice = multiply(turn, turn);
+    for row in twice { print(row); }
+
+    fixed int[5] squares = [i * i for i in 0..5];
+    print("{squares[-1]} is the last of {len(squares)}");
+
+    float[n][n] copy = turn;        // an array is a value: this copies nine numbers
+    copy[0][0] = 9.0;
+    print("{turn[0][0]} {copy[0][0]}");
+}
+```
+
+Output:
+
+```
+[-1.0, 0.0, 0.0]
+[0.0, -1.0, 0.0]
+[0.0, 0.0, 1.0]
+16 is the last of 5
+0.0 9.0
+```
+
+## Types with a condition
+
+`type Name = T;` gives a type another name. With `where`, it is a new type: the values of `T` that meet the condition. The condition is proved or tested once, where a value goes in; every function that takes the type then knows it holds and needs no `requires`.
+
+```
+type Celsius = float;
+type Index = int where value >= 0;
+type Percent = int where 0 <= value && value <= 100;
+type Name = string where len(value) > 0;
+
+struct Player { Name name; Percent health; }
+
+string bar(Percent p) {
+    return "#" * (p / 10) + "." * (10 - p / 10);      // both counts are proved not to be negative
+}
+
+int at(int[] xs, Index i) {
+    return i < len(xs) ? xs[i] : -1;                  // `i >= 0` is known here
+}
+
+Percent heal(Percent p, int by) requires -100 <= by && by <= 100 {
+    fixed more = p + by;                              // arithmetic gives a plain `int`
+    return more > 100 ? 100 : more < 0 ? 0 : more;    // which is proved to fit on the way back
+}
+
+void main() {
+    fixed Celsius today = 21.5;
+    print(today + 1.0);
+
+    var ada = Player{name: "ada", health: 40};
+    print("{ada.name} {bar(ada.health)}");
+    ada = ada with { health = heal(ada.health, 75) };
+    print("{ada.name} {bar(ada.health)}");
+
+    print(at([10, 20, 30], 2));
+
+    print(percent("85"));
+    print(percent("250"));
+}
+
+// a number from outside: after the test, the compiler knows that it fits
+Result[Percent, string] percent(string text) {
+    fixed n = parse_int(text) ?? -1;
+    if (n < 0 || n > 100) { return Err("`{text}` is not a percentage"); }
+    return Ok(n);
+}
+```
+
+Output:
+
+```
+22.5
+ada ####......
+ada ##########
+30
+Ok(85)
+Err("`250` is not a percentage")
 ```
 
 ## Operators for your own types
@@ -328,6 +532,65 @@ Err("`x` is not a number")
 cannot read `/no/such/file`
 ```
 
+## Things that must be closed
+
+`using` declares a value that must be closed, and closes it on every way out of its block: its end, a `return`, a `break`, a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes. A type takes part by listing `Closable` and having `close()`, as the library's `File` does.
+
+```
+import fs;
+import random;
+
+class Step : Closable {
+    string name;
+    Step(string what) {
+        name = what;
+        print("begin {name}");
+    }
+    void close() { print("end {name}"); }
+}
+
+Result[int, string] save(string path, string[] lines) {
+    using (fs.File f = try fs.open(path, "w")) {
+        for line in lines { try f.write(line + "\n"); }
+    }
+    return Ok(len(lines));
+}
+
+Result[int, string] longest(string path) {
+    using (Step s = Step("reading"), fs.File f = try fs.open(path)) {
+        int best = 0;
+        for line in f.lines() {
+            if (len(line) > best) { best = len(line); }
+        }
+        return Ok(best);        // worked out first; then the file is closed, then the step
+    }
+}
+
+void main() {
+    fixed path = "/tmp/csafe-tour-{random.rand_int(0, 1_000_000_000)}.txt";
+    print(save(path, ["one", "three", "five"]));
+    print(longest(path));
+    print(fs.remove(path));
+    case (longest(path)) {      // the file is gone: `try` leaves the block, and the step is still closed
+        | Ok(n) => print(n);
+        | Err(_) => print("could not open it");
+    }
+}
+```
+
+Output:
+
+```
+Ok(3)
+begin reading
+end reading
+Ok(5)
+Ok(true)
+begin reading
+end reading
+could not open it
+```
+
 ## Proved or checked
 
 Every operation that could go wrong (an index, a division, an overflow) is an *obligation*. The compiler tries to prove each one; a proved obligation costs nothing at run time, and an unproved one becomes a run-time check. Contracts let a function say what it needs and what it gives back, and `strict` code must be fully proved. Build with `--explain` to see what was proved.
@@ -393,6 +656,62 @@ tour_05_safety.csafe
   main                       4 obligations   4 proved
 foreign code: none
 total: 11 obligations, 11 proved, 0 checked at run time
+```
+
+## Tests next to the code
+
+A `test` is written in the file it tests and is checked like any function, but left out of the program that `build` and `run` make. `check` is its assertion. `stops` marks a test that must stop, and `for (...)` runs a test on made-up inputs: those that do not meet a `requires` of what the test calls are not used.
+
+```
+bool is_sorted(int[] xs) {
+    for i in 1..len(xs) {
+        if (xs[i - 1] > xs[i]) { return false; }
+    }
+    return true;
+}
+
+int[] insert(int[] xs, int x) requires is_sorted(xs) {
+    int at = 0;
+    while (at < len(xs) && xs[at] < x) { at += 1; }
+    return xs[..at] + [x] + xs[at..];
+}
+
+int average(int[] xs) requires len(xs) > 0 {
+    return xs.sum() / len(xs);
+}
+
+test "insert in the middle" {
+    check (insert([1, 3], 2) == [1, 2, 3]);
+}
+
+test "insert keeps the order" for (int[] xs, int x) {
+    check (is_sorted(insert(xs, x)));
+}
+
+test "average of nothing" stops "requires" {
+    print(average([]));
+}
+
+void main() {
+    print(insert([1, 2, 5, 8], 4));
+    print(average([2, 4, 9]));
+}
+```
+
+Output:
+
+```
+[1, 2, 4, 5, 8]
+5
+```
+
+`csafe test` runs each test in a process of its own:
+
+```
+ok      insert in the middle
+ok      insert keeps the order (100 inputs, 194 more did not meet a `requires`)
+ok      average of nothing
+3 passed, 0 failed
 ```
 
 ## Generators

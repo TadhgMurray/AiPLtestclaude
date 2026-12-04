@@ -1,0 +1,29 @@
+//# Arrays of a fixed size
+//| `T[N]` is exactly `N` values stored in place: nothing is allocated, and the length is part of the type. Because the length is known when compiling, an index in a loop over `0..N` is proved, and an index that is a plain number out of range is an error rather than a stop.
+
+fixed int n = 3;
+
+float[n][n] multiply(float[n][n] a, float[n][n] b) {
+    float[n][n] c = [[0.0] * n] * n;
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                c[i][j] += a[i][k] * b[k][j];
+            }
+        }
+    }
+    return c;
+}
+
+void main() {
+    fixed float[n][n] turn = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    fixed twice = multiply(turn, turn);
+    for row in twice { print(row); }
+
+    fixed int[5] squares = [i * i for i in 0..5];
+    print("{squares[-1]} is the last of {len(squares)}");
+
+    float[n][n] copy = turn;        // an array is a value: this copies nine numbers
+    copy[0][0] = 9.0;
+    print("{turn[0][0]} {copy[0][0]}");
+}

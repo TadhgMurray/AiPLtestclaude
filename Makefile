@@ -39,6 +39,17 @@ test-all: all
 	CSAFE_FLAGS="--trace" ./tests/run_tests.sh
 	CSAFE_FLAGS="--backend native --trace" ./tests/run_tests.sh
 	CSAFE_FLAGS="--checked" ./tests/run_tests.sh
+	$(MAKE) docs-check
+
+# docs/TOUR.md is written from the programs tests/run/tour_*.csafe, and the colouring
+# files in editor/ from the compiler's reserved words
+docs: all
+	python3 tools/make_tour.py
+	python3 tools/make_grammar.py
+
+docs-check: all
+	python3 tools/make_tour.py --check
+	python3 tools/make_grammar.py --check
 
 # `make install` puts the compiler, the standard library and the run-time library
 # under $(PREFIX)/lib/csafe, laid out as in this directory (the compiler finds the
@@ -113,4 +124,4 @@ leaks: all build/csafe_rt_debug.bin
 clean:
 	rm -rf build
 
-.PHONY: all test test-all examples install uninstall clean asm compare asm-check asm-layouts leaks fuzz
+.PHONY: all test test-all docs docs-check examples install uninstall clean asm compare asm-check asm-layouts leaks fuzz

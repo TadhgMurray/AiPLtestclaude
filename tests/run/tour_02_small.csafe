@@ -1,0 +1,33 @@
+//# Small things
+//| A range can have a step. A function can be declared inside another and use its fixed locals. Several variables can be given values at once, so a swap needs no third variable. `with` makes a changed copy of a struct.
+
+struct Point { int x; int y; }
+
+int fib(int n) requires n >= 0 {
+    int a = 0;
+    int b = 1;
+    for _ in 0..n {
+        (a, b) = (b, a + b);
+    }
+    return a;
+}
+
+string table(int[] xs) {
+    fixed width = 6;
+    string cell(int v) { return "{v}".pad_left(width); }
+
+    string out = "";
+    for x in xs { out += cell(x); }
+    return out;
+}
+
+void main() {
+    for i in 0..10 by 3 { print(i); }
+    for i in 10..0 by -4 { print(i); }
+
+    print(table([fib(10), fib(20), fib(30)]));
+
+    fixed p = Point{x: 1, y: 2};
+    fixed q = p with { y = 20 };
+    print("{p.x},{p.y} and {q.x},{q.y}");
+}

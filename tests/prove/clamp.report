@@ -1,0 +1,11 @@
+clamp.csafe
+  clamp                      1 obligation    1 proved
+  heal                       2 obligations   2 proved
+  kept                       1 obligation    1 proved
+  by_library                 1 obligation    1 proved
+  pick                       1 obligation    1 proved
+  open_above                 1 obligation    0 proved    1 checked  line 29: type Percent
+  lower_open                 1 obligation    0 proved    1 checked  line 34: type Percent
+  main                       7 obligations   7 proved
+foreign code: none
+total: 15 obligations, 13 proved, 2 checked at run time

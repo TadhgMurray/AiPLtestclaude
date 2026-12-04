@@ -1662,6 +1662,8 @@ At each point in the program the compiler holds a set of facts known to be true 
 
 Where the branches of an `if` meet again, the compiler keeps what holds on both sides: the bounds of each variable that changed, and how two changed variables stand to each other. After `if (c) { lo = mid + 1; } else { hi = mid; }` it still knows `lo <= hi` if that held at the end of each branch, and that `hi - lo` is smaller than it was before, which proves `decreases hi - lo` for a binary search.
 
+The same holds for the two sides of `c ? a : b`, and for `min(a, b)` and `max(a, b)` on whole numbers: the value lies between the lowest and the highest that either side can be. So `v > 100 ? 100 : v < 0 ? 0 : v` and `min(100, max(0, v))` are both known to lie between 0 and 100.
+
 `a || b` is shown by showing `a`, or `b`, or `b` where `a` is false.
 
 ### 11.6 When facts are dropped

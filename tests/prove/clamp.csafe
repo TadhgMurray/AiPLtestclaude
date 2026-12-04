@@ -1,0 +1,41 @@
+// The value of `c ? a : b`, of `min` and of `max` lies in the wider of the ranges of its
+// two sides, also when neither side is a bound of the other and when the choices are nested.
+type Percent = int where 0 <= value && value <= 100;
+
+Percent clamp(int v) {
+    return v > 100 ? 100 : v < 0 ? 0 : v;
+}
+
+Percent heal(Percent p, int by) requires -100 <= by && by <= 100 {
+    fixed more = p + by;
+    return more > 100 ? 100 : more < 0 ? 0 : more;
+}
+
+int kept(int v) ensures 0 <= result && result <= 100 {
+    fixed c = v > 100 ? 100 : v < 0 ? 0 : v;
+    return c;
+}
+
+Percent by_library(int v) {
+    return min(100, max(0, v));
+}
+
+int pick(int[] xs, int i) requires len(xs) == 8 {
+    return xs[max(0, min(i, 7))];
+}
+
+// not proved: the range of one side is not known
+Percent open_above(int v) {
+    return v < 0 ? 0 : v;
+}
+
+// not proved: `min` bounds the result from above only
+Percent lower_open(int v) {
+    return min(100, v);
+}
+
+void main() {
+    print(clamp(250) + heal(40, 75) + kept(-3) + by_library(7));
+    print(pick([1, 2, 3, 4, 5, 6, 7, 8], 99));
+    print(open_above(5) + lower_open(6));
+}

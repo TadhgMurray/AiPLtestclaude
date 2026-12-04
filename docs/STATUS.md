@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 27,932 lines of C and
+and `strict` code must be proved in full. The compiler is 27,991 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -31,7 +31,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 687 conformance tests pass in each of five set-ups: through C, natively, each of
+The 694 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
 (13 tests) cannot be built natively and are left out there.
 
@@ -90,7 +90,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 687: 217 programs that must run and print exactly their output, 276 that must be refused with exactly their message, 110 that must stop (50 with their whole report), 49 message tests, 23 proof reports, 9 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 694: 223 programs that must run and print exactly their output, 276 that must be refused with exactly their message, 110 that must stop (50 with their whole report), 49 message tests, 24 proof reports, 9 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
 | Benchmarks | Eight programs, each in CSafe and C++ (`bench/run.sh`) |
 
@@ -153,7 +153,7 @@ allocation for every short string (`words`).
 | Fast builds: the standard library is proved again in every build (13.2 s against 0.7 s without the prover, over 168 programs) | Known; proposal D1 | DESIGN_NOTES D1 |
 | In messages: recovery inside a statement, parsing a file that has a mistake in its characters, markers over several lines, error numbers, fixes an editor can apply | Open | ERRORS §13 |
 | In stop reports: the calls without `--trace`; in the note of a failed condition, what a call or an index would give, and lists and objects | Open | ERRORS §13 |
-| A licence; tests run automatically on every push | Not in the repository. The licence is the owner's choice ([6](#6-waiting-for-a-decision)); `make test-all` is the target a workflow would run | [5](#5-proposed-additions) |
+| A licence; tests run automatically on every push | Not in the repository. The licence is the owner's choice ([6](#6-decisions-that-are-waiting)); `make test-all` is the target a workflow would run | [5](#5-proposed-additions) |
 
 Limits that are part of the design (no race detection at run time because races are
 ruled out when compiling; foreign code is trusted, not proved; cycles of objects leak
@@ -194,7 +194,7 @@ Not in the design notes; proposed here. The order is the order I would take them
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
 | A6 | **Done.** **Library, written in CSafe: binary files, `process`** (`json` and `path` came first). `fs.open` and `File`, `fs.read_bytes` and `write_bytes`, `process.run` and `start`; SPEC §16 | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
 | A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |
-| A8 | **Done, except the licence** (the owner's choice: see [6](#6-waiting-for-a-decision)). **Repository basics**: `csafe --version`; `make install` and `uninstall`; colouring for Vim and VS Code in `editor/`, written from the compiler's table of reserved words by `tools/make_grammar.py`. The VS Code grammar has not been tried in VS Code itself: its patterns are checked to compile, and the Vim file is checked against a sample | Needed before anyone else uses it | Small |
+| A8 | **Done, except the licence** (the owner's choice: see [6](#6-decisions-that-are-waiting)). **Repository basics**: `csafe --version`; `make install` and `uninstall`; colouring for Vim and VS Code in `editor/`, written from the compiler's table of reserved words by `tools/make_grammar.py`. The VS Code grammar has not been tried in VS Code itself: its patterns are checked to compile, and the Vim file is checked against a sample | Needed before anyone else uses it | Small |
 | A9 | **Done.** **Examples**: twelve complete programs in `examples/`, built and run with both back ends by `make examples` | Tests show that features work; examples show what the language is for, and find what is awkward | Small |
 | A10 | **The compiler in CSafe** | The second implementation, again, but in the language itself: it brings back the cross-check and is the largest test the language can have. The design notes already decide that tools are written in CSafe | Large; after D1 and A6 |
 
