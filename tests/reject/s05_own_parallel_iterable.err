@@ -1,4 +1,4 @@
-s05_own_parallel_iterable.csafe:12:26: error: a parallel loop goes through a list or a range, but this is `Bag`
+s05_own_parallel_iterable.csafe:12:26: error: a parallel loop goes through a list, an array or a range, but this is `Bag`
    |
 12 |     parallel for i, x in bag { // ERROR
    |                          ^^^

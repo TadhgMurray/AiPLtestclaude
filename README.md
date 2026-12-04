@@ -173,7 +173,7 @@ shop.csafe:30:17: note: called from `total`
 shop.csafe:44:11: note: called from `main`
 ```
 
-Every program in `tests/reject` and 49 more in `tests/messages` are compared with the full text they should produce, and 43 programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
+Every program in `tests/reject` and 49 more in `tests/messages` are compared with the full text they should produce, and 47 programs in `tests/stop` with the full report of their stop. [docs/ERRORS.md](docs/ERRORS.md) has the details.
 
 ### The prover
 
