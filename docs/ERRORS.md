@@ -376,8 +376,23 @@ calls.csafe:33:11: note: called from `main`
 | Twelve lines at most, then `and N calls before these` | The program keeps the newest 256 calls; it counts all of them. |
 | A stream is traced to the `for` or `next()` that read it, a parallel task to the calls that led to the parallel loop | These are the two places where the code that runs is not called by the code around it. |
 | `out of stack` lists the calls too | It has no place of its own, and the calls are the whole answer. |
+| A spawned task lists its own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the `spawn` | The task's thread has no other calls. The `spawn` is where the task came from; without `--trace` it is not shown. |
 | Tasks that stop at the same moment give one report | The first one reports and the rest wait for the exit. Two reports with their lines mixed would be worse than one. |
 | It is an option | A note is two writes to memory for every call. `fib`, which does nothing but call, takes twice as long with it; the other five benchmarks are within a hundredth. Without the option nothing is added to the program. |
+
+**Threads that all wait.** When every thread waits in `join`, `send`, `receive` or at
+the end of `main` (SPEC §13.8), none can go on. The first thread reports, at the place
+where it waits, and says what it waits for:
+
+```
+relay.csafe:15:13: stop: every thread is waiting, so none can go on: this one waits for a value from the channel
+   |
+15 |     print(b.receive());
+   |           ~~^^^^^^^~~
+```
+
+The first thread reports, not the one that happened to wait last, so the report is the
+same on every run. It is always among those that wait: it runs the program's code to the end.
 
 ## 9. Warnings
 
@@ -489,11 +504,11 @@ Messages are tested on their own:
 - Recovery is also tested by breaking programs at random and counting the messages
   (§7).
 - Every program in `tests/stop` must stop on the line marked `// STOP` with the stored
-  first line. 39 of them also have a `NAME.err` holding the whole report: 34 ordinary
-  stops, and five built with `--trace` (a line `// FLAGS: --trace` in the
+  first line. 64 of them also have a `NAME.err` holding the whole report: 56 ordinary
+  stops, and eight built with `--trace` (a line `// FLAGS: --trace` in the
   program): calls through a method, an interface and a function value, a function that
   calls itself, a chain longer than the list shows, a stream read inside a parallel
-  loop, and a note of values before the calls. The `x_note_*` programs cover the values
+  loop, a note of values before the calls, a spawned task, and threads that all wait. The `x_note_*` programs cover the values
   of §8: each kind of condition, each type a note shows, long and escaped text, `old(e)`,
   `result`, more than four values, and the operands of each arithmetic stop. The tests
   are run with both code generators, which must print the same report.

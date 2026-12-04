@@ -2,7 +2,7 @@
 
 Proposals for CSafe after version 1, written in answer to the review logged in
 [REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
-C2, R1 and N1, which are marked done with what was built. Each
+C2, C3, R1 and N1, which are marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -19,6 +19,7 @@ In the order I would do them:
 | T1 | `csafe test`, with contracts as the test oracle | Row 7 (tools) | Medium | Done |
 | Y1 | Build a CSafe module that Python can import | Row 8 (the missing direction) | Medium | Do |
 | C2 | Threads in natively built programs | Row 5 | Medium | **Done** |
+| C3 | `spawn`, `Task[T]` and `Channel[T]` | Row 5 | Medium | **Done** |
 | T2–T5 | Formatter, editor support, packages with an audit, debugger line numbers | Row 7 (tools) | Small each, T4 medium | Do, in that order |
 | S3 | Drop `ptr[T]` from the specification | Row 1 | Negative | Do |
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
@@ -253,6 +254,40 @@ values at once; it fails on every run when counts are not atomic.
 `tests/run/x_parallel_lock_exits`: every way out of a `lock` body.
 `tests/run/x_parallel_made_in_tasks`: values made in one thread and released in
 another. `tests/stop/x_parallel_out_of_stack`: a task runs out of stack.
+
+### C3. `spawn`, tasks and channels
+
+**Done.** SPEC §13.6–13.8.
+
+**Problem.** The parallel forms finish all their passes before the program goes on.
+A producer and a consumer, or work that runs while the first thread does something
+else, could not be written.
+
+**What was built.** `spawn f(x)` runs one call on a thread of its own and gives a
+`Task[T]`; `join()` waits for the result and may be called again. `Channel[T](n)`
+holds up to `n` values; `receive` gives `none` once it is closed and empty. Both are
+shared like a `Mutex`, and neither is `Closable`: closing a channel is a message that
+only the last sender can give. The rules that make it safe are decided when
+compiling:
+
+- What goes to the new thread or comes back holds no object, at any depth. A
+  function value goes only where the compiler sees that it captured none.
+- The code the new thread runs, followed through every call, function value,
+  interface and the `less` and `to_text` that sorting and printing run, uses no
+  global that can change, and no Python.
+
+When every thread waits in `join`, `send`, `receive` or the end of `main`, the
+program stops, and the first thread reports at the place where it waits. Each
+thread waits on a cell of its own, and a count of threads alive and threads waiting
+is kept under one lock, so the test is exact, not a time limit. A wait for a `lock`
+is not counted: a program stuck there keeps waiting.
+
+**Measured.** The 62 test programs with threads, run 100 times each under both back
+ends with `CSAFE_THREADS` unset, 1, 2 and 8, gave the same output and report every
+time. Built with the thread sanitizer, they and a stress program gave no warning. For
+a program that does not spawn, the C written is the same as before, and the number of
+instructions run is the same within 0.3% (`collatz`, `fib`, `sieve`, `words`, under
+both back ends).
 
 ### C1. Concurrent I/O without `async`
 

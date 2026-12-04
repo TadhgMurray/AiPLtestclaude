@@ -113,7 +113,7 @@ The specification describes eight build stages. This table says where the implem
 | 1 | Core language compiled through C, every obligation checked at run time | Done |
 | 2 | Memory management as specified, standard library, generators | Done: reference counting, copy-on-change, a fast small-block allocator, generators, `weak` fields, `--leak-check`, the `fs`/`os`/`time`/`random` modules, and later the `json` and `path` modules, files kept open (`fs.open`, closed by `using`) and the `process` module |
 | 3 | The prover | First version done: see below |
-| 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling |
+| 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling; threads a program starts itself (`spawn`, `Task`, `Channel`), with what may go to another thread decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
 | 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a `forall` about a list that changes, pointers, Z3 |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
@@ -141,6 +141,31 @@ void clear(ref float[rows][cols] m) {
 - `len(a)` is a constant. An index that is a constant is decided when compiling, and out of range is an error. Any other index is proved or tested against the length in the type.
 - It is made from a written list of the right length, a fill (`[0.0] * 16`) or a comprehension over a known range. `list(a)` and slices give lists; `int[3](xs)` makes an array from a list and tests the length.
 - It works with `for`, `==`, `in`, patterns, generics, map keys and parallel loops, and holds any type a list holds. Both code generators build it the same way.
+
+### Threads
+
+`spawn` runs a call on a thread of its own, and a `Channel` carries values between threads (SPEC §13.6 to §13.8):
+
+```
+int count_primes(int lo, int hi) { ... }
+
+void squares(int n, Channel[int] out) {
+    for i in 1..n + 1 { out.send(i * i); }
+    out.close();
+}
+
+void main() {
+    fixed Task[int] low = spawn count_primes(0, 50000);       // runs while this thread goes on
+    fixed out = Channel[int](4);
+    spawn squares(10, out);
+    for x in out { print(x); }                               // until the channel is closed and empty
+    print(low.join());                                       // waits for the result
+}
+```
+
+- What goes to another thread is a copy, or a value made to be shared (`Mutex`, `Atomic`, `Channel`, `Task`). A class instance, a stream or a lambda that captured one stays with the thread that made it, and the spawned code, through every call it makes, may use only `fixed` globals. The compiler decides all of this; a program that would share something unsafely does not compile.
+- A stop in any thread ends the program with one report. When every thread waits for another in `join`, `send` or `receive`, the program stops and says where the first thread waits.
+- Both code generators build it. From the first `spawn` on, counts of users are changed atomically; a program that does not spawn does not pay for it.
 
 ### Messages
 
@@ -237,7 +262,7 @@ The native generator is there for independence and for comparison, not for speed
 - The generator is simple: values live in stack slots, except that the most used whole-number and float variables of each function are kept in registers, and operands that can be read in place are not copied. Overflow, index and division tests jump to stop code at the end of each function; proved obligations have no test unless `--checked`.
 - `src/x64_enc.c` encodes instructions, `src/x64_types.c` lays out values and writes the type tables, `src/x64_gen.c` generates code (following `src/emit_c.c`, which is the reference), `src/x64_elf.c` reads the image and writes the executable. `CSAFE_NATIVE_MAP=PATH` writes where each function went. `make build/csafe_rt_debug.bin` builds an image that, with `CSN_ALLOC_REPORT=1`, reports how many blocks are alive at exit.
 - Parallel code runs on worker threads, as with the C back end: one worker per core, or as many as `CSAFE_THREADS` says. The image is built with the thread pool (`CS_PARALLEL`) and linked statically with the thread library. The pool starts at the first parallel form, so a program without one never makes a thread.
-- While tasks run, counts of users are changed atomically. The generated code changes them inline: in a program with parallel code, a `Mutex` or an `Atomic`, each change first tests a flag of the image (`cs_par_active`) and uses a `lock` instruction while it is set. A program with none of these is generated without the tests. With `--trace`, each thread has its own notes of calls; the generated code reaches them through the thread pointer.
+- While tasks run, and from a program's first `spawn` to its end, counts of users are changed atomically. The generated code changes them inline: in a program with parallel code, `spawn`, a `Channel`, a `Mutex` or an `Atomic`, each change first tests a flag of the image (`cs_par_active`) and uses a `lock` instruction while it is set. A program with none of these is generated without the tests. With `--trace`, each thread has its own notes of calls; the generated code reaches them through the thread pointer.
 - The image is built with `CS_WEAK`, so every object has the weak-cell field; `weak` fields work as with the C back end.
 - Foreign code (C, Python, C++) and `--leak-check` need `--backend c`.
 

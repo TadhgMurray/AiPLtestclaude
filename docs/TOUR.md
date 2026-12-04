@@ -816,6 +816,55 @@ longest 181, total 133988
 211
 ```
 
+## Threads and channels
+
+`spawn f(x)` runs a call on a thread of its own and gives a `Task`; `join()` waits for its result. A `Channel` carries values from one thread to another: `send` waits while it is full, `receive` while it is empty, and `for x in ch` ends when it is closed and empty. What goes to another thread is copied, or is made to be shared (`Mutex`, `Atomic`, `Channel`). A class instance stays with the thread that made it, and the spawned code may use only `fixed` globals; the compiler checks both. When every thread is waiting for another, the program stops and says where.
+
+```
+bool is_prime(int n) {
+    if (n < 2) { return false; }
+    for (int d = 2; d * d <= n; d++) {
+        if (n % d == 0) { return false; }
+    }
+    return true;
+}
+
+int count_primes(int lo, int hi) {
+    int n = 0;
+    for k in lo..hi {
+        if (is_prime(k)) { n++; }
+    }
+    return n;
+}
+
+void squares(int n, Channel[int] out) {
+    for i in 1..n + 1 { out.send(i * i); }
+    out.close();
+}
+
+void main() {
+    // four calls at once, each on a thread of its own
+    fixed parts = [spawn count_primes(k * 25000, (k + 1) * 25000) for k in 0..4];
+    int total = 0;
+    for t in parts { total += t.join(); }
+    print("primes below 100000: {total}");
+
+    // room for four values: `squares` waits whenever the channel is full
+    fixed out = Channel[int](4);
+    spawn squares(10, out);
+    int sum = 0;
+    for x in out { sum += x; }
+    print("sum of the first ten squares: {sum}");
+}
+```
+
+Output:
+
+```
+primes below 100000: 9592
+sum of the first ten squares: 385
+```
+
 ## Foreign code
 
 C functions are declared with CSafe types and called directly. C++ is reached through a wrapper the compiler writes, which makes the standard library usable. Python modules, including anything installed with pip, are imported whole; their values have the type `Py` and are converted, with a test, wherever a CSafe type is wanted. Foreign code cannot be proved: what is declared about it is trusted, and the proof report lists it.

@@ -53,7 +53,7 @@ It can never:
 - use memory after it has been released, or release it twice,
 - read a variable or field that has not been given a value,
 - use "nothing" as if it were a value,
-- have two parallel tasks write the same place, or one write what another reads,
+- have two parallel tasks or threads write the same place, or one write what another reads,
 - do anything whose result this document does not define.
 
 ### 1.2 What is not guaranteed
@@ -62,7 +62,7 @@ It can never:
 - **Finishing.** Loops and recursion may run forever unless you ask for a termination proof ([11.3](#113-contracts)).
 - **Not stopping.** A failed run-time check, running out of memory, or running out of stack all stop the program cleanly.
 - **No leaks.** Objects that refer to each other in a cycle are not released unless one link is `weak` ([12.3](#123-cycles)).
-- **No deadlocks.** Two tasks can wait on each other's locks forever.
+- **No deadlocks.** Two tasks can wait on each other's locks forever. Threads that all wait in `join`, `send` or `receive` are found, and the program stops ([13.8](#138-threads-that-wait-for-each-other)).
 - **Foreign code.** Python, C++ and C libraries cannot be checked. A program that imports them is only as safe as they are.
 - **A correct compiler.** The compiler itself can have bugs. Section [11.10](#1110-checking-the-prover) describes how it is cross-checked.
 
@@ -164,9 +164,9 @@ check     class     continue  decreases else      ensures   enum
 exists    false     fixed     float     for       forall    if
 import    in        int       interface invariant is        lock
 map       none      override  parallel  private   ptr       reduce
-ref       requires  return    set       stream    strict    string
-struct    super     tail      this      true      try       using
-var       void      weak      where     while     yield
+ref       requires  return    set       spawn     stream    strict
+string    struct    super     tail      this      true      try
+using     var       void      weak      where     while     yield
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
@@ -762,7 +762,7 @@ type Date  = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d 
 type Round = Shape where value is Circle(_);
 ```
 
-`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or an enum, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
+`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or an enum, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
 
 The condition is a `bool`, uses `value`, and follows the rules of a contract ([11.3](#113-contracts)): it changes nothing, does not depend on itself, and reads no global that can change. It may call functions that follow the same rules, and read `fixed` globals.
 
@@ -1710,7 +1710,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 - The report goes to the error output. Its first line has the file, line and column and says what happened; under it come the line of source and a marker, drawn as in the compiler's own messages ([17.2](#172-messages)). The program carries these lines with it: it does not read the source file when it stops.
 - A condition that fails (`requires`, `ensures`, `check`, `assert`, `invariant`, `decreases`) adds a note with the values in it: `` = note: `lo` is 9, `hi` is 4 ``. Shown are variables, fields, `len` of those, `result` and `old(e)`, when their type is a number, `bool`, `char`, `string`, an enum without data, or `T?` of those. Nothing is called or indexed again to show a value. Text longer than about 40 bytes is cut and ends in `...`; at most four values are shown, each once, in the order they are written. A `decreases` also says the measure it had before. The values are read only once the condition has failed.
 - Output already printed is flushed. The exit status is 70.
-- A stop cannot be caught or resumed. In parallel code it stops the whole program. When several tasks stop at the same moment, one of them reports.
+- A stop cannot be caught or resumed. In parallel code or in a spawned task it stops the whole program, whatever the other threads are doing, and a thread waiting for the task does not wait any longer. When several tasks stop at the same moment, one of them reports.
 - The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
 
 A program built with `--trace` also lists the calls that led to the stop, the newest first. The first call is shown with its line of source; the others take a line each:
@@ -1729,7 +1729,7 @@ shop.csafe:44:11: note: called from `main`
 
 - A note with the values of a failed condition comes before the calls, under its line of source.
 - Each line names the function the call is written in: `name`, `Type.name` for a method, `Type` for a constructor. A function value is named by the function it is written in.
-- A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form.
+- A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form. A stop inside a spawned task lists the task's own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the place of the `spawn`.
 - A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
 - A `tail return` leaves no call behind ([7.3](#73-returning)), so it leaves none in the list either.
 - With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this, with one exception, which follows.
@@ -1756,6 +1756,9 @@ shop.csafe:44:11: note: called from `main`
 | `assert`, contracts tested at run time | `assert failed`, `requires failed`, `ensures failed`, `invariant failed`, `decreases failed: this loop or recursion is not getting closer to its end`; the values follow in a note |
 | Stripe of a parallel loop, when the prover is turned off | `a pass of a parallel loop reached index 9, outside its own part of the list` |
 | Stream asked from inside its own generator | `a stream was asked for its next value while it was still working out the previous one` |
+| Channel ([13.7](#137-channels)) | `send on a closed channel`; `this channel is closed already`; `a channel needs room for at least one value, but 0 was asked for` |
+| Threads that all wait ([13.8](#138-threads-that-wait-for-each-other)) | `every thread is waiting, so none can go on: this one waits for a value from the channel` (or `for room in the channel`, `for the task to finish`); at the end of `main`, without a place, `` ...: `main` has returned and waits for the tasks it spawned `` |
+| `spawn` | `the system refused to start another thread` |
 | Stack, memory | `out of stack`, `out of memory` (these two are printed without a location; with `--trace`, the calls are listed all the same) |
 
 ### 11.9 The proof report
@@ -1923,6 +1926,117 @@ Locks make collisions impossible. They do not prevent two tasks from waiting on 
 Tasks run on a pool of worker threads, one per processor core by default. The environment variable `CSAFE_THREADS` overrides the number. While tasks are running, the counts that manage memory are updated atomically; programs without parallel code do not pay for this.
 
 The pool starts when the program reaches its first parallel form. A worker has a stack of 8 MB. A task that runs out of stack stops the program with `out of stack`, as the main thread does ([11.8](#118-stops)).
+
+### 13.6 Threads: `spawn` and `Task`
+
+The parallel forms finish all their tasks before the program goes on. `spawn` starts one call on a thread of its own and goes on at once:
+
+```
+int count_primes(int lo, int hi) { ... }
+
+fixed Task[int] low = spawn count_primes(0, 50000);
+fixed Task[int] high = spawn count_primes(50000, 100000);
+print(low.join() + high.join());
+```
+
+- `spawn` is followed by a call: of a function, of a method of a struct or enum, of a lambda or of a function value, as in `spawn work(x)`, `spawn p.dist()` or `spawn f(3)`. Not of a constructor. Its value is a `Task[T]`, where `T` is what the call gives; a call that gives nothing gives a `Task[void]`. `spawn work(x);` as a statement starts the call and keeps no `Task`.
+- The arguments, the value the method is called on, and the function value that is called are worked out on this thread, in the order they are written ([9.2](#92-order-of-evaluation)). The new thread gets copies of them.
+- `t.join()` waits until the call has finished and gives a copy of its result. It may be called again, and from any thread that has the `Task`; each call gives the same result. `join()` of a `Task[void]` gives nothing.
+- A `Task` is made only by `spawn`. Like a `Mutex`, it is shared: copying it gives another name for the same task.
+- When `main` returns, the program waits for every task that is still running. `exit(n)` ends the program at once, whatever its other threads are doing.
+- Each task runs on a thread of its own, made for it or left over from a task that has finished. A thread has a stack of 8 MB.
+- A spawned call may use the parallel forms. While another thread's parallel form has the workers, the passes run in order on the task's own thread.
+- From the first `spawn` to the end of the program, the counts that manage memory are changed atomically ([13.5](#135-workers)). A program that does not spawn does not pay for this.
+
+**What may go to another thread.** A value that goes to the new thread, or comes back from it through `join` or a channel ([13.7](#137-channels)), must not hold an object that can be changed in place by whoever holds it. Such an object stays with the thread that made it.
+
+| May go | Stays with the thread that made it |
+|---|---|
+| Numbers, `bool`, `char`, `string`, ranges | Class instances, and interfaces (what they hold may be an object) |
+| Lists, arrays, maps, sets, tuples, optionals, structs and enums of these | Streams: a stream runs in the thread that made it |
+| Values of a named type or a type with a condition on these ([5.6](#56-named-types-and-types-with-a-condition)) | Python values and types from foreign code |
+| `Mutex`, `Atomic`, `Channel` and `Task` of these: they are made to be shared | A value that holds any of the above, at any depth, such as `Account[]` or a struct with a field of a class |
+
+Values are copied on assignment ([4.10](#410-values-and-shared-objects)), so a list given to a task is the task's own: what the task changes, the giver does not see, and the other way round. The storage is shared until one side changes it, as always.
+
+A function value may carry objects with it, in the variables it captured ([7.5](#75-lambdas-and-closures)). As the callee or an argument of `spawn` it is allowed when the compiler can see that it carries none: a named function, a lambda written there, a function declared in a block ([7.9](#79-functions-declared-in-a-block)), or a variable whose type no lambda of the program with captured objects has. A function value is never the result of a `Task` nor carried by a channel.
+
+**What the spawned code may use.** The code a spawned call runs, through every call it makes, may use the globals that are `fixed` and hold no object. A global that can change belongs to the first thread: two threads could use it at the same moment. The compiler follows every call: of functions and methods, through interfaces and function values (any function that could be the one called), and the `less` and `to_text` that sorting, comparing and printing run ([5.8](#58-operators-for-your-own-types)). Python runs on the first thread only, so spawned code cannot use it.
+
+```
+int rounds = 0;
+
+int play(int n) {
+    rounds += 1;
+    return n * 2;
+}
+
+fixed t = spawn play(3);    // error: the spawned code would use the global variable `rounds`, which is not `fixed`
+```
+
+**Also refused.**
+
+- A `ref` argument: the new thread would change the variable while this one goes on. Let the function give the new value back, and take it with `join()`.
+- A method of a struct that changes the struct it is called on: the new thread has a copy of the struct.
+- `spawn` in the starting value of a global, and in a contract ([11.3](#113-contracts)), which must not do anything.
+
+All of this is decided when compiling ([11.2](#112-proved-checked-or-rejected)); nothing about sharing is tested while the program runs.
+
+### 13.7 Channels
+
+A `Channel[T]` is a queue of values between threads, with room for a fixed number of them:
+
+```
+void squares(int n, Channel[int] out) {
+    for i in 1..n + 1 { out.send(i * i); }
+    out.close();
+}
+
+fixed out = Channel[int](4);
+spawn squares(10, out);
+for x in out { print(x); }      // 1, 4, 9, ... 100, then the loop ends
+```
+
+- `Channel[T](n)` makes a channel with room for `n` values; `Channel(n)` where the type is known from where it is used, as in `Channel[string] c = Channel(8);`. `n` is at least 1: a literal below that is an error, and a value below that a stop.
+- `c.send(v)` puts a copy of `v` at the end, and waits while the channel is full.
+- `c.receive()` takes the value at the front as a `T?`, and waits while the channel is empty. It gives `none` when the channel is closed and empty, and only then.
+- `c.try_receive()` does the same without waiting: `none` when the channel is empty at that moment.
+- `c.close()` says that nothing more will be sent. Values already sent can still be received. A channel is closed once: by whoever knows that the last value has been sent.
+- `for x in c` receives until the channel is closed and empty.
+- Values come out in the order they went in. With several senders, the values of each keep their order.
+- A channel is shared, like a `Mutex`: copying it gives another name for the same channel, and any number of threads may send and receive.
+- What a channel carries must be able to go to another thread ([13.6](#136-threads-spawn-and-task)). This is checked where the type is written and where a channel is made, also in generic code.
+
+Sending on a closed channel and closing it twice are stops ([11.8](#118-stops)).
+
+Neither a `Task` nor a `Channel` provides `Closable` ([8.9](#89-using)). A task has nothing to close. Closing a channel is a message to its receivers, which only the last sender can give; a channel shared by several senders must not be closed when one of them leaves a block. A type of the program can list `Closable` and close a channel it holds, where that is the meaning wanted:
+
+```
+struct Sender : Closable {
+    Channel[int] out;
+    void close() { out.close(); }
+}
+```
+
+A type with a condition cannot hold a `Task` or a `Channel` ([5.6](#56-named-types-and-types-with-a-condition)): what is in them changes from elsewhere.
+
+### 13.8 Threads that wait for each other
+
+`join`, `send` and `receive` wait, and so does the end of `main` for the tasks still running. When every thread of the program is waiting in one of these, none of them can ever go on. The program then stops ([11.8](#118-stops)). The first thread reports, at the place where it waits:
+
+```
+fixed a = Channel[int](1);
+fixed b = Channel[int](1);
+spawn relay(a, b);          // receives from `a` until it is closed, and sends to `b`
+a.send(1);
+print(b.receive());         // 2
+print(b.receive());         // stop: every thread is waiting, so none can go on: this one waits for a value from the channel
+```
+
+- This holds with one thread too: a `receive` on an empty channel that no other thread can reach stops at once.
+- A thread waiting for a `lock` ([13.4](#134-locks)), or for the passes of a parallel form, is not counted as waiting. A program stuck there is not found, and keeps waiting.
+- Passes of a parallel form that wait for each other through a channel can be stuck when there are fewer workers than passes that wait: the passes of a form are not promised to run at the same time.
+
 
 ---
 
@@ -2103,7 +2217,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `json` | The enum `Json` (`Null`, `Bool`, `Int`, `Num`, `Str`, `Arr`, `Obj`). `parse(text)` gives a `Result[Json, string]` and reads all of JSON (RFC 8259); an error says the line and column and what was expected. Whole numbers that fit an `int` are `Int`, other numbers `Num`. An object is a map, so it keeps its keys in the order written. Arrays and objects may nest 256 levels deep (`max_depth`); deeper text is an `Err`. `to_text(v)` gives compact text, `pretty(v, indent = 2)` text on several lines; both read back as the same value. `field(v, key)`, `item(v, i)` and `lookup(v, "a[0].b")` give a `Json?`. `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` give an optional. `kind(v)` names the kind. The cases are written `json.Null`, `json.Arr(...)`. |
 | `path` | POSIX paths as text; none of them touches the disk. `is_absolute(p)`, `join(a, b)`, `join_all(parts)`, `dir(p)`, `base(p)`, `stem(p)`, `ext(p)`, `split(p)` (the pair `(dir, base)`), `names(p)`, `normalize(p)` (removes `.`, `//` and `x/..`; `..` at the root goes), `relative(target, from)` (a `string?`). |
 
-`Mutex` and `Atomic` ([13.4](#134-locks)) and `Py` ([15.2](#152-python)) are always available, without an import.
+`Mutex` and `Atomic` ([13.4](#134-locks)), `Task` and `Channel` ([13.6](#136-threads-spawn-and-task), [13.7](#137-channels)) and `Py` ([15.2](#152-python)) are always available, without an import.
 
 **Files**
 
@@ -2452,7 +2566,7 @@ bitand      = shift { "&" shift } ;
 shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" | "+%" | "-%" ) product } ;
 product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
-unary       = ( "-" | "!" | "~" | "try" ) unary | postfix ;
+unary       = ( "-" | "!" | "~" | "try" | "spawn" ) unary | postfix ;   (after "spawn": a call)
 postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits
                       | "with" "{" [ name "=" expr { "," name "=" expr } ] "}" } ;
 typeargs    = "[" typelist "]" ;
@@ -2553,7 +2667,8 @@ Writing this document required choices that had not been discussed. Each can be 
 - Operators for your own types beyond those of 5.8: `==` and hashing written by hand, `!`, `~`, the bit and wrapping operators, slices `m[a..b]`, a call `m(x)`, and a `reduce` over a type with its own `add`.
 - `do ... while`, `goto`, and labelled `break`.
 - User-written code that runs when an object is released. What must be closed is closed by `using`, where the call can be seen ([8.9](#89-using)).
-- Catching a stop.
+- Catching a stop. A stop in a spawned task ends the program too; turning it into a value at the task's edge is an idea only (K1 in the design notes).
+- For threads ([13.6](#136-threads-spawn-and-task)): waiting on several channels at once (`select`), a `receive` or a `join` with a time limit, a channel with no room in which the sender waits for its receiver, stopping a task from outside, and handing an object to another thread, even one that nothing else can reach any more.
 - Named arguments at calls.
 - Functions generic in the length of an array ([4.4.1](#441-arrays)).
 - Building a CSafe library as a package that Python can import.

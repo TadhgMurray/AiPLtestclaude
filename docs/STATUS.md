@@ -33,7 +33,7 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 
 The 702 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
-(13 tests) cannot be built natively and are left out there.
+(14 tests) cannot be built natively and are left out there.
 
 ## 2. What exists today
 
@@ -64,6 +64,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
 | Contracts | `requires`, `ensures` (with `result` and `old(e)`), loop `invariant`, `decreases`, class `invariant`, `assert` (must be proved), `check` (tested at run time), `forall`/`exists` | §11.3, §8.7 |
 | Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex[T]` with `lock`, `Atomic[int]`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |
+| Threads | `spawn f(x)` runs a call on a thread of its own and gives a `Task[T]`; `join()` waits for the result. `Channel[T](n)` carries values between threads (`send`, `receive`, `try_receive`, `close`, `for x in c`). What goes to another thread holds no object; spawned code uses no global that can change. When every thread waits in `join`, `send`, `receive` or the end of `main`, the program stops with a report | §13.6–13.8 |
 | Foreign code | `import c` (headers, libraries, inline expressions), `import cpp` (through a generated wrapper), `import python` (any module or pip package; the interpreter is built in). Foreign code is trusted and listed by `--explain` | §15 |
 | Modules | One file is one module; `import m`, `import a, B from m`, `private`; cycles allowed | §14 |
 | Tests | `test "name" { ... }` next to the code, checked and proved but left out of the program; `stops` for a test that must stop; `for (int[] xs, int x)` for made-up inputs, with the `requires` of what the test calls deciding which inputs are used | §17.6 |
@@ -100,7 +101,7 @@ Written in CSafe (`lib/`, 1,617 lines), except for a few built-ins of the compil
 
 | | |
 |---|---|
-| Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Closable`, `Mutex`, `Atomic`, `Py` |
+| Always there | `print`, `write`, `eprint`, `len`, `min`, `max`, `abs`, `zip`, `reversed`, `sorted`, `parse_int`, `parse_float`, `read_line`, `read_all`, `Result`, `Closable`, `Mutex`, `Atomic`, `Task`, `Channel`, `Py` |
 | Lists | `push`, `pop`, `insert`, `remove_at`, `clear`, `sort`, `reverse`, `contains`, `index_of`, `first`, `last`, `min`, `max`, `map`, `filter`, `reduce`, `sum`, `join` |
 | Strings | `split`, `trim`, `find`, `contains`, `starts_with`, `ends_with`, `replace`, `upper`, `lower` (ASCII letters only), `chars`, `bytes`, `char_at`, `repeat` (and `s * n`), `pad_left`, `pad_right`, `lines`, `is_empty` |
 | Maps and sets | `get`, `remove`, `contains`, `clear`, `keys`, `values`; `add`, `items` |
@@ -148,6 +149,7 @@ string for `string(n)` before `+`, not into allocation.
 | For arrays: a function that takes every length (the length as a placeholder); a length written as an expression (`float[rows * cols]`: name it with a `fixed` global); passing a big array by value without the copy (use `ref`); proving the length test of `T[N](xs)` away | Not built | SPEC §4.4.1, §21 |
 | Overloading (also of operators by the type of the right side, and operators other than those of §5.8), named arguments, `do … while`, `goto`, labelled `break` | Left out on purpose | SPEC §21 |
 | Asynchronous input and output | Not built; proposal C1 | REVIEW row 5 |
+| For threads: waiting on several channels at once (`select`), waits with a time limit, stopping a task from outside, finding threads stuck in `lock` | Not built | SPEC §13.6–13.8 |
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
 | Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.9 |
@@ -160,14 +162,16 @@ string for `string(n)` before `+`, not into allocation.
 
 Limits that are part of the design (no race detection at run time because races are
 ruled out when compiling; foreign code is trusted, not proved; cycles of objects leak
-unless one link is `weak`; deadlocks are possible) are in SPEC §1.2.
+unless one link is `weak`; threads stuck in `lock` keep waiting, though threads that all
+wait in `join`, `send` or `receive` stop the program) are in SPEC §1.2 and §13.8.
 
 ## 4. Plans, in order
 
 These are the proposals of [DESIGN_NOTES.md](DESIGN_NOTES.md), in the order that
 document recommends. T1 (`csafe test`) is done, in the form described in SPEC §17.6,
-and so are C2 (threads in natively built programs), R1 (`using`, SPEC §8.9) and N1
-(types with a condition, SPEC §5.6); none of the others is started or decided.
+and so are C2 (threads in natively built programs), C3 (`spawn` and channels, SPEC
+§13.6–13.8), R1 (`using`, SPEC §8.9) and N1 (types with a condition, SPEC §5.6); none
+of the others is started or decided.
 
 | # | Plan | Why | Size |
 |---|---|---|---|
@@ -176,6 +180,7 @@ and so are C2 (threads in natively built programs), R1 (`using`, SPEC §8.9) and
 | R1 | **Done.** `using (File f = …) { }` and a `Closable` interface. SPEC §8.9 | Files and programs that close themselves, with no hidden code | Medium |
 | Y1 | `csafe build --python-module` | Python can call CSafe, not only the other way | Medium |
 | C2 | Threads in natively built programs | **Done.** Natively built programs run parallel code on the pool of worker threads. The two generators differ only in speed, and in foreign code | Medium |
+| C3 | **Done.** `spawn`, `Task[T]` and `Channel[T]`. SPEC §13.6–13.8 | Threads that run beside the program, not only loops that finish together | Medium |
 | T2–T5 | Formatter; `csafe type` and `csafe where` for editors; packages with a lock file and an audit; `#line` for debuggers | Tools | Small each |
 | S3 | Drop `ptr[T]` from the specification | Foreign code is the one way out; say so | Negative |
 | L1 | ~~Cut class inheritance and `import cpp`~~ | Decided: both stay. The reason to cut was the size of the language, and size is not a goal here | — |
