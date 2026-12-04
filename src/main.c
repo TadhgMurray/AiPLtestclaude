@@ -8,6 +8,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// The version of the language and compiler; SPEC.md carries the same number.
+#define CSAFE_VERSION "0.1.0"
+
 static void usage(void) {
     fprintf(stderr,
         "usage:\n"
@@ -16,6 +19,7 @@ static void usage(void) {
         "  csafe check FILE.csafe            check only, build nothing\n"
         "  csafe test FILE.csafe [FILTER]    run the tests of the file, each in a process of its own\n"
         "  csafe doc FILE.csafe              print the public declarations and their `///` comments, as Markdown\n"
+        "  csafe --version                   print the version\n"
         "options:\n"
         "  --backend B     `c` (the default): generate C and build it with clang;\n"
         "                  `native`: write the x86-64 executable directly, with no other tool\n"
@@ -67,6 +71,10 @@ static int run_wait(char **argv) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        printf("csafe %s\n", CSAFE_VERSION);
+        return 0;
+    }
     if (argc < 3) usage();
     const char *cmd = argv[1];
     bool is_build = strcmp(cmd, "build") == 0, is_run = strcmp(cmd, "run") == 0, is_check = strcmp(cmd, "check") == 0;

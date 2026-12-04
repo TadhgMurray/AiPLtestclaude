@@ -1,0 +1,206 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "CSafe",
+  "scopeName": "source.csafe",
+  "fileTypes": [
+    "csafe"
+  ],
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        {
+          "name": "comment.block.documentation.csafe",
+          "match": "///(?!/).*$"
+        },
+        {
+          "name": "comment.line.double-slash.csafe",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        },
+        {
+          "name": "string.quoted.triple.raw.csafe",
+          "begin": "\\br\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.double.raw.csafe",
+          "begin": "\\br\"",
+          "end": "\"|$"
+        },
+        {
+          "name": "string.quoted.triple.csafe",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.csafe",
+              "match": "\\\\(?:[ntr0\\\\\\\"'{}]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.csafe",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.embedded.expression.csafe",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.csafe"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.csafe"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.csafe",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.csafe",
+              "match": "\\\\(?:[ntr0\\\\\\\"'{}]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.csafe",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.embedded.expression.csafe",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.csafe"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.csafe"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "constant.character.csafe",
+          "match": "'(?:\\\\(?:[ntr0\\\\\\\"'{}]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]{1,6}\\})|[^'\\\\])'"
+        },
+        {
+          "name": "constant.numeric.csafe",
+          "match": "\\b(?:0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?)\\b"
+        },
+        {
+          "match": "^\\s*(test)\\b(?=\\s*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.other.csafe"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(type)\\b(?=\\s+[A-Z])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.csafe"
+            }
+          }
+        },
+        {
+          "match": "\\b(yield)\\s+(from)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.csafe"
+            },
+            "2": {
+              "name": "keyword.control.csafe"
+            }
+          }
+        },
+        {
+          "match": "\\b(import)\\s+(?:(python|c|cpp)\\b)?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.csafe"
+            },
+            "2": {
+              "name": "keyword.other.csafe"
+            }
+          }
+        },
+        {
+          "name": "keyword.control.csafe",
+          "match": "\\b(?:as|assert|break|case|check|continue|else|for|if|in|is|lock|parallel|reduce|return|tail|try|using|while|yield)\\b"
+        },
+        {
+          "name": "keyword.other.csafe",
+          "match": "\\b(?:class|enum|fixed|import|interface|override|private|ref|strict|struct|var|weak|where)\\b"
+        },
+        {
+          "name": "keyword.other.contract.csafe",
+          "match": "\\b(?:decreases|ensures|exists|forall|invariant|requires|stops)\\b"
+        },
+        {
+          "name": "keyword.control.csafe",
+          "match": "\\b(?:by|with)\\b(?=\\s*[\\w({\\[-])"
+        },
+        {
+          "name": "variable.language.csafe",
+          "match": "\\b(?:old|result)\\b"
+        },
+        {
+          "name": "storage.type.csafe",
+          "match": "\\b(?:bool|byte|char|f32|f64|float|i16|i32|i64|i8|int|map|ptr|set|stream|string|u16|u32|u64|u8|void)\\b"
+        },
+        {
+          "name": "constant.language.csafe",
+          "match": "\\b(?:false|none|super|this|true)\\b"
+        },
+        {
+          "name": "entity.name.type.csafe",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.function.csafe",
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        },
+        {
+          "name": "keyword.operator.csafe",
+          "match": "=>|\\.\\.|\\?\\?|&&|\\|\\||[-+*/%<>=!&|^~?]=?"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.csafe",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    }
+  }
+}

@@ -148,12 +148,12 @@ allocation for every short string (`words`).
 | Foreign code and `--leak-check` with the native generator | Need `--backend c` | README |
 | Building a library that Python can import | Not built; proposal Y1 | SPEC §21 |
 | Any platform but x86-64 Linux | Not built; see [5](#5-proposed-additions) | SPEC §17.9 |
-| A formatter, editor support beyond JSON messages, packages, line numbers for a debugger | Not built; proposals T2–T5 | DESIGN_NOTES |
+| A formatter, editor support beyond colouring and JSON messages, packages, line numbers for a debugger | Not built; proposals T2–T5 | DESIGN_NOTES |
 | Made-up inputs that meet a `requires` by construction, smaller failing inputs (shrinking), inputs of structs and enums | Not built: inputs are made at random and those that do not meet a `requires` are left out | SPEC §17.6 |
 | Fast builds: the standard library is proved again in every build (13.2 s against 0.7 s without the prover, over 168 programs) | Known; proposal D1 | DESIGN_NOTES D1 |
 | In messages: recovery inside a statement, parsing a file that has a mistake in its characters, markers over several lines, error numbers, fixes an editor can apply | Open | ERRORS §13 |
 | In stop reports: the calls without `--trace`; in the note of a failed condition, what a call or an index would give, and lists and objects | Open | ERRORS §13 |
-| A licence, a version number, an install step, tests run automatically on every push | Not in the repository | [5](#5-proposed-additions) |
+| A licence; tests run automatically on every push | Not in the repository. The licence is the owner's choice ([6](#6-waiting-for-a-decision)); `make test-all` is the target a workflow would run | [5](#5-proposed-additions) |
 
 Limits that are part of the design (no race detection at run time because races are
 ruled out when compiling; foreign code is trusted, not proved; cycles of objects leak
@@ -187,15 +187,15 @@ Not in the design notes; proposed here. The order is the order I would take them
 
 | # | Proposal | Why | Size |
 |---|---|---|---|
-| A1 | **`make test-all`, run on every push.** One target for the five set-ups of [1](#1-in-short), and a workflow that runs it | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
+| A1 | **Half done: `make test-all`** runs the tests in the five set-ups of [1](#1-in-short). **Not done:** a workflow that runs it on every push | The specification says the tests run under both generators and with `--checked`; today that happens only when someone sets `CSAFE_FLAGS` by hand. With the assembly compiler frozen, the two generators checking each other is the cross-check that is left | Small |
 | A2 | **Done.** **Fuzz the prover.** Random programs, built with and without `--checked`, through both generators; any difference is a compiler bug: `tests/fuzz_checked.sh` | The same reason: the second compiler used to catch these | Small |
 | A3 | **Done.** **The values in a failed contract**: `` = note: `b` is 0 `` under `requires failed`; the operands of an overflow in its headline. Both code generators; a test that passes costs what it did. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) | The stop report now shows where and how the program got there; this is the what | Small |
 | A4 | **Short strings stored inline** (say up to 15 bytes, with no allocation) | `words` runs at 59% of C++ because every short string is an allocation; it is the commonest kind of string | Medium |
 | A5 | **A second platform through C: ARM64, then macOS** | The generated C is portable; the run-time library uses a few Linux-only calls (the stack-overflow handler, finding the compiler's own path). Most laptops people would try this on are not x86-64 Linux | Medium |
 | A6 | **Done.** **Library, written in CSafe: binary files, `process`** (`json` and `path` came first). `fs.open` and `File`, `fs.read_bytes` and `write_bytes`, `process.run` and `start`; SPEC §16 | The first programs people write need them. `json` and `path` took 718 lines and found the gaps listed in the report of that work: no string builder, no way to import enum cases by name, slices that cannot be proved to fall between characters | Medium |
 | A7 | **`try` across error types**: `try e else err => MyError.Io(err)`, or a rule for an enum that has a case for the other error | Today `try` needs the same error type on both sides, so a function that calls two libraries with different error types has to take one of them apart by hand | Small; design first |
-| A8 | **Repository basics**: a licence, `csafe --version`, `make install`, a grammar file for editor colouring | Needed before anyone else uses it; each is an hour | Small |
-| A9 | **Examples**: ten real programs in `examples/` (a word count, a JSON printer, a ray tracer with `parallel for`, a script that uses a pip package) | Tests show that features work; examples show what the language is for, and find what is awkward | Small |
+| A8 | **Done, except the licence** (the owner's choice: see [6](#6-waiting-for-a-decision)). **Repository basics**: `csafe --version`; `make install` and `uninstall`; colouring for Vim and VS Code in `editor/`, written from the compiler's table of reserved words by `tools/make_grammar.py`. The VS Code grammar has not been tried in VS Code itself: its patterns are checked to compile, and the Vim file is checked against a sample | Needed before anyone else uses it | Small |
+| A9 | **Done.** **Examples**: twelve complete programs in `examples/`, built and run with both back ends by `make examples` | Tests show that features work; examples show what the language is for, and find what is awkward | Small |
 | A10 | **The compiler in CSafe** | The second implementation, again, but in the language itself: it brings back the cross-check and is the largest test the language can have. The design notes already decide that tools are written in CSafe | Large; after D1 and A6 |
 
 ## 6. Decisions that are waiting

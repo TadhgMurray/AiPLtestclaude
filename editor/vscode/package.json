@@ -1,0 +1,25 @@
+{
+  "name": "csafe",
+  "displayName": "CSafe",
+  "description": "Colouring for CSafe source files",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "csafe",
+        "aliases": ["CSafe", "csafe"],
+        "extensions": [".csafe"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "csafe",
+        "scopeName": "source.csafe",
+        "path": "./syntaxes/csafe.tmLanguage.json"
+      }
+    ]
+  }
+}

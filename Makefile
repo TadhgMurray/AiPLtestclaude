@@ -31,6 +31,32 @@ build/csafe_rt_debug.bin: runtime/native_rt.c runtime/csafe_rt.h src/x64_abi.h
 test: all
 	./tests/run_tests.sh
 
+# every set-up the tests are kept passing in: both code generators, each also with
+# the calls recorded, and with proved obligations tested anyway
+test-all: all
+	./tests/run_tests.sh
+	CSAFE_FLAGS="--backend native" ./tests/run_tests.sh
+	CSAFE_FLAGS="--trace" ./tests/run_tests.sh
+	CSAFE_FLAGS="--backend native --trace" ./tests/run_tests.sh
+	CSAFE_FLAGS="--checked" ./tests/run_tests.sh
+
+# `make install` puts the compiler, the standard library and the run-time library
+# under $(PREFIX)/lib/csafe, laid out as in this directory (the compiler finds the
+# other two from its own place), and a link to the compiler in $(PREFIX)/bin.
+PREFIX ?= /usr/local
+INSTALL_DIR = $(DESTDIR)$(PREFIX)/lib/csafe
+
+install: all
+	install -d $(INSTALL_DIR)/build $(INSTALL_DIR)/lib $(INSTALL_DIR)/runtime $(DESTDIR)$(PREFIX)/bin
+	install -m 755 build/csafe $(RT_IMAGE) $(INSTALL_DIR)/build
+	install -m 644 lib/*.csafe $(INSTALL_DIR)/lib
+	install -m 644 runtime/csafe_rt.h $(INSTALL_DIR)/runtime
+	ln -sf ../lib/csafe/build/csafe $(DESTDIR)$(PREFIX)/bin/csafe
+
+uninstall:
+	rm -rf $(INSTALL_DIR)
+	rm -f $(DESTDIR)$(PREFIX)/bin/csafe
+
 # Build and run the programs in examples/ with both back ends and compare their output
 examples: all
 	./examples/run.sh
@@ -87,4 +113,4 @@ leaks: all build/csafe_rt_debug.bin
 clean:
 	rm -rf build
 
-.PHONY: all test examples clean asm compare asm-check asm-layouts leaks fuzz
+.PHONY: all test test-all examples install uninstall clean asm compare asm-check asm-layouts leaks fuzz

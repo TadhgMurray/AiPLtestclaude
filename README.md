@@ -32,10 +32,15 @@ build/csafe run hello.csafe            # compile and run
 build/csafe check hello.csafe          # check only
 build/csafe test hello.csafe [FILTER]  # run the tests in the file, each in a process of its own
 build/csafe doc hello.csafe            # print the public declarations and their /// comments, as Markdown
+build/csafe --version                  # print the version
 make test                              # run the conformance tests
 CSAFE_FLAGS="--backend native" make test   # the same tests through the native back end
+make test-all                          # the tests in all five set-ups: C, native, each with --trace, and --checked
 make leaks                             # checks that test programs release all their memory, with both back ends
+make install                           # copy the compiler and its libraries under /usr/local (PREFIX=... for elsewhere)
 ```
+
+`make install` puts everything under `$(PREFIX)/lib/csafe` and a link named `csafe` in `$(PREFIX)/bin`; `make uninstall` removes both. Colouring for Vim and VS Code is in `editor/` ([editor/README.md](editor/README.md)).
 
 Options go before the file name:
 
@@ -96,6 +101,7 @@ Environment: `CSAFE_THREADS` sets the number of worker threads for parallel code
 | `lib/` | The standard library, written in CSafe |
 | `tests/` | Conformance tests: programs that must run, be refused, or stop, expected proof reports, expected messages and expected stop reports, and what `csafe test` and `csafe doc` print |
 | `bench/` | Benchmarks, each in CSafe and C++ |
+| `editor/` | Colouring for Vim and VS Code, written from the compiler's table of reserved words by `tools/make_grammar.py` |
 | `examples/` | Twelve complete programs (calculator, Life, Mandelbrot, bank, Dijkstra, a Brainf*** VM, C and Python callers, ...) with their expected output; `make examples` builds and runs them with both back ends |
 
 ## Status
