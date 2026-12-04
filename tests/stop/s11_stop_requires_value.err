@@ -1,0 +1,6 @@
+s11_stop_requires_value.csafe:4:32: stop: requires failed
+  |
+4 | int half(int n) requires n % 2 == 0 { // STOP
+  |                          ~~~~~~^^~~
+  = note: `n` is 5
+  = help: build with `--trace` to see the calls that led here

@@ -1,6 +1,10 @@
-x_note_requires_two.csafe:3:17: stop: requires failed
+x_note_requires_two.csafe:10:11: stop: requires failed
+   |
+10 |     print(span(9, 4)); // STOP
+   |           ^^^^~~~~~~
+x_note_requires_two.csafe:3:17: note: `span` requires this
   |
-3 |     requires lo <= hi // STOP
+3 |     requires lo <= hi
   |              ~~~^^~~~
   = note: `lo` is 9, `hi` is 4
   = help: build with `--trace` to see the calls that led here

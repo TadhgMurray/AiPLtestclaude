@@ -1,0 +1,10 @@
+// 11.8: a `requires` of a library function that fails is the caller's mistake: the stop names
+// the call in the program, and the `requires` in the library comes as a note.
+import json;
+
+void main() {
+    fixed v = json.Arr([json.Int(1)]);
+    print(json.pretty(v, 2));
+    fixed n = parse_int("-3") ?? 0;
+    print(json.pretty(v, n)); // STOP
+}

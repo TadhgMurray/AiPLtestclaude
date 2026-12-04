@@ -4,7 +4,7 @@ struct Shelf : Indexed {
     string[] titles;
     int first;                  // the number of the first place on the shelf
 
-    string get(int place) requires first <= place && place < first + len(titles) { // STOP
+    string get(int place) requires first <= place && place < first + len(titles) {
         return titles[place - first];
     }
     void set(int place, string title) requires first <= place && place < first + len(titles) {
@@ -13,7 +13,7 @@ struct Shelf : Indexed {
 }
 
 string pick(Shelf shelf, int place) {
-    return shelf[place];
+    return shelf[place]; // STOP
 }
 
 int main(string[] args) {

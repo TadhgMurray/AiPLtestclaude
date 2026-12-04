@@ -291,13 +291,25 @@ Before, a stop was the first line alone.
 that fails says what the values in its condition were, on one line:
 
 ```
-range.csafe:3:17: stop: requires failed
+range.csafe:10:11: stop: requires failed
+   |
+10 |     print(span(9, 4));
+   |           ^^^^~~~~~~
+range.csafe:3:17: note: `span` requires this
   |
 3 |     requires lo <= hi
   |              ~~~^^~~~
   = note: `lo` is 9, `hi` is 4
   = help: build with `--trace` to see the calls that led here
 ```
+
+A failed `requires` is reported at the call, since the mistake is the caller's: the place
+and marker are the call's, and the `requires` is a note with the values under it. Before,
+the report named the `requires`, which for a library function is a line in the library,
+and only `--trace` said which call it was. The call writes its place down just before it
+calls, with or without `--trace`, when the compiler could not prove the `requires` there:
+one write. A call whose `requires` is proved costs nothing. A function called through a
+value does not know its call, and is reported at its `requires` as before.
 
 ```
 grow.csafe:3:21: stop: ensures failed

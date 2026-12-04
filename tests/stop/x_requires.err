@@ -1,6 +1,10 @@
-x_requires.csafe:2:16: stop: requires failed
+x_requires.csafe:9:11: stop: requires failed
   |
-2 |     requires b != 0 // STOP
+9 |     print(checked_div(7, 0)); // STOP
+  |           ^^^^^^^^^^^~~~~~~
+x_requires.csafe:2:16: note: `checked_div` requires this
+  |
+2 |     requires b != 0
   |              ~~^^~~
   = note: `b` is 0
   = help: build with `--trace` to see the calls that led here

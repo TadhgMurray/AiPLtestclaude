@@ -2118,6 +2118,7 @@ static Val ev_call(State *st, CExpr *e) {
             recording_off--;
             if (!recording_off) {
                 if (!all) f->caller_unproved = true;
+                if (e->req_shown != 2) e->req_shown = all ? 1 : 2;
                 missing = why;
                 oblige_at(e->loc, all, xfmt("requires of %s", f->name), xfmt("cannot show that the `requires` of `%s` holds here", f->name));
                 if (!all && cur_strict) note_at(f->req[bad]->loc, "`%s` requires this", f->name);

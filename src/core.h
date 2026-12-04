@@ -239,7 +239,8 @@ struct CExpr {
     bool by_copy;             // CE_CALL: receiver or ref argument is copied in and out
     bool place_read;          // the read of the target inside `target op= value`
     bool no_cow;              // CE_INDEX in a parallel task: the list was made private before the tasks started
-    bool use_note;            // a call that an operator on a user's type stands for: a stop in it can name this use
+    bool use_note;            // a call that an operator on a user's type stands for
+    unsigned char req_shown;  // a call: 1 when the prover showed the callee's `requires` here, 2 when it could not
     bool par_check;           // CE_INDEX in a parallel task: must lie in the task's own stripe, var * c <= index < var * c + c
     bool par_proved;
 };
@@ -326,7 +327,8 @@ struct Func {
     CExpr *cond_expr;         // ... and that condition, as the body returns it
 };
 
-bool use_noted(CExpr *e);     // check_call.c
+bool req_tested(Func *f);     // check_call.c
+bool req_noted(CExpr *e);
 
 // ---- types.c
 extern Type *t_error, *t_void, *t_bool, *t_int, *t_float, *t_char, *t_string, *t_byte, *t_none,

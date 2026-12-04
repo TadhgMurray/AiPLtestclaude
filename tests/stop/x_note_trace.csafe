@@ -1,13 +1,13 @@
 // FLAGS: --trace
 // 11.8: with `--trace` the note comes before the calls.
 int pick(int[] xs, int i)
-    requires i < len(xs) // STOP
+    requires i < len(xs)
 {
     return xs[i];
 }
 
 int last(int[] xs) {
-    return pick(xs, len(xs));
+    return pick(xs, len(xs)); // STOP
 }
 
 void main() {

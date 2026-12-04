@@ -11,15 +11,16 @@ FAILED  careless insert keeps the length
 FAILED  second of a list
     it failed on its input number 1 (the inputs come from `--seed 1`)
     input: xs = [-2]
-    inputs.csafe:43:41: stop: requires failed
+    inputs.csafe:40:12: stop: requires failed
+       |
+    40 |     return first_of(xs[1..]);
+       |            ^^^^^^^^~~~~~~~~~
+    inputs.csafe:43:41: note: `first_of` requires this
        |
     43 | int first_of(int[] xs) requires len(xs) > 0 { return xs[0]; }
        |                                 ~~~~~~~~^~~
        = note: `len(xs)` is 0
     inputs.csafe:40:12: note: called from `second`
-       |
-    40 |     return first_of(xs[1..]);
-       |            ^^^^^^^^~~~~~~~~~
     inputs.csafe:60:12: note: called from `test "second of a list"`
 ok      shouting adds one character (40 inputs)
 ok      nothing to sort (40 inputs)

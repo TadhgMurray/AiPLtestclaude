@@ -3,7 +3,7 @@
 struct Row : Indexed {
     int[] cells;
 
-    int get(int i) requires 0 <= i && i < len(cells) { // STOP
+    int get(int i) requires 0 <= i && i < len(cells) {
         return cells[i];
     }
     void set(int i, int value) requires 0 <= i && i < len(cells) {
@@ -20,6 +20,6 @@ int main() {
     print(row[2]);          // proved: the list has three values, and `set` keeps it so
     row.drop_last();
     print(row[1]);          // tested, and it holds
-    print(row[2]);          // tested, and it fails
+    print(row[2]);          // tested, and it fails // STOP
     return 0;
 }

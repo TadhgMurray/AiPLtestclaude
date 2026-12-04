@@ -59,13 +59,18 @@ static const char *ctype(Type *t);
 
 // With `--trace`, a call notes the place it is made from for as long as it runs, so that a stop
 // can say which calls led to it. The arguments are worked out before the note is made: a call
-// among them is not a call made from inside this one.
+// among them is not a call made from inside this one. A call that may fail the `requires` of
+// its callee notes its place for the callee to take, with or without `--trace` (req_noted).
 static char *traced(Type *rt, CExpr *e, char *call) {
-    if (!(opt_trace || use_noted(e)) || (fn && fn == test_runner)) return call;      // a test is where the calls start, as `main` is
+    bool tr = opt_trace && !(fn && fn == test_runner);     // a test is where the calls start, as `main` is
+    bool rq = req_noted(e);
+    if (!tr && !rq) return call;
     int loc = locid(e->loc);
-    if (rt == t_void) return xfmt("({ CS_TRACE_IN(%d); %s; CS_TRACE_OUT(); })", loc, call);
+    const char *in = tr && rq ? xfmt("CS_TRACE_IN(%d); CS_REQ_FROM(%d);", loc, loc) : tr ? xfmt("CS_TRACE_IN(%d);", loc) : xfmt("CS_REQ_FROM(%d);", loc);
+    const char *out = tr ? " CS_TRACE_OUT();" : "";
+    if (rt == t_void) return xfmt("({ %s %s;%s })", in, call, out);
     char *r = tmpn();
-    return xfmt("({ CS_TRACE_IN(%d); %s %s = %s; CS_TRACE_OUT(); %s; })", loc, ctype(rt), r, call, r);
+    return xfmt("({ %s %s %s = %s;%s %s; })", in, ctype(rt), r, call, out, r);
 }
 
 static char *c_escape(const char *s, int len) {
@@ -1099,7 +1104,7 @@ static char *call_x(CExpr *e) {
     char **a = xalloc(sizeof(char *) * (size_t)(n + 2));
     int nonsimple = 0;
     for (int i = 0; i < n; i++) if (!is_path(e->args[i]) || (e->refs && e->refs[i])) nonsimple++;
-    bool seq = (n >= 2 || opt_trace) && nonsimple >= 1;
+    bool seq = (n >= 2 || opt_trace || req_noted(e)) && nonsimple >= 1;
     SB after = {0};
     // the object is made before its arguments: it is released if one of them leaves early
     char *ob = NULL;
@@ -2770,6 +2775,7 @@ static void st(CStmt *s) {
                 if (p->is_ref) continue;
                 line("%s %s = %s;", release_s(p->type, p->cname), p->cname, a[i]);
             }
+            if (req_noted(c)) line("cs_from_ = %d;", locid(c->loc) + 1);
             line("goto cs_top; }");
         } else {
             SB args = {0};
@@ -2786,6 +2792,7 @@ static void st(CStmt *s) {
             for (int i = off; i < c->nargs; i++) sb_printf(&args, "%s%s", args.len ? ", " : "", a[i]);
             release_to_function();
             bool can = sig_compatible(fn, g) && !(c->kind == CE_CALL_VIRT && g->has_overrides);
+            if (req_noted(c)) line("CS_REQ_FROM(%d);", locid(c->loc));
             line("%sreturn %s(%s); }", can ? "CS_TAIL " : "", g->cname, sb_str(&args));
         }
         return;
@@ -2798,6 +2805,10 @@ static void st(CStmt *s) {
         int loc = locid(s->loc);
         // what foreign code gives back is tested in its wrapper; the stop names the call, as the wrapper's other stops do
         const char *L = fn && fn->decl && fn->decl->foreign && s->stop == STOP_TYPE ? "loc_" : xfmt("%d", loc);
+        // a `requires` names the call that failed it, when the call noted its place (cs_stop_requires)
+        const char *stop = xfmt("cs_stop_check(%s, %d)", L, s->stop);
+        if (s->stop == STOP_REQUIRES && fn && fn->decl && fn->decl->foreign) stop = xfmt("cs_stop_requires(%d, loc_ + 1)", loc);
+        else if (s->stop == STOP_REQUIRES && fn && req_tested(fn)) stop = xfmt("cs_stop_requires(%d, cs_from_)", loc);
         char *c = ex(s->e);
         StopValue vals[STOP_VALUES_MAX];
         int nv = stop_values(s->e, vals);
@@ -2814,12 +2825,12 @@ static void st(CStmt *s) {
                 char *m = tmpn();
                 char *mx = ex(s->msg);
                 line("cs_str *%s = %s; cs_stopf(%s, \"%%.*s\", (int)%s->len, (const char *)%s->d);", m, mx, L, m, m);
-            } else line("cs_stop_check(%s, %d);", L, s->stop);
+            } else line("%s;", stop);
             line("}");
         } else if (s->msg) {
             char *m = tmpn();
             line("if (__builtin_expect(!%s, 0)) { cs_str *%s = %s; cs_stopf(%s, \"%%.*s\", (int)%s->len, (const char *)%s->d); }", c, m, ex(s->msg), L, m, m);
-        } else line("if (__builtin_expect(!%s, 0)) cs_stop_check(%s, %d);", c, L, s->stop);
+        } else line("if (__builtin_expect(!%s, 0)) %s;", c, stop);
         return;
     }
     case CS_UNREACHABLE:
@@ -3130,6 +3141,7 @@ static void emit_func(Func *f) {
         CVar *pv = f->params[i];
         if (pv->is_ref && pv->unique && pv->type->kind == TY_LIST) line("cs_list_unique(%s, %s);", pv->cname, td(pv->type->elem));
     }
+    if (req_tested(f)) line("int32_t cs_from_ = CS_REQ_TAKE(); (void)cs_from_;");    // the call that may fail the `requires`
     if (f->has_self_tail) line("cs_top: ;");
     st_list(f->body, f->nbody);
     if (f->is_ctor || f->ret == t_void) release_scope(scope);

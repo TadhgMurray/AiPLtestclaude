@@ -81,8 +81,11 @@ static const cs_loc *cs_locp;
 // The calls that are running, kept by a program built with `--trace`: a call notes the place
 // it is made from on its way in and drops the note on its way out. Only the newest
 // CS_TRACE_KEPT notes are kept, so a note costs the same however deep the calls go.
+// `req` is kept with or without `--trace`, for a `requires` tested where a function starts: a call
+// that may fail it puts its place there (plus one) just before the call, and the function takes
+// it on its way in, leaving 0.
 #define CS_TRACE_KEPT 256
-typedef struct { uint64_t depth; int32_t at[CS_TRACE_KEPT]; } cs_trace;
+typedef struct { uint64_t depth; int32_t at[CS_TRACE_KEPT]; int32_t req; } cs_trace;
 #ifndef CS_TRACE_STORAGE
 #ifdef CS_PARALLEL
 #define CS_TRACE_STORAGE static __thread       // each task has its own calls
@@ -98,6 +101,8 @@ static int cs_trace_on = 0;
 #endif
 #define CS_TRACE_IN(loc) ((void)(cs_tr.at[cs_tr.depth++ & (CS_TRACE_KEPT - 1)] = (loc)))
 #define CS_TRACE_OUT() ((void)cs_tr.depth--)
+#define CS_REQ_FROM(loc) ((void)(cs_tr.req = (loc) + 1))
+#define CS_REQ_TAKE() ({ int32_t r_ = cs_tr.req; cs_tr.req = 0; r_; })
 
 // A stop is written straight to the error output, in pieces: nothing here waits for a lock
 // or needs memory, so it also works from the handler that catches running out of stack.
@@ -177,24 +182,16 @@ static struct { int n, len; char text[640]; } cs_note;
 // What follows the first line of a stop: the line of source, the values in the note, then the
 // calls that led there, the newest first. The first call is shown with its line of source, the
 // next ones take a line each, and a call made many times over (a function that calls itself) is shown once.
-static void cs_stop_rest(const cs_loc *l) {
-    int w = cs_show_source(l, CS_C_STOP);
+// `seen` is the place of a call that the report has shown already (-1: none): listed again
+// among the calls, it takes one line.
+static void cs_stop_rest(const cs_loc *l, const char *color, int seen) {
+    int w = cs_show_source(l, color);
     if (cs_note.n) {
         cs_errf("%s%*s =%s %snote%s: ", CS_C_EDGE, w, "", CS_C_RESET, CS_C_NOTE, CS_C_RESET);
         cs_err(cs_note.text, (size_t)cs_note.len);
         cs_errs("\n");
     }
     if (!cs_trace_on) {
-        if (cs_tr.depth) {
-            // An operator on a type of the program is a call of the type's method (`m[k]` is `m.get(k)`).
-            // Such a call notes its place when the method has a `requires` that is still tested,
-            // so the report can show the use that the stop came from.
-            const cs_loc *c = &cs_locp[cs_tr.at[(cs_tr.depth - 1) & (CS_TRACE_KEPT - 1)]];
-            cs_errf("%s%s:%d:%d: %s%snote:%s reached from this use", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
-            if (c->fn && *c->fn) { cs_errs(", in `"); cs_errs(c->fn); cs_errs("`"); }
-            cs_errs("\n");
-            w = cs_show_source(c, CS_C_NOTE);
-        }
         cs_errf("%s%*s =%s %shelp%s: build with `--trace` to see the calls that led here\n", CS_C_EDGE, w, "", CS_C_RESET, CS_C_HELP, CS_C_RESET);
         return;
     }
@@ -211,7 +208,7 @@ static void cs_stop_rest(const cs_loc *l) {
         else cs_errs("here");
         if (same > 1) cs_errf(", %" PRIu64 " times in a row", same);
         cs_errs("\n");
-        if (i == 0) cs_show_source(c, CS_C_NOTE);
+        if (i == 0 && at != seen) cs_show_source(c, CS_C_NOTE);
         i += same;
     }
     if (i < depth) cs_errf("%s%*s =%s %snote%s: and %" PRIu64 " call%s before %s\n", CS_C_EDGE, 1, "", CS_C_RESET, CS_C_NOTE, CS_C_RESET,
@@ -258,7 +255,7 @@ static __attribute__((noreturn, cold, format(printf, 2, 3))) void cs_stopf(int l
     cs_verrf(fmt, ap);
     va_end(ap);
     cs_errf("%s\n", CS_C_RESET);
-    cs_stop_rest(l);
+    cs_stop_rest(l, CS_C_STOP, -1);
     _exit(70);
 }
 
@@ -337,6 +334,22 @@ static const char *const cs_stop_kinds[] = { "check failed", "assert failed", "r
                                              "the step of the range is 0", "cannot repeat text a negative number of times",
                                              "the position is inside a character, not at its start" };
 static __attribute__((noreturn, cold)) void cs_stop_check(int loc, int kind) { cs_stopf(loc, "%s", cs_stop_kinds[kind]); }
+// A `requires` that failed, tested where its function starts. `from` is the place of the call
+// plus one when the call noted it (0: it did not, as a call through a function value does): the
+// stop is then the call's, since the mistake is the caller's, and the `requires` with its values is a note.
+static __attribute__((noreturn, cold)) void cs_stop_requires(int loc, int from) {
+    if (from <= 0 || loc < 0 || !cs_locp) cs_stop_check(loc, 2);
+    cs_stop_one(false);
+    fflush(stdout);
+    const cs_loc *c = &cs_locp[from - 1], *l = &cs_locp[loc];
+    cs_errf("%s%s:%d:%d: %s%sstop:%s %srequires failed%s\n", CS_C_BOLD, c->file, c->line, c->col, CS_C_RESET, CS_C_STOP, CS_C_RESET, CS_C_BOLD, CS_C_RESET);
+    cs_show_source(c, CS_C_STOP);
+    cs_errf("%s%s:%d:%d: %s%snote:%s ", CS_C_BOLD, l->file, l->line, l->col, CS_C_RESET, CS_C_NOTE, CS_C_RESET);
+    if (l->fn && *l->fn) { cs_errs("`"); cs_errs(l->fn); cs_errs("` requires this\n"); }
+    else cs_errs("the `requires` that failed\n");
+    cs_stop_rest(l, CS_C_NOTE, from - 1);
+    _exit(70);
+}
 
 static inline __attribute__((malloc)) void *cs_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
@@ -2511,7 +2524,7 @@ static void cs_on_segv(int sig, siginfo_t *si, void *ctx) {
     fflush(stdout);
     bool stack = a >= cs_stack_lo - 65536 && a < cs_stack_hi;
     cs_errf("%sstop:%s %s%s%s\n", CS_C_STOP, CS_C_RESET, CS_C_BOLD, stack ? "out of stack" : "internal error: the program touched memory it should not have", CS_C_RESET);
-    if (stack) cs_stop_rest(NULL);
+    if (stack) cs_stop_rest(NULL, CS_C_STOP, -1);
     _exit(70);
 }
 static void cs_rt_init(int argc, char **argv) {

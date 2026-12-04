@@ -1,0 +1,10 @@
+s11_stop_requires_tail.csafe:4:17: stop: requires failed
+  |
+4 |     tail return steps(n - 3, k - 1); // STOP
+  |                 ^^^^^~~~~~~~~~~~~~~
+s11_stop_requires_tail.csafe:2:36: note: `steps` requires this
+  |
+2 | int steps(int n, int k) requires n >= 0 {
+  |                                  ~~^^~~
+  = note: `n` is -2
+  = help: build with `--trace` to see the calls that led here

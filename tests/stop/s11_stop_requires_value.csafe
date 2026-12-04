@@ -1,0 +1,18 @@
+// 11.8: a function called through its value tests its `requires` where it starts, and does not
+// know the call: the stop is at the `requires`, and `--trace` shows the calls. A call by name
+// that came before it, and met its own `requires`, is not taken for it.
+int half(int n) requires n % 2 == 0 { // STOP
+    return n / 2;
+}
+
+int[] halves(int[] xs, int k) requires k > 0 {
+    return xs.map(half);
+}
+
+void main() {
+    fixed f = half;
+    fixed k = parse_int("6") ?? 0;
+    print(f(k));
+    print(halves([2, 4], k));
+    print(halves([2, 4, 5], k));
+}

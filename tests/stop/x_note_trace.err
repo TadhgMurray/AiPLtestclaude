@@ -1,10 +1,11 @@
-x_note_trace.csafe:4:16: stop: requires failed
+x_note_trace.csafe:10:12: stop: requires failed
+   |
+10 |     return pick(xs, len(xs)); // STOP
+   |            ^^^^~~~~~~~~~~~~~
+x_note_trace.csafe:4:16: note: `pick` requires this
   |
-4 |     requires i < len(xs) // STOP
+4 |     requires i < len(xs)
   |              ~~^~~~~~~~~
   = note: `i` is 2, `len(xs)` is 2
 x_note_trace.csafe:10:12: note: called from `last`
-   |
-10 |     return pick(xs, len(xs));
-   |            ^^^^~~~~~~~~~~~~~
 x_note_trace.csafe:15:11: note: called from `main`

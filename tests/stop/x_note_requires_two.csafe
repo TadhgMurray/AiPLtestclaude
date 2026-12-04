@@ -1,11 +1,11 @@
 // 11.8: a contract that fails says the values of the variables in it, in the order they are written.
 int span(int lo, int hi)
-    requires lo <= hi // STOP
+    requires lo <= hi
 {
     return hi - lo;
 }
 
 void main() {
     print(span(2, 5));
-    print(span(9, 4));
+    print(span(9, 4)); // STOP
 }

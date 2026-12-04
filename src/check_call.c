@@ -320,12 +320,22 @@ CExpr *call_method_values(FnCtx *ctx, CExpr *recv, const char *name, CExpr **arg
     return c;
 }
 
-// Such a call notes its place while it runs, even without `--trace`, when the method has a
-// `requires` that is tested as the program runs: a stop there can then say which use led to it.
-bool use_noted(CExpr *e) {
-    if (!e->use_note || !e->fn) return false;
-    for (int i = 0; i < e->fn->nreq; i++) if (!e->fn->req[i]->proved) return true;
+// A function that tests a `requires` when it starts, and is called by name: it takes the place
+// of the call from cs_tr.req on its way in (CS_REQ_TAKE), so that a stop there can name the call.
+// (A generator tests its `requires` later than its call; a lambda and foreign code are not called this way.)
+bool req_tested(Func *f) {
+    if (f->is_generator || f->is_lambda || (f->decl && f->decl->foreign)) return false;
+    for (int i = 0; i < f->nreq; i++) if (!f->req[i]->proved || opt_checked) return true;
     return false;
+}
+
+// A call that may fail the `requires` its callee tests notes its place just before the call,
+// with or without `--trace`. A call where the prover showed the `requires` costs nothing.
+bool req_noted(CExpr *e) {
+    Func *f = e->fn;
+    if (!f || e->req_shown == 1) return false;
+    if (e->kind != CE_CALL && !(e->kind == CE_CALL_VIRT && !f->has_overrides)) return false;
+    return req_tested(f);
 }
 
 static CExpr *call_closure(FnCtx *ctx, CExpr *callee, Expr *call) {

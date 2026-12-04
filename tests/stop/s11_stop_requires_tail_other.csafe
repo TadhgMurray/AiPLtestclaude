@@ -1,0 +1,14 @@
+// 11.8: a tail call of another function names itself as the call that failed the `requires`.
+int steps(int n, int k) requires n >= 0 {
+    if (k == 0) { return n; }
+    tail return steps(n - 3, k - 1);
+}
+
+int start(int n, int k) {
+    tail return steps(n - 10, k); // STOP
+}
+
+void main() {
+    print(start(20, 2));
+    print(start(5, 4));
+}

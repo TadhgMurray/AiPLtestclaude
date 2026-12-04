@@ -114,7 +114,7 @@ _Static_assert(sizeof(cs_obj) == CSN_OBJ_HDR, "cs_obj layout");
 // Filled in by the compiler in the finished executable. The initial values keep it
 // in the file's data, where it can be patched.
 struct { int64_t (*entry)(void); const cs_loc *locs; int64_t flags; } csn_prog __attribute__((used)) = { (int64_t (*)(void))1, (const cs_loc *)1, 2 };
-_Static_assert(sizeof(csn_prog) == 8 * CSN_P_WORDS && __builtin_offsetof(cs_trace, at) == 8 && CS_TRACE_KEPT == CSN_TRACE_KEPT, "csn_prog and cs_trace layouts");
+_Static_assert(sizeof(csn_prog) == 8 * CSN_P_WORDS && __builtin_offsetof(cs_trace, at) == 8 && __builtin_offsetof(cs_trace, req) == CSN_TRACE_REQ && CS_TRACE_KEPT == CSN_TRACE_KEPT, "csn_prog and cs_trace layouts");
 
 #ifdef CSN_DEBUG_ALLOC
 static long csn_live_start;
@@ -152,6 +152,7 @@ CSN void csn_stop_index(int64_t i, int64_t n, int loc, int what) { cs_stop_index
 CSN void csn_stop_index_end(int64_t k, int64_t n, int loc) { cs_stop_index(-k, n, loc, false); }
 CSN void csn_unreachable(int loc) { cs_unreachable(loc); }
 CSN void csn_stop_check(int loc, int kind) { cs_stop_check(loc, kind); }
+CSN void csn_stop_requires(int loc, int from) { cs_stop_requires(loc, from); }
 CSN void csn_stop_msg(int loc, cs_str *m) { cs_stopf(loc, "%.*s", (int)m->len, (const char *)m->d); }
 CSN void csn_stop_fit(int64_t v, int is_unsigned, const char *ty, int loc) {
     cs_stop_fit(is_unsigned ? (__int128)(uint64_t)v : (__int128)v, ty, loc);

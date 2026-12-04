@@ -871,7 +871,7 @@ print(sorted([cake, tea]));     // [2.50 EUR, 3.99 EUR]
 **The operator is the call.** `a + b` is `a.add(b)`, and the method can also be called by its name.
 
 - The contracts of the method are obligations at each use, proved or tested like those of any call ([11.3](#113-contracts)). A `requires` on `get` is the obligation of every `m[k]`.
-- When such a `requires` is tested and fails, the report of the stop shows the use it was reached from, also without `--trace` ([11.8](#118-stops)).
+- When such a `requires` is tested and fails, the report of the stop names the use, as it names any call that fails a `requires` ([11.8](#118-stops)).
 - The two sides are worked out in the order they are written ([9.2](#92-order-of-evaluation)).
 
 **The left side decides.**
@@ -1713,6 +1713,24 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 - A stop cannot be caught or resumed. In parallel code or in a spawned task it stops the whole program, whatever the other threads are doing, and a thread waiting for the task does not wait any longer. When several tasks stop at the same moment, one of them reports.
 - The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
 
+**A failed `requires`** is the caller's mistake, so its report names the call: the place, line of source and marker are those of the call, and the `requires` follows as a note, with its line of source and the values. This holds for a call of a library function as for any other, and for an operator that is a call of a method ([5.8](#58-operators-for-your-own-types)), such as `m[k]`.
+
+```
+shop.csafe:30:17: stop: requires failed
+   |
+30 |         sum += price_of(prices, n);
+   |                ^^^^^^^^~~~~~~~~~~~
+shop.csafe:3:14: note: `price_of` requires this
+  |
+3 |     requires i < len(prices)
+  |              ~~^~~~~~~~~~~~~
+  = note: `i` is 7, `len(prices)` is 5
+  = help: build with `--trace` to see the calls that led here
+```
+
+- The `requires` is tested where the function starts, as before. A call whose `requires` the compiler could not prove writes its place down just before the call (one write to memory), with or without `--trace`, and the function takes it on its way in. A call whose `requires` is proved, and a function whose `requires` is proved at every call, cost nothing for this.
+- A function called through its value (a lambda, a function declared in a block, a named function passed as a value, a method reached through an interface or one that is overridden) does not know its call. Its report is at the `requires`, as for any other condition, and `--trace` shows the calls. So is the report of a generator, which tests its `requires` when the first value is asked for ([7.6](#76-generators)).
+
 A program built with `--trace` also lists the calls that led to the stop, the newest first. The first call is shown with its line of source; the others take a line each:
 
 ```
@@ -1728,12 +1746,12 @@ shop.csafe:44:11: note: called from `main`
 ```
 
 - A note with the values of a failed condition comes before the calls, under its line of source.
+- After a failed `requires`, the call the report starts with is listed again as the newest call, on one line, since its line of source is shown already.
 - Each line names the function the call is written in: `name`, `Type.name` for a method, `Type` for a constructor. A function value is named by the function it is written in.
 - A stream's code runs when the stream is read, so a stop inside a stream is traced back to the `for` or `next()` that read it. A stop inside a parallel task is traced back through the calls that led to the parallel form. A stop inside a spawned task lists the task's own calls, starting at the function that was spawned, and ends with `` note: spawned from `main` `` at the place of the `spawn`.
 - A call made many times in a row, as when a function calls itself, is listed once with the count (`` called from `walk`, 37 times in a row ``). At most twelve lines are listed; the calls before them are counted (`and 19 calls before these`). The program keeps the newest 256 calls.
 - A `tail return` leaves no call behind ([7.3](#73-returning)), so it leaves none in the list either.
-- With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this, with one exception, which follows.
-- An operator on one of the program's own types is a call that is not written as one ([5.8](#58-operators-for-your-own-types)). When the method has a `requires` that is tested at run time, the place of the operator is written down for the length of the call, with or without `--trace`. A stop inside then says `` note: reached from this use, in `main` `` under the line of the `m[k]` or `a + b`. An operator whose method has no `requires`, or one that is proved, costs nothing.
+- With `--trace`, each call writes down where it is made from and takes the note away when it returns. A program that does little besides calling (the `fib` benchmark) takes about twice as long; programs whose time goes into loops are not measurably slower. Without `--trace` a program pays nothing for this; only a call that may fail a `requires` writes its place down, as above.
 
 | Cause | Message after `stop: ` |
 |---|---|

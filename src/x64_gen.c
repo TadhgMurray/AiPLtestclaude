@@ -699,7 +699,15 @@ static int32_t trace_tpoff(void) {
     }
     return (int32_t)off;
 }
-static void trace_call(CExpr *e) { if ((opt_trace || use_noted(e)) && !(fn && fn == test_runner)) trace_at = locid(e->loc); }    // a test is where the calls start
+// A call that may fail its callee's `requires` puts its place in cs_tr.req, with or without `--trace` (req_noted).
+static int req_at = -1;
+static VL from_slot;            // in a function that req_tested: where it keeps the place it took
+static void trace_call(CExpr *e) {
+    if (opt_trace && !(fn && fn == test_runner)) trace_at = locid(e->loc);      // a test is where the calls start
+    if (req_noted(e)) req_at = locid(e->loc);
+}
+// cs_tr.req = v (a place plus one, or 0), at its fixed distance from the thread pointer
+static void put_req(int v) { x_fs(); x_mov_mi(mabs(-1, trace_tpoff() + CSN_TRACE_REQ), v, 4); }
 
 static void do_call(Args *a, int label, VL ind) {
     int ng = 0, nx = 0, ns = 0;
@@ -739,6 +747,8 @@ static void do_call(Args *a, int label, VL ind) {
         x_alu_ri(ALU_AND, R11, CSN_TRACE_KEPT - 1);
         x_fs(); x_mov_mi(mbi(-1, R11, 4, tr + 8), at, 4);
     }
+    if (req_at >= 0) put_req(req_at + 1);
+    req_at = -1;
     if (label >= 0) xcall(label);
     else { x_load(R11, lmem(ind, R11), 8, false); xcall_r(R11); }
     if (at >= 0) {
@@ -3577,6 +3587,7 @@ static void tailcall(CStmt *s) {
             release_at(pl, p->type);
             copy_loc(pl, a[i], p->type);
         }
+        if (req_noted(c)) x_mov_mi(mb(RBP, from_slot.off), locid(c->loc) + 1, 8);
         x_jmp(top_label);
         return;
     }
@@ -3600,6 +3611,7 @@ static void tailcall(CStmt *s) {
             else arg_val(&args, c->args[i]->type, a[i]);
         }
         release_to_function();
+        if (req_noted(c)) req_at = locid(c->loc);
         do_call(&args, func_label(g), (VL){ 0 });
         x_jmp(ret_label);
         return;
@@ -3647,6 +3659,7 @@ static void tailcall(CStmt *s) {
         if (gg->cls != VC_INT) put_arg(gg, where[i], true);
         else put_arg(gg, gpr_args[where[i]], false);
     }
+    if (req_noted(c)) put_req(locid(c->loc) + 1);
     restore_regs();
     x_leave();
     x_jmp(func_label(g));
@@ -3796,6 +3809,11 @@ static void st(CStmt *s) {
             x_mov_rr(RSI, RAX);
             x_mov_ri(RDI, loc);
             x_call(rt("csn_stop_msg"));
+        } else if (s->stop == STOP_REQUIRES && fn && req_tested(fn)) {
+            // a `requires` names the call that failed it, when the call noted its place
+            x_load(RSI, mb(RBP, from_slot.off), 8, false);
+            x_mov_ri(RDI, loc);
+            x_call(rt("csn_stop_requires"));
         } else {
             x_mov_ri(RDI, loc);
             x_mov_ri(RSI, s->stop);
@@ -4197,6 +4215,13 @@ static void emit_func(Func *f) {
     for (int i = 0; i < f->nparams; i++) {
         CVar *pv = f->params[i];
         if (pv->is_ref && pv->unique && pv->type->kind == TY_LIST) list_unique(var_loc(pv), pv->type);
+    }
+    if (req_tested(f)) {
+        // the call that may fail the `requires` (CS_REQ_TAKE in the run-time header)
+        from_slot = tmp8();
+        x_fs(); x_load(RAX, mabs(-1, trace_tpoff() + CSN_TRACE_REQ), 4, true);
+        x_store(mb(RBP, from_slot.off), RAX, 8);
+        put_req(0);
     }
     bind_label(top_label);
     st_list(f->body, f->nbody);

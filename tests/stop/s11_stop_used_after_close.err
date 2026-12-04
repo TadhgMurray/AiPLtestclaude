@@ -1,6 +1,10 @@
-s11_stop_used_after_close.csafe:8:40: stop: requires failed
+s11_stop_used_after_close.csafe:22:10: stop: requires failed
+   |
+22 |     book.add(1); // STOP
+   |     ~~~~~^^^~~~
+s11_stop_used_after_close.csafe:8:40: note: `Ledger.add` requires this
   |
-8 |     void add(int amount) requires open == 1 { entries.push(amount); }    // STOP
+8 |     void add(int amount) requires open == 1 { entries.push(amount); }
   |                                   ~~~~~^^~~
   = note: `open` is 0
   = help: build with `--trace` to see the calls that led here

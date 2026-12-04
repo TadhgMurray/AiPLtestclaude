@@ -46,6 +46,7 @@ enum {
 #define CSN_F_THREADS   2     // has parallel code or `spawn`, generated with the tests of cs_par_active: tasks may run on threads
 #define CSN_P_WORDS     3
 #define CSN_TRACE_KEPT  256   // cs_trace: the count of calls (8 bytes), then this many int32 places
+#define CSN_TRACE_REQ   (8 + 4 * CSN_TRACE_KEPT)    // cs_trace.req: the place of a call that may fail its callee's `requires`, plus one
 
 // What else of the image the generated code reads and writes (every thread runs generated code):
 //   cs_par_active   int32, not zero while parallel tasks run and from the first `spawn` on: counts of users are then changed with `lock`
