@@ -1,0 +1,209 @@
+// 4.3, 9.4: `s = s + piece` and `s += piece` in every form give what working out `s + piece`
+// first and storing it afterwards gives: the text itself as a piece, empty pieces, characters
+// of several bytes, pieces that read or change the text being built, and every kind of place.
+struct Line { string text; int n; }
+
+class Doc {
+    string body = "";
+    string[] lines = [];
+    Doc? next = none;
+    void put(string piece) { body = body + piece; }
+    void put_twice(string piece) { body += piece + piece; }
+    void add_self() { body = body + body; }
+    string all() { return body; }
+}
+
+string trail = "";
+
+string noisy(string piece) {
+    trail += "<" + piece + ">";
+    return piece;
+}
+
+string and_reset(string piece) {
+    trail = "reset";                // changes the very text the caller is adding to
+    return piece;
+}
+
+void add_to(ref string out, string piece) {
+    out = out + piece;
+    out += "|";
+}
+
+void add_trail(ref string out) {
+    out = out + trail + "!";
+    out += trail;
+}
+
+stream[string] numbered(int n) {
+    string so_far = "";
+    for i in 0..n {
+        so_far = so_far + string(i);
+        so_far += ",";
+        yield so_far;
+    }
+}
+
+string unit(int n) { return "u" + string(n); }
+
+int main() {
+    // the text itself as the piece
+    string s = unit(1);
+    s = s + s;
+    print(s);
+    s += s;
+    print(s);
+    s = s + s + s;
+    print(s);
+    s = s + "-" + s;
+    print(s);
+    s += s[0..2];
+    print(s);
+    s = s + s.upper();
+    print(len(s));
+    string big = unit(2);
+    for i in 0..12 { big += big; }
+    print("{len(big)} {big[0..6]} {big[len(big) - 6..]}");
+
+    // empty pieces
+    string e = "";
+    e = e + "";
+    e += "";
+    print("[{e}] {len(e)}");
+    e = e + "" + "a" + "";
+    e += "";
+    print("[{e}] {len(e)}");
+    fixed nothing = unit(3)[0..0];
+    string f = unit(4);
+    f = f + nothing;
+    f += nothing + nothing;
+    print("[{f}]");
+    string from_empty = "";
+    fixed first = unit(5);
+    from_empty += first;            // the empty text plus a text is that text, shared
+    from_empty += "x";
+    print("{first} {from_empty}");
+
+    // characters of several bytes
+    string u = "é";
+    u = u + "ü";
+    u += "→";
+    u = u + "日本" + "語";
+    u += string('😀');
+    for c in "añ😀" { u += string(c); }
+    print("{u} {len(u)}");
+    int count = 0;
+    for c in u { count++; }
+    print(count);
+    print(u[0..2] + u[len(u) - 4..]);
+
+    // pieces that read the text being built
+    string r = unit(6);
+    r = r + string(len(r));
+    r += string(len(r));
+    r = r + r[0..1] + string(len(r)) + r;
+    print(r);
+    r += r + "/" + r;
+    print(r);
+
+    // pieces with effects, worked out left to right before anything is stored
+    trail = unit(7);
+    string w = unit(8);
+    w = w + noisy("a") + noisy("b");
+    w += noisy("c");
+    print("{w} {trail}");
+    trail = trail + noisy("d") + trail;
+    print(trail);
+    trail += noisy("e");
+    print(trail);
+    trail = unit(9);
+    trail = trail + and_reset("p");
+    print(trail);
+    trail = unit(9);
+    trail += and_reset("q");
+    print(trail);
+
+    // through `ref`: a variable, a field of an object, an element
+    string t = unit(10);
+    add_to(ref t, "a");
+    add_to(ref t, unit(0));
+    print(t);
+    trail = unit(11);
+    add_trail(ref t);
+    print(t);
+
+    // fields of objects, also when two names mean the same object
+    fixed d = Doc();
+    d.put("one");
+    d.put_twice("2");
+    d.add_self();
+    fixed same = d;
+    d.body = d.body + same.body;
+    d.body += same.body + "." + d.all();
+    print(d.body);
+    same.put(d.body[0..3]);
+    print(len(d.all()));
+    add_to(ref d.body, "r");
+    add_trail(ref same.body);
+    print(d.body[len(d.body) - 12..]);
+    d.next = Doc();
+    fixed n = d.next;
+    if (n != none) {
+        n.body += "next";
+        n.body = n.body + d.body[0..3] + n.body;
+        print(n.body);
+    }
+
+    // while a loop goes through a text, a field that holds the same text grows
+    fixed walk = Doc();
+    walk.body = unit(12) + "abc";
+    for c in walk.body { walk.body += string(c) + "."; }
+    print(walk.body);
+    for i, piece in walk.body.split(".") { walk.put(string(i)); }
+    print(walk.body);
+
+    // fields of structs, elements of lists and of lists in lists, values of maps
+    Line line = Line { text: unit(13), n: 1 };
+    line.text = line.text + "a";
+    line.text += line.text;
+    fixed line2 = line;
+    line.text += "!";
+    print("{line.text} {line2.text}");
+    string[] xs = [unit(14), unit(15), unit(16)];
+    xs[0] = xs[0] + xs[1];
+    xs[1] += xs[1];
+    xs[2] += xs[0] + xs[2];
+    xs[-1] += "end";
+    for i in 0..len(xs) { xs[i] += string(i); }
+    add_to(ref xs[1], "r");
+    print(xs);
+    string[][] grid = [[unit(17)] * 2] * 2;
+    grid[0][1] += "a";
+    grid[1][0] = grid[1][0] + grid[0][1] + grid[1][0];
+    print(grid);
+    Line[] many = [line, line2];
+    many[1].text += many[0].text;
+    many[0].text = many[0].text + "?";
+    print("{many[0].text} {many[1].text} {line.text}");
+    map[string, string] m = { "a": unit(18), "b": unit(19) };
+    m["a"] += m["b"];
+    m["b"] += m["b"] + m["a"];
+    print(m);
+    (string, int) pair = (unit(20), 1);
+    pair.0 += "t";
+    pair.0 = pair.0 + pair.0;
+    print(pair);
+
+    // a generator keeps its text between yields; each yielded text stays as it was
+    string[] got = [];
+    for part in numbered(4) { got.push(part); }
+    print(got);
+
+    // a long chain, and more pieces than fit in one statement's fast form
+    string c = unit(21);
+    c = c + "a" + "b" + "c" + "d" + "e" + "f" + "g" + "h" + "i" + "j" + "k";
+    c += "l" + c + "m";
+    print(c);
+    trail = "";                    // (a global is alive until the end: give its text back for the leak check)
+    return 0;
+}

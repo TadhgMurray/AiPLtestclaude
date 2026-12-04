@@ -462,14 +462,41 @@ CS_STRLIT(cs_empty_str_, 0, "");
 #define cs_empty_str ((cs_str *)&cs_empty_str_)
 
 static inline cs_str *cs_str_retain(cs_str *s) { if (s && CS_RC(s) >= 0) CS_RC_INC(s); return s; }
-static inline void cs_str_release(cs_str *s) { if (s && CS_RC(s) > 0 && CS_RC_DEC0(s)) cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
+// A string's block holds its text and one byte more. Up to CS_STR_SMALL bytes, the block comes
+// from the small lists, whose sizes are multiples of 16: what the text leaves over is room to
+// grow in. A longer string has a block from malloc, with the room it has for text written 16
+// bytes before it. Which of the two a block is follows from the length alone, and a string
+// only ever grows in place, so a long one never becomes short.
+#define CS_STR_SMALL 256
+static inline size_t cs_str_size(int64_t len) { return (sizeof(cs_str) + (size_t)len + 1 + 15) & ~(size_t)15; }
+static inline int64_t cs_str_room(const cs_str *s) {
+    size_t n = cs_str_size(s->len);
+    return n <= CS_STR_SMALL ? (int64_t)(n - sizeof(cs_str) - 1) : ((const int64_t *)s)[-2];
+}
+// a block for `len` bytes of text, with room for `room` if it is a long one; the text is not filled in
+static inline cs_str *cs_str_alloc(int64_t len, int64_t room) {
+    size_t n = cs_str_size(len);
+    cs_str *s;
+    if (__builtin_expect(n <= CS_STR_SMALL, 1)) s = cs_small_alloc(n);
+    else {
+        int64_t *p = cs_alloc(sizeof(cs_str) + (size_t)room + 1 + 16);
+        p[0] = room;
+        s = (cs_str *)(p + 2);
+    }
+    s->rc = 1;
+    s->len = len;
+    s->hash = 0;
+    return s;
+}
+static inline void cs_str_free(cs_str *s) {
+    size_t n = cs_str_size(s->len);
+    if (__builtin_expect(n <= CS_STR_SMALL, 1)) cs_small_free(s, n); else free((int64_t *)s - 2);
+}
+static inline void cs_str_release(cs_str *s) { if (s && CS_RC(s) > 0 && CS_RC_DEC0(s)) cs_str_free(s); }
 
 static cs_str *cs_str_new(const void *p, int64_t n) {
     if (n == 0) return cs_empty_str;
-    cs_str *s = cs_small_alloc(sizeof(cs_str) + (size_t)n + 1);
-    s->rc = 1;
-    s->len = n;
-    s->hash = 0;
+    cs_str *s = cs_str_alloc(n, n);
     memcpy(s->d, p, (size_t)n);
     s->d[n] = 0;
     return s;
@@ -482,14 +509,46 @@ static cs_str *cs_buf_take(cs_buf *b) {
 static cs_str *cs_str_concat(cs_str *a, cs_str *b) {
     if (a->len == 0) return cs_str_retain(b);
     if (b->len == 0) return cs_str_retain(a);
-    cs_str *s = cs_small_alloc(sizeof(cs_str) + (size_t)(a->len + b->len) + 1);
-    s->rc = 1;
-    s->len = a->len + b->len;
-    s->hash = 0;
+    cs_str *s = cs_str_alloc(a->len + b->len, a->len + b->len);
     memcpy(s->d, a->d, (size_t)a->len);
     memcpy(s->d + a->len, b->d, (size_t)b->len);
     s->d[s->len] = 0;
     return s;
+}
+// a + b for `a = a + b`: the caller hands over its use of a and gets the result's. When that
+// use was the only one, nothing else can see a, and b is added in a's own block: in the room
+// the block has, or in a bigger block with half as much room again, so that a text built
+// piece by piece has each byte copied a bounded number of times. A string that has another
+// user (a variable, a list, a task) or is written in the program is never changed.
+static cs_str *cs_str_append(cs_str *a, cs_str *b) {
+    if (b->len == 0) return a;
+    if (CS_RC(a) != 1) {
+        cs_str *s = cs_str_concat(a, b);
+        cs_str_release(a);
+        return s;
+    }
+    int64_t an = a->len, bn = b->len, n = an + bn;
+    if (n > cs_str_room(a)) {
+        cs_str *s;
+        if (cs_str_size(an) > CS_STR_SMALL) {
+            int64_t room = an + an / 2 > n ? an + an / 2 : n;
+            int64_t *p = realloc((int64_t *)a - 2, sizeof(cs_str) + (size_t)room + 1 + 16);
+            if (__builtin_expect(!p, 0)) cs_stopf(-1, "out of memory");
+            p[0] = room;
+            s = (cs_str *)(p + 2);
+        } else {
+            s = cs_str_alloc(n, an + an / 2 > n ? an + an / 2 : n);
+            memcpy(s->d, a->d, (size_t)an);
+            cs_small_free(a, cs_str_size(an));
+        }
+        if (b == a) b = s;          // `s = s + s`
+        a = s;
+    }
+    memcpy(a->d + an, b->d, (size_t)bn);
+    a->len = n;
+    a->hash = 0;
+    a->d[n] = 0;
+    return a;
 }
 static inline bool cs_str_eq(cs_str *a, cs_str *b) { return a == b || (a->len == b->len && memcmp(a->d, b->d, (size_t)a->len) == 0); }
 static inline int cs_str_cmp(cs_str *a, cs_str *b) {
@@ -570,15 +629,21 @@ static cs_str *cs_str_from_char(uint32_t c) {
 
 // ---------------------------------------------------------------- text forms of values
 
-static void cs_show_int(cs_buf *b, int64_t v) {
-    char tmp[24];
-    int n = snprintf(tmp, sizeof tmp, "%" PRId64, v);
-    cs_buf_put(b, tmp, n);
-}
+// The digits are worked out here: a program turns numbers into text all the time, and
+// snprintf takes several times as long over it.
 static void cs_show_u64(cs_buf *b, uint64_t v) {
     char tmp[24];
-    int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v);
-    cs_buf_put(b, tmp, n);
+    int n = sizeof tmp;
+    do { tmp[--n] = (char)('0' + v % 10); v /= 10; } while (v);
+    cs_buf_put(b, tmp + n, (int64_t)sizeof tmp - n);
+}
+static void cs_show_int(cs_buf *b, int64_t v) {
+    char tmp[24];
+    int n = sizeof tmp;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    do { tmp[--n] = (char)('0' + u % 10); u /= 10; } while (u);
+    if (v < 0) tmp[--n] = '-';
+    cs_buf_put(b, tmp + n, (int64_t)sizeof tmp - n);
 }
 static void cs_show_hex(cs_buf *b, uint64_t v) {
     char tmp[24];

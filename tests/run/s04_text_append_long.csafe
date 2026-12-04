@@ -1,0 +1,29 @@
+// 4.3, 4.10: a text built from many pieces, through the sizes where its storage moves, with
+// copies taken along the way that must keep the text they had.
+int sum_bytes(string s) {
+    int total = 0;
+    for i in 0..len(s) { total = (total * 31 + int(s[i])) % 1000000007; }
+    return total;
+}
+
+int main() {
+    string s = "";
+    string[] copies = [];
+    for i in 0..300000 {
+        s += string(i % 7);
+        if (i % 3 == 0) { s = s + "é"; }
+        if (i == 5 || i == 100 || i == 4000 || i == 150000) { copies.push(s); }
+    }
+    print(len(s));
+    print(sum_bytes(s));
+    for c in copies { print("{len(c)} {sum_bytes(c)} {c == s[0..len(c)]}"); }
+    int chars = 0;
+    for c in s { chars++; }
+    print(chars);
+
+    // doubling: the text itself as the piece, up to 8 MB
+    string d = "ab";
+    for i in 0..22 { d += d; }
+    print("{len(d)} {d[len(d) - 4..]} {sum_bytes(d[0..1000])}");
+    return 0;
+}

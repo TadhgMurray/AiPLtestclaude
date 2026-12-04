@@ -92,7 +92,11 @@ string join(string a, string b) {
 string join_all(string[] parts) {
     string out = "";
     for part in parts {
-        out = join(out, part);
+        // what `out = join(out, part)` gives, with `out` grown in place
+        if (len(part) == 0) { continue; }
+        if (len(out) == 0 || is_absolute(part)) { out = part; }
+        else if (out[len(out) - 1] == 47) { out = out + part; }
+        else { out = out + "/" + part; }
     }
     return out;
 }

@@ -2423,10 +2423,53 @@ static CExpr **find_place_read(CExpr **pe, bool *others_have_effects) {
     return found;
 }
 
+// `s = s + p1 + ... + pn` on text (str_append_parts): the pieces are worked out, then added
+// one by one to the storage of s, which cs_str_append changes in place when s is its only
+// user. A piece read straight from a variable is held (counted) while that happens, because
+// it may be the very string that is growing; a single piece need not be, cs_str_append
+// allows for that.
+static bool st_append(CStmt *s, CExpr **parts, int n) {
+    CExpr *target = s->target;
+    if (target->kind != CE_VAR)
+        for (int i = 0; i < n; i++) if (can_leave(parts[i])) return false;
+    Seq q = {0}, p = {0};
+    const char *dst = NULL;
+    char *slot = NULL, *codes[8];
+    if (target->kind == CE_VAR) dst = cv(target->var);
+    else {
+        char *l = lv(target, &q);
+        slot = tmpn();
+        sb_printf(&q.pre, "cs_str **%s = &%s; ", slot, l);
+        dst = xfmt("(*%s)", slot);
+    }
+    push_escope(0, 0);
+    for (int i = 0; i < n; i++) {
+        CExpr *e = parts[i];
+        if (is_lit(e)) { codes[i] = lit_x(e); continue; }
+        if (n == 1 && is_path(e)) { codes[i] = peek(e); continue; }
+        char *t = tmpn();
+        char *x = ex(e);
+        sb_printf(&p.pre, "cs_str *%s = %s; ", t, x);
+        sb_printf(&p.post, "%s ", release_s(t_string, t));
+        scope_add(t, t_string);
+        codes[i] = t;
+    }
+    pop_escope(false);
+    SB b = {0};
+    for (int i = 0; i < n; i++) sb_printf(&b, "%s = cs_str_append(%s, %s); ", dst, dst, codes[i]);
+    line("{ %s%s%s%s%s}", sb_str(&q.pre), sb_str(&p.pre), sb_str(&b), sb_str(&p.post), sb_str(&q.post));
+    return true;
+}
+
 static void st_assign(CStmt *s) {
     CExpr *target = s->target;
     Type *t = target->type;
     if (t->kind == TY_ERROR) return;
+    if (t == t_string) {
+        CExpr *parts[8];
+        int n = str_append_parts(s, parts, 8);
+        if (n && st_append(s, parts, n)) return;
+    }
     if (s->compound && target->kind != CE_VAR) {
         // find the target once, then read and write through that
         bool effects = false;

@@ -3250,10 +3250,57 @@ static bool assign_in_place(CVar *var, VL v, CExpr *e) {
     return true;
 }
 
+// `s = s + p1 + ... + pn` on text, the pieces added to the storage of s: emit_c's st_append
+static bool st_append(CStmt *s, CExpr **parts, int n) {
+    CExpr *target = s->target;
+    if (target->kind != CE_VAR)
+        for (int i = 0; i < n; i++) if (has_block(parts[i])) return false;
+    Post q = { 0 }, p = { 0 };
+    VL place, codes[8];
+    if (target->kind == CE_VAR) place = var_loc(target->var);
+    else {
+        VL l = lv(target, &q);
+        if (l.k == L_IND || l.k == L_FRAME || l.k == L_ABS) place = l;
+        else {
+            VL slot = tmp8();
+            lea_loc(RAX, l);
+            x_store(mb(RBP, slot.off), RAX, 8);
+            place = lind(slot.off, 0);
+        }
+    }
+    bool look = n == 1 && !is_lit(parts[0]) && is_path(parts[0]);
+    push_sc(0);
+    for (int i = 0; i < n && !look; i++) {
+        CExpr *e = parts[i];
+        if (is_lit(e)) { codes[i] = lit_loc(e); continue; }
+        VL t = ev_tmp(e);
+        post_add(&p, t, t_string);
+        sc_add(t, t_string);
+        codes[i] = t;
+    }
+    pop_sc(false);
+    if (look) codes[0] = peek(parts[0]);
+    for (int i = 0; i < n; i++) {
+        Args a = { 0 };
+        arg_val(&a, t_string, place);
+        arg_val(&a, t_string, codes[i]);
+        call_rt("csn_str_append", &a, t_string);
+        store_v(place, t_string);
+    }
+    run_post(&p, NULL);
+    run_post(&q, NULL);
+    return true;
+}
+
 static void st_assign(CStmt *s) {
     CExpr *target = s->target;
     Type *t = target->type;
     if (t->kind == TY_ERROR) return;
+    if (t == t_string) {
+        CExpr *parts[8];
+        int n = str_append_parts(s, parts, 8);
+        if (n && st_append(s, parts, n)) return;
+    }
     if (s->compound && target->kind != CE_VAR) {
         // find the target once, then read and write through that
         bool effects = false;

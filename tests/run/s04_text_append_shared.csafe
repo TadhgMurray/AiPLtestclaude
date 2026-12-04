@@ -1,0 +1,132 @@
+// 4.3, 4.10: text is a value. `s = s + piece` may grow the storage of s in place, but only
+// when nothing else uses that storage: every other holder keeps the text it had.
+struct Pair { string left; string right; }
+
+class Log {
+    string text = "";
+    string[] seen = [];
+    void add(string piece) {
+        seen.push(text);            // the list holds the text as it is now
+        text = text + piece;
+    }
+}
+
+string made(int n) { return "m" + string(n); }       // a string made at run time, with one user
+
+string grow(string given) {
+    string s = given;               // a copy: the caller's text stays
+    s = s + "+";
+    s += "+";
+    return s;
+}
+
+void grow_ref(ref string s, string piece) { s = s + piece; s += "."; }
+
+string keep = "";
+
+int main() {
+    // a copy in another variable
+    string a = made(1);
+    string b = a;
+    a = a + "x";
+    a += "y";
+    print("{a} {b}");
+    b += "z";
+    print("{a} {b}");
+
+    // copies in a list, a map, a set, a tuple, a struct, an optional
+    string s = made(2);
+    fixed list = [s, s];
+    fixed m = { s: 1 };
+    fixed set[string] st = { s };
+    fixed t = (s, 7);
+    fixed p = Pair { left: s, right: s };
+    fixed string? opt = s;
+    for i in 0..40 { s = s + string(i % 10); }
+    print(s);
+    print(list);
+    print(m);
+    print(st);
+    print(t);
+    print("{p.left} {p.right}");
+    print(opt ?? "none");
+    print(s in m);
+    print(list[0] in m);
+
+    // the other way round: the copy grows, the first holder stays
+    fixed base = made(3);
+    string copy = base;
+    for i in 0..30 { copy += "-"; }
+    print("{base} {len(copy)}");
+
+    // an element grows, the variable it was copied from stays, and the other elements too
+    fixed seed = made(4);
+    string[] rows = [seed] * 3;
+    rows[1] = rows[1] + "!";
+    rows[1] += "?";
+    print("{seed} {rows}");
+
+    // a map value grows; a copy taken before keeps the old text
+    map[string, string] notes = { "k": made(5) };
+    fixed before = notes["k"];
+    notes["k"] += " more";
+    notes["k"] += " and more";
+    print("{before} | {notes["k"]}");
+
+    // a key that was appended to after being used as a key
+    string key = made(6);
+    map[string, int] counts = {};
+    counts[key] = 1;
+    key = key + "b";
+    counts[key] = 2;
+    key += "c";
+    counts[key] = 3;
+    print(counts);
+
+    // parameters and results
+    string arg = made(7);
+    fixed r = grow(arg);
+    print("{arg} {r}");
+    grow_ref(ref arg, "tail");
+    print("{arg} {r}");
+
+    // a field grows while a list keeps every earlier state
+    fixed log = Log();
+    for i in 0..5 { log.add(string(i)); }
+    print(log.text);
+    print(log.seen);
+
+    // a global, and a copy of it
+    keep = made(8);
+    fixed held = keep;
+    keep = keep + "g";
+    keep += "h";
+    print("{held} {keep}");
+
+    // a lambda holds its own copy
+    string cap = made(9);
+    fixed show = () => cap;
+    cap = cap + "later";
+    print("{show()} {cap}");
+
+    // a slice and a comparison made before the append
+    string whole = made(10) + "abcdef";
+    fixed part = whole[1..4];
+    fixed same = whole;
+    whole += "ghi";
+    print("{part} {same == whole} {same < whole} {same} {whole}");
+
+    // text written in the program is never changed, however often the statement runs
+    for round in 0..3 {
+        string lit = "lit";
+        lit = lit + "!";
+        lit += "?";
+        print(lit);
+    }
+    string again = "x";
+    fixed other = "x";
+    again += "y";
+    print("{again} {other}");
+    keep = "";                    // (a global is alive until the end: give its text back for the leak check)
+    return 0;
+}

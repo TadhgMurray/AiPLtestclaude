@@ -1268,6 +1268,37 @@ int expr_effects(CExpr *e) {
     return fx_bits;
 }
 
+// `t = t + p1 + ... + pn` on text, also written `t += p`: the code generators add the pieces
+// to t's own storage when nothing else uses it (cs_str_append), so that building a text piece
+// by piece does not copy it each time. They work the pieces out first and read t last, which
+// is only the same thing if no piece can change t: a piece may not change a variable of this
+// function, and unless t is a plain local variable, which no call can reach, it may not change
+// a global or an object either. Gives the pieces in `parts` and how many there are; 0 when the
+// statement is not of this form, has more than `max` pieces, or must be done the plain way.
+static bool same_quiet_place(CExpr *a, CExpr *b) {
+    if (a->kind != b->kind) return false;
+    if (a->kind == CE_VAR) return a->var == b->var;
+    return a->kind == CE_FIELD && a->index == b->index && same_quiet_place(a->a, b->a);
+}
+int str_append_parts(CStmt *s, CExpr **parts, int max) {
+    if (!effects_known || s->kind != CS_ASSIGN || s->target->type != t_string || !s->e) return 0;
+    int n = 0;
+    CExpr *e = s->e;
+    for (; e->kind == CE_INTR && e->op == I_STR_CONCAT && e->nargs == 2; e = e->args[0]) n++;
+    if (n == 0 || n > max || e->type != t_string) return 0;
+    if (!(s->compound ? e->place_read : same_quiet_place(e, s->target))) return 0;
+    CVar *v = s->target->kind == CE_VAR ? s->target->var : NULL;
+    bool plain = v && !v->is_ref && !v->is_global && v->fn && !v->fn->is_generator;
+    e = s->e;
+    for (int i = n - 1; i >= 0; i--, e = e->args[0]) {
+        parts[i] = e->args[1];
+        int fx = expr_effects(parts[i]);
+        if (fx & EFF_LOCAL) return 0;
+        if (!plain && (fx & (EFF_HEAP | EFF_GLOBAL))) return 0;
+    }
+    return n;
+}
+
 // A constructor of a class that is extended must not call the object's methods or hand
 // the object on: the subclass's own fields have no values yet at that point, and a call
 // could land in the subclass. Recorded while checking, settled when every class is known.

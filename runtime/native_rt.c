@@ -160,7 +160,7 @@ CSN double csn_f2i_check(double d, double lo, double hi, const char *ty, int loc
 
 CSN void *csn_alloc(int64_t n) { return cs_small_alloc((size_t)n); }
 CSN void *csn_alloc0(int64_t n) { return cs_small_alloc0((size_t)n); }
-CSN void csn_str_free(cs_str *s) { cs_small_free(s, sizeof(cs_str) + (size_t)s->len + 1); }
+CSN void csn_str_free(cs_str *s) { cs_str_free(s); }
 CSN void csn_list_free(cs_list *l, const cs_tdesc *td) { cs_list_free(l, td); }
 CSN void csn_map_free(cs_map *m, const cs_tdesc *kd, const cs_tdesc *vd) { cs_map_free(m, kd, vd); }
 // The drop function may leave one object it held in cs_obj_tail (see csn_obj_drop);
@@ -533,6 +533,7 @@ CSN void csn_list_extend(cs_list **pl, cs_list *b, const cs_tdesc *td) { cs_list
 
 CSN cs_str *csn_str_new(const void *p, int64_t n) { return cs_str_new(p, n); }
 CSN cs_str *csn_str_concat(cs_str *a, cs_str *b) { return cs_str_concat(a, b); }
+CSN cs_str *csn_str_append(cs_str *a, cs_str *b) { return cs_str_append(a, b); }
 CSN bool csn_str_eq(cs_str *a, cs_str *b) { return cs_str_eq(a, b); }
 CSN int csn_str_cmp(cs_str *a, cs_str *b) { return cs_str_cmp(a, b); }
 CSN bool csn_str_contains(cs_str *a, cs_str *b) { return cs_str_contains(a, b); }

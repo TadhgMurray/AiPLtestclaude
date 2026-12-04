@@ -382,6 +382,7 @@ extern ImportList foreign_imports;   // every C, C++ and Python import of the pr
 extern char *foreign_cpp_source;     // code generator: the C++ wrapper file to build, or NULL
 enum { EFF_GLOBAL = 1, EFF_HEAP = 2, EFF_IO = 4, EFF_LOCAL = 8 };   // changes a global; changes an object; reads or writes the outside world; changes a variable of the function it is in
 int expr_effects(CExpr *e);          // EFF_* bits: what working this expression out may change
+int str_append_parts(CStmt *s, CExpr **parts, int max);   // the pieces of `s = s + p1 + ... + pn` on text when they can be added in place, else 0
 void cmp_calls(CExpr *e, FuncVec *out);   // the `compare` methods an ordering comparison runs (none for numbers, text and `==`)
 extern bool effects_known;           // every function's `effects` has been worked out
 
