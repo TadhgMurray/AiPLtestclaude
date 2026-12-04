@@ -1167,6 +1167,7 @@ for n in countdown(3) { print(n); }     // 3, 2, 1
 - A stream can be gone through once. After its last value, asking again gives nothing.
 - `for x in s` and comprehensions take values until the stream ends. `for i, x in s` also counts them from 0. `s.next()` asks for one value by hand and gives a `T?`, which is `none` at the end.
 - A stream is shared, like a class instance: copying it gives another name for the same stream, not a second pass.
+- `yield from xs;` hands on every value of `xs`, a stream or anything else `for` can go through, and is the same as `for x in xs { yield x; }`. A generator that walks a tree calls itself this way: `yield from walk(left);`. Each value goes up through every `yield from` it passes, so with recursion its cost grows with the depth. `from` is part of the statement when a name, a number, a text or `this` follows it; `yield from;` still hands back a variable named `from`.
 - A plain `return;` ends the stream early. `return` with a value, `ensures`, and `ref` parameters are not allowed in a generator. A generator method of a struct works on its own copy of the struct and cannot change it.
 - A generator is compiled into an ordinary function with saved state. It does not use a separate stack. Dropping a stream before its end releases everything it was holding.
 - A generator whose body asks its own stream for a value is a stop ([11.8](#118-stops)).
@@ -2588,7 +2589,7 @@ statement   = vardecl | assignment | if | while | for | case | return
             | "break" ";" | "continue" ";"
             | "assert" "(" expr ")" ";"
             | "check" "(" expr ")" [ "else" expr ] ";"
-            | "yield" expr ";"
+            | "yield" [ "from" ] expr ";"
             | "parallel" ( for | block )
             | "lock" "(" expr ")" "as" name block
             | "using" "(" resource { "," resource } ")" block

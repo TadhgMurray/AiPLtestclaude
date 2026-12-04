@@ -60,7 +60,7 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Patterns | Literals, ranges, enum cases, struct fields, class downcast, tuples, lists with `..rest`, alternatives, `as`, guards; in `case`, `for`, `var` and `x is P` | §10 |
 | Errors | `Result[T, E]` with `try`, and `is_ok`, `is_err`, `ok`, `err`, `value_or`, `map`, `map_err`; a stop for what should never happen. A stop cannot be caught | §5.7, §11.8 |
 | Closing | `using (File f = …) { }` closes what it declares on every way out of the block (end, `return`, `break`, `continue`, `try`), in reverse order, by calls written where the block is left; types that must be closed provide `Closable`, and a local of such a type that nothing closes is warned about | §8.9, §5.4 |
-| Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack | §7.6 |
+| Streams | `stream[T]` functions with `yield`: lazy, one pass, no separate stack. `yield from xs` hands on the values of another stream or a list; each value passes through every level, so its cost grows with the depth of recursion | §7.6 |
 | Memory | Reference counting with release at the last use, no collector pauses; `weak` fields for cycles; `--leak-check` | §12 |
 | Contracts | `requires`, `ensures` (with `result` and `old(e)`), loop `invariant`, `decreases`, class `invariant`, `assert` (must be proved), `check` (tested at run time), `forall`/`exists` | §11.3, §8.7 |
 | Parallel code | `parallel for` (with `reduce`), parallel comprehensions, `parallel { }` blocks, `Mutex[T]` with `lock`, `Atomic[int]`. Whether two tasks can collide is decided when compiling; there is no data race to find at run time | §13 |

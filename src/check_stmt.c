@@ -1543,7 +1543,8 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         }
         if (ctx->case_loops) { error_at(loc, "`yield` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `yield` it"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
-        y->e = check_expr_to(ctx, s->expr, f->yield_type, "the value handed back by `yield`");
+        bool handed_on = s->expr->kind == E_IDENT && strcmp(s->expr->name, "yield from") == 0;
+        y->e = check_expr_to(ctx, s->expr, f->yield_type, handed_on ? "each value handed on by `yield from`" : "the value handed back by `yield`");
         f->nyields++;
         emit(ctx, y);
         return;

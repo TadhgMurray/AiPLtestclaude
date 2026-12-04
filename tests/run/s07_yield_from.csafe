@@ -1,0 +1,56 @@
+// 7.6: `yield from xs;` hands on every value of a stream, a list or anything else `for` can go
+// through, as `for x in xs { yield x; }` does. `from` is that word only when a value follows it:
+// a variable named `from` is still `yield from;`.
+enum Tree { Leaf, Node(Tree left, int value, Tree right) }
+
+stream[int] walk(Tree t) {
+    case (t) {
+        | Leaf => return;
+        | Node(l, v, r) => {
+            yield from walk(l);
+            yield v;
+            yield from walk(r);
+        }
+    }
+}
+
+stream[string] words(string[] xs) {
+    yield "start";
+    yield from xs;
+    yield from "a,b".split(",");
+}
+
+stream[int] count(int from) {
+    yield from;
+    yield from + 1;
+    yield from 10..12;
+}
+
+// each value goes through every level: here 300 of them
+stream[int] deep(int n) {
+    if (n == 0) { yield 0; return; }
+    yield from deep(n - 1);
+    yield n;
+}
+
+stream[int] first(stream[int] s, int k) {
+    for i, x in s {
+        if (i >= k) { return; }
+        yield x;
+    }
+}
+
+void main() {
+    fixed t = Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Node(Leaf, 4, Leaf)));
+    print([x for x in walk(t)]);
+    print([w for w in words(["x", "y"])]);
+    print([x for x in count(5)]);
+    int total = 0;
+    for x in deep(300) { total += x; }
+    print(total);
+    print([x for x in first(deep(1000), 3)]);      // what is not asked for is not worked out
+    fixed s = walk(t);
+    print(s.next());
+    print([x for x in s]);
+    print(s.next());
+}

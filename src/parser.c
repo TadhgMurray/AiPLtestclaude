@@ -2316,6 +2316,26 @@ static Stmt *parse_stmt(Parser *p) {
     case K_YIELD: {
         p->pos++;
         Stmt *s = mk_stmt(S_YIELD, loc);
+        Tok after = peekn(p, 1)->kind;
+        if (is_ident(p, "from") && (after == T_IDENT || after == T_TYPENAME || after == K_THIS || after == T_INT || after == T_STRING)) {
+            // `yield from xs;` is `for x in xs { yield x; }`, with a name no program can write. (`from`
+            // followed by a name cannot be a variable called `from`, so that one is still `yield from;`.)
+            p->pos++;
+            Stmt *f = mk_stmt(S_FORIN, loc);
+            f->iter = parse_expr(p);
+            f->fv.v1 = intern("yield from");
+            f->fv.loc = f->iter->loc;
+            s->loc = f->iter->loc;
+            s->expr = mk_expr(E_IDENT, f->iter->loc);
+            s->expr->name = f->fv.v1;
+            f->body = mk_stmt(S_BLOCK, loc);
+            f->body->stmts = xalloc(sizeof(Stmt *));
+            f->body->stmts[0] = s;
+            f->body->nstmts = 1;
+            f->body->end_loc = loc_here(p);
+            expect(p, T_SEMI, "after `yield from` and the values it hands on");
+            return f;
+        }
         s->expr = parse_expr(p);
         expect(p, T_SEMI, "after `yield`");
         return s;

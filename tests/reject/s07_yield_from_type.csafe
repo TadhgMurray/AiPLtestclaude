@@ -1,0 +1,8 @@
+// Breaks 7.6: the values `yield from` hands on must be of the stream's element type.
+stream[int] lengths(string[] words) {
+    yield from words; // ERROR
+}
+
+void main() {
+    for n in lengths(["a"]) { print(n); }
+}

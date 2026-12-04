@@ -724,7 +724,7 @@ ok      average of nothing
 
 ## Generators
 
-A function that returns `stream[T]` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless.
+A function that returns `stream[T]` hands back values one at a time with `yield`. Its body runs only as far as each value is asked for, so a stream can be endless. `yield from` hands on every value of another stream or list.
 
 ```
 stream[int] naturals() {
@@ -756,8 +756,20 @@ stream[T] take(stream[T] s, int count) {
     }
 }
 
+enum Tree { Leaf, Node(Tree left, string word, Tree right) }
+
+stream[string] in_order(Tree t) {
+    if (t is Node(left, word, right)) {
+        yield from in_order(left);
+        yield word;
+        yield from in_order(right);
+    }
+}
+
 void main() {
     print([p for p in take(primes(), 10)]);
+    fixed t = Node(Node(Leaf, "ant", Leaf), "bee", Node(Leaf, "cat", Leaf));
+    print([w for w in in_order(t)]);
     for (n, word) in zip([1, 2, 3], ["one", "two", "three"]) { print("{n} = {word}"); }
 }
 ```
@@ -766,6 +778,7 @@ Output:
 
 ```
 [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+["ant", "bee", "cat"]
 1 = one
 2 = two
 3 = three
