@@ -1,0 +1,11 @@
+list_lengths.csafe
+  first_sorted               1 obligation    1 proved
+  first_reversed             1 obligation    1 proved
+  sorted_in_place            1 obligation    1 proved
+  a_key                      1 obligation    0 proved    1 checked  line 20: index
+  first_part                 1 obligation    1 proved
+  emptied                    1 obligation    0 proved    1 checked  line 31: index
+  divided                    1 obligation    0 proved    1 checked  line 35: division
+standard library used: 47 obligations, 37 proved, 10 checked at run time
+foreign code: none
+total: 7 obligations, 4 proved, 3 checked at run time

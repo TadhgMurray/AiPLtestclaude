@@ -1,6 +1,6 @@
 forall_element.csafe
   histogram                  6 obligations   6 proved
-  first_letters              5 obligations   4 proved    1 checked  line 19: overflow
+  first_letters              5 obligations   5 proved
   share                      4 obligations   4 proved
   from_one                   3 obligations   2 proved    1 checked  line 30: division
   checked_here               5 obligations   4 proved    1 checked  line 37: overflow
@@ -8,4 +8,4 @@ forall_element.csafe
   moved_bound                4 obligations   3 proved    1 checked  line 52: index
   main                       8 obligations   4 proved    4 checked  line 56: requires of histogram, line 57: requires of first_letters, line 58: requires of share, line 59: requires of from_one
 foreign code: none
-total: 39 obligations, 30 proved, 9 checked at run time
+total: 39 obligations, 31 proved, 8 checked at run time

@@ -1,0 +1,54 @@
+// Counters that move together in a loop: where one variable moves by a known amount each
+// pass and another by an amount between known bounds, the second stays within those bounds
+// times the passes made. Storing into an element of a list keeps its length.
+
+int counted(int[] xs) {
+    int n = 0;
+    for i in 0 to len(xs) {
+        if (xs[i] > 0) { n++; }                 // proved: n <= i
+    }
+    return n;
+}
+
+int pairs(int[] xs) {
+    int[] out = [0] * (2 * len(xs));
+    int k = 0;
+    for i in 0 to len(xs) {
+        out[k] = xs[i];                         // proved: k == 2 * i
+        out[k + 1] = xs[i];                     // proved
+        k += 2;
+    }
+    return len(out);
+}
+
+int texts() {
+    string t = "x";
+    for i in 0 to 50 { t += "0123456789"; }
+    return len(t[0 to 500]);                    // proved: 1 + 10 * 50 characters, all ASCII
+}
+
+int grown(int[] xs) {
+    int[] ys = [1];
+    for x in xs { ys.push(x); }
+    return ys[len(xs)];                         // proved: one element pushed each pass
+}
+
+int stores(int[] xs) requires len(xs) > 0 {
+    int[] ys = xs;
+    for i in 0 to len(ys) { ys[i] = 0; }
+    return ys[len(xs) - 1];                     // proved: stores keep the length
+}
+
+int unbounded(int[] xs) {
+    int n = 0;
+    for i in 0 to len(xs) { n += xs[i]; }
+    return n;                                   // checked: each pass adds any amount
+}
+
+int cleared(int[] xs) requires len(xs) > 0 {
+    int[] ys = xs;
+    for i in 0 to len(xs) { ys.clear(); }
+    return ys[0];                               // checked: the list was cleared
+}
+
+void main() {}

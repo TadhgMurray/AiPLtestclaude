@@ -1,0 +1,10 @@
+loop_steps.csafe
+  counted                    2 obligations   2 proved
+  pairs                      8 obligations   8 proved
+  texts                      1 obligation    1 proved
+  grown                      1 obligation    1 proved
+  stores                     3 obligations   3 proved
+  unbounded                  2 obligations   1 proved    1 checked  line 44: overflow
+  cleared                    1 obligation    0 proved    1 checked  line 51: index
+foreign code: none
+total: 18 obligations, 16 proved, 2 checked at run time

@@ -127,7 +127,7 @@ T? list_last(T[] xs) {
 }
 
 // A stable merge sort.
-void list_sort(ref T[] xs) {
+void list_sort(ref T[] xs) ensures len(xs) == old(len(xs)) {
     fixed n = len(xs);
     if (n < 2) { return; }
     T[] src = xs;
@@ -171,7 +171,7 @@ void list_sort(ref T[] xs) {
 
 // The same merge sort, ordered by the key of each element. The keys are worked out once,
 // in the order of the list, and move with their elements.
-void list_sort_by(ref T[] xs, (T => K) key) {
+void list_sort_by(ref T[] xs, (T => K) key) ensures len(xs) == old(len(xs)) {
     fixed n = len(xs);
     if (n < 2) { return; }
     (K, T)[] src = [];
@@ -218,7 +218,7 @@ void list_sort_by(ref T[] xs, (T => K) key) {
     }
 }
 
-void list_reverse(ref T[] xs) {
+void list_reverse(ref T[] xs) ensures len(xs) == old(len(xs)) {
     int i = 0;
     int j = len(xs) - 1;
     while (i < j) {
@@ -353,7 +353,7 @@ bool string_ends_with(string s, string suffix) {
     return true;
 }
 
-string[] string_split(string s, string sep) {
+string[] string_split(string s, string sep) ensures len(sep) == 0 || len(result) >= 1 {
     string[] out = [];
     fixed n = len(s);
     fixed m = len(sep);

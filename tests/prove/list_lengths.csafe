@@ -1,0 +1,38 @@
+// Lengths the library keeps: `sorted`, `reversed`, `sort` and `reverse` keep a list's
+// length, and `split` with a separator gives at least one part.
+
+int first_sorted(int[] xs) requires len(xs) > 0 {
+    return sorted(xs)[0];                       // proved
+}
+
+int first_reversed(int[] xs) requires len(xs) > 0 {
+    return reversed(xs)[0];                     // proved
+}
+
+int sorted_in_place(int[] xs) requires len(xs) > 2 {
+    int[] ys = xs;
+    ys.sort();
+    ys.reverse();
+    return ys[2];                               // proved
+}
+
+string a_key(map[string, int] m) requires len(m) > 0 {
+    return m.keys()[0];                         // checked: not shown to have one key for each
+}
+
+string first_part(string s) {
+    return s.split(",")[0];                     // proved
+}
+
+int emptied(int[] xs) requires len(xs) > 0 {
+    int[] ys = xs;
+    ys.sort();
+    ys.clear();
+    return ys[0];                               // checked: cleared
+}
+
+int divided(int x, int d) requires d < 0 {
+    return x / d;                               // checked: -1 is a divisor that overflows
+}
+
+void main() {}

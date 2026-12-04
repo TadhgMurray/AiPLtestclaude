@@ -157,6 +157,7 @@ static bool fm_unsat(LinVec *w) {
 typedef struct FactNode { Lin l; struct FactNode *next; int depth; } FactNode;
 typedef struct { CVar *root; int nf; int f[3]; } Key;
 typedef struct { Key key; Lin val; bool is_len; bool heap; } Bind;
+#define ASCII_F (-4)       // a key's last part: "the text here is ASCII" (see is_ascii)
 // What is known only once an optional is known to hold a value (or to hold none):
 // "if sym >= 1 then l >= 0" (`when_has`), or "if sym <= 0 then l >= 0".
 typedef struct CondNode { int sym; bool when_has; Lin l; struct CondNode *next; } CondNode;
@@ -165,6 +166,15 @@ typedef struct { bool has; Lin lin; } Val;
 // one element is worked out where that element is read (see quant_learn).
 #define QVARS 8
 typedef struct QuantNode { CExpr *q; Val lo, hi; CVar *vars[QVARS]; int nvars; struct QuantNode *next; } QuantNode;
+// A key the map at the place `map` is known to hold (reading a missing key stops, SPEC 4.5):
+// MEM_LIT  the constant `lit` written in the program (`"ada"`, `(0, 0)`);
+// MEM_VAR  the value the local variable `var` holds now;
+// MEM_ELEMS every element of the list the local variable `var` holds now;
+// MEM_SUB  every key of the map the local variable `var` holds now (one map is a copy of the other).
+// An entry goes when the map may lose a key (anything but adding one: `m[k] = v` keeps it),
+// and when `var` may change in any way.
+enum { MEM_LIT, MEM_VAR, MEM_ELEMS, MEM_SUB };
+typedef struct { Key map; bool heap; int kind; CExpr *lit; CVar *var; } Mem;
 typedef struct {
     FactNode *facts;       // each: l >= 0
     FactNode *diseq;       // each: l != 0
@@ -172,6 +182,8 @@ typedef struct {
     QuantNode *quants;     // the same
     Bind *env;
     int nenv, capenv;
+    Mem *mem;
+    int nmem, capmem;
     bool dead;             // this point cannot be reached
 } State;
 
@@ -185,6 +197,9 @@ static State st_copy(const State *s) {
     r.capenv = s->nenv + 8;
     r.env = xalloc(sizeof(Bind) * (size_t)r.capenv);
     if (s->nenv) memcpy(r.env, s->env, sizeof(Bind) * (size_t)s->nenv);
+    r.capmem = s->nmem + 4;
+    r.mem = xalloc(sizeof(Mem) * (size_t)r.capmem);
+    if (s->nmem) memcpy(r.mem, s->mem, sizeof(Mem) * (size_t)s->nmem);
     return r;
 }
 static void add_fact(State *st, Lin l) {
@@ -242,21 +257,32 @@ static void bind_set(State *st, const Key *k, Lin val, bool is_len, bool heap) {
     b->is_len = is_len;
     b->heap = heap;
 }
+// Drops the keys known of maps for which `drop` says so.
+#define MEM_FILTER(st, drop) do { int m_ = 0; for (int i_ = 0; i_ < (st)->nmem; i_++) { Mem *x = &(st)->mem[i_]; if (!(drop)) (st)->mem[m_++] = *x; } (st)->nmem = m_; } while (0)
 static void forget_under(State *st, const Key *prefix) {
     int m = 0;
     for (int i = 0; i < st->nenv; i++) if (!key_under(&st->env[i].key, prefix)) st->env[m++] = st->env[i];
     st->nenv = m;
+    MEM_FILTER(st, key_under(&x->map, prefix) || x->var == prefix->root);
 }
 static void forget_root(State *st, CVar *root) {
     int m = 0;
     for (int i = 0; i < st->nenv; i++) if (st->env[i].key.root != root) st->env[m++] = st->env[i];
     st->nenv = m;
+    MEM_FILTER(st, x->map.root == root || x->var == root);
+}
+static bool mem_same(const Mem *a, const Mem *b);
+static void mem_add(State *st, const Key *map, bool heap, int kind, CExpr *lit, CVar *var, int depth);
+// The variable may have changed in any way, also only in an element: what is known through it goes.
+static void mem_var_changed(State *st, CVar *v) {
+    if (v) MEM_FILTER(st, x->var == v);
 }
 // Anything reachable through an object may have been changed by code we did not follow.
 static void clobber_heap(State *st) {
     int m = 0;
     for (int i = 0; i < st->nenv; i++) if (!st->env[i].heap) st->env[m++] = st->env[i];
     st->nenv = m;
+    MEM_FILTER(st, x->heap);
 }
 
 // Does this path go through field `idx` of an object that could be of class `cls`?
@@ -265,7 +291,7 @@ static bool key_mentions_field(const Key *k, Type *cls, int idx) {
     for (int i = 0; i < k->nf; i++) {
         int f = k->f[i];
         if (!t) return true;
-        if (f == -3) continue;      // "holds a value": not a field
+        if (f == -3 || f == ASCII_F) continue;      // "holds a value", "is ASCII": not a field
         if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
         while (t->kind == TY_OPT) t = t->elem;
         if (f >= 1000) {
@@ -282,6 +308,15 @@ static bool key_mentions_field(const Key *k, Type *cls, int idx) {
     return false;
 }
 
+// Field `idx` of objects that could be of class `cls` may have been written: what is known through it goes.
+static void forget_field(State *st, Type *cls, int idx) {
+    int m = 0;
+    for (int i = 0; i < st->nenv; i++)
+        if (!(st->env[i].heap && key_mentions_field(&st->env[i].key, cls, idx))) st->env[m++] = st->env[i];
+    st->nenv = m;
+    MEM_FILTER(st, x->heap && key_mentions_field(&x->map, cls, idx));
+}
+
 // A place reached through an object was changed. Other names for the same object now
 // read differently, but only in that field: fields of other names, and other classes,
 // are as they were.
@@ -290,10 +325,7 @@ static void clobber_written(State *st, CExpr *place) {
         switch (q->kind) {
         case CE_FIELD:
             if (q->a->type->kind == TY_CLASS) {
-                int m = 0;
-                for (int i = 0; i < st->nenv; i++)
-                    if (!(st->env[i].heap && key_mentions_field(&st->env[i].key, q->a->type, q->index))) st->env[m++] = st->env[i];
-                st->nenv = m;
+                forget_field(st, q->a->type, q->index);
                 return;
             }
             q = q->a;
@@ -755,6 +787,10 @@ static void join_node(State *out, State *a, State *b) {
         bind_set(&r, &ba->key, lin_sym(s), ba->is_len, ba->heap || bb->heap);
     }
     int ndiff_keys = ndiff;
+    // keys of maps: those known on both ways
+    for (int i = 0; i < a->nmem; i++)
+        for (int j = 0; j < b->nmem; j++)
+            if (mem_same(&a->mem[i], &b->mem[j])) { mem_add(&r, &a->mem[i].map, a->mem[i].heap, a->mem[i].kind, a->mem[i].lit, a->mem[i].var, 3); break; }
     // facts: everything from before the split, plus whatever each side learned that the other also guarantees
     FactNode *ct = common_tail(a->facts, b->facts);
     r.facts = ct;
@@ -956,7 +992,7 @@ static const char *sym_text(State *st, int sym) {
     for (int i = 0; i < b->key.nf; i++) {
         int f = b->key.f[i];
         if (!t) return NULL;
-        if (f == -3) return NULL;   // "holds a value": a number the source has no name for
+        if (f == -3 || f == ASCII_F) return NULL;   // "holds a value", "is ASCII": a number the source has no name for
         if (f == -2) { if (t->kind == TY_OPT) t = t->elem; continue; }
         while (t->kind == TY_OPT) t = t->elem;
         if (f >= 1000) {
@@ -2072,14 +2108,282 @@ static void forget_receiver(State *st, CExpr *arg, Func *f) {
     }
 }
 
+// ---- texts known to hold only ASCII characters
+
+// Every byte of such a text is below 128, so a character starts at each of its positions and no
+// slice of it splits one (SPEC 4.3). Known as the number 1 under the text's place with ASCII_F
+// added: the entry goes, like any other, whenever the place may change, and a loop keeps it only
+// when each pass that starts with it ends with it.
+static bool ascii_key(CExpr *x, Key *k, bool *heap) {
+    if (!key_of(x, k, heap) || k->nf >= 3) return false;
+    k->f[k->nf++] = ASCII_F;
+    return true;
+}
+static bool ascii_bytes(const char *s, int n) {
+    for (int i = 0; i < n; i++) if ((unsigned char)s[i] >= 128) return false;
+    return true;
+}
+// Is the text `e` known to be ASCII? Only for an expression that changes nothing it reads.
+static bool is_ascii_node(State *st, CExpr *e, int depth);
+static bool is_ascii(State *st, CExpr *e) {
+    return e && type_strip(e->type)->kind == TY_STRING && !(expr_effects(e) & (EFF_LOCAL | EFF_HEAP)) && is_ascii_node(st, e, 0);
+}
+static bool is_ascii_node(State *st, CExpr *e, int depth) {
+    if (depth > 12) return false;
+    switch (e->kind) {
+    case CE_STR: return ascii_bytes(e->sval, e->slen);
+    case CE_VAR:
+        if (e->var->is_global) {
+            // a `fixed` global's starting value never changes
+            CExpr *g = e->var->ginit;
+            return e->var->is_fixed && !e->var->mutated && g && g->kind == CE_STR && ascii_bytes(g->sval, g->slen);
+        }
+        /* fall through */
+    case CE_FIELD: case CE_TUPLE_GET: case CE_OPT_GET: {
+        Key k;
+        bool heap = false;
+        if (!ascii_key(e, &k, &heap)) return false;
+        Bind *b = bind_find(st, &k);
+        return b && ent_ge_c(st, &b->val, 1);
+    }
+    case CE_INTR:
+        return e->op == I_STR_CONCAT && is_ascii_node(st, e->args[0], depth + 1) && is_ascii_node(st, e->args[1], depth + 1);
+    case CE_SLICE:
+        return is_ascii_node(st, e->a, depth + 1);
+    case CE_COND:
+        return is_ascii_node(st, e->b, depth + 1) && is_ascii_node(st, e->c, depth + 1);
+    case CE_STRBUILD:
+        // the text of a whole number (also in hexadecimal, or padded with spaces), of a number
+        // with a point, of `true` and `false` is ASCII
+        for (int i = 0; i < e->nargs; i++) {
+            CExpr *a = e->args[i];
+            Type *t = type_strip(a->type);
+            if (t->kind == TY_STRING) { if (!is_ascii_node(st, a, depth + 1)) return false; }
+            else if (!(type_is_int(t) || type_is_float(t) || t->kind == TY_BOOL)) return false;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+// The place `k` has just been given a text that was known to be ASCII.
+static void ascii_set(State *st, const Key *k, bool heap) {
+    if (k->nf >= 3) return;
+    Key a = *k;
+    a.f[a.nf++] = ASCII_F;
+    bind_set(st, &a, lin_const(1), false, heap);
+}
+
+// ---- keys a map is known to hold
+
+// The local variable whose value a place is part of, through a `for ref` name to what it stands for.
+static CVar *place_owner(CExpr *p) {
+    bool heap = false;
+    CVar *v = place_root_var(p, &heap);
+    for (int d = 0; v && v->alias && d < 8; d++) v = place_root_var(v->alias, &heap);
+    return v;
+}
+// A variable of this function that only an assignment, a `ref` or a declaration can change.
+static bool mem_local(CVar *v) {
+    return v && !v->is_global && !v->alias && !v->is_ref && !v->is_this && !v->par_written && !v->is_field_proxy;
+}
+// A value with no part that can be changed in place (no list, map or object in it): a variable
+// of such a type changes only by being given a new value.
+static bool mem_plain(Type *t) {
+    t = type_strip(t);
+    if (int_like(t) || t->kind == TY_BOOL || t->kind == TY_STRING) return true;
+    if (t->kind != TY_TUPLE) return false;
+    for (int i = 0; i < t->nargs; i++) if (!mem_plain(t->args[i])) return false;
+    return true;
+}
+// A key written out as a constant: equal constants are equal keys.
+static bool mem_lit(CExpr *e) {
+    switch (e->kind) {
+    case CE_INT: case CE_STR: case CE_BOOL: return true;
+    case CE_UNOP: return e->op == OP_NEG && e->a->kind == CE_INT;
+    case CE_ENUM: case CE_TUPLE: case CE_LIST: case CE_ARRAY:
+        for (int i = 0; i < e->nargs; i++) if (!e->args[i] || !mem_lit(e->args[i])) return false;
+        return true;
+    default: return false;
+    }
+}
+static bool mem_lit_same(CExpr *a, CExpr *b) {
+    if (a->kind != b->kind || type_strip(a->type) != type_strip(b->type) || a->ival != b->ival || a->op != b->op ||
+        a->index != b->index || a->nargs != b->nargs) return false;
+    if (a->kind == CE_STR && (a->slen != b->slen || memcmp(a->sval, b->sval, (size_t)a->slen) != 0)) return false;
+    if (a->kind == CE_UNOP && !mem_lit_same(a->a, b->a)) return false;
+    for (int i = 0; i < a->nargs; i++) if (!mem_lit_same(a->args[i], b->args[i])) return false;
+    return true;
+}
+static bool mem_same(const Mem *a, const Mem *b) {
+    return a->kind == b->kind && a->heap == b->heap && key_same(&a->map, &b->map) && a->var == b->var &&
+           (a->kind != MEM_LIT || mem_lit_same(a->lit, b->lit));
+}
+// The key `k` as the entries name it: a constant, or a variable of plain type.
+static bool mem_desc(CExpr *k, int *kind, CExpr **lit, CVar **var) {
+    *lit = NULL;
+    *var = NULL;
+    if (mem_lit(k)) { *kind = MEM_LIT; *lit = k; return true; }
+    if (k->kind == CE_VAR && mem_local(k->var) && mem_plain(k->var->type)) { *kind = MEM_VAR; *var = k->var; return true; }
+    return false;
+}
+#define MEM_MAX 48
+// The map at `map` holds this key (or these keys). A map known to hold all of its keys holds them too.
+static void mem_add(State *st, const Key *map, bool heap, int kind, CExpr *lit, CVar *var, int depth) {
+    Mem x = { *map, heap, kind, lit, var };
+    for (int i = 0; i < st->nmem; i++) if (mem_same(&st->mem[i], &x)) return;
+    if (st->nmem >= MEM_MAX) return;
+    if (st->nmem == st->capmem) {
+        int nc = st->capmem ? st->capmem * 2 : 8;
+        Mem *nm = xalloc(sizeof(Mem) * (size_t)nc);
+        if (st->nmem) memcpy(nm, st->mem, sizeof(Mem) * (size_t)st->nmem);
+        st->mem = nm;
+        st->capmem = nc;
+    }
+    st->mem[st->nmem++] = x;
+    if (depth >= 3 || heap || map->nf) return;
+    int n = st->nmem;
+    for (int i = 0; i < n; i++)
+        if (st->mem[i].kind == MEM_SUB && st->mem[i].var == map->root) { Mem s = st->mem[i]; mem_add(st, &s.map, s.heap, kind, lit, var, depth + 1); }
+}
+static bool mem_find(State *st, const Key *map, int kind, CExpr *lit, CVar *var) {
+    for (int i = 0; i < st->nmem; i++) {
+        Mem *x = &st->mem[i];
+        if (x->kind == kind && x->var == var && key_same(&x->map, map) && (kind != MEM_LIT || mem_lit_same(x->lit, lit))) return true;
+    }
+    return false;
+}
+// Is the key `k` known to be in the map `m`?
+static bool mem_has(State *st, CExpr *m, CExpr *k) {
+    Key mk;
+    bool heap = false;
+    int kind;
+    CExpr *lit;
+    CVar *var;
+    if (st->dead) return true;
+    if (!key_of(m, &mk, &heap)) return false;
+    if (mem_desc(k, &kind, &lit, &var) && mem_find(st, &mk, kind, lit, var)) return true;
+    // an element of a list whose elements are all keys of the map
+    return k->kind == CE_INDEX && k->a->kind == CE_VAR && mem_find(st, &mk, MEM_ELEMS, NULL, k->a->var);
+}
+// The maps that hold every element of the list `e` as a key (only maps that no call can change
+// while `e` is worked out, unless `top`): the keys of a map, sorted or reversed, a slice of such a
+// list, a variable known to hold one, constants each known to be a key.
+typedef struct { Key map; bool heap; } MemMap;
+static int mem_lists(State *st, CExpr *e, bool top, MemMap *out, int max) {
+    int n = 0;
+    switch (e->kind) {
+    case CE_VAR:
+        for (int i = 0; i < st->nmem && n < max; i++)
+            if (st->mem[i].kind == MEM_ELEMS && st->mem[i].var == e->var) out[n++] = (MemMap){ st->mem[i].map, st->mem[i].heap };
+        return n;
+    case CE_SLICE:
+        return mem_lists(st, e->a, top, out, max);
+    case CE_CALL: {
+        Func *f = e->fn;
+        if (!f || !f->module || !f->module->is_lib || e->nargs != 1) return 0;
+        if (strcmp(f->name, "sorted") == 0 || strcmp(f->name, "reversed") == 0) return mem_lists(st, e->args[0], false, out, max);
+        if (strcmp(f->name, "map_keys") != 0 || e->args[0]->type->kind != TY_MAP) return 0;
+        bool heap = false;
+        if (!key_of(e->args[0], &out[0].map, &heap) || (heap && !top)) return 0;
+        out[0].heap = heap;
+        return 1;
+    }
+    case CE_LIST:
+        if (e->nargs == 0 || !mem_lit(e->args[0])) return 0;
+        for (int i = 0; i < st->nmem && n < max; i++) {
+            Mem *x = &st->mem[i];
+            if (x->kind != MEM_LIT || !mem_lit_same(x->lit, e->args[0])) continue;
+            bool all = true;
+            for (int j = 1; j < e->nargs && all; j++) all = mem_lit(e->args[j]) && mem_find(st, &x->map, MEM_LIT, e->args[j], NULL);
+            if (all) out[n++] = (MemMap){ x->map, x->heap };
+        }
+        return n;
+    default:
+        return 0;
+    }
+}
+// What a place learns from the value `e` it is about to be given: worked out before the place
+// changes (`e` may read it), recorded after (mem_made).
+typedef struct { int n; Mem m[MEM_MAX]; } MemNew;
+static void mem_plan(State *st, CExpr *e, const Key *k, bool heap, MemNew *out) {
+    out->n = 0;
+    if (!e) return;
+    Type *t = type_strip(e->type);
+    CVar *v = (k->nf == 0 && !heap && mem_local(k->root)) ? k->root : NULL;     // a variable that is given the value
+    if (e->kind == CE_MAP && t->kind == TY_MAP) {
+        // a map written out: its constant keys
+        for (int i = 0; i + 1 < e->nargs && out->n < MEM_MAX; i += 2)
+            if (mem_lit(e->args[i])) out->m[out->n++] = (Mem){ *k, heap, MEM_LIT, e->args[i], NULL };
+        return;
+    }
+    if (t->kind == TY_MAP && e->kind == CE_VAR) {
+        // a copy of another map: it holds what that one is known to hold, and (until either changes) only keys that one holds
+        Key from;
+        bool fheap = false;
+        if (!key_of(e, &from, &fheap)) return;
+        for (int i = 0; i < st->nmem && out->n < MEM_MAX; i++) {
+            Mem *x = &st->mem[i];
+            if (key_same(&x->map, &from) && x->heap == fheap) { out->m[out->n] = *x; out->m[out->n].map = *k; out->m[out->n].heap = heap; out->n++; }
+        }
+        if (v && out->n < MEM_MAX) out->m[out->n++] = (Mem){ from, fheap, MEM_SUB, NULL, v };
+        // and (until that one changes, or this one loses a key) every key that one holds
+        if (!fheap && from.nf == 0 && mem_local(from.root) && from.root != k->root && out->n < MEM_MAX)
+            out->m[out->n++] = (Mem){ *k, heap, MEM_SUB, NULL, from.root };
+        return;
+    }
+    if (!v) return;
+    if (t->kind == TY_LIST) {
+        MemMap ms[8];
+        int n = mem_lists(st, e, true, ms, 8);
+        for (int i = 0; i < n && out->n < MEM_MAX; i++) out->m[out->n++] = (Mem){ ms[i].map, ms[i].heap, MEM_ELEMS, NULL, v };
+        return;
+    }
+    if (!mem_plain(v->type)) return;
+    if (e->kind == CE_INTR && e->op == I_MAP_KEY_AT && e->args[0]->type->kind == TY_MAP) {
+        // the key in a slot of the map a `for` loop goes through (only slots that hold one are read)
+        Key from;
+        bool fheap = false;
+        if (key_of(e->args[0], &from, &fheap)) out->m[out->n++] = (Mem){ from, fheap, MEM_VAR, NULL, v };
+        return;
+    }
+    if (e->kind == CE_INDEX && e->a->kind == CE_VAR) {
+        // an element of a list whose elements are all keys
+        for (int i = 0; i < st->nmem && out->n < MEM_MAX; i++)
+            if (st->mem[i].kind == MEM_ELEMS && st->mem[i].var == e->a->var) out->m[out->n++] = (Mem){ st->mem[i].map, st->mem[i].heap, MEM_VAR, NULL, v };
+        return;
+    }
+    if (e->kind == CE_VAR) {
+        // a copy of a variable known to be a key
+        for (int i = 0; i < st->nmem && out->n < MEM_MAX; i++)
+            if (st->mem[i].kind == MEM_VAR && st->mem[i].var == e->var) out->m[out->n++] = (Mem){ st->mem[i].map, st->mem[i].heap, MEM_VAR, NULL, v };
+    }
+}
+static void mem_made(State *st, const MemNew *nw) {
+    for (int i = 0; i < nw->n; i++) mem_add(st, &nw->m[i].map, nw->m[i].heap, nw->m[i].kind, nw->m[i].lit, nw->m[i].var, 0);
+}
+// `m[k] = v`, or a change through `m[k]`, has run: the map holds k, and has lost no key.
+static void mem_store(State *st, CExpr *m, CExpr *k) {
+    Key mk;
+    bool heap = false;
+    int kind;
+    CExpr *lit;
+    CVar *var;
+    if (m->type->kind == TY_MAP && key_of(m, &mk, &heap) && mem_desc(k, &kind, &lit, &var)) mem_add(st, &mk, heap, kind, lit, var, 0);
+}
+
 static void set_place(State *st, CExpr *place, Val v) {
     // the place has just been given a new value (or, for a list, a new length)
     Key k;
     bool heap = false;
     bool has_key = key_of(place, &k, &heap);
     bool through = false;
+    mem_var_changed(st, place_owner(place));
     place_root_var(place, &through);
     if (through) clobber_written(st, place);
+    // a value written through `m[k]` (an operation on it, `ref m[k]`) is in the map: a missing key
+    // gets the empty value first. Not behind an object, which a call may have changed again since.
+    if (place->kind == CE_MAP_GET && place->empty && !through) mem_store(st, place->a, place->b);
     if (!has_key) return;
     forget_under(st, &k);
     Type *t = place->type;
@@ -2463,12 +2767,7 @@ static Val ev_call(State *st, CExpr *e) {
     bool clobbered = call_changes_objects(e);
     if (clobbered) {
         if (call_is_direct(e) && !f->heap_any && f->nheap) {
-            for (int k = 0; k < f->nheap; k++) {
-                int m = 0;
-                for (int i = 0; i < st->nenv; i++)
-                    if (!(st->env[i].heap && key_mentions_field(&st->env[i].key, f->heap_cls[k], f->heap_fidx[k]))) st->env[m++] = st->env[i];
-                st->nenv = m;
-            }
+            for (int k = 0; k < f->nheap; k++) forget_field(st, f->heap_cls[k], f->heap_fidx[k]);
         } else clobber_heap(st);
     }
     for (int i = 0; i < n; i++) {
@@ -2476,7 +2775,16 @@ static Val ev_call(State *st, CExpr *e) {
         bool recv = i == 0 && off && f->owner && f->owner->kind == TY_STRUCT && f->mutates_this;
         if (!is_ref && !recv) continue;
         if (recv && !is_ref) { forget_receiver(st, e->args[i], f); continue; }      // only the parts the method may change
+        // the library's sorts and `reverse` only change the order of the elements: a list whose
+        // elements are all keys of a map stays one (of a map no call can change)
+        bool perm = is_ref && f->module && f->module->is_lib && e->args[i]->kind == CE_VAR &&
+                    (strcmp(f->name, "list_sort") == 0 || strcmp(f->name, "list_sort_by") == 0 || strcmp(f->name, "list_reverse") == 0);
+        MemNew keep;
+        keep.n = 0;
+        for (int q = 0; perm && q < st->nmem; q++)
+            if (st->mem[q].kind == MEM_ELEMS && st->mem[q].var == e->args[i]->var && !st->mem[q].heap) keep.m[keep.n++] = st->mem[q];
         set_place(st, e->args[i], is_ref ? post[i] : NOVAL);
+        mem_made(st, &keep);
     }
     // What the `ensures` said about the fields of an object or struct the callee could change
     // (`ensures count == old(count) + 1`) is said about the caller's own name for it. Sound: the
@@ -2597,7 +2905,12 @@ static Val ev_intr(State *st, CExpr *e) {
         r = fresh_val(st, t_int);
         { Lin lo = r.lin; lo.c -= 1; add_fact(st, lo); Lin hi; lin_scale(&hi, &r.lin, -1); hi.c += 4; add_fact(st, hi); }
         return r;
-    case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD:
+    case I_MAP_SET: case I_SET_ADD:
+        // a key is added: as for `m[k] = v`
+        mem_var_changed(st, place_owner(a[0]));
+        if (e->op == I_MAP_SET) mem_store(st, a[0], a[1]);
+        return NOVAL;
+    case I_MAP_REMOVE: case I_MAP_CLEAR:
         set_place(st, a[0], NOVAL);
         return NOVAL;
     case I_MAP_CAP:
@@ -2914,7 +3227,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         ev(st, e->a, true);
         ev(st, e->b, true);
         // a change through `m[k]` adds a missing key (SPEC 4.5): only a read needs the key
-        if (e->checked && !e->empty) oblige(e, false, "map key", "cannot show that the key is in the map");
+        if (e->checked && !e->empty) oblige(e, e->a->type->kind == TY_MAP && mem_has(st, e->a, e->b), "map key", "cannot show that the key is in the map");
         return fresh_val(st, t);
     case CE_UNOP: {
         Val a = ev(st, e->a, true);
@@ -3034,11 +3347,15 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         Val l = ev(st, e->a, true);
         Val lo = e->b ? ev(st, e->b, true) : (Val){ true, lin_const(0) };
         Val hi = e->c ? ev(st, e->c, true) : l;
-        bool ok = Z3_TRY(e->checked && e->a->type->kind != TY_STRING && !recording_off,
+        bool ok = Z3_TRY(e->checked && !recording_off,
                          l.has && lo.has && hi.has && ent_ge_c(st, &lo.lin, 0) && ent_ge(st, &hi.lin, &lo.lin, 0) && ent_ge(st, &l.lin, &hi.lin, 0));
         if (e->checked) {
-            // a string slice must also fall between characters, which is not tracked
-            if (e->a->type->kind == TY_STRING) oblige(e, false, "slice", "cannot show that the slice falls between characters");
+            // a string slice must also fall between characters: it does in a text of ASCII characters
+            // (the text is read before the bounds are worked out, so they must change nothing)
+            if (e->a->type->kind == TY_STRING) {
+                bool quiet = !((expr_effects(e->b) | expr_effects(e->c)) & (EFF_LOCAL | EFF_HEAP));
+                oblige(e, ok && quiet && is_ascii(st, e->a), "slice", "cannot show that the slice falls between characters");
+            }
             else oblige(e, ok, "slice", "cannot show that the slice is inside the list");
         }
         Val r = NOVAL;
@@ -3144,6 +3461,10 @@ static void assume_node(State *st, CExpr *c, bool truth) {
             for (CondNode *x = st->conds; x; x = x->next) if (x->sym == h.sym[0] && x->when_has == truth) add_fact(st, x->l);
         return;
     }
+    case CE_INTR:
+        // `k in m`, `m.contains(k)`
+        if (c->op == I_MAP_HAS && truth) mem_store(st, c->args[0], c->args[1]);
+        return;
     case CE_BLOCK:
         if (c->index == QUANT_ALL && truth && c->nargs == 3) { quant_known(st, c); return; }
         if (c->index == QUANT_ALL || c->index == QUANT_ANY) return;
@@ -3261,18 +3582,28 @@ static bool prove_not_quiet(State *st, CExpr *c) {
 
 // ---------------------------------------------------------------- loops
 
-typedef struct { VarVec roots; bool clobber; } ModSet;
+// What a loop may change: the variables given new values (`roots`), or changed only in an element
+// or by a key added (`elems`: no value the prover follows changes, see CS_ASSIGN), and whether
+// anything reached through an object may change (`clobber`).
+typedef struct { VarVec roots, elems; bool clobber; } ModSet;
 
 static void mod_root(ModSet *m, CVar *v) {
     if (!v) return;
     for (int i = 0; i < m->roots.len; i++) if (m->roots.data[i] == v) return;
     vec_push(m->roots, v);
 }
+static void elem_place(ModSet *m, CExpr *p) {
+    CVar *v = place_owner(p);
+    if (!v) return;
+    for (int i = 0; i < m->elems.len; i++) if (m->elems.data[i] == v) return;
+    vec_push(m->elems, v);
+}
 static void mod_place(ModSet *m, CExpr *p) {
     bool heap = false;
     CVar *r = place_root_var(p, &heap);
     if (heap) m->clobber = true;
     mod_root(m, r);
+    if (r && r->alias) elem_place(m, p);      // a `for ref` name: an element of what it stands for
 }
 static void mods_stmts(CStmt **ss, int n, ModSet *m);
 static void mods_expr(CExpr *e, ModSet *m) {
@@ -3293,8 +3624,11 @@ static void mods_expr(CExpr *e, ModSet *m) {
         break;
     case CE_INTR:
         switch ((Intr)e->op) {
+        case I_MAP_SET: case I_SET_ADD:
+            elem_place(m, e->args[0]);
+            break;
         case I_LIST_PUSH: case I_LIST_POP: case I_LIST_INSERT: case I_LIST_REMOVE_AT: case I_LIST_CLEAR:
-        case I_MAP_SET: case I_MAP_REMOVE: case I_MAP_CLEAR: case I_SET_ADD: case I_LIST_EXTEND: case I_LIST_UNIQUE:
+        case I_MAP_REMOVE: case I_MAP_CLEAR: case I_LIST_EXTEND: case I_LIST_UNIQUE:
             mod_place(m, e->args[0]);
             break;
         case I_PAR_FOR: case I_PAR_RUN: case I_STREAM_NEXT: case I_PY_ATTEMPT:
@@ -3321,7 +3655,10 @@ static void mods_stmts(CStmt **ss, int n, ModSet *m) {
     for (int i = 0; i < n; i++) {
         CStmt *s = ss[i];
         if (s->kind == CS_LET) mod_root(m, s->var);
-        if (s->kind == CS_ASSIGN) mod_place(m, s->target);
+        if (s->kind == CS_ASSIGN) {
+            if (s->target->kind == CE_INDEX || s->target->kind == CE_MAP_GET) elem_place(m, s->target);
+            else mod_place(m, s->target);
+        }
         if (s->kind == CS_YIELD) m->clobber = true;            // other code runs before the generator continues
         if (s->kind == CS_LOCK) mod_root(m, s->var);           // whatever the last holder left in the Mutex
         mods_expr(s->e, m);
@@ -3335,6 +3672,12 @@ static void mods_stmts(CStmt **ss, int n, ModSet *m) {
 static bool in_mods(ModSet *m, Bind *b) {
     if (b->heap && m->clobber) return true;
     for (int i = 0; i < m->roots.len; i++) if (m->roots.data[i] == b->key.root) return true;
+    return false;
+}
+static bool mem_in_mods(ModSet *m, Mem *x) {
+    if (x->heap && m->clobber) return true;
+    for (int i = 0; i < m->roots.len; i++) if (m->roots.data[i] == x->map.root || m->roots.data[i] == x->var) return true;
+    for (int i = 0; x->var && i < m->elems.len; i++) if (m->elems.data[i] == x->var) return true;
     return false;
 }
 
@@ -3355,6 +3698,75 @@ static bool lin_subst_heads(Lin *out, const Lin *c, MK *mks, int nmk, State *bac
     }
     *out = r;
     return true;
+}
+
+// How much a changing value moves in one pass, read off the state at the end of a pass
+// (`back`): a fixed number, or a range of small numbers.
+typedef struct { bool lo_ok, hi_ok; i128 lo, hi; } Step;
+#define STEP_MAX 64
+static Step pass_step(State *back, const Lin *d) {
+    Step r = { false, false, 0, 0 };
+    if (d->n == 0) { r.lo_ok = r.hi_ok = true; r.lo = r.hi = d->c; return r; }
+    const_bounds(back, d, &r.lo_ok, &r.lo, &r.hi_ok, &r.hi);
+    // or, failing that, the bound that the facts give, looked for among small numbers
+    for (int side = 0; side < 2; side++) {
+        bool *ok = side ? &r.hi_ok : &r.lo_ok;
+        i128 *b = side ? &r.hi : &r.lo;
+        if (*ok) continue;
+        i128 lo = -STEP_MAX, hi = STEP_MAX;
+        if (side ? !ent_le_c(back, d, hi) : !ent_ge_c(back, d, lo)) continue;
+        while (lo < hi) {
+            // the tightest bound: the least hi with d <= hi, or the greatest lo with d >= lo
+            i128 mid = side ? floordiv(lo + hi, 2) : -floordiv(-(lo + hi), 2);
+            if (side ? ent_le_c(back, d, mid) : ent_ge_c(back, d, mid)) { if (side) hi = mid; else lo = mid; }
+            else if (side) lo = mid + 1; else hi = mid - 1;
+        }
+        *ok = true;
+        *b = lo;
+    }
+    return r;
+}
+// Candidates that relate values changing at different rates (SPEC 11.4): when a counter `j` moves by
+// the same number a != 0 in every pass and another value `k` by between lo and hi, then after any
+// number of passes p, `p*lo <= k - k0 <= p*hi` with p = (j - j0) / a: as `a*(k - k0)` against
+// `lo*|j - j0|` and `hi*|j - j0|`. With lo == hi that is an equation: a text that grows by 10 in
+// each pass of `for i in 0 to 50` is 500 longer at the end. Like every candidate, kept only if a
+// pass that starts with it ends with it. True if any was added.
+static bool step_candidates(State *back, MK *mks, int nmk, LinVec *cands) {
+    Step steps[16];
+    bool any = false;
+    for (int k = 0; k < nmk; k++) {
+        steps[k] = (Step){ false, false, 0, 0 };
+        Bind *b = bind_find(back, &mks[k].key);
+        Lin h = lin_sym(mks[k].head), d;
+        if (b && lin_addmul(&d, &b->val, &h, -1)) steps[k] = pass_step(back, &d);
+    }
+    int added = 0;
+    for (int j = 0; j < nmk; j++) {
+        Step *sj = &steps[j];
+        if (!sj->lo_ok || !sj->hi_ok || sj->lo != sj->hi || sj->lo == 0 || sj->lo > STEP_MAX || sj->lo < -STEP_MAX) continue;
+        i128 a = sj->lo > 0 ? sj->lo : -sj->lo, sgn = sj->lo > 0 ? 1 : -1;
+        Lin pj, hj = lin_sym(mks[j].head);       // the progress |j - j0|
+        if (!lin_addmul(&pj, &hj, &mks[j].entry, -1) || !lin_scale(&pj, &pj, sgn)) continue;
+        for (int k = 0; k < nmk && added < 24; k++) {
+            Step *sk = &steps[k];
+            if (k == j || (sk->lo_ok && sk->hi_ok && sk->lo == sk->hi && (sk->lo == 0 || k < j))) continue;
+            Lin hk = lin_sym(mks[k].head), dk, c;
+            if (!lin_addmul(&dk, &hk, &mks[k].entry, -1) || !lin_scale(&dk, &dk, a)) continue;
+            // a*(k - k0) - lo*p >= 0, and hi*p - a*(k - k0) >= 0 (each unless it is a candidate already)
+            for (int side = 0; side < 2; side++) {
+                if (side ? !sk->hi_ok : !sk->lo_ok) continue;
+                if (side ? !(lin_scale(&c, &pj, sk->hi) && lin_addmul(&c, &c, &dk, -1)) : !lin_addmul(&c, &dk, &pj, -sk->lo)) continue;
+                bool dup = false;
+                for (int q = 0; q < cands->n && !dup; q++) dup = lin_same(&cands->v[q], &c);
+                if (dup) continue;
+                lv_push(cands, c);
+                added++;
+                any = true;
+            }
+        }
+    }
+    return any;
 }
 
 static void cond_candidates(State *entry, State *head, CExpr *c, LinVec *cands) {
@@ -3435,6 +3847,7 @@ static void ex_loop(State *st, CStmt *s) {
 #define MAKE_HEAD(H) \
     State H = st_copy(st); \
     for (int i_ = 0; i_ < H.nenv; ) { if (in_mods(&ms, &H.env[i_])) { H.env[i_] = H.env[--H.nenv]; } else i_++; } \
+    MEM_FILTER(&H, mem_in_mods(&ms, x)); \
     for (int k_ = 0; k_ < nmk; k_++) { \
         Lin h_ = lin_sym(mks[k_].head); \
         bind_set(&H, &mks[k_].key, h_, mks[k_].is_len, mks[k_].heap); \
@@ -3505,6 +3918,7 @@ static void ex_loop(State *st, CStmt *s) {
             cands.n = m;
             for (int k = 0; k < cur_ninv; k++)
                 if (inv_cand[k] && !prove_quiet(&back, cur_invs[k].test->e)) { inv_cand[k] = false; settled = false; }
+            if (iter == 0 && step_candidates(&back, mks, nmk, &cands)) settled = false;
         }
     }
     recording_off--;
@@ -3556,13 +3970,19 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         Val val = s->e ? ev(st, s->e, true) : NOVAL;
         if (!v->type) return;
         Key k = { v, 0, {0} };
+        MemNew nw;
+        nw.n = 0;
+        if (!v->is_global && !v->alias) mem_plan(st, s->e, &k, false, &nw);
+        bool ascii = !v->is_global && !v->alias && is_ascii(st, s->e);
         forget_root(st, v);
         quant_forget(st, v);
         if (!s->e) return;
+        mem_made(st, &nw);
         if (int_like(v->type) || seq_like(v->type)) {
             if (!val.has) val = fresh_val(st, v->type);
             bind_set(st, &k, val.lin, seq_like(v->type), false);
         }
+        if (ascii) ascii_set(st, &k, false);
         if (s->e->type == v->type) { bind_made(st, &k, s->e, false); bind_opt(st, &k, s->e, false); }
         else if (s->e->kind == CE_STRUCT && v->type->kind == TY_STRUCT) {
             // a struct made right here: its fields hold what it was made from (a type's condition on them can then be shown)
@@ -3605,13 +4025,31 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         } else if (t->kind == CE_MAP_GET) { ev(st, t->a, true); ev(st, t->b, true); }
         else if (t->kind != CE_VAR) ev(st, t->a, true);
         if (t->kind == CE_INDEX || t->kind == CE_MAP_GET) {
-            // contents are not tracked; only note that something behind an object changed
-            bool through = false;
-            place_root_var(t, &through);
-            if (through) clobber_written(st, t);
+            // An element was changed or a key added. No value the prover follows is reached through
+            // an element, a list keeps its length and a map loses no key, so nothing else changes,
+            // also behind an object: only what is known through the variable it belongs to goes.
+            mem_var_changed(st, place_owner(t));
+            if (t->kind == CE_MAP_GET) {
+                // the key is in the map now, unless working out the value changed what `t` names
+                bool heap = false;
+                place_root_var(t, &heap);
+                int fx = expr_effects(s->e);
+                if (!(fx & EFF_LOCAL) && !(heap && (fx & EFF_HEAP))) mem_store(st, t->a, t->b);
+            }
             return;
         }
+        MemNew nw;
+        nw.n = 0;
+        Key tk;
+        bool theap = false, tkey = key_of(t, &tk, &theap), ascii = false;
+        {
+            // (what the value says of the place is kept only if working it out could not change what `t` names)
+            int fx = expr_effects(s->e);
+            if (tkey && !(fx & EFF_LOCAL) && !(theap && (fx & EFF_HEAP))) { mem_plan(st, s->e, &tk, theap, &nw); ascii = is_ascii(st, s->e); }
+        }
         set_place(st, t, val);
+        mem_made(st, &nw);
+        if (ascii) ascii_set(st, &tk, theap);
         {
             Key k;
             bool heap = false;

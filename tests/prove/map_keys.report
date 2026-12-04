@@ -1,0 +1,17 @@
+map_keys.csafe
+  literal                    2 obligations   2 proved
+  removed                    1 obligation    0 proved    1 checked  line 16: map key
+  cleared                    1 obligation    0 proved    1 checked  line 22: map key
+  asked                      2 obligations   2 proved
+  asked_other                1 obligation    0 proved    1 checked  line 32: map key
+  iterated                   5 obligations   5 proved
+  changed_in_loop            1 obligation    0 proved    1 checked  line 49: map key
+  other_cleared              2 obligations   1 proved    1 checked  line 57: map key
+  copied                     2 obligations   2 proved
+  copy_changed               2 obligations   0 proved    2 checked  line 75: map key, line 78: map key
+  named                      1 obligation    1 proved
+  key_changed                1 obligation    0 proved    1 checked  line 94: map key
+  counted                    1 obligation    1 proved
+standard library used: 25 obligations, 17 proved, 8 checked at run time
+foreign code: none
+total: 22 obligations, 14 proved, 8 checked at run time

@@ -1,0 +1,46 @@
+// A slice of text must fall between characters. Where the text is known to be ASCII (written
+// out in ASCII, or joined, sliced or formatted from ASCII text and numbers), every byte
+// starts a character, and a slice inside the text is proved.
+
+fixed string digits = "0123456789";
+
+string first_three() {
+    string s = "hello";
+    return s[0 to 3];                           // proved
+}
+
+string joined(int n) {
+    fixed s = "ab" + digits;
+    fixed t = "#{n}:" + s[2 to 5];              // proved
+    return t[0 to 2];                           // proved: at least 4 characters
+}
+
+string numbered(int n) {
+    fixed t = "#{n}";
+    return t[0 to 1];                           // checked: "" has no first character
+}
+
+string formatted(int n) {
+    fixed t = "id-#{n}";
+    if (len(t) > 3) { return t[0 to 3]; }       // proved: numbers write ASCII
+    return t;
+}
+
+string accented() {
+    string s = "héllo";
+    return s[0 to 3];                           // checked: not ASCII
+}
+
+string given(string s) {
+    if (len(s) > 2) { return s[0 to 2]; }       // checked: any text
+    return s;
+}
+
+string changed(string w) {
+    string s = "abc";
+    s = w;
+    if (len(s) > 2) { return s[0 to 2]; }       // checked: a new value
+    return s;
+}
+
+void main() {}

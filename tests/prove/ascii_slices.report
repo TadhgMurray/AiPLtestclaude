@@ -1,0 +1,10 @@
+ascii_slices.csafe
+  first_three                1 obligation    1 proved
+  joined                     2 obligations   2 proved
+  numbered                   1 obligation    0 proved    1 checked  line 20: slice
+  formatted                  1 obligation    1 proved
+  accented                   1 obligation    0 proved    1 checked  line 31: slice
+  given                      1 obligation    0 proved    1 checked  line 35: slice
+  changed                    1 obligation    0 proved    1 checked  line 42: slice
+foreign code: none
+total: 8 obligations, 4 proved, 4 checked at run time
