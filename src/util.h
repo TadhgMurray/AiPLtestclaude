@@ -37,6 +37,7 @@ char *sb_str(SB *b);                          // NUL-terminated view
 
 int src_add(const char *path, const char *text);
 const char *src_path(int file);
+void src_mark_lib(int file);
 const char *src_text(int file);
 char *read_file(const char *path);            // NULL if unreadable
 
@@ -49,6 +50,8 @@ void note_at(Loc loc, const char *fmt, ...) __attribute__((format(printf, 2, 3))
 // `first` and `last` are its first and last token.
 void span_note(Loc at, Loc first, Loc last);
 bool source_excerpt(Loc loc, const char **text, const char **mark);   // the source line of a place and the marker under it
+extern Loc (*error_place)(Loc loc);         // set by the checker: where an error goes, and what notes it gets
+void later_note(Loc loc, const char *text);  // a note given after the notes of the error being reported
 char *source_call_text(Loc loc);              // `name(...)` as written at loc, when it is on one line; else NULL
 const char *source_between(Loc a, Loc b);   // the text from `a` up to `b`, without comments (tools.c)
 _Noreturn void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

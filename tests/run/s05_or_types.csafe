@@ -25,8 +25,8 @@ int? or string maybe_number(string s) {
     return Ok(number("{k}"));
 }
 
-// generic code
-E or T swapped(T or E r) {
+// the other way round
+string or int swapped(int or string r) {
     return case (r) {
         | Ok(v) => Err(v);
         | Err(e) => Ok(e);

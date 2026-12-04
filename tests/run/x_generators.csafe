@@ -25,7 +25,7 @@ seq[int] fibs() {
     }
 }
 
-seq[T] take(seq[T] s, int n) {
+take(s, int n) {
     int i = 0;
     if (n <= 0) { return; }
     for x in s {

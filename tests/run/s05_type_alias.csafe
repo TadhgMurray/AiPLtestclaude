@@ -1,7 +1,7 @@
 // 5.6: `type Name = T;` is another name for T, the same type wherever it is used.
 type Meters = float;
 type Names = string[];
-type Grid[T] = map[(int, int), T];
+type Grid = map[(int, int), string];
 type Point = (int, int);
 
 struct Rgb { int r; int g; int b; }
@@ -18,7 +18,7 @@ float plain(float f) {
     return f + 1.0;
 }
 
-int count[T](Grid[T] g) {
+int count(g) {
     return len(g);
 }
 
@@ -32,7 +32,7 @@ void main() {
     ns.push("grace");
     fixed string[] same = ns;
     print(same);
-    Grid[string] g = {};
+    Grid g = {};
     g[(0, 0)] = "start";
     g[(2, 1)] = "end";
     print(count(g));

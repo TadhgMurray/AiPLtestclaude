@@ -1,0 +1,11 @@
+s05_body_does_not_fit_library.csafe:8:16: error: `<` cannot be used on `Point`: it has no order
+  |
+8 |     fixed ps = sorted([Point{x: 2}, Point{x: 1}]); // ERROR
+  |                ^^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  = help: a type has `<`, `>`, `<=` and `>=` by having the method `bool less(Point other)`
+lib/prelude.csafe:145:28: note: this is in `list_sort` of the library, which `sorted` calls; `sorted` is called with `Point`
+    |
+145 |                 if (src[j] < src[i]) {
+    |                     ~~~~~~~^~~~~~~~
+
+csafe: 1 error

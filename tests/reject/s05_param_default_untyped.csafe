@@ -1,0 +1,10 @@
+// Breaks 5.5: a parameter with a default value writes its type: a call that leaves it out gives
+// nothing to work the type out from.
+joined(parts, sep = ", ") { // ERROR
+    return parts.join(sep);
+}
+
+int main() {
+    print(joined(["a", "b"]));
+    return 0;
+}

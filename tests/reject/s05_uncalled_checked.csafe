@@ -1,0 +1,9 @@
+// Breaks 5.5: a function that leaves out its types and is never called is still checked as far
+// as it can be without them: a name that does not exist is an error.
+unused(xs) {
+    return [x for x in xs if x == limit]; // ERROR
+}
+
+int main() {
+    return 0;
+}

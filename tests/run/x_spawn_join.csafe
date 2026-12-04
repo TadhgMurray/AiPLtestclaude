@@ -65,7 +65,7 @@ char first(string s) {
     return '?';
 }
 
-T twice[T]((T => T) f, T x) { return f(f(x)); }
+twice(f, x) { return f(f(x)); }
 
 int add3(int x) { return x + 3; }
 

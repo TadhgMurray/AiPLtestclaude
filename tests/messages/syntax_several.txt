@@ -3,12 +3,6 @@ syntax_several.csafe:4:10: error: expected `;` after the field
 4 |     int x
   |          ^
 
-syntax_several.csafe:8:1: error: expected a type, but found `main`
-  |
-8 | main() {
-  | ^^^^
-  = help: a function starts with the type it returns, as in `void main() { ... }`
-
 syntax_several.csafe:13:17: error: expected an expression, but found `;`
    |
 13 |     int y = x * ;
@@ -75,4 +69,4 @@ syntax_several.csafe:39:15: error: expected an expression, but found `;`
 39 |     return 1 +;
    |               ^
 
-csafe: 15 errors
+csafe: 14 errors

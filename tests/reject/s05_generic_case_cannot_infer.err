@@ -1,7 +1,0 @@
-s05_generic_case_cannot_infer.csafe:8:19: error: cannot work out the type for `T` in `Leaf` from this use
-  |
-8 |     fixed empty = Leaf; // ERROR
-  |                   ^^^^
-  = help: write it out, as in `Leaf[...]`
-
-csafe: 1 error

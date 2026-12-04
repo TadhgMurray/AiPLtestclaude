@@ -45,11 +45,11 @@ void double_all(ref float[2] row) {
     for ref x in row { x *= 2.0; }
 }
 
-T[2] both(T x) {
+both(x) {
     return [x, x];
 }
 
-T last(T[3] xs) {
+last(xs) {
     return xs[2];
 }
 

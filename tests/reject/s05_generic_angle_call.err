@@ -1,7 +1,7 @@
-s05_generic_angle_call.csafe:7:20: error: type arguments are written between `[` and `]`, not `<` and `>`
+s05_generic_angle_call.csafe:7:20: error: a call does not write types: they are worked out from the arguments
   |
 7 |     fixed n = first<int>([1, 2]); // ERROR
   |                    ^
-  = help: write `first[int]`
+  = help: write `first(...)`
 
 csafe: 1 error

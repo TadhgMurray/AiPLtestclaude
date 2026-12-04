@@ -1,0 +1,8 @@
+s05_param_cannot_work_out.csafe:8:11: error: cannot work out the type of `xs` in this call of `count`
+  |
+8 |     print(count([])); // ERROR
+  |           ^^^^^~~~~
+  = note: a parameter written without its type has the type of what each call gives it
+  = help: give it a value whose type is known, as in `int[] none_yet = [];`, or write the type of `xs` where `count` is declared
+
+csafe: 1 error

@@ -1,7 +1,0 @@
-x_channel_generic_object.csafe:8:16: error: a `Channel` cannot carry `Account`
-  |
-8 |     fixed ch = Channel[T](1); // ERROR
-  |                ^^^^^^^~~~~~~
-  = note: `Account` is a class: an object stays with the thread that made it
-
-csafe: 1 error

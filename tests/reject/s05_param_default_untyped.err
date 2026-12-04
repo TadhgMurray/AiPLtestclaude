@@ -1,0 +1,7 @@
+s05_param_default_untyped.csafe:3:15: error: a parameter with a default value writes its type, as in `string sep = ...`
+  |
+3 | joined(parts, sep = ", ") { // ERROR
+  |               ^^^
+  = note: a call that leaves it out gives nothing to work its type out from
+
+csafe: 1 error

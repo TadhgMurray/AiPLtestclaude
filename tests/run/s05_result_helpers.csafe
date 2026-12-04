@@ -9,10 +9,10 @@ int or string number(string text) {
 }
 
 // a type of the program may have a method `map`, as lists, optionals and `T or E` do
-struct Box[T] {
-    T item;
+struct Box {
+    int item;
 
-    Box[U] map((T => U) f) { return Box[U]{item: f(item)}; }
+    Box map((int => int) f) { return Box{item: f(item)}; }
 }
 
 struct Problem {
@@ -57,5 +57,5 @@ void main() {
     fixed m = {"a": 1};
     print(m.get("a").map(v => v + 1));
     print(m.get("b").ok_or(404).map_err(c => c + 1));
-    print(Box[int]{item: 3}.map(n => n * 1.5));
+    print(Box{item: 3}.map(n => n * 3 / 2));
 }

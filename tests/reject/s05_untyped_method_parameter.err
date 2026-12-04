@@ -1,0 +1,7 @@
+s05_untyped_method_parameter.csafe:4:14: error: a method writes the type of each parameter, as in `int by`
+  |
+4 |     void add(by) { // ERROR
+  |              ^^
+  = note: it may be called through a parent class, where no call says what the types are
+
+csafe: 1 error

@@ -1,0 +1,8 @@
+s05_return_cannot_work_out.csafe:4:5: error: cannot work out what `none_of` returns from this `return`, the first one
+  |
+4 |     return []; // ERROR
+  |     ^^^^^^
+  = note: the first `return` with a value says what a function without a written return type gives
+  = help: write the return type before `none_of`, or return a value whose type is known first
+
+csafe: 1 error

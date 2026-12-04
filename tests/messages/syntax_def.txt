@@ -2,6 +2,6 @@ syntax_def.csafe:2:1: error: expected a type, but found `def`
   |
 2 | def twice(x) {
   | ^^^
-  = help: a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`
+  = help: a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns
 
 csafe: 1 error

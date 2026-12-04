@@ -1,0 +1,7 @@
+s17_test_input_untyped.csafe:2:19: error: an input of a test writes its type, as in `int[] xs`
+  |
+2 | test "sizes" for (xs) { // ERROR
+  |                   ^^
+  = note: the inputs are made from their types
+
+csafe: 1 error

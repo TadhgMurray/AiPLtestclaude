@@ -1,7 +1,11 @@
-s16_sort_by_no_order.csafe:9:12: error: the type used for `K` must provide `Ordered`, but `Person` does not
+s16_sort_by_no_order.csafe:9:12: error: `<` cannot be used on `Person`: it has no order
   |
 9 |     people.sort_by(p => p); // ERROR
   |     ~~~~~~~^^^^^^^~~~~~~~~
-  = help: give `Person` the method `bool less(Person other)`
+  = help: a type has `<`, `>`, `<=` and `>=` by having the method `bool less(Person other)`
+lib/prelude.csafe:192:30: note: this is in `list_sort_by` of the library, called with `Person` and `Person`
+    |
+192 |                 if (src[j].0 < src[i].0) {
+    |                     ~~~~~~~~~^~~~~~~~~~
 
 csafe: 1 error

@@ -1,0 +1,8 @@
+// Breaks 7.9: a function declared in a block writes the types of its parameters.
+int main() {
+    int twice(x) { // ERROR
+        return x + x;
+    }
+    print(twice(2));
+    return 0;
+}

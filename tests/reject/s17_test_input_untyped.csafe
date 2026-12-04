@@ -1,0 +1,8 @@
+// Breaks 17.6: an input of a test writes its type: the inputs are made from their types.
+test "sizes" for (xs) { // ERROR
+    assert(len(xs) >= 0);
+}
+
+int main() {
+    return 0;
+}

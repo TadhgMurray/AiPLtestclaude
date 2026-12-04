@@ -1,5 +1,5 @@
-// Breaks 5.5: a call names its type arguments between `[` and `]`.
-T first(T[] xs) requires len(xs) > 0 {
+// Breaks 5.5: a call does not write types; `<` and `>` after its name get a message that says so.
+first(xs) requires len(xs) > 0 {
     return xs[0];
 }
 

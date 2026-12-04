@@ -1,7 +1,0 @@
-s05_where_not_a_placeholder.csafe:2:26: error: `U` is not a type placeholder of `larger`
-  |
-2 | T larger(T a, T b) where U: Ordered { // ERROR
-  |                          ^
-  = note: the type placeholder of `larger` is `T`
-
-csafe: 1 error

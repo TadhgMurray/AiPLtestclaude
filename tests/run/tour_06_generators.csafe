@@ -23,7 +23,7 @@ seq[int] primes() {
     }
 }
 
-seq[T] take(seq[T] s, int count) {
+take(s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
         give x;

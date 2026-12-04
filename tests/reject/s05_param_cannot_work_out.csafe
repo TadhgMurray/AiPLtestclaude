@@ -1,0 +1,10 @@
+// Breaks 5.5: a parameter without a written type takes the type of what the call gives it.
+count(xs) {
+    return len(xs);
+}
+
+int main() {
+    print(count([1, 2]));
+    print(count([])); // ERROR
+    return 0;
+}

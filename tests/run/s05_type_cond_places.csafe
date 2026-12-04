@@ -4,9 +4,9 @@ type Index = int where value >= 0;
 
 struct Cursor { Index at; string name; }
 class Reader { Index pos; int[] data; }
-struct Box[T] { T item; }
+struct Box { Index item; }
 
-T first[T](T[] xs) requires len(xs) > 0 {
+first(xs) requires len(xs) > 0 {
     return xs[0];
 }
 
@@ -55,11 +55,11 @@ void main() {
     print(from_opt(xs, 3));
     print(from_opt(xs, none));
     print(from_tuple(xs, (1, "one")));
-    // a generic keeps the type it is given: first(...) gives an Index
+    // a function that leaves out its types keeps the type it is given: first(...) gives an Index
     fixed Index[] idxs = [3, 1];
     fixed Index top = first(idxs);
     print(xs[top % len(xs)]);
-    fixed Box[Index] b = Box{item: 2};
+    fixed Box b = Box{item: 2};
     print(xs[b.item % len(xs)]);
     // a lambda's parameter and result
     fixed (Index => int) get = k => k < len(xs) ? xs[k] : 0;

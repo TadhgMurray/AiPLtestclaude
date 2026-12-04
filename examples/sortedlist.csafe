@@ -2,7 +2,7 @@
 //
 // Shows: `strict` (the compiler refuses to build unless every obligation is
 // proved), `requires`/`ensures` with `result` and `old(...)`, `decreases` for
-// recursion, generics with `Ordered`, `ref` parameters.
+// recursion, functions that leave out their types, `ref` parameters.
 //
 // Run:  csafe run examples/sortedlist.csafe
 //       csafe build --explain examples/sortedlist.csafe
@@ -11,7 +11,7 @@
 // Binary search on the half-open window [lo, hi): the first position in it where
 // `target` could go. Written as a recursion with `decreases`; the same search as
 // a loop is proved too (tests/prove/search_loop.csafe).
-strict int search(T[] xs, T target, int lo, int hi) where T: Ordered
+strict int search(xs, target, int lo, int hi)
     requires 0 <= lo <= hi <= len(xs)
     ensures lo <= result <= hi
     decreases hi - lo
@@ -23,21 +23,21 @@ strict int search(T[] xs, T target, int lo, int hi) where T: Ordered
 }
 
 // The first position where `target` could be inserted and keep the list in order.
-strict int lower_bound(T[] xs, T target) where T: Ordered
+strict int lower_bound(xs, target)
     ensures 0 <= result <= len(xs)
 {
     return search(xs, target, 0, len(xs));
 }
 
 // Where `target` is, or `none`.
-strict int? find(T[] xs, T target) where T: Ordered {
+strict int? find(xs, target) {
     fixed i = lower_bound(xs, target);
     if (i < len(xs) && xs[i] == target) { return i; }
     return none;
 }
 
 // Insert keeping the order; the list grows by exactly one.
-strict void insert_sorted(ref T[] xs, T v) where T: Ordered
+strict void insert_sorted(ref xs, v)
     ensures len(xs) == old(len(xs)) + 1
 {
     fixed i = lower_bound(xs, v);
@@ -45,7 +45,7 @@ strict void insert_sorted(ref T[] xs, T v) where T: Ordered
 }
 
 // Remove one copy of `v` if present; says whether it did.
-strict bool remove_sorted(ref T[] xs, T v) where T: Ordered
+strict bool remove_sorted(ref xs, v)
     ensures len(xs) == old(len(xs)) || len(xs) == old(len(xs)) - 1
 {
     fixed i = lower_bound(xs, v);
@@ -57,12 +57,13 @@ strict bool remove_sorted(ref T[] xs, T v) where T: Ordered
 }
 
 // The k-th smallest element (k counts from 0).
-strict T nth(T[] xs, int k) requires 0 <= k < len(xs) {
+strict nth(xs, int k)
+    requires 0 <= k < len(xs) {
     return xs[k];
 }
 
 // How many elements lie in the half-open interval [lo, hi).
-strict int count_between(T[] xs, T lo, T hi) where T: Ordered
+strict int count_between(xs, lo, hi)
     ensures 0 <= result <= len(xs)
 {
     fixed a = lower_bound(xs, lo);
@@ -92,11 +93,12 @@ strict int[] merge_from(int[] a, int[] b, int i, int j, int[] acc)
     return merge_from(a, b, i, j + 1, next);
 }
 
-strict int[] merge(int[] a, int[] b) ensures len(result) == len(a) + len(b) {
+strict int[] merge(int[] a, int[] b)
+    ensures len(result) == len(a) + len(b) {
     return merge_from(a, b, 0, 0, []);
 }
 
-bool is_sorted(T[] xs) where T: Ordered {
+bool is_sorted(xs) {
     for i in 1 to len(xs) {
         if (xs[i] < xs[i - 1]) { return false; }
     }

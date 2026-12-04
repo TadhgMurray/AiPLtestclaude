@@ -1,8 +1,8 @@
 // N-queens as a lazy `seq` of solutions, plus a few lazy sequences.
 //
 // Shows: generators (`seq[T]`, `give`), a recursive generator, lazy and
-// endless `seq`s (primes, fibonacci), generic `seq` helpers (`take`,
-// `keep`, `each`), lambdas passed to generics, comprehensions, `zip`,
+// endless `seq`s (primes, fibonacci), `seq` helpers that leave out their
+// types (`take`, `keep`, `each`), lambdas passed to them, comprehensions, `zip`,
 // `for i, x in s`, and `s.next()` for pulling one value by hand.
 //
 // Run:  csafe run examples/queens.csafe
@@ -74,20 +74,20 @@ seq[int] fibonacci() {
     }
 }
 
-seq[T] take(seq[T] s, int count) {
+take(s, int count) {
     for i, x in s {
         if (i >= count) { return; }
         give x;
     }
 }
 
-seq[T] keep(seq[T] s, (T => bool) test) {
+keep(s, test) {
     for x in s {
         if (test(x)) { give x; }
     }
 }
 
-seq[U] each[T, U](seq[T] s, (T => U) f) {
+each(s, f) {
     for x in s { give f(x); }
 }
 

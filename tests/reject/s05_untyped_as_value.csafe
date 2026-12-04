@@ -1,0 +1,11 @@
+// Breaks 5.5: a function that leaves out the types of its parameters is not a value; a lambda
+// that says the types can call it.
+twice(x) {
+    return x + x;
+}
+
+int main() {
+    fixed f = twice; // ERROR
+    print(f(2));
+    return 0;
+}

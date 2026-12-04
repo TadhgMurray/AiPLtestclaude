@@ -1,0 +1,10 @@
+// Breaks 5.5: the first `return` of a function without a written return type says what it gives,
+// so it needs a value whose type is known.
+none_of() {
+    return []; // ERROR
+}
+
+int main() {
+    fixed xs = none_of();
+    return len(xs);
+}

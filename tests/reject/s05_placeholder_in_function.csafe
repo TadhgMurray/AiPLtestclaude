@@ -1,0 +1,9 @@
+// Breaks 5.5: a function of a program has no type placeholders; it leaves the types out.
+T first(T[] xs) requires len(xs) > 0 { // ERROR
+    return xs[0];
+}
+
+int main() {
+    print(first([1, 2]));
+    return 0;
+}

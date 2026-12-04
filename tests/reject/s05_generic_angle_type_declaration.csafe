@@ -1,4 +1,4 @@
-// Breaks 5.5: the placeholders of a type are listed between `[` and `]`.
+// Breaks 5.5: a type of a program has no placeholders, between `<` and `>` or `[` and `]`.
 datatype Tree<T> { // ERROR
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)

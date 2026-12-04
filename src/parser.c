@@ -58,10 +58,10 @@ static const char *habit_help(Parser *p, bool lost) {
         { "auto", "write `var` to take the type from the value, as in `var x = 5;`" },
         { "const", "a variable that never changes is declared `fixed`, as in `fixed int x = 5;`" },
         { "final", "a variable that never changes is declared `fixed`, as in `fixed int x = 5;`" },
-        { "def", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
-        { "fn", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
-        { "func", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
-        { "function", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
+        { "def", "a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns" },
+        { "fn", "a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns" },
+        { "func", "a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns" },
+        { "function", "a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns" },
         { "and", "`and` is written `&&`" }, { "or", "`or` is written `||`" }, { "not", "`not` is written `!`" },
         { "elif", "write `else if`" }, { "elsif", "write `else if`" }, { "elseif", "write `else if`" },
         { "enum", "write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }`" },
@@ -491,12 +491,56 @@ static bool old_generics(Parser *p, bool decl) {
         // `Result<int, string>`, as Rust writes it (the last `>` may be half of a `>>`)
         const char *second = new_form(p, comma + 1, end);
         psoft(p, name->loc, "a value or an error is written `T or E`\nhelp: write `%s or %.*s`", new_form(p, lt + 1, comma), (int)strlen(second) - 1, second);
-    } else if (decl)
+    } else if (decl && !p->mod->is_lib)
+        psoft(p, p->toks[lt].loc, "a type of a program has no type placeholders\nhelp: leave out `%s` and write the types of what it holds", tok_text(p, lt, end));
+    else if (decl)
         psoft(p, p->toks[lt].loc, "the type placeholders of `%s` are listed between `[` and `]`, not `<` and `>`\nhelp: write `%s`", name->text, new_form(p, lt - 1, end));
+    else if (name->kind == T_IDENT && !p->mod->is_lib && end < p->ntoks && p->toks[end].kind == T_LPAREN)
+        psoft(p, p->toks[lt].loc, "a call does not write types: they are worked out from the arguments\nhelp: write `%s(...)`", name->text);
     else
         psoft(p, p->toks[lt].loc, "type arguments are written between `[` and `]`, not `<` and `>`\nhelp: write `%s`", new_form(p, lt - 1, end));
     p->pos = end;
     return true;
+}
+
+// Whether the tokens from `from` up to `end` name one of `names`.
+static bool names_any(Parser *p, int from, int end, const char **names, int n) {
+    for (int i = from; i < end; i++)
+        for (int k = 0; k < n; k++)
+            if (p->toks[i].kind == T_TYPENAME && p->toks[i].text == names[k]) return true;
+    return false;
+}
+
+// A function of a program declared in the earlier form, `T first<T>(T[] xs)`: says how it is
+// written now, with every type that names a placeholder left out, as in `first(xs)`. The
+// return type ends at the name (token `lt - 1`); the parameters are between `end` and `rp`.
+static void program_signature(Parser *p, Loc loc, int start, int lt, int end, int rp, const void *list) {
+    const VEC(const char *) *names = list;
+    const char **nm = (const char **)names->data;
+    int n = names->len;
+    SB sig = {0};
+    if (!names_any(p, start, lt - 1, nm, n)) { new_form_into(&sig, p, start, lt - 1); sb_putc(&sig, ' '); }
+    sb_printf(&sig, "%s(", p->toks[lt - 1].text);
+    int from = end + 1;
+    for (int i = from, depth = 0; i <= rp; i++) {
+        Tok k = p->toks[i].kind;
+        if (k == T_LPAREN || k == T_LBRACKET || k == T_LT) depth++;
+        else if ((k == T_RPAREN || k == T_RBRACKET || k == T_GT) && i < rp) depth--;
+        else if (k == T_SHR) depth -= 2;
+        if (i < rp && !(k == T_COMMA && depth == 0)) continue;
+        if (i > from) {
+            if (from > end + 1) sb_puts(&sig, ", ");
+            int eq = -1;
+            for (int j = from; j < i; j++) if (p->toks[j].kind == T_ASSIGN) { eq = j; break; }
+            int type_end = eq >= 0 ? eq - 1 : i - 1;        // the parameter's name
+            if (names_any(p, from, type_end, nm, n)) new_form_into(&sig, p, type_end, i);
+            else new_form_into(&sig, p, from, i);
+        }
+        from = i + 1;
+    }
+    sb_putc(&sig, ')');
+    psoft(p, loc, "a function of a program has no type placeholders\n"
+          "help: write `%s`: leave out the types written with them, and each call works them out", sb_str(&sig));
 }
 
 // A function declared in the earlier form, `T largest<T: Ordered>(T[] xs)`, with its list at
@@ -524,6 +568,15 @@ static void old_function_list(Parser *p, int lt) {
         else if (k == T_LBRACE || k == T_SEMI || k == T_EOF) { rp = p->ntoks; break; }
     }
     Loc loc = p->toks[lt].loc;
+    if (!p->mod->is_lib) {
+        if (p->member_rec || rp >= p->ntoks || start < 0 || start >= lt) {
+            psoft(p, loc, "a %s of a program has no type placeholders\nhelp: write the types it is used with in place of `%s`",
+                  p->member_rec ? "method" : "function", names.len ? names.data[0] : "T");
+            return;
+        }
+        program_signature(p, loc, start, lt, end, rp, &names);
+        return;
+    }
     if (rp >= p->ntoks || start < 0 || start >= lt) {       // not a whole signature: say it about the list alone
         psoft(p, loc, "the type placeholders of `%s` are listed between `[` and `]`, not `<` and `>`\nhelp: write `%s`", p->toks[lt - 1].text, new_form(p, lt - 1, end));
         return;
@@ -2214,6 +2267,30 @@ typedef VEC(Stmt *) StmtVec;
 static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only);
 static FuncDecl *new_func(Parser *p, const char *name, Loc loc, TypeExpr *ret, TypeDecl *owner);
 
+// `name(...)` followed by a body or a contract: a function written without its return type.
+static bool untyped_func_ahead(Parser *p) {
+    if (cur(p)->kind != T_IDENT || peekn(p, 1)->kind != T_LPAREN) return false;
+    // a habit from another language, such as `elif (x < 0) {`, has its own message
+    static const char *const habits[] = { "elif", "elsif", "elseif", "switch", "match", "foreach", NULL };
+    for (int h = 0; habits[h]; h++)
+        if (strcmp(cur(p)->text, habits[h]) == 0) return false;
+    int depth = 0, i = p->pos + 1;
+    bool in_default = false;    // after `=` in `name = value`, up to the next `,`
+    for (; i < p->ntoks - 1; i++) {
+        Tok k = p->toks[i].kind;
+        if (k == T_LPAREN) depth++;
+        else if (k == T_RPAREN && --depth == 0) break;
+        else if (depth == 1 && k == T_COMMA) in_default = false;
+        else if (depth == 1 && k == T_ASSIGN) in_default = true;
+        // a parameter list holds types and names; an operator says it is an expression
+        else if (depth == 1 && !in_default && ((k >= T_PLUS && k <= T_GE) || k == T_DOT || k == T_DOTDOT ||
+                 k == T_INT || k == T_FLOAT || k == T_STRING || k == T_CHAR)) return false;
+    }
+    if (i >= p->ntoks - 1) return false;
+    Tok n = p->toks[i + 1].kind;
+    return n == T_LBRACE || n == K_REQUIRES || n == K_ENSURES || n == K_DECREASES || n == K_WHERE;
+}
+
 // A function declared in a block: `int twice(int x) { return 2 * x; }`.
 static Stmt *parse_nested_func(Parser *p) {
     Loc start = loc_here(p);
@@ -2236,6 +2313,8 @@ static Stmt *parse_nested_func(Parser *p) {
 
 static void block_item(Parser *p, void *arg) {
     StmtVec *v = arg;
+    if (untyped_func_ahead(p))
+        perr(p, loc_here(p), "a function declared in a block writes its types, as in `int %s(int x) { ... }`\nnote: it is called through its value, so its types are needed where it is declared\nhelp: or declare `%s` outside the function, where the types can be left out", cur(p)->text, cur(p)->text);
     Stmt *s = misplaced_decl(p) ? parse_nested_func(p) : parse_stmt(p);
     vec_push(*v, s);
 }
@@ -2267,7 +2346,9 @@ static bool at_stmt(Parser *p) {
         if (p->toks[i].kind == T_LPAREN) depth++;
         else if (p->toks[i].kind == T_RPAREN && --depth == 0) break;
     }
-    return i >= p->ntoks - 1 || p->toks[i + 1].kind != T_LBRACE;
+    if (i >= p->ntoks - 1) return true;
+    Tok after = p->toks[i + 1].kind;
+    return after != T_LBRACE && after != K_REQUIRES && after != K_ENSURES && after != K_DECREASES && after != K_WHERE;
 }
 
 // Statements where a declaration or a member should be. Says so once and reads them as
@@ -2539,22 +2620,6 @@ static Stmt *parse_stmt(Parser *p) {
 
 // ---------------------------------------------------------------- declarations
 
-// What a placeholder must provide, after its `:`: one or more interfaces joined by `+`.
-static void parse_bounds(Parser *p, TParam *tp) {
-    VEC(const char *) names = {0};
-    VEC(Loc) locs = {0};
-    do {
-        Token *c = cur(p);
-        if (c->kind != T_TYPENAME) perr(p, c->loc, "expected an interface name after %s", names.len ? "`+`" : "`:`");
-        p->pos++;
-        vec_push(names, c->text);
-        vec_push(locs, c->loc);
-    } while (accept(p, T_PLUS));
-    tp->bounds = names.data;
-    tp->bound_locs = locs.data;
-    tp->nbounds = names.len;
-}
-
 static TParam *parse_tparams(Parser *p, int *n) {
     VEC(TParam) v = {0};
     expect(p, T_LBRACKET, "to start the type placeholders");
@@ -2565,31 +2630,13 @@ static TParam *parse_tparams(Parser *p, int *n) {
         p->pos++;
         tp.name = t->text;
         tp.loc = t->loc;
-        if (accept(p, T_COLON)) parse_bounds(p, &tp);
+        if (at(p, T_COLON))
+            perr(p, loc_here(p), "a placeholder does not say what its type must have\nnote: each use is checked with the type it is given\nhelp: remove `: ...`");
         vec_push(v, tp);
     } while (accept(p, T_COMMA));
     expect(p, T_RBRACKET, "to close the type placeholders");
     *n = v.len;
     return v.data;
-}
-
-// `where T: Ordered + Printable, K: Hashable` after the parameters: what the placeholders must provide.
-static void parse_where(Parser *p, FuncDecl *f) {
-    VEC(TParam) v = {0};
-    do {
-        TParam tp = {0};
-        Token *t = cur(p);
-        if (t->kind != T_TYPENAME) perr(p, t->loc, "expected a type placeholder after `where`, as in `where T: Ordered`, but found %s", found_text(t));
-        p->pos++;
-        tp.name = t->text;
-        tp.loc = t->loc;
-        if (!at(p, T_COLON)) perr(p, loc_here(p), "expected `:` and what `%s` must provide, as in `where %s: Ordered`, but found %s", t->text, t->text, found_text(cur(p)));
-        p->pos++;
-        parse_bounds(p, &tp);
-        vec_push(v, tp);
-    } while (accept(p, T_COMMA));
-    f->wheres = v.data;
-    f->nwheres = v.len;
 }
 
 static Param *parse_params(Parser *p, int *n) {
@@ -2598,7 +2645,9 @@ static Param *parse_params(Parser *p, int *n) {
     while (!at(p, T_RPAREN)) {
         Param pa = {0};
         pa.is_ref = accept(p, K_REF);
-        pa.type = parse_type(p);
+        Tok after = peekn(p, 1)->kind;
+        bool bare = at(p, T_IDENT) && (after == T_COMMA || after == T_RPAREN || after == T_ASSIGN);
+        pa.type = bare ? NULL : parse_type(p);      // NULL: left out, worked out at each call
         Token *name = cur(p);
         if (name->kind == T_TYPENAME) perr(p, name->loc, "the parameter name `%s` must start with a lowercase letter", name->text);
         expect(p, T_IDENT, "as the parameter's name");
@@ -2615,7 +2664,10 @@ static Param *parse_params(Parser *p, int *n) {
 
 static void parse_func_tail(Parser *p, FuncDecl *f, bool sig_only) {
     f->params = parse_params(p, &f->nparams);
-    if (accept(p, K_WHERE)) parse_where(p, f);
+    if (at(p, K_WHERE))
+        perr(p, loc_here(p), "a function does not say what its types must have: `where` after the parameters is not part of the language\n"
+                             "note: each call works out the types, and the body is checked with them\n"
+                             "help: remove `where ...`; leave out the types it was about, as in `largest(xs)`");
     VEC(Expr *) req = {0}, ens = {0};
     for (;;) {
         if (accept(p, K_REQUIRES)) vec_push(req, parse_head_expr(p));
@@ -3168,6 +3220,9 @@ static void parse_test(Parser *p, Tops *tops, Loc loc) {
         if (!at(p, T_LPAREN)) perr(p, loc_here(p), "expected `(` and the inputs of the test, as in `test \"%s\" for (int[] xs, int x) { ... }`", name);
         f->inputs = parse_params(p, &f->ninputs);
         if (f->ninputs == 0) perr(p, loc_here(p), "a test with `for` needs at least one input");
+        for (int i = 0; i < f->ninputs; i++)
+            if (!f->inputs[i].type)
+                perr(p, f->inputs[i].loc, "an input of a test writes its type, as in `int[] %s`\nnote: the inputs are made from their types", f->inputs[i].name);
         prologue = test_inputs(p, tops, f);
     }
     f->sig_end = loc_here(p);
@@ -3204,8 +3259,9 @@ static void top_item(Parser *p, void *arg) {
     const char *doc = cur(p)->doc;
     if (k == T_RBRACE) perr(p, loc, "this `}` closes nothing: every `{` above it is closed already");
     if (at_stmt(p)) { stray_stmts(p, tops->funcs.len + tops->types.len > 0); return; }
-    if (k == T_IDENT && peekn(p, 1)->kind == T_LPAREN)
-        perr(p, loc, "expected a type, but found `%s`\nhelp: a function starts with the type it returns, as in `void %s() { ... }`", cur(p)->text, cur(p)->text);
+    bool untyped = untyped_func_ahead(p);
+    if (k == T_IDENT && peekn(p, 1)->kind == T_LPAREN && !untyped)
+        perr(p, loc, "expected a type, but found `%s`\nhelp: a function starts with the type it returns, as in `void %s() { ... }`, or with its name alone, as in `%s(x) { ... }`", cur(p)->text, cur(p)->text, cur(p)->text);
     if (at(p, K_IMPORT)) {
         if (tops->funcs.len || tops->types.len || tops->globals.len) perr(p, loc, "imports go at the top of the file, before any declaration");
         parse_import(p, m, &tops->imports);
@@ -3217,6 +3273,11 @@ static void top_item(Parser *p, void *arg) {
         else if (accept(p, K_STRICT)) is_strict = true;
         else if (accept(p, K_FIXED)) is_fixed = true;
         else break;
+    }
+    if (is_private || is_strict || is_fixed) {      // `strict nth(xs, int k) { ... }`
+        untyped = untyped_func_ahead(p);
+        if (cur(p)->kind == T_IDENT && peekn(p, 1)->kind == T_LPAREN && !untyped)
+            perr(p, loc_here(p), "expected a type, but found `%s`\nhelp: a function starts with the type it returns, as in `void %s() { ... }`, or with its name alone, as in `%s(x) { ... }`", cur(p)->text, cur(p)->text, cur(p)->text);
     }
     if (is_ident(p, "test") && (peekn(p, 1)->kind == T_STRING ||
         ((peekn(p, 1)->kind == T_IDENT || peekn(p, 1)->kind == T_TYPENAME) && (peekn(p, 2)->kind == T_LBRACE || peekn(p, 2)->kind == T_IDENT)))) {
@@ -3254,8 +3315,8 @@ static void top_item(Parser *p, void *arg) {
         return;
     }
     if (at(p, K_VAR)) perr(p, loc, "`var` is only for local variables; a global needs its type written out");
-    old_function_ahead(p);
-    TypeExpr *t = parse_type(p);
+    if (!untyped) old_function_ahead(p);
+    TypeExpr *t = untyped ? NULL : parse_type(p);
     Token *name_t = cur(p);
     if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and datatype cases are capitalized", name_t->text);
     expect(p, T_IDENT, "as the name being declared");
@@ -3266,9 +3327,16 @@ static void top_item(Parser *p, void *arg) {
         f->doc = doc;
         f->start = loc;
         if (is_fixed) perr(p, loc, "a function cannot be `fixed`");
-        if (at(p, T_LBRACKET)) { f->tparams = parse_tparams(p, &f->ntparams); f->listed = true; }
+        if (at(p, T_LBRACKET)) {
+            Loc at_l = loc_here(p);
+            f->tparams = parse_tparams(p, &f->ntparams);
+            f->listed = true;
+            if (!p->mod->is_lib)
+                psoft(p, at_l, "a function of a program has no type placeholders\nnote: each call works out the types, and the body is checked with them\nhelp: remove `[...]` and leave out the types written with them, as in `%s(xs) { ... }`", f->name);
+        }
         else if (at(p, T_LT)) old_function_skip(p);
         parse_func_tail(p, f, false);
+        if (!t && f->foreign) perr(p, f->loc, "a foreign function writes its types");
         vec_push(tops->funcs, f);
     } else {
         GlobalDecl *g = xalloc(sizeof *g);
@@ -3300,6 +3368,7 @@ Module *parse_file(int file, const char *name, bool is_lib) {
     m->path = src_path(file);
     m->file = file;
     m->is_lib = is_lib;
+    if (is_lib) src_mark_lib(file);
     Parser P = { tl.data, tl.len, 0, 0, NULL, false, m };
     Parser *p = &P;
     Tops tops = { m, {0}, {0}, {0}, {0}, {0} };

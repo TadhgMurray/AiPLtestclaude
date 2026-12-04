@@ -1,0 +1,8 @@
+s05_type_with_placeholders.csafe:2:13: error: a type of a program has no type placeholders
+  |
+2 | struct Pair[A, B] { // ERROR
+  |             ^
+  = note: the library's types, such as `Channel[T]`, have them, and are used with the types written in: `Channel[int]`
+  = help: write the types of the fields, as in `int value`
+
+csafe: 1 error

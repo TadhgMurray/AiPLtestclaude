@@ -1,0 +1,9 @@
+// Breaks 5.5: a type of a program has no type placeholders.
+struct Pair[A, B] { // ERROR
+    A first;
+    B second;
+}
+
+int main() {
+    return 0;
+}

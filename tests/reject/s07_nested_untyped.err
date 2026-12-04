@@ -1,0 +1,8 @@
+s07_nested_untyped.csafe:3:15: error: a function declared in a block writes the type of each parameter, as in `int x`
+  |
+3 |     int twice(x) { // ERROR
+  |               ^
+  = note: it is called through its value, so its types are needed where it is declared
+  = help: or declare `twice` outside the function, where the types can be left out
+
+csafe: 1 error

@@ -7,7 +7,7 @@ struct Vec2 {
     }
 }
 
-T squared(T x) where T: Mul {
+squared(x) {
     return x * x; // ERROR
 }
 

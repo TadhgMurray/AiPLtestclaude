@@ -460,6 +460,22 @@ void lower_forin(FnCtx *ctx, ForVars *fv, Expr *iter_ast, bool is_ref, Loc loc, 
         CExpr *iter = check_expr(ctx, iter_ast, NULL);
         if (step_ast) iter_ast->c = step_ast;
         Type *it = iter->type;
+        if (it->kind == TY_ERROR && probing && !fv->pat) {
+            // a function nothing calls, checked without its types: the body is still looked at
+            StmtVec none = {0};
+            StmtVec *save = ctx->out;
+            Flow f1 = ctx->flow;
+            ctx->out = &none;
+            ctx->loop_depth++;
+            push_scope(ctx);
+            if (fv->v1) declare_local(ctx, fv->v1, t_error, fv->loc, true, true)->used = true;
+            if (fv->v2) declare_local(ctx, fv->v2, t_error, fv->loc, true, true)->used = true;
+            body_fn(ctx, arg);
+            pop_scope(ctx);
+            ctx->loop_depth--;
+            ctx->out = save;
+            ctx->flow = f1;
+        }
         if (it->kind == TY_ERROR) { pop_scope(ctx); return; }
         if (it->kind == TY_EMPTY_LIST) { iter = coerce(ctx, iter, type_list(t_int), loc, "the loop"); it = iter->type; }
         if (type_provides(it, BI_ITERABLE)) {
@@ -1223,7 +1239,11 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         return;
     }
     if (!s->expr) {
-        if (ctx->ret_unknown) { ctx->ret_type = t_void; ctx->ret_unknown = false; }
+        if (ctx->ret_unknown) {
+            ctx->ret_type = t_void;
+            ctx->ret_unknown = false;
+            if (!f->is_lambda) set_func_ret(f, t_void);
+        }
         if (ctx->ret_type != t_void && ctx->ret_type->kind != TY_ERROR)
             error_at(loc, "this function returns `%s`, so `return` needs a value", type_str(ctx->ret_type));
         emit_using_closes(ctx, 0);
@@ -1246,10 +1266,14 @@ static void check_return(FnCtx *ctx, Stmt *s) {
         e = e->a;
     }
     if (ctx->ret_unknown) {
-        if (e->type->kind == TY_NONE || e->type->kind == TY_EMPTY_LIST || e->type->kind == TY_EMPTY_BRACES)
-            error_at(loc, "cannot work out what this lambda returns\nhelp: write the types of its parameters, as in `(int x) => ...`");
+        if (e->type->kind == TY_NONE || e->type->kind == TY_EMPTY_LIST || e->type->kind == TY_EMPTY_BRACES) {
+            if (f->is_lambda) error_at(loc, "cannot work out what this lambda returns\nhelp: write the types of its parameters, as in `(int x) => ...`");
+            else error_at(loc, "cannot work out what `%s` returns from this `return`, the first one\nnote: the first `return` with a value says what a function without a written return type gives\nhelp: write the return type before `%s`, or return a value whose type is known first", f->name, f->name);
+            e = ce_new(CE_INT, t_error, loc);
+        }
         ctx->ret_type = e->type;
         ctx->ret_unknown = false;
+        if (!f->is_lambda) set_func_ret(f, e->type);
     }
     if (in_using) {
         // the value is worked out first, then what `using` closes is closed, then the function returns
@@ -1560,6 +1584,17 @@ void check_stmt(FnCtx *ctx, Stmt *s) {
         if (ctx->case_loops) { error_at(loc, "`give` cannot be used inside a `case` that gives a value\nhelp: work the value out first, then `give` it"); return; }
         CStmt *y = cs_new(CS_YIELD, loc);
         bool handed_on = s->expr->kind == E_IDENT && strcmp(s->expr->name, "give from") == 0;
+        if (!f->yield_type) {
+            // the return type was left out: the first `give` says what the values are
+            y->e = check_expr(ctx, s->expr, NULL);
+            Type *t = y->e->type;
+            if (t->kind == TY_NONE || t->kind == TY_EMPTY_LIST || t->kind == TY_EMPTY_BRACES || t == t_void) {
+                if (t != t_void) error_at(s->expr->loc, "cannot work out what `%s` gives from this `give`, the first one\nhelp: write the return type before `%s`, as in `seq[int] %s(...)`", f->name, f->name, f->name);
+                t = t_error;
+            }
+            f->yield_type = t;
+            set_func_ret(f, t->kind == TY_ERROR ? t : type_stream(t));
+        } else
         y->e = check_expr_to(ctx, s->expr, f->yield_type, handed_on ? "each value handed on by `give from`" : "the value handed back by `give`");
         f->nyields++;
         emit(ctx, y);
@@ -1766,7 +1801,10 @@ void check_nested_func(FnCtx *ctx, Stmt *s) {
     bool bad = false;
     for (int i = 0; i < d->nparams; i++) {
         Param *p = &d->params[i];
-        if (p->is_ref) {
+        if (!p->type) {
+            error_at(p->loc, "a function declared in a block writes the type of each parameter, as in `int %s`\nnote: it is called through its value, so its types are needed where it is declared\nhelp: or declare `%s` outside the function, where the types can be left out", p->name, d->name);
+            bad = true;
+        } else if (p->is_ref) {
             error_at(p->loc, "a function declared in a block cannot take a `ref` parameter\nnote: it is called through its value, as a lambda is\nhelp: give back the new value instead, or declare `%s` outside the function", d->name);
             bad = true;
         } else if (p->def) {
@@ -1805,15 +1843,35 @@ void check_nested_func(FnCtx *ctx, Stmt *s) {
 
 // The body of f. With an outer function, f is declared in a block of it (see above), and
 // done is left with what f captured.
+// Whether a body hands back values with `give` (not counting lambdas and functions declared in it).
+static bool stmt_gives(Stmt *s) {
+    if (!s) return false;
+    switch (s->kind) {
+    case S_YIELD: return true;
+    case S_IF: return stmt_gives(s->then_s) || stmt_gives(s->else_s);
+    case S_WHILE: case S_FORIN: case S_LOCK: case S_PARALLEL: return stmt_gives(s->body);
+    case S_USING: return stmt_gives(s->body);
+    case S_FORC: return stmt_gives(s->body);
+    case S_CASE: for (int i = 0; i < s->narms; i++) if (stmt_gives(s->arms[i].body)) return true; return false;
+    case S_BLOCK: for (int i = 0; i < s->nstmts; i++) if (stmt_gives(s->stmts[i])) return true; return false;
+    default: return false;
+    }
+}
+
 static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
     f->state = 1;
+    Func *was_checking = checking_fn;
+    checking_fn = f;
     FuncDecl *d = f->decl;
     FnCtx ctx;
     ctx_init(&ctx, f, d->module, outer);
     ctx.ret_type = f->is_ctor ? t_void : f->ret;
-    if (!f->is_ctor && f->ret->kind == TY_STREAM) {
+    if (!f->is_ctor && !f->ret) ctx.ret_unknown = true;     // left out: the first `return` says
+    bool gives = !f->is_ctor && !f->ret && !d->arms && stmt_gives(d->body);    // left out, with `give`: the first `give` says
+    if (!f->is_ctor && ((f->ret && f->ret->kind == TY_STREAM) || gives)) {
+        ctx.ret_unknown = false;
         f->is_generator = true;
-        f->yield_type = f->ret->elem;
+        f->yield_type = gives ? NULL : f->ret->elem;
         ctx.ret_type = t_void;
         if (d->nensures) error_at(d->ensures[0]->loc, "a generator has no single result, so it cannot have `ensures`");
         for (int i = 0; i < f->nparams; i++)
@@ -1940,6 +1998,13 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
         emit(&ctx, cs_new(CS_UNREACHABLE, d->loc));
         ctx.flow.dead = true;
     }
+    if (f->is_generator && !f->ret) set_func_ret(f, t_error);      // no `give` was reached
+    if (ctx.ret_unknown) {
+        // no `return` gave a value: it gives nothing
+        ctx.ret_unknown = false;
+        ctx.ret_type = t_void;
+        set_func_ret(f, t_void);
+    }
     if (f->is_ctor) {
         TypeInfo *ti = type_info(f->owner);
         if (!ctx.flow.dead || true) {
@@ -1974,6 +2039,7 @@ static void check_func_in(Func *f, FnCtx *outer, FnCtx *done) {
     f->body = body.data;
     f->nbody = body.len;
     f->state = 2;
+    checking_fn = was_checking;
     if (d->foreign) trust_ensures(f->body, f->nbody);
     else warn_unclosed(f);
     if (done) *done = ctx;

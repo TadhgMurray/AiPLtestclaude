@@ -128,17 +128,17 @@ struct Stmt {
     FuncDecl *fn;                                                                    // S_FUNC: a function declared in a block
 };
 
-// A type placeholder and what it must provide: `T: Ordered + Printable` has two bounds.
-typedef struct { const char *name; const char **bounds; Loc *bound_locs; int nbounds; Loc loc; } TParam;
+// A type placeholder of the library, `T`, or (checker) the type of a parameter written without
+// one, worked out at each call: then `param` is the parameter's name.
+typedef struct { const char *name; const char *param; Loc loc; bool said; } TParam;   // `said`: an error about it was given
 
 struct FuncDecl {
     const char *name;
     Loc loc;
     TParam *tparams; int ntparams;     // listed in `[ ]`, or (checker) implied by the signature
     bool listed;                       // the placeholders were written as a list
-    TParam *wheres; int nwheres;       // `where T: Bound, ...`
     Param *params; int nparams;
-    TypeExpr *ret;
+    TypeExpr *ret;                     // NULL: left out, worked out from the body's `return`s
     Expr **requires; int nrequires;
     Expr **ensures; int nensures;
     Expr *decreases;

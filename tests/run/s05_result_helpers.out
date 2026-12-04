@@ -17,4 +17,4 @@ Ok(80)
 Err("no even number")
 2
 Err(405)
-Box{item: 4.5}
+Box{item: 4}

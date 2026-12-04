@@ -413,49 +413,9 @@ static void check_listed(TypeDecl *d, int from) {
                  d->kind == D_CLASS ? "" : "\nnote: a class has the class it extends after `:`; a struct and a datatype have nothing there");
 }
 
-// Is `arg` ordered or printable when a placeholder is asked for it (`where T: Ordered`)? The
-// built-in types are what their operators give; a type of the program has the method.
-static bool bound_holds(Type *arg, int bi, const char **why) {
-    *why = "";
-    if (type_is_user(arg)) {
-        if (type_is_or(arg)) return false;
-        if (bi_func(arg, bi, false)) return true;
-        *why = xfmt("\nhelp: give `%s` the method `%s`", arg->decl->name, bi_form(arg, bi));
-        return false;
-    }
-    switch (bi) {
-    case BI_ORDERED: return type_is_ordered(arg);
-    case BI_PRINTABLE: return true;
-    case BI_ADD: return type_is_number(arg) || arg->kind == TY_STRING || arg->kind == TY_LIST;
-    case BI_SUB: case BI_MUL: case BI_DIV: case BI_REM: return type_is_number(arg);
-    case BI_NEG: return type_is_float(arg) || (type_is_int(arg) && type_is_signed(arg));
-    case BI_INDEXED: return arg->kind == TY_LIST || arg->kind == TY_MAP || arg->kind == TY_STRING;
-    case BI_ITERABLE: return arg->kind == TY_LIST || arg->kind == TY_MAP || arg->kind == TY_SET || arg->kind == TY_STRING || arg->kind == TY_STREAM;
-    case BI_SIZED: case BI_CONTAINER: return arg->kind == TY_LIST || arg->kind == TY_MAP || arg->kind == TY_SET || arg->kind == TY_STRING;
-    default: return false;
-    }
-}
-
 bool class_is_subclass(Type *sub, Type *sup) {
     for (Type *c = sub; c; c = type_info(c)->parent) if (c == sup) return true;
     return false;
-}
-
-bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what) {
-    if (!constraint || arg->kind == TY_ERROR || type_has_param(arg)) return true;
-    bool ok = true;
-    const char *why = "";
-    if (builtin_iface(constraint) >= 0) ok = bound_holds(arg, builtin_iface(constraint), &why);
-    else if (strcmp(constraint, "Hashable") == 0) ok = type_is_hashable(arg);
-    if (!ok) error_at(loc, "%s must provide `%s`, but `%s` does not%s", what, constraint, type_str(arg), why);
-    return ok;
-}
-
-// Whether a type argument provides all that its placeholder must; an error names each bound it does not.
-bool check_bounds(Type *arg, TParam *tp, Module *m, Loc loc, const char *what) {
-    bool ok = true;
-    for (int i = 0; i < tp->nbounds; i++) if (!check_constraint(arg, tp->bounds[i], m, loc, what)) ok = false;
-    return ok;
 }
 
 // The value of a whole number that is known when compiling: a literal, a `fixed` global whose
@@ -554,7 +514,6 @@ static Type *resolve_alias(TypeDecl *d, Module *m, TBind *tb, TypeExpr *te) {
         args[i] = resolve_type(m, tb, te->args[i]);
         if (args[i]->kind == TY_ERROR) return t_error;
         if (args[i] == t_void) { error_at(te->args[i]->loc, "`void` cannot be a type argument"); return t_error; }
-        check_bounds(args[i], &d->tparams[i], d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
     }
     return alias_of_args(d, args, te->nargs, te->loc);
 }
@@ -960,7 +919,6 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         args[i] = resolve_type(m, tb, te->args[i]);
         if (args[i]->kind == TY_ERROR) return t_error;
         if (args[i] == t_void) { error_at(te->args[i]->loc, te->is_or ? "`void` cannot be a side of `or`" : "`void` cannot be a type argument"); return t_error; }
-        check_bounds(args[i], &d->tparams[i], d->module, te->args[i]->loc, xfmt("the type for `%s`", d->tparams[i].name));
     }
     return type_nominal(d, args, te->nargs);
 }
@@ -1015,7 +973,7 @@ void func_template(FuncDecl *d, Type *owner, Type ***tparams, Type ***params, Ty
     for (int i = 0; i < d->nparams; i++) ps[i] = resolve_type(d->module, tb, d->params[i].type);
     *tparams = tps;
     *params = ps;
-    *ret = d->is_ctor ? owner : resolve_type(d->module, tb, d->ret);
+    *ret = d->is_ctor ? owner : d->ret ? resolve_type(d->module, tb, d->ret) : NULL;
 }
 
 // ---------------------------------------------------------------- functions
@@ -1053,8 +1011,33 @@ static void fill_signature(Func *f) {
         if (d->params[i].def && i + 1 < d->nparams && !d->params[i + 1].def)
             error_at(d->params[i].loc, "parameters with default values must come last");
     }
-    f->ret = d->is_ctor ? f->owner : resolve_type(d->module, tb, d->ret);
-    f->ftype = type_func(pts, d->nparams, f->ret);
+    f->ret = d->is_ctor ? f->owner : d->ret ? resolve_type(d->module, tb, d->ret) : NULL;
+    f->ftype = f->ret ? type_func(pts, d->nparams, f->ret) : NULL;      // (a left-out return type: once the body says)
+}
+
+// The return type of a function that left it out, once its body says what it is.
+void set_func_ret(Func *f, Type *t) {
+    if (f->ret) return;
+    Type **pts = xalloc(sizeof(Type *) * (size_t)(f->nparams + 1));
+    for (int i = 0; i < f->nparams; i++) pts[i] = f->params[i]->type;
+    f->ret = t;
+    f->ftype = type_func(pts, f->nparams, t);
+}
+
+// A function that left out its return type, used by `by` at `loc`: its body is checked now, to
+// work the type out. False, with an error, when that cannot be done yet: the function is in the
+// middle of being checked, and no `return` of it has said what it gives.
+bool func_ret_known(Func *f, Func *by, Loc loc) {
+    if (f->ret) return true;
+    if (f->state == 0) check_func(f);
+    if (f->ret) return true;
+    while (by && by->outer) by = by->outer;
+    if (by == f)
+        error_at(loc, "`%s` calls itself here before any `return` says what it gives\nhelp: write its return type before its name, or put a `return` that gives a value without calling `%s` before this call", f->name, f->name);
+    else
+        error_at(loc, "`%s` is used here while its own body is being checked, before any `return` says what it gives\nhelp: write its return type before its name", f->name);
+    set_func_ret(f, t_error);      // said once
+    return false;
 }
 
 static bool same_targs(Func *f, Type **targs, int n) {
@@ -1623,9 +1606,9 @@ typedef VEC(TParam) TParamVec;
 
 static bool one_capital(const char *s) { return s[0] >= 'A' && s[0] <= 'Z' && !s[1]; }
 
-// The placeholders a signature implies: each type named by one capital letter that is not a
-// type in scope and not a placeholder of the type the function belongs to, in the order
-// they are first written.
+// The placeholders a signature of the library implies: each type named by one capital letter
+// that is not a type in scope and not a placeholder of the type the function belongs to, in
+// the order they are first written.
 static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
     if (!t) return;
     if (t->kind == TE_NAME && !t->tok && !t->qual && one_capital(t->name)) {
@@ -1637,7 +1620,7 @@ static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
             known = s && s->kind == SYM_TYPE;
         }
         if (!known) {
-            TParam tp = { t->name, NULL, NULL, 0, t->loc };
+            TParam tp = { t->name, NULL, t->loc };
             vec_push(*out, tp);
         }
     }
@@ -1647,7 +1630,7 @@ static void implied_placeholders(FuncDecl *f, TypeExpr *t, TParamVec *out) {
 }
 
 // A function declared in a block has no placeholders of its own. The first type of its
-// signature that would be one in a function of the file: a type named by one capital letter
+// signature that would be one in a function of the library: a type named by one capital letter
 // that is neither a type in scope nor a placeholder of the functions around it. False when
 // there is none.
 bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc) {
@@ -1666,95 +1649,125 @@ bool nested_placeholder(FnCtx *ctx, FuncDecl *d, const char **name, Loc *loc) {
     return false;
 }
 
-// What a placeholder must provide is an interface, or one of the four built-in ones.
-static bool bound_known(Module *m, TParam *tp, int i) {
-    const char *c = tp->bounds[i];
-    Loc loc = tp->bound_locs[i];
-    for (int k = 0; k < i; k++)
-        if (tp->bounds[k] == c) { error_at(loc, "`%s` is named twice in what `%s` must provide", c, tp->name); return false; }
-    Sym *s = mod_lookup(m, c);
-    if (!(s && s->kind == SYM_TYPE) && (builtin_iface(c) >= 0 || strcmp(c, "Hashable") == 0 || strcmp(c, "Equal") == 0)) return true;
-    if (s && s->kind == SYM_TYPE) {
-        error_at(loc, "`%s` is not an interface\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", c, tp->name);
-    } else {
-        near_start(c);
-        near_try("Hashable"); near_try("Equal");
-        for (int i = 0; i < BI_COUNT; i++) near_try(bi_tab[i].name);
-        const char *h = near_help();
-        error_at(loc, "there is no interface named `%s`%s", c,
-                 h[0] ? h : xfmt("\nnote: what `%s` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`", tp->name));
-    }
-    return false;
-}
-
-static void check_bound(Module *m, TParam *tp) {
-    int n = 0;
-    for (int i = 0; i < tp->nbounds; i++)
-        if (bound_known(m, tp, i)) { tp->bounds[n] = tp->bounds[i]; tp->bound_locs[n] = tp->bound_locs[i]; n++; }
-    tp->nbounds = n;        // a wrong one is said once, here; uses of the placeholder are not told again
-}
-
-// `Ordered + Printable`: the bounds of a placeholder as they are written.
-static const char *bounds_text(TParam *tp) {
-    SB b = {0};
-    for (int i = 0; i < tp->nbounds; i++) sb_printf(&b, "%s%s", i ? " + " : "", tp->bounds[i]);
-    return sb_str(&b);
-}
-
-// Settles the placeholders of a function: the ones it lists, or else the ones its signature
-// implies, and what its `where` asks of them.
+// Settles the placeholders of a function. In the library: the ones it lists, or else the ones
+// its signature implies. In a program there are none to write; a parameter written without
+// its type gets one of its own, which each call works out like a placeholder of the library.
 static void settle_placeholders(FuncDecl *f) {
     if (f->foreign) return;
-
-    if (!f->listed && !f->is_ctor) {
-        TParamVec v = {0};
+    bool prog = !f->is_lib;
+    TParamVec v = {0};
+    if (f->listed) for (int i = 0; i < f->ntparams; i++) vec_push(v, f->tparams[i]);
+    else if (!f->is_ctor) {
         implied_placeholders(f, f->ret, &v);
         for (int i = 0; i < f->nparams; i++) implied_placeholders(f, f->params[i].type, &v);
-        f->tparams = v.data;
-        f->ntparams = v.len;
+        if (prog && v.len)
+            error_at(v.data[0].loc, "there is no type named `%s`\nnote: a function of a program has no type placeholders: each call works out the types, and the body is checked with them\nhelp: leave out the types written with `%s`, as in `%s(xs) { ... }`",
+                     v.data[0].name, v.data[0].name, f->name);
     }
-    for (int i = 0; i < f->nwheres; i++) {
-        TParam *w = &f->wheres[i], *tp = NULL;
-        for (int k = 0; k < f->ntparams; k++) if (f->tparams[k].name == w->name) tp = &f->tparams[k];
-        if (!tp) {
-            bool of_owner = false;
-            for (int k = 0; f->owner && k < f->owner->ntparams; k++) if (f->owner->tparams[k].name == w->name) of_owner = true;
-            Sym *s = mod_lookup(f->module, w->name);
-            if (of_owner)
-                error_at(w->loc, "`%s` is a type placeholder of `%s`, not of `%s`\nhelp: say what it must provide where `%s` lists it, as in `%s[%s: %s]`",
-                         w->name, f->owner->name, f->name, f->owner->name, f->owner->name, w->name, bounds_text(w));
-            else if (s && s->kind == SYM_TYPE)
-                error_at(w->loc, "`%s` is a type, not a type placeholder of `%s`\nnote: `where` says what a placeholder of the function must provide", w->name, f->name);
-            else if (f->ntparams == 0)
-                error_at(w->loc, "`%s` is not a type placeholder of `%s`\nnote: `%s` has no type placeholders: a type named by one capital letter in its return type or its parameters is one", w->name, f->name, f->name);
-            else {
-                SB b = {0};
-                for (int k = 0; k < f->ntparams; k++) sb_printf(&b, "%s`%s`", k == 0 ? "" : k + 1 < f->ntparams ? ", " : " and ", f->tparams[k].name);
-                error_at(w->loc, "`%s` is not a type placeholder of `%s`\nnote: the type placeholder%s of `%s` %s %s", w->name, f->name,
-                         f->ntparams == 1 ? "" : "s", f->name, f->ntparams == 1 ? "is" : "are", sb_str(&b));
-            }
-            continue;
-        }
-        if (tp->nbounds) {
-            const char *both = xfmt("%s + %s", bounds_text(tp), bounds_text(w));
-            error_at(w->loc, "what `%s` must provide is said twice\nhelp: say it once, joining what it must provide with `+`: `%s: %s`", w->name, w->name, both);
-            continue;
-        }
-        tp->bounds = w->bounds;
-        tp->bound_locs = w->bound_locs;
-        tp->nbounds = w->nbounds;
+    for (int i = 0; i < f->nparams; i++) {
+        Param *p = &f->params[i];
+        if (p->type) continue;
+        if (f->owner || f->is_ctor)
+            error_at(p->loc, "a method writes the type of each parameter, as in `int %s`\nnote: it may be called through a parent class, where no call says what the types are", p->name);
+        else if (p->def)
+            error_at(p->loc, "a parameter with a default value writes its type, as in `string %s = ...`\nnote: a call that leaves it out gives nothing to work its type out from", p->name);
+        TParam tp = { intern(xfmt("the type of `%s`", p->name)), p->name, p->loc, p->def != NULL };
+        vec_push(v, tp);
+        TypeExpr *te = xalloc(sizeof *te);
+        te->kind = TE_NAME;
+        te->loc = p->loc;
+        te->name = tp.name;
+        p->type = te;
     }
-    for (int i = 0; i < f->ntparams; i++) check_bound(f->module, &f->tparams[i]);
+    if (!f->ret && !f->is_ctor && f->owner)
+        error_at(f->loc, "a method writes its return type, as in `int %s(...)`", f->name);
+    f->tparams = v.data;
+    f->ntparams = v.len;
 }
 
 static void settle_all_placeholders(Module *m) {
     for (int i = 0; i < m->nfuncs; i++) settle_placeholders(m->funcs[i]);
     for (int i = 0; i < m->ntypes; i++) {
         TypeDecl *d = m->types[i];
-        for (int k = 0; k < d->ntparams; k++) check_bound(m, &d->tparams[k]);
+        if (d->ntparams && !m->is_lib)
+            error_at(d->tparams[0].loc, "a type of a program has no type placeholders\nnote: the library's types, such as `Channel[T]`, have them, and are used with the types written in: `Channel[int]`\nhelp: %s",
+                     d->kind == D_ALIAS ? "name the type with its types written in, as in `type Grid = map[(int, int), string];`" :
+                     d->kind == D_ENUM ? "write the types of what the cases carry, as in `Node(int value)`" : "write the types of the fields, as in `int value`");
         for (int k = 0; k < d->nmethods; k++) settle_placeholders(d->methods[k]);
         for (int k = 0; k < d->nctors; k++) settle_placeholders(d->ctors[k]);
     }
+}
+
+// ---------------------------------------------------------------- the calls that chose the types
+
+Func *checking_fn;
+bool probing;
+
+static Func *outermost(Func *f) {
+    while (f && f->outer) f = f->outer;
+    return f;
+}
+
+// `Dog[]`, `int` and `string`: the types a call chose for a copy of a function.
+static const char *chosen_text(Func *f) {
+    SB b = {0};
+    for (int i = 0; i < f->ntargs; i++)
+        sb_printf(&b, "%s`%s`", i == 0 ? "" : i + 1 < f->ntargs ? ", " : " and ", type_str(f->targs[i]));
+    return sb_str(&b);
+}
+
+// Called for each error. An error in the body of a copy of a function, checked with the types
+// one of its calls worked out, gets a note at that call, and one at each call before it that
+// chose types in the same way, up to three. An error in the library's code, which the program
+// did not write, is put at the program's call that led there, with a note at the library's line.
+static Loc place_error(Loc loc) {
+    Func *f = outermost(checking_fn);
+    if (!f || !f->ntargs || !f->inst_at.line) return loc;
+    if (f->module->is_lib) {
+        Func *lib = f;
+        while (f && f->module->is_lib && f->ntargs && f->inst_at.line && f->inst_by && outermost(f->inst_by)->module->is_lib)
+            f = outermost(f->inst_by);
+        if (!f || !f->module->is_lib || !f->inst_at.line || !f->inst_by) return loc;
+        if (f == lib) later_note(loc, xfmt("this is in `%s` of the library, called with %s", lib->name, chosen_text(lib)));
+        else later_note(loc, xfmt("this is in `%s` of the library, which `%s` calls; `%s` is called with %s", lib->name, f->name, f->name, chosen_text(f)));
+        loc = f->inst_at;
+        f = outermost(f->inst_by);
+    }
+    for (int n = 0; f && f->ntargs && f->inst_at.line && !f->module->is_lib; n++, f = outermost(f->inst_by)) {
+        if (n == 3) { later_note(f->inst_at, xfmt("(and more calls before this one)")); break; }
+        later_note(f->inst_at, xfmt("`%s` is called here with %s", f->name, chosen_text(f)));
+    }
+    return loc;
+}
+
+// A function of the program with parameters written without their types that nothing calls is
+// checked once with those types unknown: what does not depend on them is still checked. The
+// copy is then dropped.
+static void probe_uncalled(void) {
+    int first = all_funcs.len;
+    for (int i = 0; i < modules.len; i++) {
+        Module *m = modules.data[i];
+        if (m->is_lib) continue;
+        for (int k = 0; k < m->nfuncs; k++) {
+            FuncDecl *d = m->funcs[k];
+            if (!d->ntparams || d->insts || d->foreign) continue;
+            Type *targs[64];
+            for (int j = 0; j < d->ntparams && j < 64; j++) targs[j] = t_error;
+            Func *f = func_instance(d, targs, d->ntparams);
+            f->is_probe = true;
+            probing = true;
+            ensure_checked(f);
+            probing = false;
+            d->insts = NULL;
+        }
+    }
+    // the probes, and the lambdas and functions in blocks inside them, are not kept
+    int n = first;
+    for (int i = first; i < all_funcs.len; i++) {
+        Func *f = all_funcs.data[i];
+        if (!outermost(f)->is_probe) all_funcs.data[n++] = f;
+    }
+    all_funcs.len = n;
 }
 
 // ---------------------------------------------------------------- driver
@@ -1877,6 +1890,7 @@ void check_program(const char *main_path) {
     for (int i = 0; i < modules.len; i++) build_scope(modules.data[i]);
     for (int i = 0; i < modules.len; i++) resolve_imports(modules.data[i]);
     if (error_count) exit(1);
+    error_place = place_error;
     for (int i = 0; i < modules.len; i++) settle_all_placeholders(modules.data[i]);
     type_cond_made = cond_type_made;
     for (int i = 0; i < modules.len; i++) prepare_aliases(modules.data[i]);
@@ -1927,11 +1941,14 @@ void check_program(const char *main_path) {
         error_at(ms->func->loc, "`main` cannot have type placeholders");
     } else {
         main_func = func_instance(ms->func, NULL, 0);
+        if (!main_func->ret) ensure_checked(main_func);
         bool ok = (main_func->ret == t_int || main_func->ret == t_void) &&
                   (main_func->nparams == 0 || (main_func->nparams == 1 && main_func->params[0]->type == type_list(t_string) && !main_func->params[0]->is_ref));
         if (!ok) error_at(ms->func->loc, "`main` must be `int main()`, `void main()` or `int main(string[] args)`");
     }
 
+    for (int i = 0; i < worklist.len; i++) ensure_checked(worklist.data[i]);
+    probe_uncalled();
     for (int i = 0; i < worklist.len; i++) ensure_checked(worklist.data[i]);
     check_conditions();
     if (error_count) exit(1);

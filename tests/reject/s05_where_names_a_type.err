@@ -1,7 +1,0 @@
-s05_where_names_a_type.csafe:6:23: error: `P` is a type, not a type placeholder of `weight`
-  |
-6 | int weight(P p) where P: Ordered { // ERROR
-  |                       ^
-  = note: `where` says what a placeholder of the function must provide
-
-csafe: 1 error

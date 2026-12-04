@@ -1,0 +1,8 @@
+s05_placeholder_in_function.csafe:2:1: error: there is no type named `T`
+  |
+2 | T first(T[] xs) requires len(xs) > 0 { // ERROR
+  | ^
+  = note: a function of a program has no type placeholders: each call works out the types, and the body is checked with them
+  = help: leave out the types written with `T`, as in `first(xs) { ... }`
+
+csafe: 1 error

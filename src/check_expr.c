@@ -853,10 +853,14 @@ static CExpr *check_ident(FnCtx *ctx, Expr *e, bool reading) {
             return read_var(ctx, s->global, NULL, loc);
         case SYM_FUNC: {
             if (s->func->ntparams) {
-                error_at(loc, "`%s` works for any type, so it cannot be used as a value directly\nhelp: wrap it in a lambda", name);
+                if (!s->func->is_lib)
+                    error_at(loc, "`%s` leaves out the types of its parameters, so it cannot be used as a value: each call works them out\nhelp: wrap it in a lambda that says the types, as in `(int x) => %s(x)`", name, name);
+                else
+                    error_at(loc, "`%s` works for any type, so it cannot be used as a value directly\nhelp: wrap it in a lambda", name);
                 return ce_error(loc);
             }
             Func *fn = func_instance(s->func, NULL, 0);
+            if (!fn->ret && !func_ret_known(fn, ctx->fn, loc)) return ce_error(loc);
             for (int i = 0; i < fn->nparams; i++)
                 if (fn->params[i]->is_ref) {
                     error_at(loc, "`%s` has a `ref` parameter and cannot be used as a value", name);
@@ -1373,6 +1377,7 @@ CExpr *place_expr(FnCtx *ctx, Expr *e, bool final) {
                 if (s->kind == SYM_FUNC) {
                     if (s->func->ntparams) { error_at(loc, "`%s` works for any type, so it cannot be used as a value directly; wrap it in a lambda", e->name); return ce_error(loc); }
                     Func *fn = func_instance(s->func, NULL, 0);
+                    if (!fn->ret && !func_ret_known(fn, ctx->fn, loc)) return ce_error(loc);
                     CExpr *r = ce_new(CE_FUNCREF, fn->ftype, loc);
                     r->fn = fn;
                     return r;

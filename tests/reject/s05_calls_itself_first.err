@@ -1,0 +1,11 @@
+s05_calls_itself_first.csafe:4:24: error: `fib` calls itself here before any `return` says what it gives
+  |
+4 |     return n < 2 ? n : fib(n - 1) + fib(n - 2); // ERROR
+  |                        ^^^~~~~~~~
+  = help: write its return type before its name, or put a `return` that gives a value without calling `fib` before this call
+s05_calls_itself_first.csafe:8:11: note: `fib` is called here with `int`
+  |
+8 |     print(fib(10));
+  |           ^^^~~~~
+
+csafe: 1 error

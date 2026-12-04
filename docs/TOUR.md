@@ -239,8 +239,8 @@ class Dog : Animal {
     override string sound() { return "woof"; }
 }
 
-T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
-    T best = xs[0];
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
     for x in xs { if (x > best) { best = x; } }
     return best;
 }
@@ -409,8 +409,8 @@ struct Menu {
     }
 }
 
-T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
-    T best = xs[0];
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
     for x in xs {
         if (x > best) { best = x; }
     }
@@ -748,7 +748,7 @@ seq[int] primes() {
     }
 }
 
-seq[T] take(seq[T] s, int count) {
+take(s, int count) {
     if (count <= 0) { return; }
     for i, x in s {
         give x;

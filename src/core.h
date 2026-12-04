@@ -290,6 +290,9 @@ struct Func {
     bool has_self_tail;
     CVar **captures; int ncaptures;   // lambda: its private copies of captured variables
     Func *outer;              // lambda: enclosing function
+    Loc inst_at;              // a copy for worked-out types: the call that chose them
+    Func *inst_by;            // ... and the function that call is in
+    bool is_probe;            // checked with unknown types because nothing calls it; not kept
     Func *next_inst;
     Func *overridden;         // class method: what it overrides
     bool has_overrides;

@@ -1,0 +1,7 @@
+s05_untyped_as_value.csafe:8:15: error: `twice` leaves out the types of its parameters, so it cannot be used as a value: each call works them out
+  |
+8 |     fixed f = twice; // ERROR
+  |               ^^^^^
+  = help: wrap it in a lambda that says the types, as in `(int x) => twice(x)`
+
+csafe: 1 error

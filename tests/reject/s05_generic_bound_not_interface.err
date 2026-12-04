@@ -1,7 +1,0 @@
-s05_generic_bound_not_interface.csafe:6:16: error: `Point` is not an interface
-  |
-6 | struct Line[T: Point] { // ERROR
-  |                ^^^^^
-  = note: what `T` must provide is named by an interface, or is `Ordered`, `Hashable`, `Equal` or `Printable`
-
-csafe: 1 error

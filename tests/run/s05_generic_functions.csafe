@@ -1,9 +1,10 @@
-T head_of(T[] xs) requires len(xs) > 0 {
+// 5.5: functions that leave out their types work for each type they are called with.
+head_of(xs) requires len(xs) > 0 {
     return xs[0];
 }
 
-T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
-    T best = xs[0];
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
     for x in xs {
         if (x > best) {
             best = x;
@@ -12,11 +13,11 @@ T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
     return best;
 }
 
-(B, A) swap_pair[A, B]((A, B) t) {
+swap_pair(t) {
     return (t.1, t.0);
 }
 
-int count_where(T[] xs, (T => bool) pred) {
+int count_where(xs, pred) {
     int n = 0;
     for x in xs {
         if (pred(x)) {
@@ -29,13 +30,13 @@ int count_where(T[] xs, (T => bool) pred) {
 int main() {
     print(head_of([4, 5]));
     print(head_of(["z", "y"]));
-    print(head_of[int]([7]));
+    print(head_of([7]));
     print(largest([3, 9, 2]));
     print(largest(["pear", "apple"]));
     print(largest([1.5, 0.5]));
-    print(largest[char](['a', 'q', 'c']));
+    print(largest(['a', 'q', 'c']));
     print(swap_pair((1, "one")));
-    print(count_where([1, 2, 3, 4], k => k % 2 == 0));
-    print(count_where(["a", "bb", "cc"], w => len(w) == 2));
+    print(count_where([1, 2, 3, 4], (int k) => k % 2 == 0));
+    print(count_where(["a", "bb", "cc"], (string w) => len(w) == 2));
     return 0;
 }

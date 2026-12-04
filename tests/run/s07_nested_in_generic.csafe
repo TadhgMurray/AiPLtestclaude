@@ -1,9 +1,10 @@
-// 7.9: a function declared in a block of a generic function uses that function's placeholders.
-T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
-    T bigger(T a, T b) { return a < b ? b : a; }
-    T best = xs[0];
-    for x in xs { best = bigger(best, x); }
-    return best;
+// 7.9: a function declared in a block writes its types; inside a function that leaves its
+// types out, it can use those of a value it is given.
+largest(xs) requires len(xs) > 0 {
+    bool bigger(int i, int j) { return xs[j] < xs[i]; }
+    int at = 0;
+    for i in 0 to len(xs) { if (bigger(i, at)) { at = i; } }
+    return xs[at];
 }
 
 int main() {

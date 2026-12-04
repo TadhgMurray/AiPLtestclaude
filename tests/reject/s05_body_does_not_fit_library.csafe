@@ -1,0 +1,11 @@
+// Breaks 5.5: a function of the library that does not fit the types it is given: the error is at
+// the program's call, with a note at the library's line.
+struct Point {
+    int x;
+}
+
+int main() {
+    fixed ps = sorted([Point{x: 2}, Point{x: 1}]); // ERROR
+    print(len(ps));
+    return 0;
+}

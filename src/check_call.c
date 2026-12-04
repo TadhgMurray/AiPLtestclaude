@@ -86,6 +86,8 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
                 return false;
             }
         }
+        for (int i = 0; i < nparams; i++)
+            if (pre[i] && pre[i]->type->kind == TY_ERROR) return false;      // said already, or not known (an uncalled function)
         for (int i = 0; i < nparams; i++) {
             if (pre[i] || !items[i] || !needs_context(items[i])) continue;
             Type *pt = type_subst(ptypes[i], tps, bound, ntps);
@@ -114,10 +116,16 @@ static bool infer_generic(FnCtx *ctx, Type **tps, TParam *tdecls, int ntps, Modu
     }
     for (int i = 0; i < ntps; i++) {
         if (!bound[i]) {
-            error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...]%s`", tdecls[i].name, name, name, infer_bare_case ? "" : "(...)");
+            if (tdecls[i].said) {}
+            else if (tdecls[i].param)
+                error_at(loc, "cannot work out the type of `%s` in this call of `%s`\nnote: a parameter written without its type has the type of what each call gives it\nhelp: give it a value whose type is known, as in `int[] none_yet = [];`, or write the type of `%s` where `%s` is declared",
+                         tdecls[i].param, name, tdecls[i].param, name);
+            else if (!ctx->mod->is_lib)
+                error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: give it values whose types are known, as in `int[] none_yet = [];`", tdecls[i].name, name);
+            else
+                error_at(loc, "cannot work out the type for `%s` in `%s` from this use\nhelp: write it out, as in `%s[...]%s`", tdecls[i].name, name, name, infer_bare_case ? "" : "(...)");
             return false;
         }
-        if (!check_bounds(bound[i], &tdecls[i], dmod, loc, xfmt("the type used for `%s`", tdecls[i].name))) return false;
     }
     return true;
 }
@@ -298,6 +306,11 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
     if (shift) pre[0] = first;
     for (int i = 0; i < call->nitems; i++) items[i + shift] = call->items[i];
     Func *f;
+    if (ntargs && !ctx->mod->is_lib && d->ntparams) {
+        error_at(loc, "a call does not write types: they are worked out from the arguments\nhelp: write `%s(...)`", d->name);
+        check_refused_args(ctx, call->items, call->nitems);
+        return ce_error(loc);
+    }
     if (d->ntparams == 0) {
         if (ntargs) { error_at(loc, "`%s` does not take type arguments", d->name); return ce_error(loc); }
         f = owner ? method_instance(owner, d, NULL, 0) : func_instance(d, NULL, 0);
@@ -313,6 +326,11 @@ static CExpr *call_function(FnCtx *ctx, FuncDecl *d, Type *owner, CExpr *first, 
             return ce_error(loc);
         }
         f = owner ? method_instance(owner, d, bound, d->ntparams) : func_instance(d, bound, d->ntparams);
+        if (!f->inst_at.line && f->state == 0) { f->inst_at = loc; f->inst_by = ctx->fn; }
+    }
+    if (!f->ret && !func_ret_known(f, ctx->fn, loc)) {
+        for (int i = 0; i < np; i++) if (!pre[i] && items[i]) check_expr(ctx, items[i], NULL);
+        return ce_error(loc);
     }
     int extra = owner ? 1 : 0;
     CExpr *c = ce_new(CE_CALL, f->ret, loc);
@@ -1260,7 +1278,6 @@ static CExpr *construct_class(FnCtx *ctx, TypeDecl *d, TypeExpr **targs, int nta
         for (int i = 0; i < ntargs && i < 32; i++) {
             b[i] = resolve_type(ctx->mod, ctx->tbinds, targs[i]);
             if (b[i]->kind == TY_ERROR) return ce_error(loc);
-            if (!check_bounds(b[i], &d->tparams[i], d->module, targs[i]->loc, xfmt("the type for `%s`", d->tparams[i].name))) return ce_error(loc);
         }
         T = type_nominal(d, b, ntargs);
     } else {

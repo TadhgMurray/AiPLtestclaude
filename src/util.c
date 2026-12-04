@@ -98,7 +98,7 @@ void sb_printf(SB *b, const char *fmt, ...) {
 char *sb_str(SB *b) { sb_need(b, 0); b->data[b->len] = 0; return b->data; }
 
 // ---- source files ----
-typedef struct { const char *path; const char *text; } SrcFile;
+typedef struct { const char *path; const char *text; const char *shown; } SrcFile;
 static VEC(SrcFile) srcs;
 
 int src_add(const char *path, const char *text) {
@@ -107,6 +107,16 @@ int src_add(const char *path, const char *text) {
     return srcs.len - 1;
 }
 const char *src_path(int file) { return file >= 0 && file < srcs.len ? srcs.data[file].path : "?"; }
+
+// A file of the standard library is shown in messages as `lib/NAME.csafe`, wherever it is installed.
+void src_mark_lib(int file) {
+    if (file < 0 || file >= srcs.len) return;
+    const char *p = srcs.data[file].path, *base = strrchr(p, '/');
+    srcs.data[file].shown = intern(xfmt("lib/%s", base ? base + 1 : p));
+}
+static const char *src_shown(int file) {
+    return file >= 0 && file < srcs.len && srcs.data[file].shown ? srcs.data[file].shown : src_path(file);
+}
 const char *src_text(int file) { return file >= 0 && file < srcs.len ? srcs.data[file].text : ""; }
 
 char *read_file(const char *path) {
@@ -392,7 +402,10 @@ void show_warnings(void) {
     held.len = 0;
 }
 
+static void flush_later(void);
+
 static void messages_end(void) {
+    flush_later();
     show_warnings();
     if (!shown_errors || message_json) return;
     fprintf(stderr, "\n%scsafe: %d error%s%s\n", C_BOLD, shown_errors, shown_errors == 1 ? "" : "s", C_RESET);
@@ -451,7 +464,7 @@ static bool vreport(Loc loc, const char *kind, const char *fmt, va_list ap) {
     if (!is_note) last_warning = kind[0] == 'w';
     SB o = {0};
     if (!is_note && (last_warning ? held.len != 0 : shown_errors != 0)) sb_putc(&o, '\n');
-    if (loc.line > 0) sb_printf(&o, "%s%s:%d:%d: %s", C_BOLD, src_path(loc.file), loc.line, loc.col, C_RESET);
+    if (loc.line > 0) sb_printf(&o, "%s%s:%d:%d: %s", C_BOLD, src_shown(loc.file), loc.line, loc.col, C_RESET);
     else sb_printf(&o, "%scsafe: %s", C_BOLD, C_RESET);
     sb_printf(&o, "%s%s:%s %s%.*s%s\n", kind_color(kind), kind, C_RESET, C_BOLD, (int)head, msg, C_RESET);
     int w = show_source(&o, loc, kind);
@@ -467,13 +480,37 @@ static bool vreport(Loc loc, const char *kind, const char *fmt, va_list ap) {
     return true;
 }
 
+// Notes that belong to the error reported last but come after the notes its caller gives:
+// the calls that chose the types a body was checked with.
+typedef struct { Loc loc; const char *text; } LaterNote;
+static VEC(LaterNote) later;
+Loc (*error_place)(Loc loc);
+
+void later_note(Loc loc, const char *text) {
+    LaterNote n = { loc, text };
+    vec_push(later, n);
+}
+
+static void flush_later(void) {
+    if (!later.len) return;
+    int n = later.len;
+    LaterNote *ns = later.data;
+    later.data = NULL;
+    later.len = later.cap = 0;
+    for (int i = 0; i < n; i++) note_at(ns[i].loc, "%s", ns[i].text);
+}
+
 void error_at(Loc loc, const char *fmt, ...) {
+    flush_later();
+    if (error_place) loc = error_place(loc);
     va_list ap;
     va_start(ap, fmt);
     last_hidden = !vreport(loc, "error", fmt, ap);
     va_end(ap);
     error_count++;
+    if (last_hidden) later.len = 0;
     if (!last_hidden && ++shown_errors >= 20) {   // a message that was not shown again does not count
+        flush_later();
         if (message_json) { json_end(); fputs("{\"kind\":\"stopped\",\"message\":\"too many errors, giving up\"}\n", stderr); }
         else fputs("\ncsafe: too many errors, giving up\n", stderr);
         exit(1);
@@ -481,6 +518,7 @@ void error_at(Loc loc, const char *fmt, ...) {
 }
 
 void warn_at(Loc loc, const char *fmt, ...) {
+    flush_later();
     warning_count++;
     last_hidden = true;
     if (quiet_warnings) return;

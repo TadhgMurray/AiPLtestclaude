@@ -1,0 +1,7 @@
+s05_call_type_arguments.csafe:7:11: error: a call does not write types: they are worked out from the arguments
+  |
+7 |     print(second_of[string, int]("one", 2)); // ERROR
+  |           ^^^^^^^^^~~~~~~~~~~~~~~~~~~~~~~~
+  = help: write `second_of(...)`
+
+csafe: 1 error

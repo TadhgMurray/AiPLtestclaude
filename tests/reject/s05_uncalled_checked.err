@@ -1,0 +1,6 @@
+s05_uncalled_checked.csafe:4:35: error: there is no variable or function named `limit` here
+  |
+4 |     return [x for x in xs if x == limit]; // ERROR
+  |                                   ^^^^^
+
+csafe: 1 error

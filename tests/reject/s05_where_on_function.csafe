@@ -1,0 +1,9 @@
+// Breaks 5.5: `where` does not follow the parameters of a function.
+larger(a, b) where T: Ordered { // ERROR
+    return a > b ? a : b;
+}
+
+int main() {
+    print(larger(1, 2));
+    return 0;
+}

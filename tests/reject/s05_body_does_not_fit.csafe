@@ -1,0 +1,26 @@
+// Breaks 5.5: a body checked with the types a call gave it can fail. The error is at the line
+// that fails, with a note at each call that chose the types.
+struct Point {
+    int x;
+    int y;
+}
+
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
+    for item in xs {
+        if (item > best) { // ERROR
+            best = item;
+        }
+    }
+    return best;
+}
+
+top(xs) {
+    return largest(xs);
+}
+
+int main() {
+    print(largest([3, 1, 2]));
+    print(top([Point{x: 1, y: 2}, Point{x: 3, y: 4}]));
+    return 0;
+}

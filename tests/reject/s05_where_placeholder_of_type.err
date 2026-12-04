@@ -1,7 +1,0 @@
-s05_where_placeholder_of_type.csafe:4:36: error: `T` is a type placeholder of `Box`, not of `holds_more`
-  |
-4 |     bool holds_more(T other) where T: Ordered { // ERROR
-  |                                    ^
-  = help: say what it must provide where `Box` lists it, as in `Box[T: Ordered]`
-
-csafe: 1 error

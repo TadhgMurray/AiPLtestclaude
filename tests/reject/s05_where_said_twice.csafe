@@ -1,9 +1,0 @@
-// Breaks 5.5: a placeholder gets what it must provide once, in the list or after `where`.
-T larger[T: Ordered](T a, T b) where T: Hashable { // ERROR
-    return a > b ? a : b;
-}
-
-int main() {
-    print(larger(1, 2));
-    return 0;
-}

@@ -1,14 +1,14 @@
-syntax_angle_generics.csafe:3:12: error: the type placeholders of `Pair` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:3:12: error: a type of a program has no type placeholders
   |
 3 | struct Pair<A, B> {
   |            ^
-  = help: write `Pair[A, B]`
+  = help: leave out `<A, B>` and write the types of what it holds
 
-syntax_angle_generics.csafe:8:14: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:8:14: error: a type of a program has no type placeholders
   |
 8 | datatype Tree<T> {
   |              ^
-  = help: write `Tree[T]`
+  = help: leave out `<T>` and write the types of what it holds
 
 syntax_angle_generics.csafe:10:14: error: type arguments are written between `[` and `]`, not `<` and `>`
    |
@@ -16,47 +16,47 @@ syntax_angle_generics.csafe:10:14: error: type arguments are written between `[`
    |              ^
    = help: write `Tree[T]`
 
-syntax_angle_generics.csafe:13:13: error: the type placeholders of `Sorted` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:13:13: error: a type of a program has no type placeholders
    |
 13 | class Sorted<T: Ordered> {
    |             ^
-   = help: write `Sorted[T: Ordered]`
+   = help: leave out `<T: Ordered>` and write the types of what it holds
 
-syntax_angle_generics.csafe:15:15: error: the type placeholders of a function are not listed between `<` and `>`
+syntax_angle_generics.csafe:15:15: error: a method of a program has no type placeholders
    |
 15 |     U[] mapped<U>((T => U) f) {
    |               ^
-   = help: write `U[] mapped((T => U) f)`: a type named by one capital letter is a placeholder without being listed
+   = help: write the types it is used with in place of `U`
 
-syntax_angle_generics.csafe:20:8: error: the type placeholders of a function are not listed between `<` and `>`
+syntax_angle_generics.csafe:20:8: error: a function of a program has no type placeholders
    |
 20 | T first<T>(T[] xs) requires len(xs) > 0 {
    |        ^
-   = help: write `T first(T[] xs)`: a type named by one capital letter is a placeholder without being listed
+   = help: write `first(xs)`: leave out the types written with them, and each call works them out
 
-syntax_angle_generics.csafe:24:15: error: the type placeholders of a function are not listed between `<` and `>`
+syntax_angle_generics.csafe:24:15: error: a function of a program has no type placeholders
    |
 24 | Tree<T> insert<T: Ordered>(Tree<T> t, T v) {
    |               ^
-   = help: write `Tree[T] insert(Tree[T] t, T v) where T: Ordered`: a type named by one capital letter is a placeholder without being listed
+   = help: write `insert(t, v)`: leave out the types written with them, and each call works them out
 
-syntax_angle_generics.csafe:28:11: error: the type placeholders of `values` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:28:11: error: a function of a program has no type placeholders
    |
 28 | V[] values<K: Hashable, V: Ordered>(map<K, V> m) {
    |           ^
-   = help: write `V[] values[K: Hashable, V: Ordered](map[K, V] m)`
+   = help: write `values(m)`: leave out the types written with them, and each call works them out
 
-syntax_angle_generics.csafe:32:9: error: the type placeholders of `each` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:32:9: error: a function of a program has no type placeholders
    |
 32 | U[] each<T, U>(T[] xs, (T => U) f) {
    |         ^
-   = help: write `U[] each[T, U](T[] xs, (T => U) f)`
+   = help: write `each(xs, f)`: leave out the types written with them, and each call works them out
 
-syntax_angle_generics.csafe:36:13: error: the type placeholders of `lookup` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:36:13: error: a function of a program has no type placeholders
    |
 36 | Value lookup<Key, Value>(map<Key, Value> m, Key k) requires k in m {
    |             ^
-   = help: write `Value lookup[Key, Value](map[Key, Value] m, Key k)`
+   = help: write `lookup(m, k)`: leave out the types written with them, and each call works them out
 
 syntax_angle_generics.csafe:40:4: error: type arguments are written between `[` and `]`, not `<` and `>`
    |
@@ -76,11 +76,11 @@ syntax_angle_generics.csafe:48:9: error: type arguments are written between `[` 
    |         ^
    = help: write `Tree[int]`
 
-syntax_angle_generics.csafe:49:20: error: type arguments are written between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:49:20: error: a call does not write types: they are worked out from the arguments
    |
 49 |     fixed n = first<int>([1, 2]);
    |                    ^
-   = help: write `first[int]`
+   = help: write `first(...)`
 
 syntax_angle_generics.csafe:50:19: error: type arguments are written between `[` and `]`, not `<` and `>`
    |
@@ -100,11 +100,11 @@ syntax_angle_generics.csafe:52:21: error: type arguments are written between `[`
    |                     ^
    = help: write `Sorted[int]`
 
-syntax_angle_generics.csafe:53:27: error: type arguments are written between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:53:27: error: a call does not write types: they are worked out from the arguments
    |
 53 |     fixed names = s.mapped<string>(x => "{x}");
    |                           ^
-   = help: write `mapped[string]`
+   = help: write `mapped(...)`
 
 syntax_angle_generics.csafe:54:10: error: type arguments are written between `[` and `]`, not `<` and `>`
    |

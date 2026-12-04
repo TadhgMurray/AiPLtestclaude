@@ -256,8 +256,8 @@ static void define_type(Type *t) {
 
 // ---------------------------------------------------------------- per-type helper functions
 
-// The order and the text that a type of the program gives itself by listing `Ordered` or
-// `Printable`: functions of the program (instances of `__order` and `__text` in the prelude)
+// The order and the text that a type of the program has by having the methods `less` and
+// `to_text`: functions of the program (instances of `__order` and `__text` in the prelude)
 // that call its `less` and `to_text`. Comparing and printing a list, a tuple or a field of the
 // type goes through them.
 static Func *order_func(Type *t) {

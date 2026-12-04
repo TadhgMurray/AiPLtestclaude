@@ -51,12 +51,12 @@ T or E optional_ok_or(T? x, E error) {
     return Ok(x);
 }
 
-T min(T a, T b) where T: Ordered {
+T min(T a, T b) {
     if (b < a) { return b; }
     return a;
 }
 
-T max(T a, T b) where T: Ordered {
+T max(T a, T b) {
     if (b > a) { return b; }
     return a;
 }
@@ -65,7 +65,7 @@ T max(T a, T b) where T: Ordered {
 // `to_text`, where a value of it is ordered or printed inside another value. (The values are
 // copied into variables so that a `less` or `to_text` that wrongly changes its own value is
 // reported where it is written, not here.)
-private int __order(T a, T b) where T: Ordered {
+private int __order(T a, T b) {
     T x = a;
     T y = b;
     if (x < y) { return -1; }
@@ -73,7 +73,7 @@ private int __order(T a, T b) where T: Ordered {
     return 0;
 }
 
-private string __text(T a) where T: Printable {
+private string __text(T a) {
     T x = a;
     return x.to_text();
 }
@@ -95,13 +95,13 @@ T[] reversed(T[] xs) {
     return out;
 }
 
-T[] sorted(T[] xs) where T: Ordered {
+T[] sorted(T[] xs) {
     T[] out = xs;
     list_sort(ref out);
     return out;
 }
 
-T[] sorted_by(T[] xs, (T => K) key) where K: Ordered {
+T[] sorted_by(T[] xs, (T => K) key) {
     T[] out = xs;
     list_sort_by(ref out, key);
     return out;
@@ -127,7 +127,7 @@ T? list_last(T[] xs) {
 }
 
 // A stable merge sort.
-void list_sort(ref T[] xs) where T: Ordered {
+void list_sort(ref T[] xs) {
     fixed n = len(xs);
     if (n < 2) { return; }
     T[] src = xs;
@@ -171,7 +171,7 @@ void list_sort(ref T[] xs) where T: Ordered {
 
 // The same merge sort, ordered by the key of each element. The keys are worked out once,
 // in the order of the list, and move with their elements.
-void list_sort_by(ref T[] xs, (T => K) key) where K: Ordered {
+void list_sort_by(ref T[] xs, (T => K) key) {
     fixed n = len(xs);
     if (n < 2) { return; }
     (K, T)[] src = [];
@@ -260,7 +260,7 @@ T list_sum(T[] xs) {
     return total;
 }
 
-T? list_min(T[] xs) where T: Ordered {
+T? list_min(T[] xs) {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     for x in xs {
@@ -269,7 +269,7 @@ T? list_min(T[] xs) where T: Ordered {
     return best;
 }
 
-T? list_max(T[] xs) where T: Ordered {
+T? list_max(T[] xs) {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     for x in xs {
@@ -279,7 +279,7 @@ T? list_max(T[] xs) where T: Ordered {
 }
 
 // The first element whose key is the least, or the largest; the key of each is worked out once.
-T? list_min_by(T[] xs, (T => K) key) where K: Ordered {
+T? list_min_by(T[] xs, (T => K) key) {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     K best_key = key(best);
@@ -293,7 +293,7 @@ T? list_min_by(T[] xs, (T => K) key) where K: Ordered {
     return best;
 }
 
-T? list_max_by(T[] xs, (T => K) key) where K: Ordered {
+T? list_max_by(T[] xs, (T => K) key) {
     if (len(xs) == 0) { return none; }
     T best = xs[0];
     K best_key = key(best);

@@ -10,7 +10,7 @@ string render(int or string res) {
     | Err(msg)   => return "error: {msg}";
 }
 
-T unwrap_or(T or string res, T fallback) {
+unwrap_or(res, fallback) {
     | (Ok(v), _)  => return v;
     | (Err(_), _) => return fallback;
 }

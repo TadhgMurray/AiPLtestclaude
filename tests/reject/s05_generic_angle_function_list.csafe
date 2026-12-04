@@ -1,4 +1,4 @@
-// Breaks 5.5: a list of placeholders is written between `[` and `]`.
+// Breaks 5.5: a function of a program lists no placeholders; the message shows it with the types left out.
 Value lookup<Key, Value>(map[Key, Value] m, Key k) requires k in m { // ERROR
     return m[k];
 }

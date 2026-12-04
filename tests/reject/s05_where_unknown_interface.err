@@ -1,7 +1,0 @@
-s05_where_unknown_interface.csafe:2:29: error: there is no interface named `Orderd`
-  |
-2 | T larger(T a, T b) where T: Orderd { // ERROR
-  |                             ^^^^^^
-  = help: did you mean `Ordered`?
-
-csafe: 1 error

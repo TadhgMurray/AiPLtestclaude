@@ -1,0 +1,11 @@
+// Breaks 5.5: a method writes the types of its parameters.
+class Counter {
+    int n;
+    void add(by) { // ERROR
+        n += by;
+    }
+}
+
+int main() {
+    return 0;
+}

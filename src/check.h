@@ -117,8 +117,10 @@ Func *bi_use_set(Type *t, Func *get, Loc loc);       // `set`, with an error at 
 const char *bi_use_text(int bi);                     // what the ability gives, as `+` or `len(...)`
 const char *bi_hint(Type *t, int bi, const char *gives);   // a help line for a use the type does not provide, or ""
 int bi_of_operator(int tok);                         // BI_ADD for `+`, ..., or -1
-bool check_constraint(Type *arg, const char *constraint, Module *m, Loc loc, const char *what);
-bool check_bounds(Type *arg, TParam *tp, Module *m, Loc loc, const char *what);
+bool func_ret_known(Func *f, Func *by, Loc loc);   // works out a return type that was left out; false with an error
+void set_func_ret(Func *f, Type *t);
+extern Func *checking_fn;
+extern bool probing;                      // checking a function nothing calls, without its types                 // the function whose body is being checked
 int next_id(void);
 
 // ---- check_stmt.c

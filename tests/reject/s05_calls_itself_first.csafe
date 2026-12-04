@@ -1,0 +1,10 @@
+// Breaks 5.5: a function without a written return type that calls itself needs a `return`
+// before that call to say what it gives.
+fib(n) {
+    return n < 2 ? n : fib(n - 1) + fib(n - 2); // ERROR
+}
+
+int main() {
+    print(fib(10));
+    return 0;
+}

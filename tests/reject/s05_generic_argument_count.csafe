@@ -1,9 +1,0 @@
-// Breaks 5.5: a call gives as many type arguments as the function has placeholders.
-B second_of(A a, B b) {
-    return b;
-}
-
-int main() {
-    print(second_of[string](1, "two")); // ERROR
-    return 0;
-}

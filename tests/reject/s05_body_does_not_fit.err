@@ -1,0 +1,15 @@
+s05_body_does_not_fit.csafe:11:18: error: `>` cannot be used on `Point`: it has no order
+   |
+11 |         if (item > best) { // ERROR
+   |             ~~~~~^~~~~~
+   = help: a type has `<`, `>`, `<=` and `>=` by having the method `bool less(Point other)`
+s05_body_does_not_fit.csafe:19:12: note: `largest` is called here with `Point[]`
+   |
+19 |     return largest(xs);
+   |            ^^^^^^^~~~~
+s05_body_does_not_fit.csafe:24:11: note: `top` is called here with `Point[]`
+   |
+24 |     print(top([Point{x: 1, y: 2}, Point{x: 3, y: 4}]));
+   |           ^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+csafe: 1 error

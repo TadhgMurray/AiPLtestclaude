@@ -1,4 +1,4 @@
-// Breaks 5.5: a one-letter placeholder of a function is not listed; what it must provide comes after `where`.
+// Breaks 5.5: a function of a program lists no placeholders, between `<` and `>` or `[` and `]`; it leaves the types out.
 T largest<T: Ordered>(T[] xs) requires len(xs) > 0 { // ERROR
     T best = xs[0];
     for x in xs {

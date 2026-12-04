@@ -1,0 +1,9 @@
+// Breaks 5.5: a call does not write types; they are worked out from the arguments.
+second_of(a, b) {
+    return b;
+}
+
+int main() {
+    print(second_of[string, int]("one", 2)); // ERROR
+    return 0;
+}

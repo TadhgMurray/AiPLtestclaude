@@ -7,5 +7,9 @@ s05_own_bound_form.csafe:5:10: note: `mul` is declared here
   |
 5 |     Vec2 mul(float k) {
   |          ^^^
+s05_own_bound_form.csafe:16:11: note: `squared` is called here with `Vec2`
+   |
+16 |     print(squared(Vec2{x: 1.0, y: 2.0}).x);
+   |           ^^^^^^^~~~~~~~~~~~~~~~~~~~~~~
 
 csafe: 1 error

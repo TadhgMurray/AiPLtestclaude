@@ -1,0 +1,80 @@
+// 5.5: a function may leave out the types of its parameters and its return type. Each call
+// works out the types of the parameters from its arguments, and the body is checked with
+// them; the first `return` with a value says what the function gives.
+
+second_of(a, b) {
+    return b;
+}
+
+// written and left-out types mixed
+repeat_text(s, int n) {
+    string out = "";
+    for i in 0 to n { out += "{s}"; }
+    return out;
+}
+
+last_or(xs, fallback) {
+    if (len(xs) == 0) {
+        return fallback;
+    }
+    return xs[len(xs) - 1];
+}
+
+// a function value as an argument: its type comes from the lambda, which says its own
+each(xs, f) {
+    var out = [f(xs[0])];
+    for x in xs[from 1] {
+        out.push(f(x));
+    }
+    return out;
+}
+
+// the return type left out on a function whose parameters are written
+int[] squares(int n) {
+    return [i * i for i in 0 to n];
+}
+
+total(int[] xs) {
+    int sum = 0;
+    for x in xs { sum += x; }
+    return sum;
+}
+
+// calling itself: the first `return` says the type, so the call after it knows it
+power(base, int n) {
+    if (n == 0) { return 1; }
+    return base * power(base, n - 1);
+}
+
+// no `return` with a value: it gives nothing
+show_all(xs) {
+    for x in xs { print("- {x}"); }
+}
+
+struct P {
+    int x;
+}
+
+// one copy for each set of types
+pick(P p, small, large) {
+    return p.x < 10 ? small : large;
+}
+
+int main() {
+    print(second_of(1, "two"));
+    print(second_of("one", 2.5));
+    print(repeat_text('x', 3));
+    print(repeat_text(7, 2));
+    print(last_or([1, 2, 3], 0));
+    print(last_or(["a"], "nothing"));
+    print(each([1, 2, 3], (int n) => "<{n}>"));
+    print(each(["a", "bc"], (string s) => len(s)));
+    print(total(squares(4)));
+    print(power(2, 10));
+    fixed task = spawn power(3, 3);     // a task runs it the same way
+    print(task.join());
+    show_all(["one", "two"]);
+    print(pick(P{x: 3}, "small", "large"));
+    print(pick(P{x: 30}, 0.5, 2.5));
+    return 0;
+}

@@ -1,19 +1,19 @@
-// Shortest paths in a road map (Dijkstra) with a generic binary heap.
+// Shortest paths in a road map (Dijkstra) with a binary heap.
 //
-// Shows: a generic class (`Heap[T: Ordered]`), maps of lists, sets, tuples
-// as heap entries, optionals (`prev.get(...)`), parsing text with `split`,
+// Shows: a class (`Heap`) that orders tuples with `<`, maps of lists, sets,
+// tuples as heap entries, optionals (`prev.get(...)`), parsing text with `split`,
 // `T or E` and `try` for bad input, command-line arguments.
 //
 // Run:  csafe run examples/dijkstra.csafe                 (a demo)
 //       csafe run examples/dijkstra.csafe Oslo Lund       (another route)
 
-// A min-heap kept in a list: the smallest element is `items[0]`.
-class Heap[T: Ordered] {
-    T[] items = [];
+// A min-heap of (distance, city) kept in a list: the smallest entry is `items[0]`.
+class Heap {
+    (int, string)[] items = [];
 
     int size() { return len(items); }
 
-    void push(T x) {
+    void push((int, string) x) {
         items.push(x);
         int i = len(items) - 1;
         while (i > 0) {
@@ -24,7 +24,7 @@ class Heap[T: Ordered] {
         }
     }
 
-    T? pop() {
+    (int, string)? pop() {
         fixed n = len(items);
         if (n == 0) { return none; }
         fixed top = items[0];
@@ -73,7 +73,7 @@ map[string, Road[]] or string parse_map(string[] text) {
     map[string, int] dist = {start: 0};
     map[string, string] prev = {};
     set[string] done = {};
-    fixed queue = Heap[(int, string)]{};
+    fixed queue = Heap{};
     queue.push((0, start));
     while (queue.size() > 0) {
         fixed top = queue.pop();
@@ -127,11 +127,14 @@ int main(string[] args) {
     fixed start = len(args) > 0 ? args[0] : "Oslo";
     fixed goal = len(args) > 1 ? args[1] : "Hamburg";
 
-    // the heap works on any ordered type
-    fixed h = Heap[int]{};
-    for x in [5, 3, 8, 1, 9, 2] { h.push(x); }
+    // the heap gives its entries back smallest first
+    fixed h = Heap{};
+    for x in [5, 3, 8, 1, 9, 2] { h.push((x, "")); }
     string[] order = [];
-    while (h.size() > 0) { order.push(string(h.pop() ?? -1)); }
+    while (h.size() > 0) {
+        fixed top = h.pop();
+        if (top != none) { order.push(string(top.0)); }
+    }
     print("heap sorts: {order.join(" ")}");
 
     case (parse_map(roads)) {

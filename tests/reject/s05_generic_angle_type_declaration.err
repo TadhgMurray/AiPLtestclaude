@@ -1,7 +1,7 @@
-s05_generic_angle_type_declaration.csafe:2:14: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
+s05_generic_angle_type_declaration.csafe:2:14: error: a type of a program has no type placeholders
   |
 2 | datatype Tree<T> { // ERROR
   |              ^
-  = help: write `Tree[T]`
+  = help: leave out `<T>` and write the types of what it holds
 
 csafe: 1 error

@@ -1,0 +1,11 @@
+// 5.5: a function that leaves out its types and is never called is still checked as far as
+// it can be without them; it does not become part of the program.
+unused(xs, n) {
+    fixed k = n * 0;
+    return [x for x in xs if k == 0];
+}
+
+// `main` may leave out its return type as well; without a `return` it gives nothing
+main() {
+    print("fine");
+}
