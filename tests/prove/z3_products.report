@@ -1,0 +1,9 @@
+z3_products.csafe
+  cell_inside                4 obligations   4 proved (1 by z3)
+  cell_inside_3d             7 obligations   7 proved (4 by z3)
+  diagonal_square            3 obligations   2 proved (2 by z3)    1 checked  line 19: overflow
+  square_of                  2 obligations   2 proved (1 by z3)
+  packed_lower               8 obligations   8 proved (2 by z3)
+  main                       8 obligations   8 proved
+foreign code: none
+total: 32 obligations, 31 proved (10 by z3), 1 checked at run time

@@ -50,6 +50,7 @@ Options go before the file name:
 | `--strict` | Every unproved obligation is an error, as if all code were `strict` |
 | `--checked` | Keep a run-time test on everything the prover claims, to test the prover itself |
 | `--no-prove` | Turn the prover off: every obligation is checked at run time |
+| `--no-z3` | Do not ask the Z3 solver about what the prover cannot settle (see "The prover") |
 | `--library` | With `check`: also check the functions of the imported standard library modules that the program does not use (`make lib-check` does this for every module) |
 | `--leak-check` | Report class instances still alive when `main` returns |
 | `--trace` | When the program stops, it also lists the calls that led there. Calls get slower |
@@ -116,7 +117,7 @@ The specification describes eight build stages. This table says where the implem
 | 3 | The prover | First version done: see below |
 | 4 | Parallel code | Done: `parallel for` with `reduce`, parallel comprehensions and blocks, `Mutex`, `Atomic`, collisions decided when compiling; threads a program starts itself (`spawn`, `Task`, `Channel`), with what may go to another thread decided when compiling |
 | 5 | Foreign code (C, Python, C++) | Done: `import c`, `import cpp` (through a generated wrapper), `import python` (any pip package; the interpreter is built in) |
-| 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one. Not done: learning from a `forall` about a list that changes, pointers, Z3 |
+| 6 | Extended prover reach | Partly: `forall`/`exists`, `decreases`, class invariants, `old(...)`, object fields tracked one by one, Z3 asked about what the prover cannot settle (optional). Not done: learning from a `forall` about a list that changes, pointers |
 | 7 | Native x86-64 code generator | Done for the core language: see below |
 | 8 | The compiler again in assembly | Done, then frozen: all 19 parts were also written by hand in x86-64 assembly (84,804 lines), and at commit `130f0fe` that compiler gave the same messages, proof reports, generated C and native executables as the C one, byte for byte, on all 374 test and benchmark programs. Since then only the C compiler is kept up; see below and `asm/README.md` |
 
@@ -255,9 +256,25 @@ int cell(Board board, Coord row, Coord col) {
 
 Converting a value into `Coord` is proved, or tested at run time (in ordinary code), or an error (in `strict` code, or where the condition is certainly false). Wherever a `Coord` is read, its condition is known. Arithmetic gives a plain `int`, a `Coord` is an `int` wherever one is wanted, and at run time it is one. `type Meters = float;` without a condition is only another name.
 
+#### Z3
+
+When the [Z3 solver](https://github.com/Z3Prover/z3) is installed, an obligation the prover cannot show is put to Z3 too (SPEC §11.7). The prover's own method works over fractions and gives each product of two unknown values a name of its own; Z3 works over whole numbers and is told what each product is. So it settles questions such as `2 * i + 1 != 2 * j`, `k * k >= 0`, `i * i < n * n` where `0 <= i < n`, or that `i * w + j` cannot overflow where `i` and `w` are bounded. Only Z3's answer "these facts cannot all hold" counts; anything else leaves the test in place. `--explain` shows how many proofs came from Z3 (`12 proved (3 by z3)`). `tests/prove/z3_*.csafe` show what it adds, and what it leaves (an off-by-one index, which it refutes, and a question about cubes it does not settle within its limit).
+
+Z3 is optional. The compiler runs the program named by `CSAFE_Z3`, or else `z3` from `PATH`; without one, it proves what it proved before and `--explain` says in a line that Z3 was not used. `--no-z3` leaves it out. To get it:
+
+```
+pip install z3-solver      # puts a `z3` program in the scripts directory of that Python (~/.local/bin with --user)
+apt install z3             # or the system's package manager: brew install z3, dnf install z3, ...
+csafe --version            # the second line says which z3 the compiler will use
+```
+
+The compiler talks to one `z3 -in` process per compile, in the SMT-LIB 2 language, so nothing is linked and the compiler builds the same without it. Each question has a fixed limit of work (`rlimit`), so the same program gets the same proofs on any machine. Only the obligations the prover could not show are sent, never the questions it asks itself along the way, and a question asked twice is answered from memory. Over the 297 programs in `tests/run`, `tests/prove`, `examples` and `bench` (not counting the Z3 tests), the programs' own 3,021 obligations had 1,970 proved without Z3 and 1,978 with it (in 7 programs: for example `d++` in a loop that runs while `d * d <= n`, `Index(k * k)` for a type `Index` of whole numbers that are not negative, and `i * i` for `i` in a range), and `csafe check` of all of them one after another took 82.0 s without Z3 and 82.3 s with it (74.7 s and 77.2 s in a second round, on a shared machine): the cost is within the noise, since most programs never need to ask.
+
+The proof reports in `tests/prove` are of the prover alone (`--no-z3`), so that they do not depend on whether Z3 is installed or on its version, and so that a change in the prover's own reach shows in them. The tests marked `// NEEDS: z3` are run with Z3, and are skipped, with a line saying so, where none is found.
+
 What it does not do yet: facts about list contents (a `forall` it is told is not used to learn about single elements), map keys, and what a function's result satisfies when it has no `ensures`.
 
-Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, and `--no-prove` turns the prover off.
+Other options: `--strict` makes every unproved obligation an error (as does `strict` on a function), `--checked` keeps a run-time test on everything the prover claims, `--no-prove` turns the prover off, and `--no-z3` leaves Z3 out.
 
 ### Speed
 

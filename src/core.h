@@ -421,6 +421,14 @@ void prove_report(bool library);
 extern bool opt_strict, opt_checked, opt_no_prove;
 extern bool opt_whole_library;    // `check --library`: check every declaration of the standard library modules imported, used or not
 
+// ---- z3.c: the Z3 solver, asked about what the prover's own method cannot settle (when it is installed)
+extern bool opt_no_z3;            // `--no-z3`
+bool z3_ready(void);                 // Z3 is there to be asked (started the first time)
+bool z3_unsat(const char *query);    // SMT-LIB 2 declarations and assertions: true only if Z3 answers that they cannot all hold
+void z3_stop(void);                  // the Z3 process is not needed any more
+const char *z3_not_used(void);       // for `--explain`: why Z3 was not used, or NULL
+const char *z3_describe(void);       // for `--version`: which Z3 is used
+
 // ---- tools.c
 int run_tests(const char *exe, const char *filter, int timeout, bool times, int inputs, long long seed);     // the exit status of `csafe test`
 int print_doc(const char *path);

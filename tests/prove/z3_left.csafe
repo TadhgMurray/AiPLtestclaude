@@ -1,0 +1,21 @@
+// NEEDS: z3
+// What Z3 is asked and cannot show stays checked at run time, as without it.
+
+// Refuted: with j == w the index is one past the end of row i, and for the last row one
+// past the end of the table. Z3 finds such values, so the test stays.
+int off_by_one(int[] t, int h, int w, int i, int j) requires 0 < h <= 1000 && 0 < w <= 1000 && len(t) == h * w && 0 <= i < h && 0 <= j <= w {
+    return t[i * w + j];
+}
+
+// Not settled within the limit of work Z3 is given for one question: x^3 + y^3 is never
+// z^3 (Fermat, for cubes), but Z3 does not find that out in time, so the test stays.
+int cubes(int x, int y, int z) requires 1 <= x <= 100000 && 1 <= y <= 100000 && 1 <= z <= 100000 {
+    return 7 / (x * x * x + y * y * y - z * z * z);
+}
+
+int main() {
+    fixed t = [0] * 12;
+    print(off_by_one(t, 3, 4, 1, 4));
+    print(cubes(3, 4, 5));
+    return 0;
+}

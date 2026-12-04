@@ -1705,7 +1705,7 @@ So in ordinary code a program is never rejected for want of a proof, except wher
 
 An obligation that the compiler shows is certainly false, such as `fixed Index i = -1;` for `type Index = int where value >= 0`, is an error in any code.
 
-The prover must never claim a proof it does not have. If it runs out of time or cannot decide, the obligation counts as not proved.
+The prover must never claim a proof it does not have. If it runs out of time or cannot decide, the obligation counts as not proved. The same holds for the Z3 solver, which the compiler asks about what the prover cannot settle when Z3 is installed ([11.7](#117-reach-of-the-prover)): only a proof from it counts.
 
 ### 11.3 Contracts
 
@@ -1828,7 +1828,14 @@ A class invariant known inside a method is dropped at a call that may change the
 
 The conditions of types are facts like any other, and are proved with the same reach as the other obligations: whole numbers, lengths of lists and text, and fields of structs. A condition about anything else, such as a `float`, a `bool`, whether an optional is `none`, which case a datatype value is, the parts of a tuple or the length of a map or set literal, is tested at run time when a value is converted into the type. (Converting from a type that already carries the condition is free and tests nothing.)
 
-Not in this version, and so always tested at run time or unavailable: using a known `forall` about a list that can change, or whose condition reads something that can change, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
+Not in this version, and so always tested at run time or unavailable: using a known `forall` about a list that can change, or whose condition reads something that can change, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, and pointers ([12.4](#124-pointers-provisional-stage-6)).
+
+**Z3.** When the Z3 solver is installed, an obligation the prover cannot show is put to Z3 as well: the facts known at that point ([11.5](#115-what-the-compiler-knows)) about the values the obligation reads, taken as whole numbers, each product of two unknown values as the product it is, and the negation of the obligation. If Z3 answers that these cannot all hold, the obligation is proved, exactly as if the prover had shown it: no test at run time, no error in `strict` code or for an `assert`, and a need passed to the callers ([11.3](#113-contracts)) is met. Any other answer (values that break it, no answer within its limit, or no Z3) leaves the obligation as it was. Z3 thus settles what holds only of whole numbers, such as `2 * i + 1 != 2 * j`, and facts about products, such as `k * k >= 0`, `i * i < n * n` where `0 <= i < n`, or that `i * w + j` cannot overflow where `i` and `w` are at most 100,000, which the prover's own method misses. It is told nothing the prover does not already hold to be true, so a proof from it rests on the same facts.
+
+- Only obligations are put to Z3, and only those the prover could not show; never the questions the prover asks itself on the way, where branches meet or to find what holds through a loop. A question asked twice in one compile is answered once.
+- Each question has a fixed limit of work, so a program gets the same answers on any machine; a limit of time stands behind it for a machine much slower than usual.
+- The compiler runs the program named by the environment variable `CSAFE_Z3`, or else `z3` from `PATH`, once per compile. Without it, every obligation is decided as without Z3, and `--explain` says in a line that Z3 was not used. `--no-z3` leaves Z3 out.
+- Z3 is optional: what a program does never depends on it. Only how many tests are left at run time does.
 
 No prover can settle every question; that is a mathematical limit. Whatever is not proved is handled as in [11.2](#112-proved-checked-or-rejected).
 
@@ -1928,6 +1935,8 @@ shop.csafe
 foreign code: none
 total: 11 obligations, 9 proved, 2 checked at run time
 ```
+
+An obligation the Z3 solver settled ([11.7](#117-reach-of-the-prover)) is counted as proved, and how many of the proved ones it settled follows in brackets, for each function and in the totals: `12 proved (3 by z3)`. When Z3 was to be asked and could not be (not installed, or not answering), a line before the total says so: `` z3: not used: no `z3` program was found ``.
 
 The functions of the standard library that the program uses are counted in one line, `standard library used: 263 obligations, 211 proved, 52 checked at run time`, and are not in the total. `--explain-library` lists them as well, after the program's, under `standard library: json` and the like.
 
@@ -2430,6 +2439,7 @@ csafe doc main.csafe               print the documentation of the file (17.7)
 | `--explain` | Print the proof report ([11.9](#119-the-proof-report)). |
 | `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
 | `--no-prove` | Turn the prover off: every obligation is tested at run time. |
+| `--no-z3` | Do not ask the Z3 solver about what the prover cannot settle ([11.7](#117-reach-of-the-prover)). |
 | `--library` | Only with `check`: also check the declarations of the imported standard library modules that the program does not use. (The program's own declarations are always checked, used or not; a function that leaves out its types is checked for each set of types it is called with, and as far as it can be without them when it is never called.) |
 | `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
 | `--trace` | When the program stops, it also lists the calls that led there ([11.8](#118-stops)). Calls get slower. |
@@ -2843,7 +2853,6 @@ Writing this document required choices that had not been discussed. Each can be 
 Described in this document but not in the present compiler:
 
 - Pointers, `ptr[T]` ([12.4](#124-pointers-provisional-stage-6)).
-- Handing leftover obligations to the Z3 solver ([11.7](#117-reach-of-the-prover)).
 - Learning about single elements from a `forall` about a list that can change, and proving `exists`; both are tested at run time.
 - Using the condition of a type to decide that a `case` covers every value: `case` arms must cover the plain type ([5.6](#56-named-types-and-types-with-a-condition)).
 - Converting a list, map or set that is not a literal into a list, map or set of a type with a condition, testing each element ([5.6](#56-named-types-and-types-with-a-condition)).

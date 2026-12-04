@@ -8,7 +8,10 @@
 #   tests/messages/NAME.csafe + NAME.txt       `csafe check` must print exactly NAME.txt (and, with NAME.json,
 #                                              exactly that under `--messages json`). tests/update_messages.sh rewrites these.
 #   tests/prove/NAME.csafe + NAME.report       `csafe check --explain` must print exactly NAME.report; a line
-#                                              `// FLAGS: --explain-library` in the program asks for that report instead
+#                                              `// FLAGS: --explain-library` in the program asks for that report instead.
+#                                              These reports are of the prover alone (`--no-z3`), unless the program
+#                                              has a line `// NEEDS: z3`: then Z3 is asked too, and the test is
+#                                              skipped where the compiler finds no Z3 (CSAFE_Z3, or `z3` on PATH)
 #   tests/stop/NAME.csafe + .out + .stop       must build, print .out, then stop with the message in .stop
 #                                              on the line marked `// STOP`; with NAME.err, everything the stop
 #                                              prints must be exactly that. A line `// FLAGS: --trace` in the
@@ -21,6 +24,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export CS="${CSAFE:-$ROOT/build/csafe}"
 export TMP=$(mktemp -d)
 export OPT="${CSAFE_TEST_OPT:-1}"
+# is there a Z3 for the prover to ask? (`csafe --version` says which one it would use)
+if "$CS" --version 2>/dev/null | grep -q '^z3: not used'; then export Z3_FOUND=; else export Z3_FOUND=1; fi
 FILTER="${1:-}"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -60,7 +65,12 @@ one() {
         echo "PASS $kind/$name";;
     prove)
         flags=$(sed -n 's|^// FLAGS: ||p' "$f" | head -1)
-        ( cd "$dir" && "$CS" check --quiet ${flags:---explain} "$name.csafe" ) >"$exe.out" 2>"$exe.err"
+        z3=--no-z3
+        if grep -q '^// NEEDS: z3' "$f"; then
+            if [ -z "$Z3_FOUND" ]; then echo "SKIP $kind/$name (no z3)"; return; fi
+            z3=
+        fi
+        ( cd "$dir" && "$CS" check --quiet ${flags:---explain} $z3 "$name.csafe" ) >"$exe.out" 2>"$exe.err"
         if ! cmp -s "$exe.out" "$dir/$name.report"; then echo "FAIL $kind/$name (the proof report changed)"; return; fi
         echo "PASS $kind/$name";;
     stop)
@@ -110,5 +120,7 @@ export -f one
     xargs -P "${CSAFE_TEST_JOBS:-6}" -I{} bash -c 'one "$@"' _ {} >"$TMP/results"
 sort "$TMP/results" | grep '^FAIL' || true
 p=$(grep -c '^PASS' "$TMP/results"); n=$(grep -c -v '^SKIP' "$TMP/results")
+s=$(grep -c '^SKIP.*(no z3)' "$TMP/results")
+[ "$s" = 0 ] || echo "skipped: no z3 ($s test$([ "$s" = 1 ] || echo s) that need the Z3 solver; set CSAFE_Z3 or put z3 on PATH)"
 echo "$p of $n tests pass"
 [ "$p" = "$n" ]

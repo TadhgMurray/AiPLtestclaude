@@ -430,6 +430,222 @@ static bool entails_raw(State *st, const Lin *goal, bool use_diseq) {
     free(w.v);
     return r;
 }
+// ---------------------------------------------------------------- asking Z3 what the method above cannot settle
+
+// Fourier-Motzkin works over fractions, rounding where it can, and treats a product as a
+// name of its own: it misses facts that hold only for whole numbers (`2*i + 1 != 2*j`) and
+// facts about products. When an obligation is not proved that way, the same question is
+// put to Z3, if it is installed (z3.c): the facts known here about the values in the
+// question, the product each product's name stands for, and the negation of the goal, over
+// whole numbers. Only `unsat` proves the obligation. Z3 sees nothing the prover does not
+// already hold to be true, so a proof from it rests on the same facts as one found here.
+//
+// Only the questions an obligation asks are put to it, and only where the obligation is
+// recorded (z3_arm > 0, see Z3_TRY): never the questions asked to join branches, to find
+// what holds through a loop, or about products, which are many and mostly have the answer no.
+
+// What a product's name stands for (see `product`), kept for the whole compile; in the
+// order the names were made, so sorted by name.
+typedef struct { int sym; Lin a, b; } ProdDef;
+static VEC(ProdDef) prod_defs;
+
+static const ProdDef *prod_def(int sym) {
+    int lo = 0, hi = prod_defs.len - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (prod_defs.data[mid].sym == sym) return &prod_defs.data[mid];
+        if (prod_defs.data[mid].sym < sym) lo = mid + 1; else hi = mid - 1;
+    }
+    return NULL;
+}
+
+static int z3_arm;          // > 0: a question the method above fails is put to Z3
+static long z3_hits;        // questions Z3 has settled
+static bool z3_by;          // the obligation about to be recorded was proved with Z3's help
+
+// The values a question is about, each with the name Z3 knows it by (its place in `order`).
+typedef struct { int *keys, *vals, cap; int *order, n, ocap; } SymMap;
+static int sm_find(SymMap *m, int sym) {
+    if (!m->cap) return -1;
+    for (int i = (int)(((unsigned)sym * 2654435761u) & (unsigned)(m->cap - 1)); ; i = (i + 1) & (m->cap - 1)) {
+        if (m->keys[i] == 0) return -1;
+        if (m->keys[i] == sym + 1) return m->vals[i];
+    }
+}
+static void sm_add(SymMap *m, int sym) {
+    if (sm_find(m, sym) >= 0) return;
+    if (2 * (m->n + 1) > m->cap) {
+        int old = m->cap, *ok = m->keys, *ov = m->vals;
+        m->cap = m->cap ? m->cap * 2 : 64;
+        m->keys = calloc((size_t)m->cap, sizeof(int));
+        m->vals = calloc((size_t)m->cap, sizeof(int));
+        if (!m->keys || !m->vals) fatal("out of memory");
+        for (int i = 0; i < old; i++) {
+            if (!ok[i]) continue;
+            int j = (int)(((unsigned)(ok[i] - 1) * 2654435761u) & (unsigned)(m->cap - 1));
+            while (m->keys[j]) j = (j + 1) & (m->cap - 1);
+            m->keys[j] = ok[i];
+            m->vals[j] = ov[i];
+        }
+        free(ok);
+        free(ov);
+    }
+    int j = (int)(((unsigned)sym * 2654435761u) & (unsigned)(m->cap - 1));
+    while (m->keys[j]) j = (j + 1) & (m->cap - 1);
+    m->keys[j] = sym + 1;
+    m->vals[j] = m->n;
+    if (m->n == m->ocap) {
+        m->ocap = m->ocap ? 2 * m->ocap : 64;
+        m->order = realloc(m->order, sizeof(int) * (size_t)m->ocap);
+        if (!m->order) fatal("out of memory");
+    }
+    m->order[m->n++] = sym;
+}
+static bool sm_touches(SymMap *m, const Lin *l) {
+    for (int i = 0; i < l->n; i++) if (sm_find(m, l->sym[i]) >= 0) return true;
+    return false;
+}
+static void sm_add_lin(SymMap *m, const Lin *l) {
+    for (int i = 0; i < l->n; i++) sm_add(m, l->sym[i]);
+}
+
+static void smt_num(SB *b, i128 v) {
+    char buf[48];
+    int n = 0;
+    bool neg = v < 0;
+    unsigned __int128 u = neg ? -(unsigned __int128)v : (unsigned __int128)v;
+    do { buf[n++] = (char)('0' + (int)(u % 10)); u /= 10; } while (u);
+    if (neg) sb_puts(b, "(- ");
+    while (n) sb_putc(b, buf[--n]);
+    if (neg) sb_putc(b, ')');
+}
+static void smt_lin(SB *b, SymMap *m, const Lin *l) {
+    if (l->n == 1 && l->coef[0] == 1 && l->c == 0) { sb_printf(b, "v%d", sm_find(m, l->sym[0])); return; }
+    if (l->n == 0) { smt_num(b, l->c); return; }
+    sb_puts(b, "(+");
+    for (int i = 0; i < l->n; i++) {
+        if (l->coef[i] == 1) sb_printf(b, " v%d", sm_find(m, l->sym[i]));
+        else { sb_puts(b, " (* "); smt_num(b, l->coef[i]); sb_printf(b, " v%d)", sm_find(m, l->sym[i])); }
+    }
+    sb_putc(b, ' ');
+    smt_num(b, l->c);
+    sb_putc(b, ')');
+}
+
+#define Z3_MAX_FACTS 400        // a question is cut off here (fewer facts can only make Z3 say no)
+
+// Do the facts known here give `goal >= 0` (`goal != 0` with `ne`) over whole numbers? Asks Z3.
+static bool z3_ask(State *st, const Lin *goal, bool ne) {
+    if (st->dead || goal->n == 0 || !z3_ready()) return false;
+    // the facts connected to the goal through the values they share, directly or through
+    // other facts, or through the factors of a product
+    SymMap m = {0};
+    sm_add_lin(&m, goal);
+    int nf = 0, nd = 0, nc = 0, taken = 0, expanded = 0;
+    for (FactNode *f = st->facts; f; f = f->next) nf++;
+    for (FactNode *f = st->diseq; f; f = f->next) nd++;
+    for (CondNode *c = st->conds; c; c = c->next) nc++;
+    char *use = calloc((size_t)(nf + nd + nc) + 1, 1);
+    if (!use) fatal("out of memory");
+    for (bool grew = true; grew && taken < Z3_MAX_FACTS; ) {
+        grew = false;
+        int i = 0;
+        for (FactNode *f = st->facts; f && taken < Z3_MAX_FACTS; f = f->next, i++)
+            if (!use[i] && sm_touches(&m, &f->l)) { use[i] = 1; sm_add_lin(&m, &f->l); taken++; grew = true; }
+        i = nf;
+        for (FactNode *f = st->diseq; f && taken < Z3_MAX_FACTS; f = f->next, i++)
+            if (!use[i] && sm_touches(&m, &f->l)) { use[i] = 1; sm_add_lin(&m, &f->l); taken++; grew = true; }
+        i = nf + nd;
+        for (CondNode *c = st->conds; c && taken < Z3_MAX_FACTS; c = c->next, i++)
+            if (!use[i] && (sm_find(&m, c->sym) >= 0 || sm_touches(&m, &c->l))) { use[i] = 1; sm_add(&m, c->sym); sm_add_lin(&m, &c->l); taken++; grew = true; }
+        // a product goes with its factors both ways: `i * w` with `h * w` when `i < h` is known
+        for (int k = 0; k < prod_defs.len; k++) {
+            const ProdDef *p = &prod_defs.data[k];
+            if (sm_find(&m, p->sym) < 0 && (sm_touches(&m, &p->a) || sm_touches(&m, &p->b))) { sm_add(&m, p->sym); grew = true; }
+        }
+        for (; expanded < m.n; expanded++) {
+            const ProdDef *p = prod_def(m.order[expanded]);
+            if (p) { sm_add_lin(&m, &p->a); sm_add_lin(&m, &p->b); grew = true; }
+        }
+    }
+    SB q = {0};
+    for (int k = 0; k < m.n; k++) sb_printf(&q, "(declare-const v%d Int)\n", k);
+    int i = 0;
+    for (FactNode *f = st->facts; f; f = f->next, i++)
+        if (use[i]) { sb_puts(&q, "(assert (>= "); smt_lin(&q, &m, &f->l); sb_puts(&q, " 0))\n"); }
+    i = nf;
+    for (FactNode *f = st->diseq; f; f = f->next, i++)
+        if (use[i]) { sb_puts(&q, "(assert (not (= "); smt_lin(&q, &m, &f->l); sb_puts(&q, " 0)))\n"); }
+    i = nf + nd;
+    for (CondNode *c = st->conds; c; c = c->next, i++)
+        if (use[i]) { sb_printf(&q, "(assert (=> (%s v%d %s) (>= ", c->when_has ? ">=" : "<=", sm_find(&m, c->sym), c->when_has ? "1" : "0"); smt_lin(&q, &m, &c->l); sb_puts(&q, " 0)))\n"); }
+    for (int k = 0; k < m.n; k++) {
+        const ProdDef *p = prod_def(m.order[k]);
+        if (!p) continue;
+        sb_printf(&q, "(assert (= v%d (* ", k);
+        smt_lin(&q, &m, &p->a);
+        sb_putc(&q, ' ');
+        smt_lin(&q, &m, &p->b);
+        sb_puts(&q, ")))\n");
+    }
+    sb_puts(&q, ne ? "(assert (= " : "(assert (< ");
+    smt_lin(&q, &m, goal);
+    sb_puts(&q, " 0))\n");
+    bool r = z3_unsat(sb_str(&q));
+    free(q.data);
+    free(use);
+    free(m.keys);
+    free(m.vals);
+    free(m.order);
+    if (r) z3_hits++;
+    return r;
+}
+
+// `ok` worked out for an obligation that is recorded here: first by the method above alone,
+// and only if that fails (and `on`), once more with the questions it cannot settle put to Z3.
+// Afterwards z3_by says whether Z3 settled one. Z3_TRY does this for an expression,
+// Z3_REPEAT for a block that sets `ok` (it runs the block a second time, so the block must
+// start from nothing each time and must not leave by `break` or `return`).
+typedef struct { bool on; int arm; long mark; } Z3Frame;
+static Z3Frame z3_frames[16];
+static int z3_depth;
+static bool z3_first(bool on) {
+    if (z3_depth == 16) fatal("internal error: Z3 questions nested too deeply");
+    Z3Frame *f = &z3_frames[z3_depth++];
+    f->on = on && !opt_no_z3;
+    f->arm = z3_arm;
+    z3_arm = 0;             // the first time, the method above alone
+    z3_by = false;
+    return true;
+}
+static bool z3_keep(void) {
+    z3_arm = z3_frames[--z3_depth].arm;
+    z3_by = false;
+    return true;
+}
+static bool z3_again(void) {
+    Z3Frame *f = &z3_frames[z3_depth - 1];
+    if (!f->on || !z3_ready()) { z3_arm = f->arm; z3_depth--; z3_by = false; return false; }
+    f->mark = z3_hits;
+    z3_arm = 1;
+    return true;
+}
+static bool z3_done(bool ok) {
+    Z3Frame *f = &z3_frames[--z3_depth];
+    z3_arm = f->arm;
+    z3_by = ok && z3_hits > f->mark;
+    return ok;
+}
+static bool z3_step(int pass, bool ok) {
+    if (pass == 1) return ok ? !z3_keep() : z3_again();
+    z3_done(ok);
+    return false;
+}
+#define Z3_TRY(on, expr) (z3_first(on), (expr) ? z3_keep() : z3_again() ? z3_done(expr) : false)
+#define Z3_REPEAT(on, ok) for (int z3_pass_ = (z3_first(on), 0); z3_pass_ == 0 || z3_step(z3_pass_, ok); z3_pass_++)
+#define Z3_QUIET_BEGIN int z3_saved_arm_ = z3_arm; z3_arm = 0;
+#define Z3_QUIET_END z3_arm = z3_saved_arm_;
+
 // The last question the facts could not answer: `goal >= 0`, or `goal != 0`. It is kept
 // from the question to the obligation it was asked for, so that a message about the
 // obligation can say what was missing. Finishing any expression forgets it.
@@ -438,6 +654,7 @@ static Missing missing;
 
 static bool entails(State *st, const Lin *goal) {
     if (entails_raw(st, goal, true)) return true;
+    if (z3_arm && z3_ask(st, goal, false)) return true;
     missing.set = true;
     missing.ne = false;
     missing.goal = *goal;
@@ -461,8 +678,11 @@ static bool prove_ne0(State *st, const Lin *d) {
     Lin m;
     if (!lin_scale(&m, d, -1)) return false;
     for (FactNode *q = st->diseq; q; q = q->next) if (lin_same(&q->l, d) || lin_same(&q->l, &m)) return true;
-    if (ent_ge_c(st, d, 1)) return true;
-    if (ent_ge_c(st, &m, 1)) return true;
+    Z3_QUIET_BEGIN          // (one question to Z3 below, not one for each sign)
+    bool sign = ent_ge_c(st, d, 1) || ent_ge_c(st, &m, 1);
+    Z3_QUIET_END
+    if (sign) return true;
+    if (z3_arm && z3_ask(st, d, true)) return true;
     missing.set = true;
     missing.ne = true;
     missing.goal = *d;
@@ -509,7 +729,13 @@ static void const_bounds(State *st, const Lin *v, bool *has_lo, i128 *lo, bool *
     }
 }
 
+static void join_node(State *out, State *a, State *b);
 static void join(State *out, State *a, State *b) {
+    Z3_QUIET_BEGIN
+    join_node(out, a, b);
+    Z3_QUIET_END
+}
+static void join_node(State *out, State *a, State *b) {
     if (a->dead) { *out = st_copy(b); return; }
     if (b->dead) { *out = st_copy(a); return; }
     State r;
@@ -660,7 +886,10 @@ static Val product(State *st, const Lin *a, const Lin *b) {
         Prod np = { *a, *b, fresh_sym() };
         vec_push(prods, np);
         at = prods.len - 1;
+        ProdDef pd = { np.sym, *a, *b };
+        vec_push(prod_defs, pd);
     }
+    Z3_QUIET_BEGIN
     Prod me = prods.data[at];
     Lin p = lin_sym(me.sym);
     r.lin = p;
@@ -683,15 +912,16 @@ static Val product(State *st, const Lin *a, const Lin *b) {
             }
         }
     }
+    Z3_QUIET_END
     return r;
 }
 
 // ---------------------------------------------------------------- bookkeeping for the report
 
 typedef struct { Loc loc; const char *what; } Left;
-typedef struct { Func *fn; int total, proved; Left *left; int nleft; int order; } FnReport;
+typedef struct { Func *fn; int total, proved, by_z3; Left *left; int nleft; int order; } FnReport;
 static VEC(FnReport) reports;
-static int cur_total, cur_proved;
+static int cur_total, cur_proved, cur_z3;
 static VEC(Left) cur_left;
 static Func *cur_fn;
 static bool cur_strict;
@@ -906,7 +1136,8 @@ static void strict_error(Loc loc, const char *what, const char *detail) {
 static void oblige_at(Loc loc, bool proved, const char *what, const char *detail) {
     if (recording_off) return;
     cur_total++;
-    if (proved) { cur_proved++; missing.set = false; return; }
+    if (proved) { cur_proved++; if (z3_by) cur_z3++; z3_by = false; missing.set = false; return; }
+    z3_by = false;
     Left l = { loc, what };
     vec_push(cur_left, l);
     if (cur_strict) strict_error(loc, what, detail);
@@ -934,6 +1165,7 @@ typedef struct {
     Loc loc; const char *what, *detail;
     int left_idx;
     bool failed, strict;
+    bool z3;                    // Z3 settled a question it took to show it
     VEC(NeedDep) deps;          // holds only if these needs of callers hold too
 } Need;
 typedef VEC(Need) NeedVec;
@@ -972,6 +1204,8 @@ static void oblige_needing(CExpr *e, Need *nd, const char *what, const char *det
     nd->detail = detail;
     nd->left_idx = cur_left.len;
     nd->strict = cur_strict;
+    nd->z3 = z3_by;
+    z3_by = false;
     vec_push(cur_left, l);
     if (!cur_fn->needs) cur_fn->needs = xalloc(sizeof(NeedVec));
     NeedVec *v = cur_fn->needs;
@@ -979,12 +1213,14 @@ static void oblige_needing(CExpr *e, Need *nd, const char *what, const char *det
 }
 
 // Does this need hold: no call failed to show it, and every need it was passed on as holds?
-static bool need_holds(Func *f, int idx, int depth) {
+// `z3` is set if Z3 settled a question on the way.
+static bool need_holds(Func *f, int idx, int depth, bool *z3) {
     NeedVec *nv = f->needs;
     if (!nv || idx >= nv->len || depth > 64 || f->unknown_callers || f->needs_blocked) return false;
     Need *nd = &nv->data[idx];
     if (nd->failed) return false;
-    for (int i = 0; i < nd->deps.len; i++) if (!need_holds(nd->deps.data[i].fn, nd->deps.data[i].idx, depth + 1)) return false;
+    for (int i = 0; i < nd->deps.len; i++) if (!need_holds(nd->deps.data[i].fn, nd->deps.data[i].idx, depth + 1, z3)) return false;
+    if (nd->z3) *z3 = true;
     return true;
 }
 
@@ -2052,7 +2288,7 @@ static Val ev_call(State *st, CExpr *e) {
                     else sub = next;
                 }
                 if (!ok) { nd->failed = true; break; }
-                if (ent_ge_c(st, &sub, 0)) continue;
+                if (Z3_TRY(true, ent_ge_c(st, &sub, 0))) { if (z3_by) nd->z3 = true; z3_by = false; continue; }
                 if (cur_fn == f || !lin_on_entry(&sub)) { nd->failed = true; break; }
                 // not known here, but it only concerns this function's own parameters: its callers are asked in turn
                 Need relay = {0};
@@ -2102,6 +2338,7 @@ static Val ev_call(State *st, CExpr *e) {
         }
         if (off && f->this_var && quiet_args) copy_fields(&sc, st, e->args[0], f->this_var);
         if (f->nreq) {
+            bool recorded = !recording_off, by = false;
             recording_off++;
             bool all = true;
             int bad = -1;
@@ -2109,10 +2346,10 @@ static Val ev_call(State *st, CExpr *e) {
             for (int i = 0; i < f->nreq; i++) {
                 CExpr *rc = reqs && reqs[i] ? reqs[i] : f->req[i]->e;
                 ev(&sc, rc, true);
-                if (!prove(&sc, rc)) {
+                if (!Z3_TRY(recorded, prove(&sc, rc))) {
                     all = false;
                     if (bad < 0) { bad = i; if (plain_cond(rc)) why = missing; }
-                }
+                } else if (z3_by) by = true;
                 assume(&sc, rc, true);       // it holds once the call has returned: proved here, or tested there
             }
             recording_off--;
@@ -2120,6 +2357,7 @@ static Val ev_call(State *st, CExpr *e) {
                 if (!all) f->caller_unproved = true;
                 if (e->req_shown != 2) e->req_shown = all ? 1 : 2;
                 missing = why;
+                z3_by = by;
                 oblige_at(e->loc, all, xfmt("requires of %s", f->name), xfmt("cannot show that the `requires` of `%s` holds here", f->name));
                 if (!all && cur_strict) note_at(f->req[bad]->loc, "`%s` requires this", f->name);
             }
@@ -2262,11 +2500,12 @@ static void par_oblige(State *st, CExpr *e, Val i) {
     mul.kind = CE_BINOP; mul.op = OP_MUL; mul.type = t_int; mul.a = &dv; mul.b = e->c; mul.loc = e->loc;
     Val p = ev(st, &mul, true), w = ev(st, e->c, true);
     Lin top;
-    bool ok = i.has && p.has && w.has && ent_ge(st, &i.lin, &p.lin, 0) && lin_addmul(&top, &p.lin, &w.lin, 1) && ent_ge(st, &top, &i.lin, 1);
+    bool ok = Z3_TRY(true, i.has && p.has && w.has && ent_ge(st, &i.lin, &p.lin, 0) && lin_addmul(&top, &p.lin, &w.lin, 1) && ent_ge(st, &top, &i.lin, 1));
     e->par_proved = ok;
     cur_total++;
-    if (ok) cur_proved++;
+    if (ok) { cur_proved++; if (z3_by) cur_z3++; }
     else error_at(e->loc, "cannot show that each pass of the parallel loop stays in its own part of the %s\nnote: this index must be at least `%s` times the stripe's width, and less than one width more", e->a->type->kind == TY_ARRAY ? "array" : "list", e->var->name);
+    z3_by = false;
     missing.set = false;
 }
 
@@ -2314,21 +2553,21 @@ static Val ev_intr(State *st, CExpr *e) {
         set_place(st, a[0], r);
         return NOVAL;
     case I_LIST_POP: {
-        bool ok = v[0].has && ent_ge_c(st, &v[0].lin, 1);
+        bool ok = Z3_TRY(!recording_off, v[0].has && ent_ge_c(st, &v[0].lin, 1));
         oblige(e, ok, "empty list", "cannot show that the list is not empty");
         if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, -1)) r.has = true;
         set_place(st, a[0], r);
         return fresh_val(st, e->type);
     }
     case I_LIST_INSERT: {
-        bool ok = v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 0);
+        bool ok = Z3_TRY(!recording_off, v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 0));
         oblige(e, ok, "index", "cannot show that the position is inside the list");
         if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, 1)) r.has = true;
         set_place(st, a[0], r);
         return NOVAL;
     }
     case I_LIST_REMOVE_AT: {
-        bool ok = v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 1);
+        bool ok = Z3_TRY(!recording_off, v[0].has && v[1].has && ent_ge_c(st, &v[1].lin, 0) && ent_ge(st, &v[0].lin, &v[1].lin, 1));
         oblige(e, ok, "index", "cannot show that the position is inside the list");
         if (v[0].has && lin_addmul(&r.lin, &v[0].lin, &one, -1)) r.has = true;
         set_place(st, a[0], r);
@@ -2343,7 +2582,7 @@ static Val ev_intr(State *st, CExpr *e) {
         if (v[0].has && v[1].has && lin_addmul(&r.lin, &v[0].lin, &v[1].lin, 1)) { r.has = true; return r; }
         return fresh_val(st, e->type);
     case I_LIST_REPEAT: {
-        bool ok = v[1].has && ent_ge_c(st, &v[1].lin, 0);
+        bool ok = Z3_TRY(!recording_off, v[1].has && ent_ge_c(st, &v[1].lin, 0));
         oblige(e, ok, "repeat count", "cannot show that the repeat count is not negative");
         if (v[0].has && v[1].has) {
             if (v[0].lin.n == 0 && lin_scale(&r.lin, &v[1].lin, v[0].lin.c)) { r.has = true; return r; }
@@ -2370,7 +2609,7 @@ static Val ev_intr(State *st, CExpr *e) {
         if (!type_is_int(t)) return NOVAL;
         i128 lo, hi;
         type_range(t, &lo, &hi);
-        bool ok = !type_is_signed(t) || (v[0].has && ent_ge_c(st, &v[0].lin, lo + 1));
+        bool ok = Z3_TRY(!recording_off, !type_is_signed(t) || (v[0].has && ent_ge_c(st, &v[0].lin, lo + 1)));
         oblige(e, ok, "overflow", "cannot show that this does not overflow");
         r = fresh_val(st, t);
         add_fact(st, r.lin);
@@ -2403,24 +2642,30 @@ static Val ev_binop(State *st, CExpr *e) {
             else r = product(st, &a.lin, &b.lin);
         }
         if (e->checked) {
-            bool ok = r.has && ent_ge_c(st, &r.lin, lo) && ent_le_c(st, &r.lin, hi);
-            if (!ok && e->op == OP_MUL && t->kind == TY_INT && a.has && b.has) {
-                // two factors that each stay within 31 bits cannot overflow 64
-                i128 lim = (i128)1 << 31;
-                ok = ent_ge_c(st, &a.lin, -lim) && ent_le_c(st, &a.lin, lim) && ent_ge_c(st, &b.lin, -lim) && ent_le_c(st, &b.lin, lim);
+            bool ok = false;
+            Z3_REPEAT(!recording_off, ok) {
+                ok = r.has && ent_ge_c(st, &r.lin, lo) && ent_le_c(st, &r.lin, hi);
+                if (!ok && !z3_arm && e->op == OP_MUL && t->kind == TY_INT && a.has && b.has) {
+                    // two factors that each stay within 31 bits cannot overflow 64
+                    i128 lim = (i128)1 << 31;
+                    ok = ent_ge_c(st, &a.lin, -lim) && ent_le_c(st, &a.lin, lim) && ent_ge_c(st, &b.lin, -lim) && ent_le_c(st, &b.lin, lim);
+                }
             }
+            bool by = z3_by;
             Need nd = {0};
             if (!ok && r.has) {
                 // perhaps the callers can show that the result stays in range
                 Lin lo_l = lin_const(lo), hi_l = lin_const(hi);
                 if (!(ge_or_need(st, &r.lin, &lo_l, 0, &nd) && ge_or_need(st, &hi_l, &r.lin, 0, &nd))) nd.ng = 0;
             }
+            z3_by = by;
             if (nd.ng) oblige_needing(e, &nd, "overflow", "cannot show that this calculation does not overflow");
             else oblige(e, ok, "overflow", "cannot show that this calculation does not overflow");
             // The result fits its type from here on: that was either proved (here, or by every
             // caller), or it is tested right here and the program stops if it does not hold.
-            // (Not for `+%`: that one wraps around, and never gets here.)
-            if (!ok && r.has && r.lin.n > 0) {
+            // (Not for `+%`: that one wraps around, and never gets here.) What Z3 showed is
+            // written down too, so that what follows need not ask it again.
+            if ((!ok || by) && r.has && r.lin.n > 0) {
                 Lin up;
                 Lin dn = r.lin; dn.c -= lo;
                 if (dn.c >= -KMAX && dn.c <= KMAX) add_fact(st, dn);
@@ -2433,12 +2678,15 @@ static Val ev_binop(State *st, CExpr *e) {
         return r;
     }
     case OP_DIV: case OP_MOD: {
-        bool nonzero = b.has && prove_ne0(st, &b.lin);
         bool safe = false;
-        if (nonzero) {
-            if (!type_is_signed(t)) safe = true;
-            else if (b.lin.n == 0) safe = b.lin.c != -1 || (a.has && ent_ge_c(st, &a.lin, lo + 1));
-            else safe = ent_ge_c(st, &b.lin, 1) || ent_le_c(st, &b.lin, -2) || (a.has && ent_ge_c(st, &a.lin, lo + 1));
+        Z3_REPEAT(e->checked && !recording_off, safe) {
+            bool nonzero = b.has && prove_ne0(st, &b.lin);
+            safe = false;
+            if (nonzero) {
+                if (!type_is_signed(t)) safe = true;
+                else if (b.lin.n == 0) safe = b.lin.c != -1 || (a.has && ent_ge_c(st, &a.lin, lo + 1));
+                else safe = ent_ge_c(st, &b.lin, 1) || ent_le_c(st, &b.lin, -2) || (a.has && ent_ge_c(st, &a.lin, lo + 1));
+            }
         }
         if (e->checked) oblige(e, safe, "division", "cannot show that the divisor is not zero");
         r = fresh_val(st, t);
@@ -2466,7 +2714,7 @@ static Val ev_binop(State *st, CExpr *e) {
         return r;
     }
     case OP_SHL: case OP_SHR: {
-        bool ok = b.has && ent_ge_c(st, &b.lin, 0) && ent_le_c(st, &b.lin, type_bits(t) - 1);
+        bool ok = Z3_TRY(e->checked && !recording_off, b.has && ent_ge_c(st, &b.lin, 0) && ent_le_c(st, &b.lin, type_bits(t) - 1));
         if (e->checked) oblige(e, ok, "shift", "cannot show that the shift amount is in range");
         r = fresh_val(st, t);
         if (e->op == OP_SHR && a.has && ent_ge_c(st, &a.lin, 0)) { add_fact(st, r.lin); add_ge(st, &a.lin, &r.lin, 0); }
@@ -2491,7 +2739,9 @@ static Val ev_binop(State *st, CExpr *e) {
 static Val ev_node(State *st, CExpr *e, bool run);
 
 static Val ev(State *st, CExpr *e, bool run) {
+    Z3_QUIET_BEGIN
     Val v = ev_node(st, e, run);
+    Z3_QUIET_END
     missing.set = false;
     return v;
 }
@@ -2609,7 +2859,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         if (!int_like(t)) return NOVAL;
         if (!int_like(from)) return run ? fresh_val(st, t) : NOVAL;
         if (!run) return v;
-        if (e->checked) oblige(e, in_range(st, v, t), "conversion", xfmt("cannot show that the value fits in `%s`", type_str(t)));
+        if (e->checked) oblige(e, Z3_TRY(!recording_off, in_range(st, v, t)), "conversion", xfmt("cannot show that the value fits in `%s`", type_str(t)));
         if (v.has) return v;
         return fresh_val(st, t);
     }
@@ -2642,9 +2892,13 @@ static Val ev_node(State *st, CExpr *e, bool run) {
             bool ok = false;
             Need nd = {0};
             Lin zero = lin_const(0);
-            if (l.has && i.has) {
-                if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
-                else ok = ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd);
+            Z3_REPEAT(!recording_off, ok) {
+                ok = false;
+                nd = (Need){0};
+                if (l.has && i.has) {
+                    if (e->index2) ok = ent_ge(st, &l.lin, &i.lin, 0);
+                    else ok = ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd);
+                }
             }
             const char *detail = e->a->type->kind == TY_STRING ? "cannot show that the index is inside the string" :
                                  e->a->type->kind == TY_ARRAY ? "cannot show that the index is inside the array" : "cannot show that the index is inside the list";
@@ -2667,7 +2921,7 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         if (!type_is_int(t) || e->op != OP_NEG) return type_is_int(t) ? fresh_val(st, t) : NOVAL;
         i128 lo, hi;
         type_range(t, &lo, &hi);
-        if (e->checked) oblige(e, a.has && ent_ge_c(st, &a.lin, lo + 1), "overflow", "cannot show that negating this does not overflow");
+        if (e->checked) oblige(e, Z3_TRY(!recording_off, a.has && ent_ge_c(st, &a.lin, lo + 1)), "overflow", "cannot show that negating this does not overflow");
         Val r = NOVAL;
         if (a.has && lin_scale(&r.lin, &a.lin, -1)) { r.has = true; return r; }
         return fresh_val(st, t);
@@ -2780,7 +3034,8 @@ static Val ev_node(State *st, CExpr *e, bool run) {
         Val l = ev(st, e->a, true);
         Val lo = e->b ? ev(st, e->b, true) : (Val){ true, lin_const(0) };
         Val hi = e->c ? ev(st, e->c, true) : l;
-        bool ok = l.has && lo.has && hi.has && ent_ge_c(st, &lo.lin, 0) && ent_ge(st, &hi.lin, &lo.lin, 0) && ent_ge(st, &l.lin, &hi.lin, 0);
+        bool ok = Z3_TRY(e->checked && e->a->type->kind != TY_STRING && !recording_off,
+                         l.has && lo.has && hi.has && ent_ge_c(st, &lo.lin, 0) && ent_ge(st, &hi.lin, &lo.lin, 0) && ent_ge(st, &l.lin, &hi.lin, 0));
         if (e->checked) {
             // a string slice must also fall between characters, which is not tracked
             if (e->a->type->kind == TY_STRING) oblige(e, false, "slice", "cannot show that the slice falls between characters");
@@ -2830,7 +3085,13 @@ static bool cond_call_apply(State *st, CExpr *c, int act) {
     return cond_apply(st, f, f->cond_of, NULL, false, ev(st, c->args[0], false), act);
 }
 
+static void assume_node(State *st, CExpr *c, bool truth);
 static void assume(State *st, CExpr *c, bool truth) {
+    Z3_QUIET_BEGIN
+    assume_node(st, c, truth);
+    Z3_QUIET_END
+}
+static void assume_node(State *st, CExpr *c, bool truth) {
     if (c && !rereadable(c)) return;
     if (!c || st->dead) return;
     if (cond_call(c)) { cond_call_apply(st, c, truth ? CA_ASSUME : CA_ASSUME_FALSE); return; }
@@ -3332,7 +3593,11 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                 Need nd = {0};
                 Lin zero = lin_const(0);
                 const char *detail = arr ? "cannot show that the index is inside the array" : "cannot show that the index is inside the list";
-                if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd));
+                Z3_REPEAT(!recording_off, ok) {
+                    ok = false;
+                    nd = (Need){0};
+                    if (l.has && i.has) ok = t->index2 ? ent_ge(st, &l.lin, &i.lin, 0) : (ge_or_need(st, &i.lin, &zero, 0, &nd) && ge_or_need(st, &l.lin, &i.lin, 1, &nd));
+                }
                 if (ok && nd.ng) oblige_needing(t, &nd, "index", detail);
                 else oblige(t, ok, "index", detail);
             }
@@ -3400,7 +3665,9 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
     case CS_CHECK: {
         ev(st, s->e, true);
         if (s->stop == STOP_REQUIRES) { assume(st, s->e, true); return; }
-        bool ok = prove(st, s->e);
+        bool ok = Z3_TRY(!recording_off, prove(st, s->e));
+        bool by = z3_by;
+        z3_by = false;
         for (int k = 0; k < cur_ninv && !ok && !recording_off; k++) {
             if (cur_invs[k].test != s || !cur_invs[k].ci) continue;
             // The class's invariant on the way in. Whether this test can go is known only when the whole
@@ -3427,9 +3694,10 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         }
         if (!recording_off) {
             s->proved = ok;
+            z3_by = by && ok;
             if (s->stop == STOP_ASSERT) {
                 cur_total++;
-                if (ok) cur_proved++;
+                if (ok) { cur_proved++; if (z3_by) cur_z3++; }
                 else {
                     SB m = {0};
                     sb_puts(&m, "cannot prove this `assert`\nnote: an `assert` must be shown true when compiling");
@@ -3458,7 +3726,7 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
                 if (s->stop == STOP_CHAR_START) { missing = why; oblige_at(s->loc, ok, "character", "cannot show that a character starts at this position"); assume(st, s->e, true); return; }
                 if (!ok && s->stop != STOP_CHECK && s->e->kind == CE_BLOCK && (s->e->index == QUANT_ALL || s->e->index == QUANT_ANY))
                     warn_at(s->loc, "this `%s` could not be proved, so the program tests it with a loop every time it gets here", s->e->index == QUANT_ALL ? "forall" : "exists");
-                if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; } }
+                if (s->stop == STOP_CHECK) { if (ok) { cur_total++; cur_proved++; if (z3_by) cur_z3++; } }
                 else { missing = why; oblige_at(s->loc, ok, what, xfmt("cannot show that this `%s` holds", what)); }
             }
         }
@@ -3484,7 +3752,7 @@ static void prove_func(Func *f) {
     memset(&st, 0, sizeof st);
     cur_fn = f;
     prods.len = 0;
-    cur_total = cur_proved = 0;
+    cur_total = cur_proved = cur_z3 = 0;
     cur_left.len = 0;
     cur_strict = opt_strict;
     for (Func *g = f; g; g = g->is_lambda ? g->outer : NULL) if (g->is_strict) cur_strict = true;
@@ -3524,7 +3792,7 @@ static void prove_func(Func *f) {
     cur_ninv = 0;
     cur_entry = NULL;
     f->prove_done = true;
-    FnReport r = { f, cur_total, cur_proved, NULL, cur_left.len };
+    FnReport r = { f, cur_total, cur_proved, cur_z3, NULL, cur_left.len };
     if (cur_left.len) {
         r.left = xalloc(sizeof(Left) * (size_t)cur_left.len);
         memcpy(r.left, cur_left.data, sizeof(Left) * (size_t)cur_left.len);
@@ -3630,9 +3898,11 @@ void prove_program(void) {
         for (int q = 0; q < nv->len; q++) {
             Need *nd = &nv->data[q];
             if (!nd->node) continue;        // passed on from a callee: nothing of this function's own to mark
-            if (need_holds(f, q, 0)) {
+            bool z3 = false;
+            if (need_holds(f, q, 0, &z3)) {
                 nd->node->proved = true;
                 r->proved++;
+                if (z3) r->by_z3++;
                 gone[nd->left_idx] = true;
             } else if (nd->strict) {
                 error_at(nd->loc, "%s\nnote: `%s` is strict, so this must be proved when compiling\nhelp: add a test, a `requires`, or an `invariant` that settles it", nd->detail, f->name);
@@ -3657,13 +3927,19 @@ void prove_program(void) {
         if (!f->nreq || f->unknown_callers || f->caller_unproved) continue;
         for (int k = 0; k < f->nreq; k++) f->req[k]->proved = true;
     }
+    z3_stop();
     if (error_count) exit(1);
 }
 
 // `library`: the functions of the standard library that the program uses are listed too, not
 // only counted in one line.
+// "12 proved", or "12 proved (3 by z3)" when Z3 settled some of them.
+static const char *proved_text(int proved, int by_z3) {
+    return by_z3 ? xfmt("%d proved (%d by z3)", proved, by_z3) : xfmt("%d proved", proved);
+}
+
 void prove_report(bool library) {
-    int total = 0, proved = 0, lib_total = 0, lib_proved = 0;
+    int total = 0, proved = 0, lib_total = 0, lib_proved = 0, z3 = 0, lib_z3 = 0;
     for (int m = 0; m < 2 * modules.len; m++) {
         Module *mod = modules.data[m % modules.len];      // the program's modules, then the library's
         if (mod->is_lib != (m >= modules.len) || (mod->is_lib && !library)) continue;
@@ -3675,6 +3951,7 @@ void prove_report(bool library) {
             if (!header) { printf(mod->is_lib ? "standard library: %s\n" : "%s\n", mod->is_lib ? mod->name : mod->path); header = true; }
             const char *name = f->is_task ? xfmt("parallel task in %s", owner_name(f)) : f->is_lambda ? xfmt("%s in %s", f->decl ? f->name : "lambda", owner_name(f)) : f->owner ? xfmt("%s.%s", type_is_or(f->owner) ? "(T or E)" : f->owner->decl->name, f->is_ctor ? "(constructor)" : f->name) : f->name;
             printf("  %-24s %3d obligation%s %3d proved", name, r->total, r->total == 1 ? " " : "s", r->proved);
+            if (r->by_z3) printf(" (%d by z3)", r->by_z3);
             if (r->nleft) {
                 printf("  %3d checked  ", r->nleft);
                 for (int k = 0; k < r->nleft && k < 6; k++) printf("%sline %d: %s", k ? ", " : "", r->left[k].loc.line, r->left[k].what);
@@ -3685,10 +3962,10 @@ void prove_report(bool library) {
     }
     for (int i = 0; i < reports.len; i++) {
         FnReport *r = &reports.data[i];
-        if (r->fn->module && r->fn->module->is_lib) { lib_total += r->total; lib_proved += r->proved; }
-        else { total += r->total; proved += r->proved; }
+        if (r->fn->module && r->fn->module->is_lib) { lib_total += r->total; lib_proved += r->proved; lib_z3 += r->by_z3; }
+        else { total += r->total; proved += r->proved; z3 += r->by_z3; }
     }
-    if (lib_total) printf("standard library used: %d obligation%s, %d proved, %d checked at run time\n", lib_total, lib_total == 1 ? "" : "s", lib_proved, lib_total - lib_proved);
+    if (lib_total) printf("standard library used: %d obligation%s, %s, %d checked at run time\n", lib_total, lib_total == 1 ? "" : "s", proved_text(lib_proved, lib_z3), lib_total - lib_proved);
     if (foreign_imports.len == 0) printf("foreign code: none\n");
     else {
         // everything taken on trust is listed
@@ -3708,5 +3985,7 @@ void prove_report(bool library) {
             printf(": %d function%s, %d type%s, %d trusted `ensures`\n", im->nffuncs, im->nffuncs == 1 ? "" : "s", im->nftypes, im->nftypes == 1 ? "" : "s", nens);
         }
     }
-    printf("total: %d obligation%s, %d proved, %d checked at run time\n", total, total == 1 ? "" : "s", proved, total - proved);
+    const char *no_z3 = opt_no_prove ? NULL : z3_not_used();
+    if (no_z3) printf("z3: not used: %s\n", no_z3);
+    printf("total: %d obligation%s, %s, %d checked at run time\n", total, total == 1 ? "" : "s", proved_text(proved, z3), total - proved);
 }

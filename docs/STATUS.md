@@ -17,7 +17,7 @@ another disagree, the tests decide.
 
 CSafe looks like C, cannot corrupt memory, and proves what it can when compiling:
 what is proved costs nothing at run time, what is not proved is checked at run time,
-and `strict` code must be proved in full. The compiler is 29,904 lines of C and
+and `strict` code must be proved in full. The compiler is 30,428 lines of C and
 builds programs either through C (clang) or straight to an x86-64 Linux executable.
 
 | Stage of the specification | State |
@@ -27,13 +27,14 @@ builds programs either through C (clang) or straight to an x86-64 Linux executab
 | 3. The prover | First version done |
 | 4. Parallel code | Done |
 | 5. Foreign code: C, C++, Python | Done |
-| 6. Wider reach for the prover | Partly: see [3](#3-what-does-not-exist) |
+| 6. Wider reach for the prover | Partly, with the Z3 solver asked about what the prover cannot settle when it is installed: see [2.2](#22-the-prover) and [3](#3-what-does-not-exist) |
 | 7. Native x86-64 code generator | Done for the core language |
 | 8. The compiler again in assembly | Done, then frozen: see [7](#7-the-assembly-compiler) |
 
-The 792 conformance tests pass in each of five set-ups: through C, natively, each of
+The 795 conformance tests pass in each of five set-ups: through C, natively, each of
 those with `--trace`, and through C with `--checked`. Programs with foreign imports
-(14 tests) cannot be built natively and are left out there.
+(14 tests) cannot be built natively and are left out there. They pass with the Z3
+solver installed and without it; without it the 3 tests of what Z3 proves are skipped.
 
 ## 2. What exists today
 
@@ -77,8 +78,9 @@ those with `--trace`, and through C with `--checked`. Programs with foreign impo
 | Proves | List, array and string indexes, slices, division by zero, overflow where values are bounded, shift amounts, conversions, `pop` on a list that is not empty, `assert`, `requires` at every call, `ensures`, loop and class invariants, `decreases`, `old(...)`, writes of parallel tasks |
 | Works out by itself | The length of an array from its type and the value of a `fixed` global, so `for i in 0 to len(a)` and `for i in 0 to rows` need no `requires`; loop facts, facts from branch conditions and from the patterns that matched (in a `case` arm or after `x is P`), the condition of the type of every value it reads, what a simple helper needs from its callers (no `requires` to write for `get(xs, i)`), products that share a factor (`row * width + column`) |
 | Knows | What holds on both sides where branches meet (a binary search as a loop is proved). A class invariant at the start of each method; the test there is proved for classes that only change their own fields. Values of `fixed` globals, fields at creation, what `ensures` says about fields. Whether an optional holds a value, and which (`ensures result == none || ...` is proved and used by callers) |
+| Z3 | Optional (`CSAFE_Z3`, or `z3` on `PATH`). An obligation the prover cannot show is put to Z3 over whole numbers, with products as products; only `unsat` proves it. Settles parity (`2 * i + 1 != 2 * j`), bounds that hold only for whole numbers, and products (`k * k >= 0`, `i * i < n * n`, overflow of `i * w + j` within bounds). Counted as `proved (N by z3)` in `--explain`. `tests/prove` reports are of the prover alone; `// NEEDS: z3` tests are skipped without Z3 (SPEC §11.7) |
 | When it cannot prove | Ordinary code: a run-time check. `strict` code, `assert`, a parallel write: an error that says what could not be shown, gives values nothing rules out, and says where a `requires`, a test or an `invariant` would settle it |
-| Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted; the standard library in one line, or per function with `--explain-library`), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove` |
+| Options | `--explain` (per function: obligations, proved, still checked, foreign code trusted; the standard library in one line, or per function with `--explain-library`), `--strict`, `--checked` (keeps a test on everything proved, to test the prover), `--no-prove`, `--no-z3` |
 
 Source: README "The prover", SPEC §11, `tests/prove`.
 
@@ -91,7 +93,7 @@ Source: README "The prover", SPEC §11, `tests/prove`.
 | Compiler messages | Place, source line, a marker under the whole expression, notes, help, a second place where the mistake has two ends; nearest-name suggestions; the habits of other languages recognized (`elif`, `and`, `let`, `def`…); several syntax errors in one run; one mistake, one message; `--messages json`; colour. [ERRORS.md](ERRORS.md) |
 | Stop reports | A program that stops prints the place, what failed with the values, the line of source and a marker. A failed condition adds a note with the values in it (`` `lo` is 9, `hi` is 4 ``); arithmetic says its operands (`3037000500 * 3037000500 does not fit in int`). A failed `requires` names the call that failed it, also of a library function or an operator such as `m[k]`, with the `requires` as a note; only a call that may fail it pays, one write. Built with `--trace`, it also lists the calls that led there. [ERRORS.md §8](ERRORS.md#8-when-the-program-stops) |
 | Other options | `--opt N`, `--emit-c PATH`, `--quiet`, `--color`, `--leak-check` |
-| Tests | 792: 240 programs that must run and print exactly their output, 326 that must be refused with exactly their message, 133 that must stop (69 with their whole report), 53 message tests, 27 proof reports, 10 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
+| Tests | 795: 240 programs that must run and print exactly their output, 326 that must be refused with exactly their message, 133 that must stop (69 with their whole report), 53 message tests, 30 proof reports (3 of them need Z3), 10 files whose `csafe test` output is compared whole, 3 whose `csafe doc` output is. `make test`; `CSAFE_FLAGS` chooses the set-up |
 | Other checks | `make leaks` (every test program releases its memory, under both generators); `tools/random_programs.py` writes random programs for comparisons; `tests/fuzz_checked.sh` builds them with and without `--checked`, through both generators, and compares what the two do |
 | Benchmarks | Eight programs, each in CSafe and C++ (`bench/run.sh`) |
 
@@ -140,7 +142,7 @@ string for `string(n)` before `+`, not into allocation.
 
 | Missing | State | Where |
 |---|---|---|
-| The prover learning about one element from a known `forall` about a list that changes (one that does not is built); proving `exists`; facts about map keys; what a result satisfies without `ensures` beyond what holds at every `return` in numbers and the parameters (that much is built: SPEC §11.5); `decreases` across functions that call each other; a hand-off to Z3 | Not built (the rest of stage 6) | SPEC §11.7, §21 |
+| The prover learning about one element from a known `forall` about a list that changes (one that does not is built); proving `exists`; facts about map keys; what a result satisfies without `ensures` beyond what holds at every `return` in numbers and the parameters (that much is built: SPEC §11.5); `decreases` across functions that call each other | Not built (the rest of stage 6) | SPEC §11.7, §21 |
 | Types with a condition: a `case` that uses the condition to cover fewer values; converting a list, map or set that is not a literal into one of a type with a condition (each element tested); proofs of conditions about floats, bools, datatype cases, optionals, tuple parts and map or set literal lengths (these are tested at run time) | Not built | SPEC §5.6, §11.7, §21 |
 | `ptr[T]` | Specified as provisional, not built; proposed to be dropped (S3) | SPEC §12.4 |
 | Cleanup that runs by itself (files, locks) | Decided against: `using` closes files and programs by calls that can be seen (R1, done). `Mutex` keeps its `lock` block | SPEC §8.9, §21 |

@@ -1,0 +1,44 @@
+// NEEDS: z3
+// Facts about whole numbers that the prover's own method (Fourier-Motzkin, which works
+// over fractions) cannot use, and Z3 can. Without Z3 every obligation reported "by z3"
+// here is checked at run time instead.
+
+// An odd number is never an even one: 2 * i + 1 - 2 * j is never 0.
+int odd_minus_even(int i, int j) requires 0 <= i < 1000 && 0 <= j < 1000 {
+    return 100 / (2 * i + 1 - 2 * j);
+}
+
+// The same, said with an `assert`, which must be proved when compiling.
+void halves(int a, int b) requires 0 <= a < 1000 && 0 <= b < 1000 {
+    assert (2 * a + 1 != 2 * b);
+}
+
+// Over fractions these four bounds can all hold (x = 1.7, y = 0.7 or so); over whole
+// numbers they cannot, so the division can never be reached.
+int never(int x, int y) requires 27 <= 11 * x + 13 * y && 11 * x + 13 * y <= 45 && -10 <= 7 * x - 9 * y && 7 * x - 9 * y <= 4 {
+    return 100 / (x - y);
+}
+
+// In `strict` code every obligation must be proved; a proof by Z3 counts.
+strict int odd_strict(int i, int j) requires 0 <= i < 1000 && 0 <= j < 1000 {
+    return 100 / (2 * i + 1 - 2 * j);
+}
+
+// What a function needs from its callers (here `0 <= i < len(xs)`, worked out by the
+// prover) is shown at each call, and Z3 may show it there: `k * k` is never negative.
+// The index in `pick` then needs no test, and counts as proved by Z3.
+int pick(int[] xs, int i) {
+    return xs[i];
+}
+
+int square_index(int[] xs, int k) requires len(xs) == 100 && -9 <= k <= 9 {
+    return pick(xs, k * k);
+}
+
+int main() {
+    print(odd_minus_even(3, 4));
+    halves(5, 7);
+    print(odd_strict(1, 2));
+    print(square_index([7] * 100, -9));
+    return 0;
+}

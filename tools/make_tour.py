@@ -47,7 +47,8 @@ for path in sorted(glob.glob(os.path.join(root, "tests", "run", "tour_*.csafe"))
     lines = [l if len(l) <= 110 else l[:107] + "..." for l in lines]
     out += [f"## {title}", "", " ".join(prose), "", "```", *code, "```", "", "Output:", "", "```", *lines, "```", ""]
     if command:
-        rep, _ = csafe([command[0], "--quiet", "--color", "never", *command[1:], os.path.basename(path)], os.path.dirname(path))
+        # (the prover alone, so that the tour reads the same whether Z3 is installed or not)
+        rep, _ = csafe([command[0], "--quiet", "--color", "never", "--no-z3", *command[1:], os.path.basename(path)], os.path.dirname(path))
         out += [" ".join(before), "", "```", rep.rstrip("\n"), "```", ""]
 
 with tempfile.TemporaryDirectory() as tmp:

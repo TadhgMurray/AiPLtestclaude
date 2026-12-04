@@ -1,0 +1,43 @@
+// NEEDS: z3
+// Products of two values the prover does not know: it gives each product a name of its
+// own and compares only products that share a factor. Z3 is told what each name stands
+// for, and reasons about the multiplication itself.
+
+// An h-by-w table stored row by row: the cell (i, j) is inside it. The comparison is the
+// prover's own (the two products share the factor w); that `i * w + j` does not overflow
+// is Z3's.
+void cell_inside(int h, int w, int i, int j) requires 0 < h <= 100000 && 0 < w <= 100000 && 0 <= i < h && 0 <= j < w {
+    assert (i * w + j < h * w);
+}
+
+// The same for a d-by-h-by-w block.
+void cell_inside_3d(int d, int h, int w, int i, int j, int k) requires 0 < d <= 1000 && 0 < h <= 1000 && 0 < w <= 1000 && 0 <= i < d && 0 <= j < h && 0 <= k < w {
+    assert ((i * h + j) * w + k < d * h * w);
+}
+
+// A square of side n holds n * n cells, and i * i < n * n for 0 <= i < n.
+int diagonal_square(int[] t, int n, int i) requires len(t) == n * n && 0 <= i < n {
+    return t[i * i];
+}
+
+// k * k is never negative, whatever the sign of k.
+int square_of(int[] t, int k) requires len(t) == 1000001 && -1000 <= k <= 1000 {
+    return t[k * k];
+}
+
+// A lower triangle of an n-by-n table, packed row after row: row i starts at i * (i + 1) / 2.
+int packed_lower(int[] t, int n, int i, int j) requires 0 <= n <= 10000 && 2 * len(t) == n * (n + 1) && 0 <= j <= i < n {
+    return t[i * (i + 1) / 2 + j];
+}
+
+int main() {
+    cell_inside(3, 4, 2, 3);
+    cell_inside_3d(2, 3, 4, 1, 2, 3);
+    fixed t = [0] * 16;
+    print(diagonal_square(t, 4, 3));
+    fixed u = [0] * 1000001;
+    print(square_of(u, -7));
+    fixed v = [0] * 10;
+    print(packed_lower(v, 4, 3, 2));
+    return 0;
+}

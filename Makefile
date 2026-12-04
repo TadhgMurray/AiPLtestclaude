@@ -1,7 +1,7 @@
 # any C compiler: the compiler's output does not depend on which one builds it
 CC ?= cc
 CFLAGS ?= -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare
-SRC = src/util.c src/lexer.c src/parser.c src/types.c src/check_decl.c src/check_stmt.c src/check_expr.c src/check_call.c src/check_pat.c src/check_par.c src/check_foreign.c src/check_near.c src/prove.c src/stop_values.c src/emit_c.c \
+SRC = src/util.c src/lexer.c src/parser.c src/types.c src/check_decl.c src/check_stmt.c src/check_expr.c src/check_call.c src/check_pat.c src/check_par.c src/check_foreign.c src/check_near.c src/prove.c src/z3.c src/stop_values.c src/emit_c.c \
       src/x64_enc.c src/x64_types.c src/x64_gen.c src/x64_elf.c src/tools.c src/main.c
 OBJ = $(SRC:src/%.c=build/%.o)
 # the run-time image that programs built with `--backend native` start from

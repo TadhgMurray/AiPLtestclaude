@@ -1,0 +1,10 @@
+z3_integers.csafe
+  odd_minus_even             5 obligations   5 proved (1 by z3)
+  halves                     4 obligations   4 proved (1 by z3)
+  never                     14 obligations  14 proved (1 by z3)
+  odd_strict                 5 obligations   5 proved (1 by z3)
+  pick                       1 obligation    1 proved (1 by z3)
+  square_index               1 obligation    1 proved
+  main                       5 obligations   5 proved
+foreign code: none
+total: 35 obligations, 35 proved (5 by z3), 0 checked at run time

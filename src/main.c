@@ -19,7 +19,7 @@ static void usage(void) {
         "  csafe check FILE.csafe            check only, build nothing\n"
         "  csafe test FILE.csafe [FILTER]    run the tests of the file, each in a process of its own\n"
         "  csafe doc FILE.csafe              print the public declarations and their `///` comments, as Markdown\n"
-        "  csafe --version                   print the version\n"
+        "  csafe --version                   print the version, and which Z3 the prover uses\n"
         "options:\n"
         "  --backend B     `c` (the default): generate C and build it with clang;\n"
         "                  `native`: write the x86-64 executable directly, with no other tool\n"
@@ -33,6 +33,8 @@ static void usage(void) {
         "  --strict        every obligation must be proved\n"
         "  --checked       test proved obligations at run time anyway (to check the prover)\n"
         "  --no-prove      skip the prover: every obligation is checked at run time\n"
+        "  --no-z3         do not ask the Z3 solver about what the prover cannot settle\n"
+        "                  (it is asked when CSAFE_Z3 names it, or `z3` is on PATH)\n"
         "  --library       (`check` only) also check the functions of the standard library modules\n"
         "                  it imports that the program does not use\n"
         "  --trace         when the program stops, it also lists the calls that led there (calls get slower)\n"
@@ -76,6 +78,7 @@ static int run_wait(char **argv) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("csafe %s\n", CSAFE_VERSION);
+        printf("%s\n", z3_describe());
         return 0;
     }
     if (argc < 3) usage();
@@ -136,6 +139,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--leak-check") == 0) opt_leak_check = true;
         else if (strcmp(argv[i], "--trace") == 0) opt_trace = true;
         else if (strcmp(argv[i], "--no-prove") == 0) opt_no_prove = true;
+        else if (strcmp(argv[i], "--no-z3") == 0) opt_no_z3 = true;
         else if (!file) { file = argv[i]; if (is_run) { rest = i + 1; break; } }
         else if (is_test && !filter) filter = argv[i];
         else usage();
