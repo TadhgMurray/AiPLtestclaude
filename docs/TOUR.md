@@ -205,7 +205,7 @@ Output:
 
 ## Your own types
 
-Structs are plain values. Datatypes can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. A method declared with `;` in place of a body is written by each class that extends it, and a class that has one cannot be made.
+Structs are plain values. Datatypes can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. A method declared with `;` in place of a body is written by each class that extends it, and a class that has one cannot be made. A function can leave out its types, as `largest` does: each call works them out from its arguments, and the body is checked with them.
 
 ```
 struct Point { float x; float y; }
@@ -424,7 +424,7 @@ int main() {
     print(tea < cake);                      // tea.less(cake)
     print(tea + cake * 2);                  // tea.add(cake.mul(2)), printed with to_text
     print(sorted([cake, tea, tea + tea]));  // sort, min and max come with `less`
-    print(largest([tea, cake]));            // and so does `where T: Ordered`
+    print(largest([tea, cake]));            // and so does `x > best` in `largest`
 
     Menu menu = Menu{dishes: ["tea", "cake"], prices: [tea, cake]};
     menu[1] = Money{cents: 420};            // menu.set(1, ...)

@@ -3,6 +3,8 @@
 //| compiler checks that every possibility is covered. Classes are shared objects with
 //| constructors, methods and inheritance. A method declared with `;` in place of a body
 //| is written by each class that extends it, and a class that has one cannot be made.
+//| A function can leave out its types, as `largest` does: each call works them out from
+//| its arguments, and the body is checked with them.
 struct Point { float x; float y; }
 
 datatype Shape {

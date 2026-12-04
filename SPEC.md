@@ -151,7 +151,7 @@ Lines that start with `///` just before a declaration, or before a field, constr
 ### 3.3 Names
 
 - A name is made of letters, digits and `_`, and does not start with a digit.
-- Names of types, datatype cases and type placeholders start with a capital letter: `Point`, `Circle`, `T`.
+- Names of types and datatype cases start with a capital letter: `Point`, `Circle`.
 - Every other name starts with a lowercase letter or `_`: `total`, `add_up`, `_tmp`.
 - The compiler enforces this. It is how a pattern tells `Circle` (a case to match) from `r` (a new variable), and how the compiler tells a declaration from an expression.
 - The built-in type names (`int`, `string`, `map`, and so on) are lowercase reserved words.
@@ -162,17 +162,17 @@ Lines that start with `///` just before a declaration, or before a field, constr
 as        assert    bool      break     byte      case      char
 check     class     continue  datatype  decreases else      ensures
 exists    false     fixed     float     for       forall    give
-if        import    in        int       interface invariant is
-lock      map       none      override  parallel  private   ptr
-reduce    ref       requires  return    seq       set       spawn
-strict    string    struct    super     tail      this      true
-try       using     var       void      weak      where     while
+if        import    in        int       invariant is        lock
+map       none      override  parallel  private   ptr       reduce
+ref       requires  return    seq       set       spawn     strict
+string    struct    super     tail      this      true      try
+using     var       void      weak      where     while
 i8  i16  i32  i64  u8  u16  u32  u64  f32  f64
 ```
 
 `from`, `python`, `c`, `cpp`, `link`, `old`, `result`, `test`, `stops`, `to`, `step`, `with`, `or`, `type` and `value` are special only in the places this document says so, and are ordinary names elsewhere. (`to` and `step` are words of a range only after its start and after its end, where no name can stand ([4.8](#48-ranges)), so `int to = 3;` and `for i in 0 to to` are fine. `from` starts `give from xs;` ([7.6](#76-generators)) and `xs[from a]` ([4.4](#44-lists)) only when a name, a number, a text or `this` follows it. `or` joins two types, as in `int or string` ([5.7](#57-errors-as-values)); between two values it is written `||`. `test` starts a test only at the top level of a file and followed by text ([17.6](#176-tests-in-the-language)); `type` starts a named type only at the top level of a file, and `value` is special only in the condition of one ([5.6](#56-named-types-and-types-with-a-condition)).)
 
-A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which is the name `Indexed` asks for ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `T or E` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
+A reserved word cannot be the name of a variable, parameter, field or function. A reserved word may be used as a member name after a `.`, so `xs.map(f)` and `s.set(1)` are fine. A type may also declare a method named `set`, which `m[k] = v` calls ([5.8](#58-operators-for-your-own-types)), or `map`, the name lists, optionals and `T or E` use for applying a function to what they hold. Inside the type such a method is called as `this.set(k, v)` or `this.map(f)`.
 
 ### 3.5 Literals
 
@@ -223,7 +223,7 @@ Text may also be written between `"""` on one line, as in `"""say "hi" to {name}
 
 ## 4. Types
 
-Every expression has one type, known when the program is compiled. In this document `T`, `K`, `V`, `A` and `B` stand for "any type".
+Every expression has one type, known when the program is compiled. In this document `T`, `K`, `V`, `A` and `B` stand for "any type"; a program writes the type itself, or leaves it out ([5.5](#55-types-worked-out)).
 
 ### 4.1 Built-in types
 
@@ -375,7 +375,7 @@ int[3] all = int[3](xs);                // stops unless len(xs) == 3
 int[3] first = int[3](xs[0 to 3]);      // the first three; the slice needs len(xs) >= 3
 ```
 
-**With the rest of the language.** An array prints like a list. It can be a map key or a set element when its elements can ([4.5](#45-maps-and-sets)). A pattern `[p, q, r]` takes it apart ([10.1](#101-kinds-of-pattern)). It can be a type argument, as in `Pair[float[3], int]`, and a generic function may take `T[3]`. The length cannot be a placeholder: one function takes arrays of one length.
+**With the rest of the language.** An array prints like a list. It can be a map key or a set element when its elements can ([4.5](#45-maps-and-sets)). A pattern `[p, q, r]` takes it apart ([10.1](#101-kinds-of-pattern)). It can be a type argument of a library type, as in `map[string, float[3]]`. A function that leaves out the type of a parameter takes arrays of any length, with one copy for each length ([5.5](#55-types-worked-out)).
 
 ### 4.5 Maps and sets
 
@@ -431,11 +431,11 @@ A change is anything that changes the value in place through `m[k]`, to any dept
 | struct | each field with a default ([5.1](#51-structs)) takes it; each other field takes its empty value |
 | type with a condition ([5.6](#56-named-types-and-types-with-a-condition)) | the empty value of its type, when it meets the condition |
 
-**No empty value.** A class, an interface, a datatype, a function, a `seq`, a range, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py` and a foreign type have none: an object exists only where the program makes one, and no case of a datatype is more empty than the others. Nor does a struct, tuple or array that holds one of these outside a `?` and without a default, nor a struct whose default for a field calls a function or makes an object, since filling in a missing key does not run code of the program. Changing `m[k]` of such a `V` is an error, which names the part that has no empty value. Give the entry a whole value with `=` instead, or take a copy, change it and store it back: `var l = lights[k]; next(ref l); lights[k] = l;`, where reading `lights[k]` stops if the key is missing.
+**No empty value.** A class, a datatype, a function, a `seq`, a range, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py` and a foreign type have none: an object exists only where the program makes one, and no case of a datatype is more empty than the others. Nor does a struct, tuple or array that holds one of these outside a `?` and without a default, nor a struct whose default for a field calls a function or makes an object, since filling in a missing key does not run code of the program. Changing `m[k]` of such a `V` is an error, which names the part that has no empty value. Give the entry a whole value with `=` instead, or take a copy, change it and store it back: `var l = lights[k]; next(ref l); lights[k] = l;`, where reading `lights[k]` stops if the key is missing.
 
 **A type with a condition.** The empty value is the empty value of its type, and the compiler works out the condition on it while compiling, because it is the same value every time. If the condition holds, the empty value is used with no test when the program runs: for `type Index = int where value >= 0`, `idx[k] += 1` adds `0`. If the condition is false, as `value > 0` is for `0`, or the compiler cannot work it out, as when it calls a function, changing `m[k]` is an error, with the help above. A test when the program runs would stop every first change of a missing key, which is the stop this rule removes.
 
-The empty value is made only when `k` is missing, and making it changes nothing and calls nothing. A type of the program that lists `Indexed` ([5.8](#58-operators-for-your-own-types)) is not a map: `m[k]` on it is always `m.get(k)`, and it gets no empty value.
+The empty value is made only when `k` is missing, and making it changes nothing and calls nothing. A type of the program that has a `get` method ([5.8](#58-operators-for-your-own-types)) is not a map: `m[k]` on it is always `m.get(k)`, and it gets no empty value.
 
 ### 4.6 Tuples
 
@@ -642,9 +642,8 @@ print(Circle(2.0).area());
 - The cases come first, then the methods. The last case needs no comma.
 - A datatype has no fields: its data is carried by its cases.
 - `this` cannot be assigned. A method that makes a changed value returns it: `light = light.next();`.
-- A generic datatype ([5.5](#55-generics)) has methods too, and its type placeholders can be used in them.
 - A method cannot have the name of a case. Cases start with a capital letter and methods with a lowercase one, so this only happens by mistake.
-- A datatype may list interfaces after `:` ([5.4](#54-interfaces)).
+- Nothing is written after the name of a datatype: it has no parent type, and what it can do with operators and printing comes from its methods ([5.8](#58-operators-for-your-own-types)).
 
 ### 5.3 Classes
 
@@ -682,6 +681,7 @@ a.deposit(50);
 - **Inheritance.** `class Savings : Account` gets all of `Account`'s fields and methods. A class has at most one parent class.
 - **`override`** is required on a method that replaces a parent's method, and is an error on one that does not.
 - **`super.method(...)`** calls the parent's version.
+- **A method without a body**, declared with `;`, is written by each class that extends the class ([5.4](#54-methods-without-a-body)). A class that has one cannot be made.
 - **Equality.** `a == b` on class instances asks whether they are the same object.
 - **No null.** A variable of type `Account` always refers to an object. Use `Account?` for "maybe no account".
 - **`weak`** fields are described in [12.3](#123-cycles).
@@ -690,140 +690,135 @@ a.deposit(50);
 
 A constructor must give every field a value before it calls a method of the object, hands `this` to anything, or makes a function that uses the object; until then only single fields can be read and set. The constructor of a class that other classes extend cannot do those things at all, because the extending class's own fields have no values yet while it runs.
 
-### 5.4 Interfaces
+### 5.4 Methods without a body
 
-An interface lists methods a type must have.
+There are no interfaces. To call one method on values of several types, make them classes that extend one class, and declare the method in that class with `;` in place of a body.
 
 ```
-interface HasArea {
+class Shape {
     float area();
+    string describe() { return "area {area()}"; }
 }
 
-class Square : HasArea {
+class Square : Shape {
     float side;
-    float area() { return side * side; }
+    Square(float s) { side = s; }
+    override float area() { return side * side; }
 }
 
-float total_area(HasArea[] things) {
+class Circle : Shape {
+    float r;
+    Circle(float radius) { r = radius; }
+    override float area() { return 3.14 * r * r; }
+}
+
+float total_area(Shape[] things) {
     float total = 0.0;
     for t in things { total += t.area(); }
     return total;
 }
 ```
 
-A class, struct or datatype lists the interfaces it provides after `:`, as in `datatype Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. A datatype lists only interfaces there: it has no parent type.
+Here `Square(2.0).describe()` is `"area 4.0"`.
 
-**Methods an interface gives.** A method in an interface may have a body. A struct, class or datatype that lists the interface and has no method of that name, of its own or inherited, gets the method as one of its own. A type that writes the method uses its own instead.
+- Only a method of a class can be declared without a body. In a struct or a datatype it is an error.
+- A class that declares such a method, or inherits one and does not write it, cannot be made: `Shape{}` is an error that names the method. A class that extends it and writes every such method can be made.
+- The class that writes the method marks it `override`, as every method that replaces one of a parent class is.
+- `super.area()` is an error when the parent's `area` has no body.
+- The other methods of the class can call it. The call reaches the method of the object's own class.
+- A method without a body has no contracts. The methods that the extending classes write have their own.
 
-```
-interface Shape {
-    float area();
-    string describe() { return "area {area()}"; }
-}
+What a type can do with operators, printing, `using` and the rest comes from the methods it has, not from a list after its name ([5.8](#58-operators-for-your-own-types)). `struct Money : Ordered` and `interface Shape { ... }` are errors that say what to write instead.
 
-struct Square : Shape {
-    float side;
-    float area() { return side * side; }
-}
-```
+A local variable whose type has the method `void close()` should be closed by something ([8.9](#89-using)). When its value is made in the function and is never closed, returned, stored or passed on, the compiler warns: `` `f` is never closed; declare it in `using` ``.
 
-Here `Square{side: 2.0}.describe()` is `"area 4.0"`.
+### 5.5 Types worked out
 
-- The method is called like the type's other methods: directly on the type, through a value of the interface, and on a placeholder that must provide the interface.
-- The body is written once for all the types that get it, so it knows them only through the interface. It can call the methods the interface lists, with or without `this.`, and it can use `this` as a value of the interface. Using a field of the type, or a method that the interface does not list, is an error.
-- Each type gets its own copy, compiled as if the type had written it. A call of an interface method in the body is a direct call of the type's method. The body is checked with each type that gets it; a body that no type gets is not checked.
-- Names in the body are looked up in the interface's module.
-- The method keeps its contracts. A `requires` is tested or proved at each call, as for any other method ([11.8](#118-stops)).
-- In a class, a subclass can replace the given method with `override`, and `super.describe()` reaches it.
-- When two interfaces that a type lists both give a method of the same name, the type must write that method itself.
-
-Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and datatypes provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.8](#58-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
-
-`Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or datatype that lists it is what `using` takes ([8.9](#89-using)).
+A function may leave out the types of its parameters, its return type, or both. Each call works out the types of the parameters from its arguments, and the body is checked with those types.
 
 ```
-interface Closable {
-    void close();
-}
-```
-
-A local variable whose type provides `Closable` should be closed by something. When its value is made in the function and is never closed, returned, stored or passed on, the compiler warns: `` `f` is never closed; declare it in `using` ``.
-
-### 5.5 Generics
-
-A function or type can be written once for any type, using a placeholder that stands for the type.
-
-```
-T first(T[] xs) requires len(xs) > 0 {
-    return xs[0];
-}
-
-T largest(T[] xs) where T: Ordered requires len(xs) > 0 {
-    T best = xs[0];
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
     for x in xs {
         if (x > best) { best = x; }
     }
     return best;
 }
 
-struct Pair[A, B] {
-    A first;
-    B second;
+print(largest([3, 9, 4]));          // 9
+print(largest(["pear", "apple"]));  // pear
+```
+
+**Parameters.** A parameter written without a type, as `xs` above, has the type of what each call gives it. Written and left-out types can be mixed: `repeat(s, int n)`.
+
+- An argument must have a type of its own. `[]` and `none` have none, so `count([])` is an error. Give the value a type first: `int[] none_yet = [];`.
+- A lambda passed for such a parameter writes the types of its own parameters: `each(xs, (int n) => n * 2)`.
+- A `ref` parameter may leave out its type: `bump(ref xs, v)`.
+- A parameter with a default value writes its type: `join_all(parts, string sep = ", ")`. A call that leaves it out gives nothing to work the type out from.
+
+**The return type.** A function that does not write its return type gives the type of its first `return` with a value, reading the body from the top. When it has no such `return` it gives nothing, as a `void` function does. Every other `return` must give a value of that type.
+
+- The first `return` must give a value whose type is known: `return [];` there is an error.
+- A function that calls itself needs a `return` with a value before the call, which says the type:
+
+```
+power(base, int n) {
+    if (n == 0) { return 1; }
+    return base * power(base, n - 1);       // fine: the `return` above says what it gives
 }
 
-datatype Tree[T] {
-    Leaf,
-    Node(Tree[T] left, T value, Tree[T] right)
-}
-```
-
-Type arguments are written between `[` and `]`: `Pair[int, string]`, `Tree[int]`, `map[string, int[]]`. A list of `T` is still `T[]`, so `Tree[int][]` is a list of trees and `Tree[int[]]` is a tree of lists.
-
-**Placeholders of a type.** A struct, class, datatype or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`. Several things are joined with `+`: `class Sorted[T: Ordered + Printable]`.
-
-**Placeholders of a function.** In the return type and the parameter types of a function, a type named by one capital letter is a placeholder of that function, unless a type of that name is in scope or the function is a method of a type that has a placeholder of that name. Nothing has to be listed. The placeholders are ordered by where they first appear, reading the signature from the return type on: `U[] each(T[] xs, (T => U) f)` has `U` first, then `T`.
-
-```
-struct Stack[T] {
-    T[] items;
-
-    // `T` is the stack's placeholder; `U` belongs to the method.
-    U[] mapped((T => U) f) {
-        return [f(x) for x in items];
-    }
-}
-```
-
-**`where`.** What a function's placeholder must provide is said in a `where` clause, right after the parameters and before any `requires`, `ensures` or `decreases`. Several are separated by commas:
-
-```
-V[] sorted_values(map[K, V] m) where K: Hashable, V: Ordered {
-    ...
+fib(n) {
+    return n < 2 ? n : fib(n - 1) + fib(n - 2);     // error: no `return` before this call
 }
 ```
 
-`T: Ordered` means "any type `T` that provides `Ordered`". The name after `:` is an interface or one of the built-in `Ordered`, `Hashable`, `Equal` and `Printable`. Naming something in `where` that is not a placeholder of the function is an error.
+  Write the return type, `int fib(n)`, or put a `return` first. The same holds for functions that call each other.
+- A generator may leave out its return type. Its first `give` says what its `seq` holds ([7.6](#76-generators)).
+- `main` may leave out its return type ([7.8](#78-main)).
 
-A placeholder can be asked for several things, joined with `+`: `where T: Ordered + Printable`. The type used for it must provide each of them, and an error names each one it does not provide. What a placeholder must provide is said in one place: in the list or in `where`, not in both, and not in two parts of one `where`.
+**One copy for each set of types.** The compiler builds a separate copy of the function for each set of parameter types it is called with. Code that leaves out its types runs as fast as code written for one type. Contracts are proved or tested in each copy, and the proof report lists each copy under the function's name ([11.9](#119-the-proof-report)).
 
-**A list on a function.** A function may list its placeholders after its name instead, which is needed when they have longer names or when their order should differ from the order of first appearance:
+**Errors in the body.** The body is checked with the types of each call. When it does not fit them, the error is at the line of the body that fails, with a note at each call that chose the types:
 
 ```
-Value lookup[Key, Value](map[Key, Value] m, Key k) requires k in m {
-    return m[k];
-}
+largest.csafe:11:18: error: `>` cannot be used on `Point`: it has no order
+   |
+11 |         if (item > best) {
+   |             ~~~~~^~~~~~
+   = help: a type has `<`, `>`, `<=` and `>=` by having the method `bool less(Point other)`
+largest.csafe:19:12: note: `largest` is called here with `Point[]`
+   |
+19 |     return largest(xs);
+   |            ^^^^^^^~~~~
+largest.csafe:24:11: note: `top` is called here with `Point[]`
+   |
+24 |     print(top([Point{x: 1, y: 2}, Point{x: 3, y: 4}]));
+   |           ^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-A function with a list has exactly the placeholders it lists; no other name is taken as one. What they must provide is written in the list (`[Key: Hashable, Value]`) or in `where`.
+The notes follow the calls back to the code that chose the types, at most three. When the body is a function of the standard library, the error is at the program's call, with a note at the line of the library.
 
-A constructor and a method declared in an interface have no placeholders of their own.
+**A function that is never called** is still checked, as far as that can be done without the types: a name that does not exist, a statement that is not CSafe and a wrong number of arguments are errors. It does not become part of the program.
 
-**Calls.**
+**As a value.** A function that leaves out the types of its parameters cannot be used as a value: each call works out its types, and a value has one type. Wrap it in a lambda that says the types: `xs.map((int x) => twice(x))`. A function that leaves out only its return type can be used as a value.
 
-- At a call the placeholders are worked out from the arguments: `first([1, 2])`.
-- They can be written out, in order: `first[int]([1, 2])`, `stack.mapped[string](f)`, `Pair[int, string]{first: 1, second: "one"}`, `Tree[int].Leaf` or `Leaf[int]`.
-- After a lowercase name, `[...]` is a list of type arguments only when what is inside reads as types and `(` follows; otherwise it is an index. Where both readings fit, as in `steps[Red](10)`, the name decides: after a function it is type arguments, after a variable or field it is an index.
-- The compiler builds a separate, fully specialized copy for each type actually used, so generic code runs as fast as code written for one type.
+**What writes its types.**
+
+- A method writes the types of its parameters and its return type, and a constructor the types of its parameters: a method may be called through a parent class, where no call says what the types are.
+- A function declared in a block writes all its types ([7.9](#79-functions-declared-in-a-block)).
+- A foreign function ([15](#15-foreign-code)), a global variable and a field write their types.
+
+**No placeholders.** A program does not name a type that it does not declare. Each of these is an error, and the message shows what to write:
+
+| Written | Write |
+|---|---|
+| `T first(T[] xs)` | `first(xs)` |
+| `T largest(T[] xs) where T: Ordered` | `largest(xs)`: the body works for every type that has `>` |
+| `first[int](xs)` | `first(xs)` |
+| `struct Pair[A, B] { A first; B second; }` | a struct with the types of its fields written, or a tuple `(int, string)` |
+| `T largest<T>(T[] xs)`, `Pair<int, string>` | the same, without `<` and `>` |
+
+**The library's types.** The standard library is written with placeholders: `Channel[T]`, `Mutex[T]`, `Task[T]`, and functions such as `sorted`, which take a list of any type that has an order. A program uses these types with the types written in, between `[` and `]`: `Channel[int]`, `Mutex[int[]]`, `map[string, int[]]`. A list of them is still written with `[]` after: `Channel[int][]`.
 
 ### 5.6 Named types and types with a condition
 
@@ -831,16 +826,16 @@ A constructor and a method declared in an interface have no placeholders of thei
 
 ```
 type Meters = float;
-type Grid[T] = map[(int, int), T];
+type Grid = map[(int, int), string];
 
 Meters double(Meters m) { return m * 2.0; }
 
-Grid[string] g = {};
+Grid g = {};
 g[(0, 0)] = "start";
 fixed float f = double(1.5);
 ```
 
-A named type may have placeholders, written as for a struct, and is used with type arguments as `Grid[string]`. A name may stand for another name, but not, through any chain, for itself. `private type` keeps the name inside its module ([14](#14-modules)).
+A named type has no placeholders: `type Grid = map[(int, int), string];`. A name may stand for another name, but not, through any chain, for itself. `private type` keeps the name inside its module ([14](#14-modules)).
 
 **A condition.** `type Name = T where condition;` is a new type: the values of `T` for which the condition holds. Inside the condition, `value` is the value being tested.
 
@@ -854,7 +849,7 @@ type Date  = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d 
 type Round = Shape where value is Circle(_);
 ```
 
-`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or a datatype, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a `seq`, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
+`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or a datatype, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, a function, a `seq`, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
 
 The condition is a `bool`, uses `value`, and follows the rules of a contract ([11.3](#113-contracts)): it changes nothing, does not depend on itself, and reads no global that can change. It may call functions that follow the same rules, and read `fixed` globals.
 
@@ -923,7 +918,6 @@ int or string read_number(string path) {
 - An `or` type that is part of another type is written in parentheses: `(int or string)[]` is a list of them, `(int or string)?` may be `none`, and `map[string, (int or string)]`, `set[(int or string)]`, `Task[(int or string)]` and `Box[(int or string)]` hold them. Parentheses around one type are allowed anywhere and change nothing: `(int)` is `int`.
 - `int or string or bool` is an error: it reads like a choice of three, but `or` joins two types, a value and an error. Write `(int or string) or bool`, a value or an error that is a `bool`, or declare a datatype with a case for each of the three.
 - Inside the parentheses of a tuple type, and in the parameter list and the result of a function type, an `or` type needs no parentheses of its own: `(int or string, bool)` is a pair. The result of a function type reaches to the `)` that closes it, so `(string => int or string)` is a function that gives an `int or string`, and `(string => int) or string` is a function or an error. A single parameter that is an `or` type is written in parentheses, `((int or string) => bool)`, since `(int or string => bool)` would read like `int or (string => bool)`.
-- In generic code a placeholder is used like any other type: `T or E`, `U or E` ([5.5](#55-generics)).
 - `Result[T, E]`, the earlier way of writing it, and `Result<T, E>` are not accepted; the message shows how the same type is written now.
 
 The compiler writes the type the same way in its messages: `int or string`, `(int or string)[]`, `string => int or string`.
@@ -947,10 +941,10 @@ A stop ([11.8](#118-stops)) is different: it means a bug or an exhausted resourc
 
 ### 5.8 Operators for your own types
 
-A struct, class or datatype can take part in the operators and the built-in functions. It lists a built-in interface after `:` and has the method that goes with it. The operator is then a call of that method.
+A struct, class or datatype takes part in the operators and the built-in functions by having the method that goes with each. Nothing is listed. The operator is then a call of that method.
 
 ```
-struct Money : Ordered, Add, Printable {
+struct Money {
     int cents;
 
     bool less(Money other) { return cents < other.cents; }
@@ -965,26 +959,26 @@ print(tea + cake);              // tea.add(cake), printed with to_text: 6.49 EUR
 print(sorted([cake, tea]));     // [2.50 EUR, 3.99 EUR]
 ```
 
-| Interface | Method | Gives |
-|---|---|---|
-| `Ordered` | `bool less(T other)` | `<`  `>`  `<=`  `>=`, and with them `min`, `max`, `sort`, `sorted` and `where T: Ordered` |
-| `Add` `Sub` `Mul` `Div` `Rem` | `R add(X other)`, `sub`, `mul`, `div`, `rem` | `+`  `-`  `*`  `/`  `%` and `+=`  `-=`  `*=`  `/=`  `%=` |
-| `Neg` | `T neg()` | `-x` |
-| `Indexed` | `V get(K key)` and, to store, `void set(K key, V value)` | `m[k]`, `m[k] = v`, `m[k] += v`, `m[k]++` |
-| `Iterable` | `seq[E] items()` | `for x in m`, `for i, x in m`, comprehensions |
-| `Sized` | `int len()` | `len(m)` |
-| `Container` | `bool contains(E x)` | `x in m` |
-| `Printable` | `string to_text()` | `print(x)`, `"{x}"`, `string(x)`, and the text of any list, map, tuple, struct or optional that holds one |
+| Method | Gives |
+|---|---|
+| `bool less(T other)` | `<`  `>`  `<=`  `>=`, and with them `min`, `max`, `sort` and `sorted` |
+| `R add(X other)`, `sub`, `mul`, `div`, `rem` | `+`  `-`  `*`  `/`  `%` and `+=`  `-=`  `*=`  `/=`  `%=` |
+| `T neg()` | `-x` |
+| `V get(K key)` and, to store, `void set(K key, V value)` | `m[k]`, `m[k] = v`, `m[k] += v`, `m[k]++` |
+| `seq[E] items()` | `for x in m`, `for i, x in m`, comprehensions |
+| `int len()` | `len(m)` |
+| `bool contains(E x)` | `x in m` |
+| `string to_text()` | `print(x)`, `"{x}"`, `string(x)`, and the text of any list, map, tuple, struct or optional that holds one |
+| `void close()` | `using` ([8.9](#89-using)) |
 
 `T` is the type itself, written by its name. `R`, `X`, `K`, `V` and `E` are whatever types the method is written with.
 
-**Listed, and in this form.**
+**In this form.**
 
-- A method named `add` does not give `+` by itself. The type must list `Add`. The message for `a + b` says so.
-- A type that lists an interface must have the method, in the form of the table, not `private`, without `ref` parameters and without type placeholders of its own. A mistake is reported at the type, with the form that is expected.
-- `Equal` and `Hashable` are never listed. `==`, `!=` and use as a map key stay automatic, part by part ([5.1](#51-structs)). They are not taken from `less`.
+- The method must have the form of the table, not be `private`, and have no `ref` parameters. A method of the name in another form is an error where the operator is used, with the form that is expected and a note at the method. Nothing is said at the type, which may use the name for something else as long as the operator is not used.
+- `==`, `!=` and use as a map key are automatic, part by part ([5.1](#51-structs)). They are not taken from a method, and not from `less`.
 - There is no `operator` keyword and no overloading: a type has one `add`, so `+` on it means one thing.
-- A type of the program that has the name of a built-in interface comes first: with `interface Sized { ... }` in the program, `Sized` is that interface.
+- Nothing is listed after the name of a type for this. `struct Money : Ordered` is an error that says which method to write.
 
 **The operator is the call.** `a + b` is `a.add(b)`, and the method can also be called by its name.
 
@@ -1017,19 +1011,19 @@ Chains work as for numbers: `a < b < c`. A list or a tuple of ordered values is 
 - `set` is a reserved word. It is allowed as the name of this method; inside the type the method is called as `this.set(k, v)`.
 - `m[k]` is a value, not a place: `m[k].x = 1`, `ref m[k]` and `for ref` do not work on it. Take the value out, change it, and store it back. There are no slices `m[a to b]`.
 
-**Looping.** `for x in m` goes through the `seq` that `m.items()` gives. With two names the first counts from 0. A `parallel for` does not go through an `Iterable`, because a `seq` gives its values one after the other: collect them into a list first.
+**Looping.** `for x in m` goes through the `seq` that `m.items()` gives. With two names the first counts from 0. A `parallel for` does not go through a type's `items()`, because a `seq` gives its values one after the other: collect them into a list first.
 
 **Printing.**
 
 - `to_text` gives the text of a value wherever it is shown, also inside other values: a list of `Money` prints as `[2.50 EUR, 3.99 EUR]`.
-- Without `Printable` a value has the usual form, `Money{cents: 250}` ([9.6](#96-text-with-values-in-it)).
+- Without `to_text` a value has the usual form, `Money{cents: 250}` ([9.6](#96-text-with-values-in-it)).
 - `to_text` cannot put its own value in a text (`"{this}"`): that would call `to_text` again without end.
 
 **No effects in `less` and `to_text`.** Sorting, comparing and printing call these two while they are going through the values. So they must not change a global variable, an object, or the value they are called on. This is checked.
 
-**Classes.** A class that lists an interface passes it on to the classes that extend it. The method is an ordinary method and can be overridden. For `Ordered`, the parameter of `less` may be a parent class, so one `less(Shape other)` orders all shapes.
+**Classes.** A class passes its methods on to the classes that extend it, and with them its operators. The method is an ordinary method and can be overridden. The parameter of `less` may be a parent class, so one `less(Shape other)` orders all shapes.
 
-**Generics.** A placeholder can be asked for any of these: `where T: Ordered`, `where T: Add` ([5.5](#55-generics)). The built-in types fit where they have the operator, and a type of the program fits when it lists the interface. Asked of a placeholder, `Add` means `T add(T other)`, and so on for the other arithmetic ones: a type whose `mul` takes a `float` has `*` but does not fit `where T: Mul`. Each type a generic function is used with gets its own copy, so the call of `less` or `add` in it is a direct call.
+**Functions that leave out their types.** A body that uses `x > best` works for every type that has `less`, and `a * 2.0` for every type whose `mul` takes a `float` ([5.5](#55-types-worked-out)). Each set of types gets its own copy of the function, so the call of `less` or `mul` in it is a direct call.
 
 **`reduce`.** A `reduce` variable of a parallel loop combines numbers, lists and `bool` values only ([13.3](#133-reduce)). A type with its own `add` is refused there: nothing says what its starting value is, or that the parts may be joined in any grouping.
 
@@ -1130,7 +1124,15 @@ int add(int a, int b) {
 }
 ```
 
-The parts in order: return type, name, parameters, optional `where` clause ([5.5](#55-generics)), optional contracts ([11.3](#113-contracts)), body. A function that gives nothing back has return type `void`.
+The parts in order: return type, name, parameters, optional contracts ([11.3](#113-contracts)), body. A function that gives nothing back has return type `void`.
+
+The return type and the types of the parameters may be left out. Each call then works them out ([5.5](#55-types-worked-out)):
+
+```
+add(a, b) {
+    return a + b;
+}
+```
 
 There is one function per name. CSafe does not have overloading (several functions with the same name and different parameters).
 
@@ -1205,7 +1207,7 @@ Parameter types are taken from where the lambda is used. Where nothing determine
 
 A lambda can read the variables around it. It receives its own copy of each at the moment it is created, and cannot assign to them. Class instances it uses are shared as always.
 
-A named function can be used as a value by its name: `xs.map(twice)`.
+A named function can be used as a value by its name: `xs.map(twice)`. A function that leaves out the types of its parameters cannot; a lambda that says the types can call it: `xs.map((int x) => twice(x))` ([5.5](#55-types-worked-out)).
 
 ### 7.6 Generators
 
@@ -1229,6 +1231,7 @@ for n in countdown(3) { print(n); }     // 3, 2, 1
 - A `seq` is shared, like a class instance: copying it gives another name for the same `seq`, not a second pass.
 - `give from xs;` hands on every value of `xs`, a `seq` or anything else `for` can go through, and is the same as `for x in xs { give x; }`. A generator that walks a tree calls itself this way: `give from walk(left);`. Each value goes up through every `give from` it passes, so with recursion its cost grows with the depth. `from` is part of the statement when a name, a number, a text or `this` follows it; `give from;` still hands back a variable named `from`.
 - A plain `return;` ends the `seq` early. `return` with a value, `ensures`, and `ref` parameters are not allowed in a generator. A generator method of a struct works on its own copy of the struct and cannot change it.
+- A generator may leave out its return type, as in `evens(int n) { ... }`. The first `give` says what its `seq` holds, and the body must have one.
 - A generator is compiled into an ordinary function with saved state. It does not use a separate stack. Dropping a `seq` before its end releases everything it was holding.
 - A generator whose body asks its own `seq` for a value is a stop ([11.8](#118-stops)).
 
@@ -1246,9 +1249,10 @@ A program starts at `main`, declared as one of:
 int main() { ... }
 int main(string[] args) { ... }
 void main() { ... }
+main() { ... }
 ```
 
-The `int` returned is the program's exit status. `void main` exits with 0.
+The `int` returned is the program's exit status. `void main` exits with 0. `main() { ... }` gives what its first `return` gives, and nothing when it has none.
 
 ### 7.9 Functions declared in a block
 
@@ -1270,11 +1274,11 @@ int main() {
 }
 ```
 
-- It is written as at the top level ([7.1](#71-declaring)), with contracts and a body by cases if wanted.
+- It is written as at the top level ([7.1](#71-declaring)), with contracts and a body by cases if wanted, but with all its types: `twice(x) { ... }` in a block is an error.
 - Its name is a fixed local holding the function as a value. It is visible from the declaration to the end of the block ([6.4](#64-scope)), and it cannot reuse a visible name ([6.5](#65-no-reuse-of-names)).
 - It can call itself. A call of itself in tail position starts it again, as at the top level ([7.3](#73-returning)). With `decreases`, each call of itself is tested.
 - It is a lambda with a name, and the rules for lambdas ([7.5](#75-lambdas-and-closures)) are the same: it gets its own copy of each variable it uses from around it, taken at the declaration, and cannot assign to them. Class instances are shared as always. Above, changing `base` after the declaration does not change what `add_base` adds.
-- Since it is called through its value, it cannot have type placeholders of its own (it can use those of the function it is in), `ref` parameters or default values, and it cannot be a generator. Its `requires` are tested each time it starts ([11.3](#113-contracts)).
+- Since it is called through its value, its types must be known where it is declared, and it cannot have `ref` parameters or default values or be a generator. Inside a function that leaves out its types it can use the values of that function, whatever their types are in each copy. Its `requires` are tested each time it starts ([11.3](#113-contracts)).
 - A type cannot be declared in a block.
 
 ---
@@ -1296,7 +1300,7 @@ A tuple of targets in parentheses takes the parts of a tuple: the right side is 
 
 In an assignment with `=` the right side is worked out before any index or key on the left. `m[k] = v` with `k` missing adds `k` with the value `v`; it needs no empty value.
 
-A compound assignment `t op= v`, `++` and `--` work out the target once, as `t = t op v` with every index and key of `t` worked out first ([5.8](#58-operators-for-your-own-types) states the same for `Indexed`). The order is:
+A compound assignment `t op= v`, `++` and `--` work out the target once, as `t = t op v` with every index and key of `t` worked out first ([5.8](#58-operators-for-your-own-types) states the same for `get` and `set`). The order is:
 
 1. the indexes and keys of `t`, from left to right;
 2. the current value of `t`, which for a missing map key ([4.5](#45-maps-and-sets)) adds the key with the empty value, so that the key is in the map from here on;
@@ -1347,7 +1351,7 @@ A `while` may carry `invariant` and `decreases` clauses before its body ([11.3](
 | `for i in a to b step s { }` | The same in steps of `s`, which may be negative ([4.8](#48-ranges)) |
 | `for c in text { }` | The characters of a string |
 | `for x in s { }` | The values of a `seq` ([7.6](#76-generators)) |
-| `for x in mine { }` | The values of `mine.items()`, for a type that lists `Iterable` ([5.8](#58-operators-for-your-own-types)); with two names the first counts from 0 |
+| `for x in mine { }` | The values of `mine.items()`, for a type that has that method ([5.8](#58-operators-for-your-own-types)); with two names the first counts from 0 |
 | `for (a, b) in pairs { }` | Elements taken apart by a pattern that always matches |
 | `for ref x in xs { }` | The elements of a list or array, changeable in place |
 | `for (int i = 0; i < n; i++) { }` | C's classic form |
@@ -1439,7 +1443,7 @@ using (fs.File src = try fs.open(a), fs.File dst = try fs.open(b, "w")) {
 }
 ```
 
-- Each declaration is written as a variable is ([6.1](#61-declaring)) and must have a value. Its type must provide `Closable` ([5.4](#54-interfaces)): a class, a struct or a datatype. Patterns are not allowed.
+- Each declaration is written as a variable is ([6.1](#61-declaring)) and must have a value. Its type must have the method `void close()` ([5.8](#58-operators-for-your-own-types)): a class, a struct or a datatype. Patterns are not allowed.
 - The body is a `{ }` block. The names are visible only inside it.
 - A declared name is fixed inside the block: it cannot be assigned or passed as `ref`. So the value closed is the value that was given.
 - `close()` is called once for each value, on every way out of the block: its end, `return`, `break` and `continue` that leave it, and a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes.
@@ -1495,7 +1499,7 @@ Differences from C:
 - `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
 - `c ? a : b` works out only the side it picks.
 
-**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or datatype that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `to`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
+**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or datatype that has the method for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `to`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
 
 ### 9.2 Order of evaluation
 
@@ -1520,7 +1524,7 @@ See [4.3](#43-text), [4.4](#44-lists), [4.4.1](#441-arrays) and [4.5](#45-maps-a
 
 An index into an array is tested against the length in its type. With more dimensions each index has its own length: in `m[i][j]` with `float[4][3] m`, `i` is tested against 4 and `j` against 3.
 
-A type of the program that lists `Indexed` is indexed with its `get` and `set` ([5.8](#58-operators-for-your-own-types)). The `requires` of `get` is then what the index must meet, in place of the built-in test that an index is inside a list.
+A type of the program that has a `get` method is indexed with its `get` and `set` ([5.8](#58-operators-for-your-own-types)). The `requires` of `get` is then what the index must meet, in place of the built-in test that an index is inside a list.
 
 ### 9.5 Comprehensions
 
@@ -1564,7 +1568,7 @@ A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum wi
 | `T?` | `none`, or the value's form | `none`, `5` |
 | struct, class | Name and fields in declared order | `Point{x: 1, y: 2}` |
 | datatype | Case name and data | `Red`, `Circle(1.5)` |
-| a type that lists `Printable` | What its `to_text()` gives ([5.8](#58-operators-for-your-own-types)), also inside other values, and without quotes | `2.50 EUR`, `[2.50 EUR, 3.99 EUR]` |
+| a type that has `to_text()` | What its `to_text()` gives ([5.8](#58-operators-for-your-own-types)), also inside other values, and without quotes | `2.50 EUR`, `[2.50 EUR, 3.99 EUR]` |
 | function value | | `<function>` |
 
 A `string` or `char` that appears **inside** another value is shown in quotes, with `"`, `\` and line ends escaped: `["a", "b"]`, `('x', 1)`. The `float` form is the same one Python's `repr` gives.
@@ -1862,7 +1866,7 @@ shop.csafe:3:14: note: `price_of` requires this
 ```
 
 - The `requires` is tested where the function starts, as before. A call whose `requires` the compiler could not prove writes its place down just before the call (one write to memory), with or without `--trace`, and the function takes it on its way in. A call whose `requires` is proved, and a function whose `requires` is proved at every call, cost nothing for this.
-- A function called through its value (a lambda, a function declared in a block, a named function passed as a value, a method reached through an interface or one that is overridden) does not know its call. Its report is at the `requires`, as for any other condition, and `--trace` shows the calls. So is the report of a generator, which tests its `requires` when the first value is asked for ([7.6](#76-generators)).
+- A function called through its value (a lambda, a function declared in a block, a named function passed as a value, a method without a body in its class, or one that is overridden) does not know its call. Its report is at the `requires`, as for any other condition, and `--trace` shows the calls. So is the report of a generator, which tests its `requires` when the first value is asked for ([7.6](#76-generators)).
 
 A program built with `--trace` also lists the calls that led to the stop, the newest first. The first call is shown with its line of source; the others take a line each:
 
@@ -2105,7 +2109,7 @@ print(low.join() + high.join());
 
 | May go | Stays with the thread that made it |
 |---|---|
-| Numbers, `bool`, `char`, `string`, ranges | Class instances, and interfaces (what they hold may be an object) |
+| Numbers, `bool`, `char`, `string`, ranges | Class instances |
 | Lists, arrays, maps, sets, tuples, optionals, structs and datatypes of these | A `seq`: it runs in the thread that made it |
 | Values of a named type or a type with a condition on these ([5.6](#56-named-types-and-types-with-a-condition)) | Python values and types from foreign code |
 | `Mutex`, `Atomic`, `Channel` and `Task` of these: they are made to be shared | A value that holds any of the above, at any depth, such as `Account[]` or a struct with a field of a class |
@@ -2114,7 +2118,7 @@ Values are copied on assignment ([4.10](#410-values-and-shared-objects)), so a l
 
 A function value may carry objects with it, in the variables it captured ([7.5](#75-lambdas-and-closures)). As the callee or an argument of `spawn` it is allowed when the compiler can see that it carries none: a named function, a lambda written there, a function declared in a block ([7.9](#79-functions-declared-in-a-block)), or a variable whose type no lambda of the program with captured objects has. A function value is never the result of a `Task` nor carried by a channel.
 
-**What the spawned code may use.** The code a spawned call runs, through every call it makes, may use the globals that are `fixed` and hold no object. A global that can change belongs to the first thread: two threads could use it at the same moment. The compiler follows every call: of functions and methods, through interfaces and function values (any function that could be the one called), and the `less` and `to_text` that sorting, comparing and printing run ([5.8](#58-operators-for-your-own-types)). Python runs on the first thread only, so spawned code cannot use it.
+**What the spawned code may use.** The code a spawned call runs, through every call it makes, may use the globals that are `fixed` and hold no object. A global that can change belongs to the first thread: two threads could use it at the same moment. The compiler follows every call: of functions and methods, through overridden methods and function values (any function that could be the one called), and the `less` and `to_text` that sorting, comparing and printing run ([5.8](#58-operators-for-your-own-types)). Python runs on the first thread only, so spawned code cannot use it.
 
 ```
 int rounds = 0;
@@ -2158,14 +2162,14 @@ for x in out { print(x); }      // 1, 4, 9, ... 100, then the loop ends
 - `for x in c` receives until the channel is closed and empty.
 - Values come out in the order they went in. With several senders, the values of each keep their order.
 - A channel is shared, like a `Mutex`: copying it gives another name for the same channel, and any number of threads may send and receive.
-- What a channel carries must be able to go to another thread ([13.6](#136-threads-spawn-and-task)). This is checked where the type is written and where a channel is made, also in generic code.
+- What a channel carries must be able to go to another thread ([13.6](#136-threads-spawn-and-task)). This is checked where the type is written and where a channel is made, also in each copy of a function that leaves out its types.
 
 Sending on a closed channel and closing it twice are stops ([11.8](#118-stops)).
 
-Neither a `Task` nor a `Channel` provides `Closable` ([8.9](#89-using)). A task has nothing to close. Closing a channel is a message to its receivers, which only the last sender can give; a channel shared by several senders must not be closed when one of them leaves a block. A type of the program can list `Closable` and close a channel it holds, where that is the meaning wanted:
+Neither a `Task` nor a `Channel` has a `close` that `using` takes ([8.9](#89-using)). A task has nothing to close. Closing a channel is a message to its receivers, which only the last sender can give; a channel shared by several senders must not be closed when one of them leaves a block. A type of the program can have `void close()` and close a channel it holds, where that is the meaning wanted:
 
 ```
-struct Sender : Closable {
+struct Sender {
     Channel[int] out;
     void close() { out.close(); }
 }
@@ -2379,7 +2383,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 
 `fs.open(path, mode)` opens a file. The mode is `"r"` (read), `"w"` (write; the file is emptied first, and made if it is missing), `"a"` (write at the end; made if missing), or one of these with `+` to both read and write. Any other mode is an `Err`. A failure gives the system's reason: `` cannot open `data.txt`: No such file or directory ``. A directory cannot be opened.
 
-A `File` provides `Closable` and is meant to be declared in `using` ([8.9](#89-using)). Every method but `close` requires the file to be open.
+A `File` has `void close()` and is meant to be declared in `using` ([8.9](#89-using)). Every method but `close` requires the file to be open.
 
 | Method | Gives | Notes |
 |---|---|---|
@@ -2402,7 +2406,7 @@ Reading goes through a buffer of the `File`'s own. Writing goes to the system at
 
 `process.run(program, args, input)` starts a program, gives it `input`, waits for it to end, and gives an `Output`: its exit status `status` (128 and the signal's number if a signal ended it), and the text it wrote, `out` and `err`. There is no shell between: each argument reaches the program as it was given, and a name without `/` is looked for in `PATH`. A program that cannot be started is an `Err`; one that ends with a status other than 0 is `Ok`. Input and output go on at the same time, so neither side waits on a full pipe.
 
-`process.start(program, args)` gives a `Process` that runs while this program talks to it. It provides `Closable`. `write(text)` gives it input, `close_input()` ends its input, and `read_line()`, `lines()` and `read_all()` read its output. Its error output is this program's own. `wait()` ends its input, closes its output, waits for it to end and gives its exit status. `close()` does what `wait()` does, if that has not happened yet. Every method but `close` requires that neither has happened.
+`process.start(program, args)` gives a `Process` that runs while this program talks to it. It has `void close()`. `write(text)` gives it input, `close_input()` ends its input, and `read_line()`, `lines()` and `read_all()` read its output. Its error output is this program's own. `wait()` ends its input, closes its output, waits for it to end and gives its exit status. `close()` does what `wait()` does, if that has not happened yet. Every method but `close` requires that neither has happened.
 
 ---
 
@@ -2426,7 +2430,7 @@ csafe doc main.csafe               print the documentation of the file (17.7)
 | `--explain` | Print the proof report ([11.9](#119-the-proof-report)). |
 | `--checked` | Re-test proved obligations at run time ([11.10](#1110-checking-the-prover)). |
 | `--no-prove` | Turn the prover off: every obligation is tested at run time. |
-| `--library` | Only with `check`: also check the declarations of the imported standard library modules that the program does not use. (The program's own declarations are always checked, used or not; a function with type placeholders is checked for each type it is used with.) |
+| `--library` | Only with `check`: also check the declarations of the imported standard library modules that the program does not use. (The program's own declarations are always checked, used or not; a function that leaves out its types is checked for each set of types it is called with, and as far as it can be without them when it is never called.) |
 | `--leak-check` | Report objects alive at exit ([12.3](#123-cycles)). |
 | `--trace` | When the program stops, it also lists the calls that led there ([11.8](#118-stops)). Calls get slower. |
 | `--emit-c PATH` | Keep the generated C. |
@@ -2623,28 +2627,27 @@ import      = "import" modpath [ "as" name ] ";"
             | "import" anyname { "," anyname } "from" modpath ";" ;
 modpath     = name { "." name } ;
 
-declaration = [ "private" ] ( function | struct | class | datatype | interface | named | global ) ;
+declaration = [ "private" ] ( function | struct | class | datatype | named | global ) ;
 global      = [ "fixed" ] type name "=" expr ";" ;
-named       = "type" Name [ generics ] "=" type [ "where" expr ] ";" ;
-test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" params ")" ) block ;
+named       = "type" Name "=" type [ "where" expr ] ";" ;
+test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" typedparams ")" ) block ;
 
-function    = [ "strict" ] type name [ generics ] "(" [ params ] ")" [ where ] { contract } body ;
+function    = [ "strict" ] [ type ] name "(" [ params ] ")" { contract } body ;
 params      = param { "," param } ;
-param       = [ "ref" ] type name [ "=" expr ] ;
+param       = [ "ref" ] [ type ] name [ "=" expr ] ;      (5.5: a default needs the type)
 contract    = ( "requires" | "ensures" | "decreases" ) expr ;
 body        = block | "{" arm { arm } "}" ;
-generics    = "[" bound { "," bound } "]" ;
-where       = "where" bound { "," bound } ;
-bound       = Name [ ":" Name { "+" Name } ] ;
 
-struct      = "struct" Name [ generics ] [ ":" typelist ] "{" { field | function } "}" [ ";" ] ;
-class       = "class" Name [ generics ] [ ":" typelist ]
-              "{" { field | function | constructor | "invariant" expr ";" } "}" [ ";" ] ;
+struct      = "struct" Name "{" { field | method } "}" [ ";" ] ;
+class       = "class" Name [ ":" type ]
+              "{" { field | method | nobody | constructor | "invariant" expr ";" } "}" [ ";" ] ;
+method      = [ "private" ] [ "strict" ] [ "override" ] type name "(" [ typedparams ] ")" { contract } body ;
+nobody      = type name "(" [ typedparams ] ")" ";" ;                  (5.4)
+typedparams = [ "ref" ] type name [ "=" expr ] { "," [ "ref" ] type name [ "=" expr ] } ;
 field       = [ "private" ] [ "fixed" | "weak" ] type name [ "=" expr ] ";" ;
-constructor = Name "(" [ params ] ")" { contract } block ;
-interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" { contract } ( ";" | body ) } "}" ;
-datatype    = "datatype" Name [ generics ] [ ":" typelist ]
-              "{" datacase { "," datacase } [ "," ] { function } "}" [ ";" ] ;
+constructor = Name "(" [ typedparams ] ")" { contract } block ;
+datatype    = "datatype" Name
+              "{" datacase { "," datacase } [ "," ] { method } "}" [ ";" ] ;
 datacase    = Name [ "(" type name { "," type name } ")" ] ;
 typelist    = type { "," type } ;
 
@@ -2665,7 +2668,7 @@ argtype     = onetype ;                                     (5.7: an "or" type h
 
 block       = "{" { statement } "}" ;
 statement   = vardecl | assignment | if | while | for | case | return
-            | type name "(" [ params ] ")" { contract } body       (7.9: no "ref", no defaults)
+            | type name "(" [ typedparams ] ")" { contract } body  (7.9: no "ref", no defaults)
             | "break" ";" | "continue" ";"
             | "assert" "(" expr ")" ";"
             | "check" "(" expr ")" [ "else" expr ] ";"
@@ -2727,7 +2730,7 @@ shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" | "+%" | "-%" ) product } ;
 product     = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
 unary       = ( "-" | "!" | "~" | "try" | "spawn" ) unary | postfix ;   (after "spawn": a call)
-postfix     = primary { [ typeargs ] "(" [ args ] ")" | "[" index "]" | "." name | "." digits
+postfix     = primary { "(" [ args ] ")" | "[" index "]" | "." name | "." digits
                       | "with" "{" [ name "=" expr { "," name "=" expr } ] "}" } ;
 typeargs    = "[" argtype { "," argtype } "]" ;
 args        = arg { "," arg } ;
@@ -2774,7 +2777,7 @@ Eight rules settle what the grammar alone leaves open:
 3. Inside an arm, a `|` before the `=>` separates alternative patterns; the first `|` after the arm's statement starts the next arm.
 4. A statement that starts with `case` is the `case` statement. A `case` that gives a value is one inside an expression, as in `fixed v = case ...;` or `return case ...;`.
 5. In a `case` that gives a value, a `{` after `=>` starts a block, and the `;` after the last arm's value may be left out.
-6. After a type, `[` followed by `]` is the list suffix, and `[` followed by a whole number or a lowercase name and then `]` is the length of an array ([4.4.1](#441-arrays)). After a `Name`, `[` followed by a type starts type arguments. After a lowercase name, `[...]` is type arguments only when it reads as types and `(` follows; where it could also be an index, the name decides ([5.5](#55-generics)).
+6. After a type, `[` followed by `]` is the list suffix, and `[` followed by a whole number or a lowercase name and then `]` is the length of an array ([4.4.1](#441-arrays)). After a `Name`, `[` followed by a type starts the type arguments of a library type, as in `Channel[int]`. After a lowercase name, `[...]` is an index; `first[int](xs)`, which reads as types followed by `(`, is an error that says a call does not write types ([5.5](#55-types-worked-out)).
 7. `type "(" expr ")"` as an expression needs a type that ends in the length of an array, as in `int[3](xs)`: it makes an array from a list ([4.4.1](#441-arrays)). Conversions between numbers, such as `i32(n)`, are calls.
 8. `to` and `step` are not reserved: the name `to` right after a `bitor`, and the name `step` right after the end of a range, are the words of `range` (and `to` the word of a range pattern), since no name can stand there; anywhere else they are names. `from` right after the `[` of an index starts `"from" expr` when a name, a number, a text or `this` follows it, except `from to` followed by more than `]`, which is a range from a variable named `from`. The same holds for `from` after `give`. A `..` that is not in a list pattern is the earlier spelling of a range, and is an error that shows the range as it is written now.
 
@@ -2816,8 +2819,9 @@ Writing this document required choices that had not been discussed. Each can be 
 13. **No function overloading ([7.1](#71-declaring)).**
 14. **Ranges never include their end ([4.8](#48-ranges)).**
 15. **A parameter or local cannot share a name with a field of its class ([5.3](#53-classes)).**
-16. **Type arguments are written in `[ ]`, and a type named by one capital letter in a signature is a placeholder without being listed ([5.5](#55-generics)).** `<` and `>` are comparisons only. The price is that `name[X](...)` can be a call with a type argument or a call of an element; the name decides.
-17. **A type with a condition is the plain type with a promise ([5.6](#56-named-types-and-types-with-a-condition)).** Arithmetic on it gives the plain type, conversions out are free, and conversions in are tested unless proved. A value of it is changed only as a whole, and a list that is not a literal does not convert into a list of it.
+16. **A function leaves out types instead of naming placeholders, and each call works them out ([5.5](#55-types-worked-out)).** A program has no `T`, no `where` and no type arguments at calls; the body is checked with the types of each call, and an error there names the calls. The price is that a function's signature does not say what its parameters must be able to do, and that an error can show up in the body rather than at the call. The library's types keep their type arguments, written in `[ ]`; `<` and `>` are comparisons only.
+17. **There are no interfaces; abilities come from methods by name ([5.8](#58-operators-for-your-own-types)), and a class may declare a method without a body ([5.4](#54-methods-without-a-body)).** A type has `<` by having `bool less(T other)`, and nothing is listed. Values of several types are called through one class. A method in the wrong form is reported where the operator is used, not at the type.
+18. **A type with a condition is the plain type with a promise ([5.6](#56-named-types-and-types-with-a-condition)).** Arithmetic on it gives the plain type, conversions out are free, and conversions in are tested unless proved. A value of it is changed only as a whole, and a list that is not a literal does not convert into a list of it.
 
 ---
 
@@ -2831,7 +2835,7 @@ Writing this document required choices that had not been discussed. Each can be 
 - Catching a stop. A stop in a spawned task ends the program too; turning it into a value at the task's edge is an idea only (K1 in the design notes).
 - For threads ([13.6](#136-threads-spawn-and-task)): waiting on several channels at once (`select`), a `receive` or a `join` with a time limit, a channel with no room in which the sender waits for its receiver, stopping a task from outside, and handing an object to another thread, even one that nothing else can reach any more.
 - Named arguments at calls.
-- Functions generic in the length of an array ([4.4.1](#441-arrays)).
+- Type placeholders, `where` and type arguments in a program, types of the program with placeholders, and interfaces ([5.5](#55-types-worked-out)). Decided against: types are worked out, and abilities come from methods.
 - Building a CSafe library as a package that Python can import.
 - Sharing memory with Python without copying.
 - Platforms other than x86-64 Linux.

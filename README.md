@@ -120,6 +120,31 @@ The specification describes eight build stages. This table says where the implem
 | 7 | Native x86-64 code generator | Done for the core language: see below |
 | 8 | The compiler again in assembly | Done, then frozen: all 19 parts were also written by hand in x86-64 assembly (84,804 lines), and at commit `130f0fe` that compiler gave the same messages, proof reports, generated C and native executables as the C one, byte for byte, on all 374 test and benchmark programs. Since then only the C compiler is kept up; see below and `asm/README.md` |
 
+### Types that are worked out
+
+A function may leave out the types of its parameters and its return type (SPEC §5.5). Each call works them out from its arguments, and the body is checked with them:
+
+```
+largest(xs) requires len(xs) > 0 {
+    var best = xs[0];
+    for x in xs { if (x > best) { best = x; } }
+    return best;
+}
+
+struct Money {
+    int cents;
+    bool less(Money other) { return cents < other.cents; }
+}
+
+print(largest([3, 9, 4]));                              // 9
+print(largest([Money{cents: 250}, Money{cents: 99}]));  // Money{cents: 250}
+```
+
+- `Money` has `<` and `>` because it has the method `less`; nothing is listed (SPEC §5.8). There are no interfaces and no type placeholders in a program.
+- When a body does not fit the types of a call, the error is at the line of the body, with a note at each call that chose the types.
+- One copy is built for each set of types, so the code runs as fast as code written for one type.
+- To call one method on values of several types, make them classes that extend one class, and declare the method there with `;` in place of a body (SPEC §5.4).
+
 ### Arrays
 
 Next to the list `T[]` there is the array `T[N]`, in one and more dimensions (SPEC §4.4.1):
@@ -141,7 +166,7 @@ void clear(ref float[rows][cols] m) {
 - An array is a value stored in place, in a local, a field, a list element or another array. Nothing is allocated. Assigning and passing copy it; `ref` does not.
 - `len(a)` is a constant. An index that is a constant is decided when compiling, and out of range is an error. Any other index is proved or tested against the length in the type.
 - It is made from a written list of the right length, a fill (`[0.0] * 16`) or a comprehension over a known range. `list(a)` and slices give lists; `int[3](xs)` makes an array from a list and tests the length.
-- It works with `for`, `==`, `in`, patterns, generics, map keys and parallel loops, and holds any type a list holds. Both code generators build it the same way.
+- It works with `for`, `==`, `in`, patterns, map keys, parallel loops and functions that leave out their types, and holds any type a list holds. Both code generators build it the same way.
 
 ### Threads
 

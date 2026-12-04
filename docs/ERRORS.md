@@ -159,7 +159,7 @@ words around that place for a habit it knows:
 | `new P()` | there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)` |
 | `let x = 5;`, `auto x = 5;` | a variable starts with its type, or with `var` to take the type from the value |
 | `const int x`, `final int x` | a variable that never changes is declared `fixed` |
-| `def f(x)`, `fn`, `func`, `function` | a function starts with the type it returns |
+| `def f(x)`, `fn`, `func`, `function` | a function starts with its name, as in `twice(x) { return x * 2; }`, or with the type it returns |
 | `switch (x)`, `match (x)` | choosing between cases is written `case (value) { \| pattern => ... }` |
 | `int j = i++;` | `++` is a statement of its own and gives no value |
 | `for (x in xs)` | going through a list is written without parentheses |
@@ -167,16 +167,21 @@ words around that place for a habit it knows:
 | `retunr 7;`, `strcut P {`, `whlie (x)` | did you mean `return`? (`struct`, `while`): a reserved word with a slip in it, where a statement or declaration starts |
 | `money x = 3;` | if `money` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter |
 | `int Count = 0;` | the name `Count` must start with a lowercase letter; only types and datatype cases are capitalized |
-| `map<string, int> m`, `first<int>(xs)`, `Tree<int>.Leaf` | type arguments are written between `[` and `]`, not `<` and `>`; write `map[string, int]` |
-| `struct Pair<A, B>` | the type placeholders of `Pair` are listed between `[` and `]`, not `<` and `>`; write `Pair[A, B]` |
-| `T largest<T: Ordered>(T[] xs)` | the type placeholders of a function are not listed between `<` and `>`; write `T largest(T[] xs) where T: Ordered`: a type named by one capital letter is a placeholder without being listed |
-| `Value get<Key, Value>(map<Key, Value> m, Key k)` | the type placeholders of `get` are listed between `[` and `]`, not `<` and `>`; write `Value get[Key, Value](map[Key, Value] m, Key k)` |
+| `map<string, int> m`, `Mutex<int[]> m` | type arguments are written between `[` and `]`, not `<` and `>`; write `map[string, int]` |
+| `first<int>(xs)`, `first[int](xs)` | a call does not write types: they are worked out from the arguments; write `first(...)` |
+| `struct Pair<A, B>`, `struct Pair[A, B]` | a type of a program has no type placeholders; write the types of what it holds |
+| `T largest<T: Ordered>(T[] xs)`, `Value get<Key, Value>(map<Key, Value> m, Key k)` | a function of a program has no type placeholders; write `largest(xs)`, `get(m, k)`: leave out the types written with them, and each call works them out |
+| `T first(T[] xs)` | there is no type named `T`; leave out the types written with `T`, as in `first(xs) { ... }` |
+| `larger(a, b) where T: Ordered` | a function does not say what its types must have; remove `where ...` |
+| `interface Shape { ... }`, `struct Money : Ordered` | there are no interfaces: a type has `+`, `<`, printing and the rest by having methods of the names they go by |
 
-The last four are the earlier way of writing type arguments, which is also how C++, Java
-and Rust write them. The help shows the whole new form, taken from what was written, and
-the parser reads on after the list, so every such place in a file is reported in one run
-(`tests/messages/syntax_angle_generics.csafe`). A comparison is never taken for a list:
-`a < b && c > d` and `1 << 2 >> 1` are read as before.
+The angle brackets are how C++, Java and Rust write type arguments, and how CSafe wrote
+them once. Placeholders, `where` and interfaces are how CSafe wrote functions for several
+types before it worked the types out (SPEC §5.5). The help shows the whole new form,
+taken from what was written, and the parser reads on after the list, so every such
+place in a file is reported in one run (`tests/messages/syntax_angle_generics.csafe`).
+A comparison is never taken for a list: `a < b && c > d` and `1 << 2 >> 1` are read as
+before.
 
 ## 6. Proofs that fail
 
@@ -377,7 +382,7 @@ calls.csafe:13:21: stop: division by zero
    |
 13 |         return side / by;
    |                ~~~~~^~~~
-calls.csafe:22:14: note: called from `through_interface`
+calls.csafe:22:14: note: called from `through_parent`
    |
 22 |     return s.scaled(by);
    |            ~~^^^^^^~~~~
@@ -460,6 +465,18 @@ error_at(loc, "`%s` needs `%s`, but this is `%s`\nnote: it may be `none`\n"
 Keeping the whole message in one text is what makes a wording change cheap: it is a
 change to one string.
 
+**A body checked with the types of a call.** A function that leaves out its types is
+checked once for each set of types it is called with (SPEC §5.5). An error in its body is
+at the line that fails, which is where the fix usually is, and the reader also needs to
+know which call chose the types. While a body is checked, `checking_fn` is the copy
+being checked; `error_place` (`place_error` in `src/check_decl.c`) adds a note at each
+call that led to the copy, `` `largest` is called here with `Point[]` ``, following the
+calls back three times at most. When the body is in the standard library, the error is
+moved to the program's call, with a note at the library's line: the reader cannot change
+the library, and the call is what to change. A copy made to check a function that is
+never called, with types that are not known, adds no notes, and an error that follows
+from the missing types is not reported.
+
 A search for the nearest name is `near_start(name)`, then one `near_try(candidate)` per
 name that would have been accepted (the helpers in `src/check_near.c` offer whole
 groups: the names in scope, the members of a type, the cases of a datatype), then
@@ -524,7 +541,7 @@ Messages are tested on their own:
 - Every program in `tests/stop` must stop on the line marked `// STOP` with the stored
   first line. 64 of them also have a `NAME.err` holding the whole report: 56 ordinary
   stops, and eight built with `--trace` (a line `// FLAGS: --trace` in the
-  program): calls through a method, an interface and a function value, a function that
+  program): calls through a method, a method of a parent class and a function value, a function that
   calls itself, a chain longer than the list shows, a `seq` read inside a parallel
   loop, a note of values before the calls, a spawned task, and threads that all wait. The `x_note_*` programs cover the values
   of §8: each kind of condition, each type a note shows, long and escaped text, `old(e)`,

@@ -51,7 +51,7 @@ int main() {
     print(tea < cake);                      // tea.less(cake)
     print(tea + cake * 2);                  // tea.add(cake.mul(2)), printed with to_text
     print(sorted([cake, tea, tea + tea]));  // sort, min and max come with `less`
-    print(largest([tea, cake]));            // and so does `where T: Ordered`
+    print(largest([tea, cake]));            // and so does `x > best` in `largest`
 
     Menu menu = Menu{dishes: ["tea", "cake"], prices: [tea, cake]};
     menu[1] = Money{cents: 420};            // menu.set(1, ...)

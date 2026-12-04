@@ -2,7 +2,7 @@
 
 Proposals for CSafe after version 1, written in answer to the review logged in
 [REVIEW.md](REVIEW.md). **Nothing in this document is implemented or decided**, except T1,
-C2, C3, R1 and N1, which are marked done with what was built. Each
+C2, C3, R1, N1 and I1, which are marked done with what was built. Each
 proposal says what problem it answers, what it would look like, what it would cost, and
 what it deliberately leaves out. The numbers quoted were measured on this repository
 on 3 December 2026.
@@ -25,6 +25,7 @@ In the order I would do them:
 | L1 | Cut class inheritance and `import cpp` | Row 9 (size) | Negative | Decided: keep both |
 | C1 | Many I/O tasks from a `parallel for`, no `async` | Row 5 | Medium | Later |
 | N1 | Types with a range or a condition | Shorter contracts | Large | Done |
+| I1 | No interfaces; types worked out at each call | Size of the language | Large | Done |
 | E1 | Longer explanations per kind of mistake; fixes an editor can apply | Row 7 (errors) | Medium | Later |
 | K1 | A stop inside an isolated task becomes an error value | Long-running programs | Large | Idea only |
 
@@ -266,14 +267,14 @@ else, could not be written.
 **What was built.** `spawn f(x)` runs one call on a thread of its own and gives a
 `Task[T]`; `join()` waits for the result and may be called again. `Channel[T](n)`
 holds up to `n` values; `receive` gives `none` once it is closed and empty. Both are
-shared like a `Mutex`, and neither is `Closable`: closing a channel is a message that
+shared like a `Mutex`, and neither has a `close` that `using` takes: closing a channel is a message that
 only the last sender can give. The rules that make it safe are decided when
 compiling:
 
 - What goes to the new thread or comes back holds no object, at any depth. A
   function value goes only where the compiler sees that it captured none.
 - The code the new thread runs, followed through every call, function value,
-  interface and the `less` and `to_text` that sorting and printing run, uses no
+  overridden method and the `less` and `to_text` that sorting and printing run, uses no
   global that can change, and no Python.
 
 When every thread waits in `join`, `send`, `receive` or the end of `main`, the
@@ -380,6 +381,9 @@ known to the compiler, since `lock` needs them.
   built-ins on file descriptors.
 - `Mutex` is unchanged: `lock (m) as x { }` already ends on every way out.
 
+Later (I1) interfaces were removed. A type is closed by `using` when it has the method
+`void close()`, and the warning is for a local of such a type; the name `Closable` is gone.
+
 ### L1. What could be cut
 
 **Decided: nothing is cut.** The owner's aim for CSafe is to try language features, not
@@ -407,7 +411,9 @@ on, not what users would. With that caution:
 - **Cut class inheritance.** Classes stay, as the one kind of shared object, and
   interfaces stay, as the one way to treat different types alike. Inheritance adds
   `override`, `super`, patterns over derived classes and a naming rule (decision 15 in
-  §20) for something interfaces with a field of the "parent" type already do.
+  §20) for something interfaces with a field of the "parent" type already do. (Since
+  I1 it is the other way round: interfaces are gone, and a class with methods without a
+  body is the one way to treat different types alike.)
 - **Cut `import cpp`.** A C++ library is reached through a few lines of `extern "C"`,
   which is what the compiler generates behind `import cpp` anyway. Two foreign-code
   systems are easier to audit than three.
@@ -488,10 +494,10 @@ it is the one proposal here that makes the language larger in a way users must l
 
 **Done** (SPEC §5.6), with the questions above answered so:
 
-- `type Meters = float;` is another name for the same type; `type Grid[T] = ...` may have
-  placeholders. `type Index = int where value >= 0;` is a new type, on numbers, text,
+- `type Meters = float;` is another name for the same type. (It could have placeholders
+  until I1.) `type Index = int where value >= 0;` is a new type, on numbers, text,
   lists, maps, sets, tuples, optionals, structs, datatypes or another such type. Not on
-  classes, interfaces, functions, `seq`s, `Mutex`, `Atomic`, `Py`, foreign types or
+  classes, functions, `seq`s, `Mutex`, `Atomic`, `Py`, foreign types or
   `weak`, nor on a struct that holds one: they change from elsewhere, and the fact must
   last as long as the value.
 - The condition follows the rules of a contract: no effects, no recursion, no global that
@@ -519,6 +525,40 @@ it is the one proposal here that makes the language larger in a way users must l
 Left out: `case` completeness that uses the condition; converting a list that is not a
 literal, element by element; proofs about floats, bools, datatype cases, optionals, tuple
 parts and map or set literal lengths, which are tested instead.
+
+### I1. No interfaces; types worked out
+
+**Done** (SPEC §5.4, §5.5, §5.8).
+
+**Problem.** Writing one function for several types took placeholders (`T`), lists of
+them (`[T]`), what each must have (`where T: Ordered`), interfaces to name those
+abilities, and for each type of the program a list of the interfaces it provides. That
+is five things to learn for one idea, and the lists said again what the methods already
+said.
+
+**What was built.**
+
+- A type has `<` by having `bool less(T other)`, `+` by having `add`, printing by having
+  `to_text`, `using` by having `void close()`, and so on. Nothing is listed. A method of
+  the name in the wrong form is an error where the operator is used, not at the type.
+- A class may declare a method with `;` in place of a body. Such a class cannot be made,
+  and `super` cannot call that method. This is the one way to call one method on values
+  of several types.
+- A function may leave out the types of its parameters and its return type. Each call
+  works out the parameter types, and the body is checked with them; the first `return`
+  decides what the function gives. A function that calls itself before such a `return`
+  is an error.
+- An error in a body names the calls that chose the types, at most three. An error in the
+  library is reported at the program's call.
+- A function never called is checked without its types, so a typo in it is still found.
+- A program has no placeholders, no `where`, no type arguments at calls and no types
+  with placeholders. The library keeps them: `Channel[int]`, `sorted`.
+
+**What it costs.** A signature no longer says what a parameter must be able to do; the
+body says it, and an error can appear in the body instead of at the call. The notes at
+the calls are there to make up for that. Methods, constructors and functions declared in
+a block still write their types, since they are called where no call says what the types
+are.
 
 ### E1. Messages: the next steps
 
