@@ -56,6 +56,15 @@ Shape chain(int n) {
 
 void say(string s) { print("said {s}"); }
 
+float half(int n) { return n / 2.0; }
+
+bool even(int n) { return n % 2 == 0; }
+
+char first(string s) {
+    for c in s { return c; }
+    return '?';
+}
+
 T twice[T]((T => T) f, T x) { return f(f(x)); }
 
 int add3(int x) { return x + 3; }
@@ -87,6 +96,13 @@ int main() {
     print(t6.join());
     print(t7.join());
     print(size(t8.join()));
+    fixed f1 = spawn half(7);
+    fixed f2 = spawn even(7);
+    fixed f3 = spawn first("zed");
+    print(f1.join() + 0.25);
+    print(f2.join());
+    print(f3.join());
+    print(f1);
 
     // a task can be joined again, and from anywhere: it gives the same result
     print(t1.join() + t1.join());

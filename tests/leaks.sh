@@ -11,7 +11,7 @@ export TMP=$(mktemp -d)
 FILTER="${1:-}"
 trap 'rm -rf "$TMP"' EXIT
 # Global variables are alive until the program ends, so natively these programs report their globals.
-export GLOBALS_ALIVE="run/s06_globals run/s06_global_element_called"
+export GLOBALS_ALIVE="run/s06_globals run/s06_global_element_called run/x_spawn_globals"
 
 one() {
     f="$1"; name="${f#$ROOT/tests/}"; name="${name%.csafe}"; exe="$TMP/$(echo "$name" | tr '/' '_')"

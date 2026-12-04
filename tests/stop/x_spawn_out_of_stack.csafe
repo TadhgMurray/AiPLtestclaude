@@ -1,0 +1,19 @@
+// 11.8, 13.6: a spawned task that runs out of stack stops the whole program, like the main thread does.
+int forever(int n) {
+    return 1 + forever(n + 1); // STOP
+}
+
+int depth(int n) {
+    if (n == 0) { return 0; }
+    return 1 + depth(n - 1);
+}
+
+void main() {
+    print("start");
+    // deep, but within a thread's stack
+    fixed ok = spawn depth(20000);
+    print(ok.join());
+    fixed bad = spawn forever(0);
+    print(bad.join());
+    print("not reached");
+}

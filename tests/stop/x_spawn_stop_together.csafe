@@ -1,0 +1,17 @@
+// 11.8, 13.6: tasks that stop at the same moment give one report, and the program ends once.
+int share(int total, int people) {
+    return total / people; // STOP
+}
+
+void wait_then_stop(Channel[int] go) {
+    for people in go { print(share(100, people)); }
+}
+
+void main() {
+    print("start");
+    Channel[int] go = Channel(16);
+    Task[void][] ts = [spawn wait_then_stop(go) for k in 0..8];
+    for k in 0..16 { go.send(0); }
+    for t in ts { t.join(); }
+    print("not reached");
+}
