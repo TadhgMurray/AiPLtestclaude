@@ -80,7 +80,7 @@ struct Tally : Closable {
     void close() { print("  tally closed at {n}"); }
 }
 
-enum Door : Closable {
+datatype Door : Closable {
     Front,
     Back
 

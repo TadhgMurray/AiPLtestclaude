@@ -9,7 +9,7 @@ struct Point {
     Point moved(int dx, int dy) { return Point { x: x + dx, y: y + dy }; }
 }
 
-enum Shape {
+datatype Shape {
     Dot,
     Line(string name, int length),
     Group(Shape first, Shape rest)

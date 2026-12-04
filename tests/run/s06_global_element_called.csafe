@@ -1,6 +1,6 @@
 // 5.5, 6: `rules[Green](10)` on a global: `rules` is a variable, so `[Green]` is an index
 // and the element is what is called.
-enum Color {
+datatype Color {
     Red,
     Green
 }

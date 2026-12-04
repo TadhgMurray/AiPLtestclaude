@@ -1,5 +1,5 @@
-// 5.8: an enum can list `Ordered` and `Printable` like a struct: with data in its cases or without.
-enum Level : Ordered, Printable {
+// 5.8: a datatype can list `Ordered` and `Printable` like a struct: with data in its cases or without.
+datatype Level : Ordered, Printable {
     Low, Mid, High
 
     int rank() {
@@ -14,7 +14,7 @@ enum Level : Ordered, Printable {
 }
 
 // cases with data: a version number, or a named build that comes after every number
-enum Version : Ordered, Printable {
+datatype Version : Ordered, Printable {
     Numbered(int major, int minor),
     Named(string name)
 
@@ -58,7 +58,7 @@ int main() {
     print([Mid, High] < [Mid, Low]);
     print((Low, "b") < (Low, "a"));
 
-    // inside other values the enum prints with `to_text`, not with the name of its case
+    // inside other values the datatype prints with `to_text`, not with the name of its case
     print(Task{title: "sweep", level: Low});
     map[string, Level] by_name = {"fire": High};
     print(by_name);

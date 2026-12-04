@@ -1,5 +1,5 @@
 // 5.5: a case that carries nothing says nothing about the placeholder; the help shows the form to write.
-enum Tree[T] {
+datatype Tree[T] {
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)
 }

@@ -1,0 +1,7 @@
+syntax_enum.csafe:2:1: error: expected a type, but found `enum`
+  |
+2 | enum Shape { Circle(float r), Rect(float w, float h) }
+  | ^^^^
+  = help: write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }`
+
+csafe: 1 error

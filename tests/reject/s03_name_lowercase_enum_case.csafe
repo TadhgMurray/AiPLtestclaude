@@ -1,5 +1,5 @@
-// Breaks 3.3: enum cases start with a capital letter.
-enum Color { red, Green } // ERROR
+// Breaks 3.3: datatype cases start with a capital letter.
+datatype Color { red, Green } // ERROR
 
 int main() {
     return 0;

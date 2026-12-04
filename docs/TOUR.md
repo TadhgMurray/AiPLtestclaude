@@ -205,12 +205,12 @@ Output:
 
 ## Your own types
 
-Structs are plain values. Enums can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. Interfaces say what a type can do, and can give it methods written with what they list.
+Structs are plain values. Datatypes can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. Interfaces say what a type can do, and can give it methods written with what they list.
 
 ```
 struct Point { float x; float y; }
 
-enum Shape {
+datatype Shape {
     Circle(Point centre, float radius),
     Rect(Point corner, float w, float h),
     Empty
@@ -451,10 +451,10 @@ cake: 4.20 EUR
 
 ## Patterns as values
 
-`case` also gives a value, and every arm must give one of the same type. An enum can have methods, written after its cases. `x is P` tests one pattern in a condition; the names it gives can be used where the test is known to be true.
+`case` also gives a value, and every arm must give one of the same type. A datatype can have methods, written after its cases. `x is P` tests one pattern in a condition; the names it gives can be used where the test is known to be true.
 
 ```
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 
@@ -756,7 +756,7 @@ stream[T] take(stream[T] s, int count) {
     }
 }
 
-enum Tree { Leaf, Node(Tree left, string word, Tree right) }
+datatype Tree { Leaf, Node(Tree left, string word, Tree right) }
 
 stream[string] in_order(Tree t) {
     if (t is Node(left, word, right)) {

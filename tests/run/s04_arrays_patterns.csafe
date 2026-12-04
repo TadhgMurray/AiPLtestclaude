@@ -1,4 +1,4 @@
-enum Cell { Empty, Mark(int who) }
+datatype Cell { Empty, Mark(int who) }
 
 string name(int[2] p) {
     return case (p) {

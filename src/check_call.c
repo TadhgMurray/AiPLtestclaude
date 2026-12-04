@@ -910,7 +910,7 @@ CExpr *check_typename(FnCtx *ctx, Expr *e, Type *expected) {
             TypeDecl *ed;
             int idx;
             if (!find_case(ctx->mod, name, NULL, expected, &ed, &idx, loc, true)) {
-                error_at(loc, "`%s` is an enum, not a value\nhelp: name one of its cases, as in `%s.%s`", name, name, s->type->cases[0].name);
+                error_at(loc, "`%s` is a datatype, not a value\nhelp: name one of its cases, as in `%s.%s`", name, name, s->type->cases[0].name);
                 return ce_error(loc);
             }
         }
@@ -1030,7 +1030,7 @@ static CExpr *struct_lit(FnCtx *ctx, Expr *e, Type *expected) {
         lit_via = via;
     }
     if (d->kind != D_STRUCT && d->kind != D_CLASS) {
-        error_at(loc, "`%s{...}` creates a struct or class, but `%s` is %s", d->name, d->name, d->kind == D_ENUM ? "an enum" : "an interface");
+        error_at(loc, "`%s{...}` creates a struct or class, but `%s` is %s", d->name, d->name, d->kind == D_ENUM ? "a datatype" : "an interface");
         return ce_error(loc);
     }
     int n = e->nitems;

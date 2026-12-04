@@ -1,5 +1,5 @@
-// Breaks 5.2: the data in an enum case is only reachable through a pattern.
-enum Shape {
+// Breaks 5.2: the data in a datatype case is only reachable through a pattern.
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }

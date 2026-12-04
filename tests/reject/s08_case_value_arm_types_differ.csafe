@@ -1,5 +1,5 @@
 // Breaks 8.7: every arm of a `case` that gives a value gives the same type.
-enum Answer { Yes, No }
+datatype Answer { Yes, No }
 
 int main() {
     fixed a = Yes;

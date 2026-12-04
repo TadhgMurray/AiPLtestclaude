@@ -1,6 +1,6 @@
-// 5.2 and 14: the cases of an enum of another module. `Enum.Case` works wherever a value of
-// that enum is wanted and in patterns; `module.Case` and `module.Enum.Case` work everywhere;
-// a bare case works when the type wanted, or the one enum known here by name, decides it.
+// 5.2 and 14: the cases of a datatype of another module. `Datatype.Case` works wherever a value of
+// that datatype is wanted and in patterns; `module.Case` and `module.Datatype.Case` work everywhere;
+// a bare case works when the type wanted, or the one datatype known here by name, decides it.
 import lights;
 import Fan from lights;
 import json;

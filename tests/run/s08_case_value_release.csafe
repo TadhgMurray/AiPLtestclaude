@@ -1,11 +1,11 @@
-// Values a `case` gives that need releasing: text, lists, objects, and enums with data.
+// Values a `case` gives that need releasing: text, lists, objects, and datatypes with data.
 // Run with `--leak-check`, every one of them is given back.
 class Node {
     string name;
     Node? next = none;
 }
 
-enum Msg {
+datatype Msg {
     Text(string body),
     Many(string[] parts),
     Quit

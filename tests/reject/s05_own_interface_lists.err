@@ -2,6 +2,6 @@ s05_own_interface_lists.csafe:2:19: error: an interface cannot list `Ordered`
   |
 2 | interface Shape : Ordered { // ERROR
   |                   ^^^^^^^
-  = note: a built-in interface is listed by the struct, class or enum that has its method
+  = note: a built-in interface is listed by the struct, class or datatype that has its method
 
 csafe: 1 error

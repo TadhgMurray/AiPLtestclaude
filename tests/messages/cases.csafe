@@ -1,5 +1,5 @@
 // `case`: missing arms, arms that cannot be reached, and patterns that do not fit.
-enum Shape { Circle(float r), Square(float s), Dot }
+datatype Shape { Circle(float r), Square(float s), Dot }
 
 float area(Shape s) {
     | Circle(r) => return 3.14 * r * r;

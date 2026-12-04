@@ -1,7 +1,7 @@
-// Two enums with a case of the same name: `Off`.
-enum Lamp { Off, On(int level) }
+// Two datatypes with a case of the same name: `Off`.
+datatype Lamp { Off, On(int level) }
 
-enum Fan { Off, Slow, Fast }
+datatype Fan { Off, Slow, Fast }
 
 string lamp_text(Lamp l) {
     | Off => return "dark";

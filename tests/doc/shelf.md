@@ -4,7 +4,7 @@
 
 The most books a shelf can hold.
 
-## `enum Cover { Hard, Soft, Worn(int years) }`
+## `datatype Cover { Hard, Soft, Worn(int years) }`
 
 How a book is kept.
 

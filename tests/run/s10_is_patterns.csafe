@@ -1,5 +1,5 @@
 // `x is P` with every kind of pattern. The names in P can be used where the test is known true.
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }

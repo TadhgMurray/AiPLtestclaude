@@ -31,7 +31,7 @@ stream[T] take(stream[T] s, int count) {
     }
 }
 
-enum Tree { Leaf, Node(Tree left, string word, Tree right) }
+datatype Tree { Leaf, Node(Tree left, string word, Tree right) }
 
 stream[string] in_order(Tree t) {
     if (t is Node(left, word, right)) {

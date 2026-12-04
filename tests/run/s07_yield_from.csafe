@@ -1,7 +1,7 @@
 // 7.6: `yield from xs;` hands on every value of a stream, a list or anything else `for` can go
 // through, as `for x in xs { yield x; }` does. `from` is that word only when a value follows it:
 // a variable named `from` is still `yield from;`.
-enum Tree { Leaf, Node(Tree left, int value, Tree right) }
+datatype Tree { Leaf, Node(Tree left, int value, Tree right) }
 
 stream[int] walk(Tree t) {
     case (t) {

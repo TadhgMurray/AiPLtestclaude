@@ -1,0 +1,6 @@
+// A habit from another language: a type with cases is declared `datatype`, not `enum`.
+enum Shape { Circle(float r), Rect(float w, float h) }
+
+int main() {
+    return 0;
+}

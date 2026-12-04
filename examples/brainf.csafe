@@ -1,7 +1,7 @@
 // A Brainf*** compiler and virtual machine.
 //
-// Shows: an enum of instructions with data, a compiler pass written with
-// `case`, a virtual machine loop that dispatches on the enum, `byte`
+// Shows: a datatype of instructions with data, a compiler pass written with
+// `case`, a virtual machine loop that dispatches on the datatype, `byte`
 // arithmetic with wrapping operators, tuples, `Result` for compile errors,
 // and `check` for a limit on run time.
 //
@@ -10,7 +10,7 @@
 // machine never searches for a matching bracket.
 //
 // Run:  csafe run examples/brainf.csafe
-enum Op {
+datatype Op {
     Add(int n),          // cell += n  (wraps at 256)
     Move(int n),         // pointer += n
     Out,

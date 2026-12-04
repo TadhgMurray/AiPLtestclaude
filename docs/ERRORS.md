@@ -120,7 +120,7 @@ after   cases.csafe:4:7: error: the cases of `area` do not cover every value
 
 ## 4. The nearest name
 
-When a variable, function, type, field, method, enum case, module, or member of a
+When a variable, function, type, field, method, datatype case, module, or member of a
 module is not found, the compiler looks for what was meant among the names that would
 have been accepted at that place.
 
@@ -138,7 +138,7 @@ have been accepted at that place.
   followed through it: `lenght` → `length` → `len`.
 - A field or method that does not exist on a list, string, map or set, and whose name
   means "how many", gets ``help: the number of elements is `len(...)` ``; a field asked
-  of an enum value gets a pointer to `case`.
+  of a datatype value gets a pointer to `case`.
 
 ## 5. Habits from other languages
 
@@ -150,6 +150,7 @@ words around that place for a habit it knows:
 | `if (x = 5)` | `=` gives a variable a value and is a statement of its own; to compare two values, write `==` |
 | `a and b`, `a or b`, `not a` | written `&&`, `\|\|`, `!` |
 | `elif`, `elsif`, `elseif` | write `else if` |
+| `enum Shape { ... }` | write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }` |
 | `new P()` | there is no `new`: a value is created with `Name{field: value}` or `Name(arguments)` |
 | `let x = 5;`, `auto x = 5;` | a variable starts with its type, or with `var` to take the type from the value |
 | `const int x`, `final int x` | a variable that never changes is declared `fixed` |
@@ -160,7 +161,7 @@ words around that place for a habit it knows:
 | `flaot x = 3.0;` | did you mean `float`? |
 | `retunr 7;`, `strcut P {`, `whlie (x)` | did you mean `return`? (`struct`, `while`): a reserved word with a slip in it, where a statement or declaration starts |
 | `money x = 3;` | if `money` is meant as a type: a type is built in, like `int`, or its name starts with a capital letter |
-| `int Count = 0;` | the name `Count` must start with a lowercase letter; only types and enum cases are capitalized |
+| `int Count = 0;` | the name `Count` must start with a lowercase letter; only types and datatype cases are capitalized |
 | `map<string, int> m`, `first<int>(xs)`, `Tree<int>.Leaf` | type arguments are written between `[` and `]`, not `<` and `>`; write `map[string, int]` |
 | `struct Pair<A, B>` | the type placeholders of `Pair` are listed between `[` and `]`, not `<` and `>`; write `Pair[A, B]` |
 | `T largest<T: Ordered>(T[] xs)` | the type placeholders of a function are not listed between `<` and `>`; write `T largest(T[] xs) where T: Ordered`: a type named by one capital letter is a placeholder without being listed |
@@ -322,7 +323,7 @@ grow.csafe:3:21: stop: ensures failed
 | Rule | Why |
 |---|---|
 | Only plain reads are shown: variables, parameters, globals, fields, `len` of those, `result`, `old(e)` | They cannot stop and change nothing, so reading them again on the way to the stop is safe. A call is never made again and a list is never indexed again; a variable inside them is shown (`` `i` is 2 `` for `xs[i]`) |
-| Numbers, `bool`, `char`, `string`, an enum whose cases carry no data, and `T?` of those (`none`) | They have a short text form. A list or an object does not |
+| Numbers, `bool`, `char`, `string`, a datatype whose cases carry no data, and `T?` of those (`none`) | They have a short text form. A list or an object does not |
 | Text is quoted, as in a program. Past about 40 bytes it is cut, and `...` after the quote says so | The note stays one line |
 | In the order they are written, each once, four at most | The first values are the ones the reader looks at first |
 | In a class, a field is named without `this` | As it is written in the invariant |
@@ -456,7 +457,7 @@ change to one string.
 
 A search for the nearest name is `near_start(name)`, then one `near_try(candidate)` per
 name that would have been accepted (the helpers in `src/check_near.c` offer whole
-groups: the names in scope, the members of a type, the cases of an enum), then
+groups: the names in scope, the members of a type, the cases of a datatype), then
 `near_help()`, which returns the help line or nothing and is placed at the end of the
 message with `%s`.
 

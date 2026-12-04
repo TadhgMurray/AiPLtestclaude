@@ -156,7 +156,7 @@
         },
         {
           "name": "keyword.other.csafe",
-          "match": "\\b(?:class|enum|fixed|import|interface|override|private|ref|strict|struct|var|weak|where)\\b"
+          "match": "\\b(?:class|datatype|fixed|import|interface|override|private|ref|strict|struct|var|weak|where)\\b"
         },
         {
           "name": "keyword.other.contract.csafe",

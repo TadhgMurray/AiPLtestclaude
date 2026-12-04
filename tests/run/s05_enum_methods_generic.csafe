@@ -1,5 +1,5 @@
-// A generic enum has methods too; `T` is known inside them.
-enum Stack[T] {
+// A generic datatype has methods too; `T` is known inside them.
+datatype Stack[T] {
     Bottom,
     On(T top, Stack[T] below)
 

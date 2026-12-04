@@ -1,4 +1,4 @@
-enum Expr {
+datatype Expr {
     Num(int value),
     Add(Expr left, Expr right),
     Mul(Expr left, Expr right),

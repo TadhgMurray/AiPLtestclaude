@@ -1,5 +1,5 @@
 // Breaks 8.6 and 10.2: every possible value must be matched; Blue is missing.
-enum Color { Red, Green, Blue }
+datatype Color { Red, Green, Blue }
 
 int main() {
     fixed Color c = Red;

@@ -1,4 +1,4 @@
-syntax_capital_variable.csafe:3:9: error: the name `Count` must start with a lowercase letter; only types and enum cases are capitalized
+syntax_capital_variable.csafe:3:9: error: the name `Count` must start with a lowercase letter; only types and datatype cases are capitalized
   |
 3 |     int Count = 0;
   |         ^^^^^

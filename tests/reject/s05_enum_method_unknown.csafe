@@ -1,5 +1,5 @@
-// Breaks 5.2: calling a method an enum does not have.
-enum Light {
+// Breaks 5.2: calling a method a datatype does not have.
+datatype Light {
     Red, Green
 
     Light next() {

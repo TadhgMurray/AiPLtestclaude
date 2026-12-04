@@ -64,6 +64,7 @@ static const char *habit_help(Parser *p, bool lost) {
         { "function", "a function starts with the type it returns, as in `int twice(int x) { return x * 2; }`" },
         { "and", "`and` is written `&&`" }, { "or", "`or` is written `||`" }, { "not", "`not` is written `!`" },
         { "elif", "write `else if`" }, { "elsif", "write `else if`" }, { "elseif", "write `else if`" },
+        { "enum", "write `datatype`, as in `datatype Shape { Circle(float r), Rect(float w, float h) }`" },
         { "switch", "choosing between cases is written `case (value) { | pattern => ... }`" },
         { "match", "choosing between cases is written `case (value) { | pattern => ... }`" },
         { "foreach", "going through a list is written `for x in xs { ... }`" },
@@ -352,7 +353,7 @@ static void guarded(Parser *p, int level, ItemFn *item, void *arg) {
     p->item_start = item_start;
 }
 
-static bool is_type_keyword(Tok k) { return k == K_STRUCT || k == K_CLASS || k == K_ENUM || k == K_INTERFACE; }
+static bool is_type_keyword(Tok k) { return k == K_STRUCT || k == K_CLASS || k == K_DATATYPE || k == K_INTERFACE; }
 
 static bool is_ident(Parser *p, const char *word) {
     return at(p, T_IDENT) && strcmp(cur(p)->text, word) == 0;
@@ -702,7 +703,7 @@ static TypeExpr *try_decl_start(Parser *p) {
     if (t && is_reserved(cur(p)) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
         perr(p, loc_here(p), "`%s` is a reserved word, so it cannot be the name of a variable\nhelp: choose another name", tok_name(cur(p)->kind));
     if (t && at(p, T_TYPENAME) && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
-        perr(p, loc_here(p), "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", cur(p)->text);
+        perr(p, loc_here(p), "the name `%s` must start with a lowercase letter; only types and datatype cases are capitalized", cur(p)->text);
     if (t && cur(p)->kind >= K_AS && cur(p)->kind <= K_F64 && (peekn(p, 1)->kind == T_ASSIGN || peekn(p, 1)->kind == T_SEMI))
         perr(p, loc_here(p), "expected a name for the variable, but found `%s`, which is a reserved word", tok_name(cur(p)->kind));
     p->pos = save;
@@ -1890,7 +1891,7 @@ static Stmt *parse_simple(Parser *p, bool need_semi) {
         for (int i = 0; i < targets.len; i++) {
             Expr *t = targets.data[i];
             if (t->kind == E_THIS && p->cur_fn && p->cur_fn->owner && p->cur_fn->owner->kind == D_ENUM)
-                perr(p, t->loc, "a method of an enum cannot change `this`\nnote: an enum has no fields to change, and `this` itself cannot be assigned\nhelp: return the new value, and assign it where the method is called: `x = x.%s(...);`", p->cur_fn->name);
+                perr(p, t->loc, "a method of a datatype cannot change `this`\nnote: a datatype has no fields to change, and `this` itself cannot be assigned\nhelp: return the new value, and assign it where the method is called: `x = x.%s(...);`", p->cur_fn->name);
             if (!is_target(t)) perr(p, t->loc, "this cannot be assigned to");
         }
         if (targets.len != values.len)
@@ -2546,7 +2547,7 @@ static void member_item(Parser *p, void *arg) {
         longjmp(*p->top_rec, 2);
     }
     if (d->kind == D_ENUM && enum_case_ahead(tk))
-        perr(p, loc, "the cases of an enum come before its methods\nhelp: move `%s` up to the other cases", tk->text);
+        perr(p, loc, "the cases of a datatype come before its methods\nhelp: move `%s` up to the other cases", tk->text);
     if (at_stmt(p)) { stray_stmts(p, ms->methods.len + ms->ctors.len > 0); return; }
     if (at(p, K_INVARIANT)) {
         if (d->kind != D_CLASS) perr(p, loc, "only a class can have an `invariant`");
@@ -2605,7 +2606,7 @@ static void member_item(Parser *p, void *arg) {
         vec_push(ms->methods, f);
     } else {
         if (d->kind == D_INTERFACE) perr(p, name->loc, "an interface lists methods only");
-        if (d->kind == D_ENUM) perr(p, name->loc, "an enum cannot have fields\nnote: the data of an enum is carried by its cases\nhelp: give the cases the data, as in `Circle(float r)`");
+        if (d->kind == D_ENUM) perr(p, name->loc, "a datatype cannot have fields\nnote: the data of a datatype is carried by its cases\nhelp: give the cases the data, as in `Circle(float r)`");
         if (is_override || is_strict) perr(p, loc, "a field cannot be `%s`", is_override ? "override" : "strict");
         FieldDecl fd = { name->text, t, NULL, name->loc, is_private, is_fixed, is_weak, doc, loc, loc };
         if (accept(p, T_ASSIGN)) fd.def = parse_expr(p);
@@ -2663,7 +2664,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
     Token *kw = cur(p);
     p->pos++;
     TypeDecl *d = xalloc(sizeof *d);
-    d->kind = kw->kind == K_STRUCT ? D_STRUCT : kw->kind == K_CLASS ? D_CLASS : kw->kind == K_ENUM ? D_ENUM : D_INTERFACE;
+    d->kind = kw->kind == K_STRUCT ? D_STRUCT : kw->kind == K_CLASS ? D_CLASS : kw->kind == K_DATATYPE ? D_ENUM : D_INTERFACE;
     d->is_private = is_private;
     d->module = p->mod;
     Token *name = cur(p);
@@ -2712,7 +2713,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
         }
         d->cases = cases.data;
         d->ncases = cases.len;
-        if (cases.len == 0) perr(p, d->loc, "an enum needs at least one case");
+        if (cases.len == 0) perr(p, d->loc, "a datatype needs at least one case");
         bool has_methods = !at(p, T_RBRACE);
         if (has_methods) {
             // methods follow the cases, as in a struct
@@ -2725,7 +2726,7 @@ static TypeDecl *parse_typedecl(Parser *p, bool is_private) {
             d->methods = ms.methods.data;
             d->nmethods = ms.methods.len;
         }
-        expect(p, T_RBRACE, "to close the enum");
+        expect(p, T_RBRACE, "to close the datatype");
         if (!has_methods) {                             // an enum is shown with its cases
             d->sig_end = p->toks[p->pos - 1].loc;
             d->sig_end.col++;
@@ -3078,7 +3079,7 @@ static void top_item(Parser *p, void *arg) {
         vec_push(tops->types, d);
         return;
     }
-    if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_ENUM) || at(p, K_INTERFACE)) {
+    if (at(p, K_STRUCT) || at(p, K_CLASS) || at(p, K_DATATYPE) || at(p, K_INTERFACE)) {
         if (is_strict || is_fixed) perr(p, loc, "a type cannot be `%s`", is_strict ? "strict" : "fixed");
         TypeDecl *d = parse_typedecl(p, is_private);
         d->doc = doc;
@@ -3090,7 +3091,7 @@ static void top_item(Parser *p, void *arg) {
     old_function_ahead(p);
     TypeExpr *t = parse_type(p);
     Token *name_t = cur(p);
-    if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and enum cases are capitalized", name_t->text);
+    if (name_t->kind == T_TYPENAME) perr(p, name_t->loc, "the name `%s` must start with a lowercase letter; only types and datatype cases are capitalized", name_t->text);
     expect(p, T_IDENT, "as the name being declared");
     if (at(p, T_LPAREN) || at(p, T_LBRACKET) || at(p, T_LT)) {
         FuncDecl *f = new_func(p, name_t->text, name_t->loc, t, NULL);

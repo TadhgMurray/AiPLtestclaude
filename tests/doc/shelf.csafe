@@ -5,7 +5,7 @@
 fixed int capacity = 40;
 
 /// How a book is kept.
-enum Cover { Hard, Soft, Worn(int years) }
+datatype Cover { Hard, Soft, Worn(int years) }
 
 /// A shelf of books, by title.
 /// Titles are kept in the order they were put on the shelf.

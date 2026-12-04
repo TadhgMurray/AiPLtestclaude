@@ -92,7 +92,7 @@ void test_parse_empty() {
   cannot be caught; the runner reports the stop and carries on with the next.
 - Tests are built with `--checked`, so every test run also tests the prover.
 - **`csafe test --random`**: for each function whose parameters are plain data (numbers,
-  text, lists, structs, enums), the runner makes random arguments that satisfy its
+  text, lists, structs, datatypes), the runner makes random arguments that satisfy its
   `requires` and calls it. A stop, or a failed `ensures`, is a failure, reported with
   the arguments. This is what a gradual verifier should offer: whatever was not
   proved is at least exercised, and the contract that was written for the prover is
@@ -131,7 +131,7 @@ test "parse the empty text" {
   with `--trace`, so that the stop says whether the `requires` failed in a call made by
   the test itself (input not used) or deeper down (a failure). Not built: inputs made to
   meet a `requires` by construction (a sorted list is found by chance, about one try in
-  three for short lists), shrinking a failing input, inputs of structs and enums, and
+  three for short lists), shrinking a failing input, inputs of structs and datatypes, and
   `--random` over every function without a test.
 - `///` comments and `csafe doc` (SPEC §17.7) came with it: the public declarations with
   their contracts and comments, as Markdown.
@@ -360,7 +360,7 @@ known to the compiler, since `lock` needs them.
 - `yield` inside `using` is an error. Whoever reads the stream may stop asking, and the
   value would never be closed. The message says to collect the values and `yield` them
   after the block.
-- The name is fixed inside the block. The value may be a class, a struct or an enum
+- The name is fixed inside the block. The value may be a class, a struct or a datatype
   that provides `Closable`, or a variable of the interface itself.
 - The warning is given for a local whose value is made in the function and is never
   closed, returned, stored or passed on. Calling its methods does not count as passing
@@ -414,7 +414,7 @@ on, not what users would. With that caution:
 - **Keep generators for now, but they are next.** They cost the most machinery for
   their use. Comprehensions and closures cover most of what they are used for.
 - **Keep bodies by cases and `tail return`.** They are small, they are used, and they
-  make recursive code over lists and enums short.
+  make recursive code over lists and datatypes short.
 
 Cutting the first two would remove about 500 words of specification and the matching
 code from two compilers.
@@ -454,7 +454,7 @@ but many would replace its slowest function.
 **Proposal.** `csafe build --python-module fast.csafe` writes `fast.so`.
 
 - Exported: every public function whose parameters and result are plain data. Numbers,
-  text and lists are copied in and out, structs become named tuples, enums become
+  text and lists are copied in and out, structs become named tuples, datatypes become
   small classes, `Result` becomes a returned value or a raised exception. Copying at
   the border is what value semantics already means inside the language.
 - **`requires` is always tested at the border.** The caller is code the prover never
@@ -490,7 +490,7 @@ it is the one proposal here that makes the language larger in a way users must l
 
 - `type Meters = float;` is another name for the same type; `type Grid[T] = ...` may have
   placeholders. `type Index = int where value >= 0;` is a new type, on numbers, text,
-  lists, maps, sets, tuples, optionals, structs, enums or another such type. Not on
+  lists, maps, sets, tuples, optionals, structs, datatypes or another such type. Not on
   classes, interfaces, functions, streams, `Mutex`, `Atomic`, `Py`, foreign types or
   `weak`, nor on a struct that holds one: they change from elsewhere, and the fact must
   last as long as the value.
@@ -517,7 +517,7 @@ it is the one proposal here that makes the language larger in a way users must l
   the program is the one it would be with plain types, minus the tests that were proved.
 
 Left out: `case` completeness that uses the condition; converting a list that is not a
-literal, element by element; proofs about floats, bools, enum cases, optionals, tuple
+literal, element by element; proofs about floats, bools, datatype cases, optionals, tuple
 parts and map or set literal lengths, which are tested instead.
 
 ### E1. Messages: the next steps

@@ -1,13 +1,13 @@
 // An expression calculator: tokenizer, recursive-descent parser, evaluator.
 //
-// Shows: enums with data (and recursive enums), `case` patterns, classes,
+// Shows: datatypes with data (and recursive datatypes), `case` patterns, classes,
 // `Result` and `try` for errors, optionals, maps, command-line arguments.
 //
 // Run:  csafe run examples/calc.csafe                  (built-in demo)
 //       csafe run examples/calc.csafe "2 * (3 + 4)"    (your own expressions)
 import math;
 
-enum Token {
+datatype Token {
     Number(float value),
     Name(string text),
     Op(char symbol),      // + - * / ^
@@ -15,7 +15,7 @@ enum Token {
     Close
 }
 
-enum Expr {
+datatype Expr {
     Lit(float value),
     Var(string name),
     Neg(Expr inner),

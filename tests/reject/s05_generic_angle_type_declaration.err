@@ -1,7 +1,7 @@
-s05_generic_angle_type_declaration.csafe:2:10: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
+s05_generic_angle_type_declaration.csafe:2:14: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
   |
-2 | enum Tree<T> { // ERROR
-  |          ^
+2 | datatype Tree<T> { // ERROR
+  |              ^
   = help: write `Tree[T]`
 
 csafe: 1 error

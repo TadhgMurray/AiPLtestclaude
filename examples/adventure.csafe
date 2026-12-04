@@ -1,15 +1,15 @@
 // A tiny text adventure played from a script: a state machine in CSafe.
 //
-// Shows: plain enums as states, enums with data as commands, `case` on a
+// Shows: plain datatypes as states, datatypes with data as commands, `case` on a
 // tuple of (command, room), a struct as the game state that is passed by
 // value and returned updated, sets (inventory), maps (exits), optionals,
 // `string` methods, and a pure `step` function that is easy to test.
 //
 // Run:  csafe run examples/adventure.csafe                     (the built-in script)
 //       csafe run examples/adventure.csafe "look" "take lamp"  (your own moves)
-enum Room { Cellar, Hall, Library, Garden, Vault }
+datatype Room { Cellar, Hall, Library, Garden, Vault }
 
-enum Command {
+datatype Command {
     Go(string direction),
     Take(string item),
     Use(string item),

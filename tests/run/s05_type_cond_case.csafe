@@ -6,7 +6,7 @@ type Some = int[] where len(value) > 0;
 struct Move { Index steps; string dir; }
 type Forward = Move where value.dir == "n" || value.dir == "e";
 
-enum Cmd { Go(Index steps), Turn(string dir), Stop }
+datatype Cmd { Go(Index steps), Turn(string dir), Stop }
 type Moving = Cmd where !(value is Stop);
 
 string size(Index i) {

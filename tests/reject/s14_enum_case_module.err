@@ -1,4 +1,4 @@
-s14_enum_case_module.csafe:9:16: error: there is no enum case named `Bool` here
+s14_enum_case_module.csafe:9:16: error: there is no datatype case named `Bool` here
   |
 9 |     fixed no = Bool(false); // ERROR
   |                ^^^^~~~~~~~

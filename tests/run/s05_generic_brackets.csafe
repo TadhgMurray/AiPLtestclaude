@@ -1,5 +1,5 @@
 // 5.5: type arguments go in `[ ]`; the same brackets after a value are an index.
-enum Tree[T] {
+datatype Tree[T] {
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)
 }
@@ -19,7 +19,7 @@ class Counter[T] {
     }
 }
 
-enum Color {
+datatype Color {
     Red,
     Green
 }
@@ -62,7 +62,7 @@ int main() {
     print(deep["a"]["b"][2]);
     print(maybe == none);
 
-    // a struct, an enum case and a class, with their types written out
+    // a struct, a datatype case and a class, with their types written out
     fixed pr = Pair[int, string]{first: 1, second: "one"};
     fixed nothing = Tree[string].Leaf;
     fixed one = Tree[string].Node(nothing, "x", nothing);
@@ -72,7 +72,7 @@ int main() {
     print(size(one));
     print(c.seen);
 
-    // a case named on its own takes the arguments of its enum
+    // a case named on its own takes the arguments of its datatype
     fixed empty = Leaf[int];
     fixed two = Node[float](Leaf, 2.5, Leaf);
     print(size(Node(empty, 3, empty)));

@@ -1,5 +1,5 @@
 // Breaks 10.4: after `||` a pattern test may have failed, so its names are not known.
-enum Shape { Circle(float r), Rect(float w, float h) }
+datatype Shape { Circle(float r), Rect(float w, float h) }
 
 int main() {
     fixed s = Rect(1.0, 2.0);

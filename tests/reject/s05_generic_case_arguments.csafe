@@ -1,10 +1,10 @@
-// 5.5: type arguments written on a case are those of its enum, and its values must fit them.
-enum Tree[T] {
+// 5.5: type arguments written on a case are those of its datatype, and its values must fit them.
+datatype Tree[T] {
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)
 }
 
-enum Color {
+datatype Color {
     Red,
     Green
 }

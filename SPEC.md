@@ -89,7 +89,7 @@ struct Point {
     int y;
 }
 
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }
@@ -151,7 +151,7 @@ Lines that start with `///` just before a declaration, or before a field, constr
 ### 3.3 Names
 
 - A name is made of letters, digits and `_`, and does not start with a digit.
-- Names of types, enum cases and type placeholders start with a capital letter: `Point`, `Circle`, `T`.
+- Names of types, datatype cases and type placeholders start with a capital letter: `Point`, `Circle`, `T`.
 - Every other name starts with a lowercase letter or `_`: `total`, `add_up`, `_tmp`.
 - The compiler enforces this. It is how a pattern tells `Circle` (a case to match) from `r` (a new variable), and how the compiler tells a declaration from an expression.
 - The built-in type names (`int`, `string`, `map`, and so on) are lowercase reserved words.
@@ -160,7 +160,7 @@ Lines that start with `///` just before a declaration, or before a field, constr
 
 ```
 as        assert    bool      break     byte      case      char
-check     class     continue  decreases else      ensures   enum
+check     class     continue  datatype  decreases else      ensures
 exists    false     fixed     float     for       forall    if
 import    in        int       interface invariant is        lock
 map       none      override  parallel  private   ptr       reduce
@@ -216,7 +216,7 @@ Text may also be written between `"""` on one line, as in `"""say "hi" to {name}
 ### 3.6 Semicolons and braces
 
 - Every simple statement and every field declaration ends with `;`.
-- A closing `}` never needs a `;`. One is accepted after a `struct`, `class` or `enum`, for people with the C habit.
+- A closing `}` never needs a `;`. One is accepted after a `struct`, `class` or `datatype`, for people with the C habit.
 - The bodies of functions, `if`, `else`, `while`, `for` and `case` are always in `{ }`, even when they hold one statement.
 
 ---
@@ -334,7 +334,7 @@ table[3][2] = 1.5;                                  // row 3, column 2
 
 A local array lives on the stack. One that does not fit stops the program with `out of stack` ([11.8](#118-stops)); the stack is usually 8 megabytes. A bigger table belongs in a field of a class instance or in a list, as in `float[][1000]`.
 
-**Elements.** An array holds any type a list holds: numbers, text, lists, structs, enums, class instances, maybe-nothing values, other arrays. A struct cannot hold an array of itself.
+**Elements.** An array holds any type a list holds: numbers, text, lists, structs, datatypes, class instances, maybe-nothing values, other arrays. A struct cannot hold an array of itself.
 
 | Operation | Does | Obligation |
 |---|---|---|
@@ -375,7 +375,7 @@ int[3] first = int[3](xs[0..3]);        // the first three; the slice needs len(
 
 ### 4.5 Maps and sets
 
-A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs, enums or arrays built from those.
+A `map[K, V]` looks values up by key. A `set[T]` holds values with no duplicates. Keys and set elements can be numbers, `bool`, `char`, `string`, and tuples, structs, datatypes or arrays built from those.
 
 | Operation | Does | Obligation |
 |---|---|---|
@@ -481,7 +481,7 @@ In a declaration, a function type goes in parentheses: `(int => int) next`.
 
 This rule decides what assignment and passing to a function mean.
 
-- **Everything except a class instance is a value.** Assigning it or passing it gives the receiver its own independent copy. That covers numbers, text, lists, arrays, maps, sets, tuples, structs and enums.
+- **Everything except a class instance is a value.** Assigning it or passing it gives the receiver its own independent copy. That covers numbers, text, lists, arrays, maps, sets, tuples, structs and datatypes.
 - **A class instance is a shared object.** Assigning it or passing it gives the receiver another reference to the same object.
 
 ```
@@ -528,7 +528,7 @@ p.x = 10;
 - `==` compares field by field.
 - A struct can contain functions (methods). Inside them the fields are used by name.
 - A method that changes a field can only be called on a variable that is allowed to change.
-- A struct cannot contain itself directly, since it would have infinite size. Use a list, a `T?` of a class, or an enum.
+- A struct cannot contain itself directly, since it would have infinite size. Use a list, a `T?` of a class, or a datatype.
 
 **Changed copies.** `p with { x = 3, y = p.y + 1 }` is a copy of the struct value `p` with some fields changed. The other fields keep `p`'s values, and `p` itself does not change.
 
@@ -543,21 +543,21 @@ fixed l2 = l with { to = l.to with { y = 0 } };
 - Fields are changed with `=`, since nothing is assigned to `p`; a new value names its fields with `:`.
 - `with` is for structs. The objects of a class are shared, so a changed copy of one is not a value; change its fields instead.
 
-### 5.2 Enums
+### 5.2 Datatypes
 
-An enum is a type whose value is one of several named cases. A case can carry data.
+A datatype is a type whose value is one of several named cases. A case can carry data.
 
 ```
-enum Color { Red, Green, Blue }
+datatype Color { Red, Green, Blue }
 
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }
 
-enum Expr {
+datatype Expr {
     Num(int value),
-    Add(Expr left, Expr right),    // an enum may contain itself
+    Add(Expr left, Expr right),    // a datatype may contain itself
     Neg(Expr inner)
 }
 
@@ -565,15 +565,15 @@ Shape s = Circle(2.0);
 Color c = Red;
 ```
 
-- An enum is a value.
+- A datatype is a value.
 - The data in a case is only reachable through a pattern ([10](#10-patterns)), so it is impossible to read the radius of a `Rect`.
-- A case can always be written with the name of its enum, `Shape.Circle`, also in a pattern. For an enum of another module, `geometry.Circle` names the case through the module, and `geometry.Shape.Circle` names it when that module has two enums with a case `Circle`. Where a `Shape` is wanted, `Shape.Circle` is enough even when `Shape` is not imported by name.
-- A bare case, `Circle`, is enough where the type wanted is the enum: a declared variable, a parameter, a return value, the other side of `==`, and every pattern. Elsewhere it is looked for among the enums known by name in the module: its own, those imported by name (`import Shape from geometry`) and the always-available ones. When exactly one of them has the case, that one is meant. When more than one has it, that is an error that shows how to write each; when none has it but an imported module does, the error shows the form with the module's name.
+- A case can always be written with the name of its datatype, `Shape.Circle`, also in a pattern. For a datatype of another module, `geometry.Circle` names the case through the module, and `geometry.Shape.Circle` names it when that module has two datatypes with a case `Circle`. Where a `Shape` is wanted, `Shape.Circle` is enough even when `Shape` is not imported by name.
+- A bare case, `Circle`, is enough where the type wanted is the datatype: a declared variable, a parameter, a return value, the other side of `==`, and every pattern. Elsewhere it is looked for among the datatypes known by name in the module: its own, those imported by name (`import Shape from geometry`) and the always-available ones. When exactly one of them has the case, that one is meant. When more than one has it, that is an error that shows how to write each; when none has it but an imported module does, the error shows the form with the module's name.
 
-**Methods.** An enum can contain functions, written after its cases, as in a struct. Inside them `this` is the value the method was called on. A method takes it apart with `case (this)`, and calls the other methods by name.
+**Methods.** A datatype can contain functions, written after its cases, as in a struct. Inside them `this` is the value the method was called on. A method takes it apart with `case (this)`, and calls the other methods by name.
 
 ```
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 
@@ -591,11 +591,11 @@ print(Circle(2.0).area());
 ```
 
 - The cases come first, then the methods. The last case needs no comma.
-- An enum has no fields: its data is carried by its cases.
+- A datatype has no fields: its data is carried by its cases.
 - `this` cannot be assigned. A method that makes a changed value returns it: `light = light.next();`.
-- A generic enum ([5.5](#55-generics)) has methods too, and its type placeholders can be used in them.
+- A generic datatype ([5.5](#55-generics)) has methods too, and its type placeholders can be used in them.
 - A method cannot have the name of a case. Cases start with a capital letter and methods with a lowercase one, so this only happens by mistake.
-- An enum may list interfaces after `:` ([5.4](#54-interfaces)).
+- A datatype may list interfaces after `:` ([5.4](#54-interfaces)).
 
 ### 5.3 Classes
 
@@ -662,9 +662,9 @@ float total_area(HasArea[] things) {
 }
 ```
 
-A class, struct or enum lists the interfaces it provides after `:`, as in `enum Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. An enum lists only interfaces there: it has no parent type.
+A class, struct or datatype lists the interfaces it provides after `:`, as in `datatype Shape : HasArea { ... }`. A variable whose type is an interface can hold any type that provides it. A datatype lists only interfaces there: it has no parent type.
 
-**Methods an interface gives.** A method in an interface may have a body. A struct, class or enum that lists the interface and has no method of that name, of its own or inherited, gets the method as one of its own. A type that writes the method uses its own instead.
+**Methods an interface gives.** A method in an interface may have a body. A struct, class or datatype that lists the interface and has no method of that name, of its own or inherited, gets the method as one of its own. A type that writes the method uses its own instead.
 
 ```
 interface Shape {
@@ -688,9 +688,9 @@ Here `Square{side: 2.0}.describe()` is `"area 4.0"`.
 - In a class, a subclass can replace the given method with `override`, and `super.describe()` reaches it.
 - When two interfaces that a type lists both give a method of the same name, the type must write that method itself.
 
-Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and enums provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.8](#58-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
+Built-in interfaces: `Equal` (has `==`), `Hashable` (can be a map key), `Ordered` (has `<`), `Printable` (has a text form), and `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Indexed`, `Iterable`, `Sized` and `Container` for the other operators and built-in functions. Built-in value types provide all that make sense for them. Structs and datatypes provide `Equal` and `Hashable` automatically when their parts do, and every value has a text form. A type of the program provides the others by listing them and having their method ([5.8](#58-operators-for-your-own-types)). The built-in interfaces are asked of placeholders and listed by types; they are not the type of a variable.
 
-`Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or enum that lists it is what `using` takes ([8.9](#89-using)).
+`Closable` is the interface of things that must be closed: files, running programs, anything that holds what the system gives out. It has one method, `void close()`, and nothing provides it automatically. A class, struct or datatype that lists it is what `using` takes ([8.9](#89-using)).
 
 ```
 interface Closable {
@@ -722,7 +722,7 @@ struct Pair[A, B] {
     B second;
 }
 
-enum Tree[T] {
+datatype Tree[T] {
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)
 }
@@ -730,7 +730,7 @@ enum Tree[T] {
 
 Type arguments are written between `[` and `]`: `Pair[int, string]`, `Tree[int]`, `map[string, int[]]`. A list of `T` is still `T[]`, so `Tree[int][]` is a list of trees and `Tree[int[]]` is a tree of lists.
 
-**Placeholders of a type.** A struct, class, enum or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`. Several things are joined with `+`: `class Sorted[T: Ordered + Printable]`.
+**Placeholders of a type.** A struct, class, datatype or interface lists its placeholders after its name: `struct Pair[A, B]`. What a placeholder must provide is written in the list: `class Sorted[T: Ordered]`. Several things are joined with `+`: `class Sorted[T: Ordered + Printable]`.
 
 **Placeholders of a function.** In the return type and the parameter types of a function, a type named by one capital letter is a placeholder of that function, unless a type of that name is in scope or the function is a method of a type that has a placeholder of that name. Nothing has to be listed. The placeholders are ordered by where they first appear, reading the signature from the return type on: `U[] each(T[] xs, (T => U) f)` has `U` first, then `T`.
 
@@ -805,7 +805,7 @@ type Date  = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d 
 type Round = Shape where value is Circle(_);
 ```
 
-`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or an enum, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
+`T` may be a number, `bool`, `char`, `string`, a list, map, set, tuple or `T?` of such values, a struct or a datatype, or another type with a condition, whose condition then holds as well. It may not be, or hold anywhere inside it, a class, an interface, a function, a stream, a `Mutex`, an `Atomic`, a `Task`, a `Channel`, a `Py`, a foreign type or a `weak` reference: those can change from elsewhere, and a condition must stay true for as long as the value exists.
 
 The condition is a `bool`, uses `value`, and follows the rules of a contract ([11.3](#113-contracts)): it changes nothing, does not depend on itself, and reads no global that can change. It may call functions that follow the same rules, and read `fixed` globals.
 
@@ -832,7 +832,7 @@ shop.csafe:12:22: stop: the value does not meet the condition of `Index`: `value
    = note: `value` is -1
 ```
 
-A list, map, set or tuple converts as a whole only from a literal, part by part. `int[]` does not become `Index[]`, since nothing says its elements meet the condition; build the new list an element at a time. An optional has at most one part, so `int?` does become `Index?`: the value is tested when there is one. A struct or enum with type arguments is a different type for each: `Box[Index]` is not `Box[int]`.
+A list, map, set or tuple converts as a whole only from a literal, part by part. `int[]` does not become `Index[]`, since nothing says its elements meet the condition; build the new list an element at a time. An optional has at most one part, so `int?` does become `Index?`: the value is tested when there is one. A struct or datatype with type arguments is a different type for each: `Box[Index]` is not `Box[int]`.
 
 **Coming out.** A `Name` is a `T` wherever a `T` is wanted, with no test and no cost: a `Digit` is an `Index`, which is an `int`. The same holds inside lists, maps, sets, tuples and optionals (an `Index[]` is an `int[]`), and a function that gives a `Digit` can be used where one that gives an `int` is wanted. Arithmetic, slices and the other operations work on the plain value and give the plain type: `i + 1` is an `int`, and goes back into an `Index` only by a conversion as above. `var` and `fixed` keep the type of the value they are given, condition and all.
 
@@ -849,7 +849,7 @@ At run time a value of a type with a condition is the plain value: the type cost
 Failures that a program is expected to handle, such as a missing file, are ordinary values of the built-in type:
 
 ```
-enum Result[T, E] {
+datatype Result[T, E] {
     Ok(T value),
     Err(E error)
 }
@@ -868,7 +868,7 @@ Result[int, string] read_number(string path) {
 
 `try e` requires `e` to be a `Result`. If it is `Ok(v)` the value is `v`. If it is `Err(x)` the enclosing function returns `Err(x)` at once, so that function must itself return a `Result` with the same error type.
 
-`Result` has these methods, written in the library as the methods of any enum are ([5.2](#52-enums)):
+`Result` has these methods, written in the library as the methods of any datatype are ([5.2](#52-datatypes)):
 
 | Method | Gives |
 |---|---|
@@ -887,7 +887,7 @@ A stop ([11.8](#118-stops)) is different: it means a bug or an exhausted resourc
 
 ### 5.8 Operators for your own types
 
-A struct, class or enum can take part in the operators and the built-in functions. It lists a built-in interface after `:` and has the method that goes with it. The operator is then a call of that method.
+A struct, class or datatype can take part in the operators and the built-in functions. It lists a built-in interface after `:` and has the method that goes with it. The operator is then a call of that method.
 
 ```
 struct Money : Ordered, Add, Printable {
@@ -1365,7 +1365,7 @@ using (fs.File src = try fs.open(a), fs.File dst = try fs.open(b, "w")) {
 }
 ```
 
-- Each declaration is written as a variable is ([6.1](#61-declaring)) and must have a value. Its type must provide `Closable` ([5.4](#54-interfaces)): a class, a struct or an enum. Patterns are not allowed.
+- Each declaration is written as a variable is ([6.1](#61-declaring)) and must have a value. Its type must provide `Closable` ([5.4](#54-interfaces)): a class, a struct or a datatype. Patterns are not allowed.
 - The body is a `{ }` block. The names are visible only inside it.
 - A declared name is fixed inside the block: it cannot be assigned or passed as `ref`. So the value closed is the value that was given.
 - `close()` is called once for each value, on every way out of the block: its end, `return`, `break` and `continue` that leave it, and a `try` that passes an error up. The calls are written into the program where the block is left; nothing runs behind the scenes.
@@ -1421,7 +1421,7 @@ Differences from C:
 - `a ?? b` works out `b` only when `a` is `none`. If `b` may itself be `none`, so may the result.
 - `c ? a : b` works out only the side it picks.
 
-**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or enum that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `..`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
+**On your own types.** `+  -  *  /  %`, unary `-`, the four comparisons, `[ ]` and `in` work on a struct, class or datatype that lists the built-in interface for them ([5.8](#58-operators-for-your-own-types)). The operator is then a call of the type's method: `a + b` is `a.add(b)`. Precedence and grouping are the same as for numbers. The left operand decides which method is called. The other operators (`!`, `~`, the bit operators, the wrapping `+%  -%  *%`, `..`, `&&`, `||`, `??`) work on built-in types only, and `==` and `!=` are never taken from a method.
 
 ### 9.2 Order of evaluation
 
@@ -1435,7 +1435,7 @@ An operator that is a call of a method ([5.8](#58-operators-for-your-own-types))
 add(1, 2)
 account.deposit(50)
 add_twice(ref nums, 7)
-Circle(2.0)                    // enum case
+Circle(2.0)                    // datatype case
 Point{x: 1, y: 2}              // struct or class, by field name
 Account("ada")                 // class constructor
 ```
@@ -1489,7 +1489,7 @@ A format may follow a colon: `:.2` for two decimal places, `:8` for a minimum wi
 | tuple | | `(1, "a")` |
 | `T?` | `none`, or the value's form | `none`, `5` |
 | struct, class | Name and fields in declared order | `Point{x: 1, y: 2}` |
-| enum | Case name and data | `Red`, `Circle(1.5)` |
+| datatype | Case name and data | `Red`, `Circle(1.5)` |
 | a type that lists `Printable` | What its `to_text()` gives ([5.8](#58-operators-for-your-own-types)), also inside other values, and without quotes | `2.50 EUR`, `[2.50 EUR, 3.99 EUR]` |
 | function value | | `<function>` |
 
@@ -1519,7 +1519,7 @@ A pattern describes a shape a value might have, and names the parts to pull out.
 | a lowercase name | Anything, and names it | `n` |
 | a literal | That exact value | `0`, `"yes"`, `'a'`, `true`, `none` |
 | `a..b` | A whole number or character in the range | `1..10`, `'a'..'{'` |
-| an enum case | That case; inner patterns match its data | `Circle(r)`, `Red`, `Add(Num(0), x)` |
+| a datatype case | That case; inner patterns match its data | `Circle(r)`, `Red`, `Add(Num(0), x)` |
 | `Type{fields}` | A struct or class with matching fields; fields not mentioned are ignored | `Point{x: 0, y}` |
 | `Type name` | A class instance of that class or a class derived from it | `Savings s` |
 | `(p, q)` | A tuple, part by part | `(0, y)` |
@@ -1748,7 +1748,7 @@ A class invariant known inside a method is dropped at a call that may change the
 | 3 | Whole-number arithmetic with `+`, `-`, comparison, and multiplication by constants. Truth values. Lengths. Branch conditions. Loop facts worked out automatically for ranges and simple counters. What functions need and deliver, across the whole program. |
 | 6 | `forall` over a range, when its condition can be shown for an arbitrary position. A known `forall` about a list that cannot change (a parameter, a local given one value): where an element `xs[j]` is read and `j` lies in the range, the condition holds for it. `decreases` on loops and on a function that calls itself. Class invariants, known at the start of each method and proved there for classes that only change their own fields ([11.3](#113-contracts)). `old(...)`. Fields of objects one by one: changing one field leaves what is known about the others, and a call that changes no object leaves all of it. What holds on both sides where branches meet, including how two changed variables stand to each other. Optionals: `none` or not, and the value held. Products that share a factor (stage 3 already). |
 
-The conditions of types are facts like any other, and are proved with the same reach as the other obligations: whole numbers, lengths of lists and text, and fields of structs. A condition about anything else, such as a `float`, a `bool`, whether an optional is `none`, which case an enum value is, the parts of a tuple or the length of a map or set literal, is tested at run time when a value is converted into the type. (Converting from a type that already carries the condition is free and tests nothing.)
+The conditions of types are facts like any other, and are proved with the same reach as the other obligations: whole numbers, lengths of lists and text, and fields of structs. A condition about anything else, such as a `float`, a `bool`, whether an optional is `none`, which case a datatype value is, the parts of a tuple or the length of a map or set literal, is tested at run time when a value is converted into the type. (Converting from a type that already carries the condition is free and tests nothing.)
 
 Not in this version, and so always tested at run time or unavailable: using a known `forall` about a list that can change, or whose condition reads something that can change, `exists` (tested by its loop), termination of functions that call each other in a circle, completeness of `case` arms that have conditions, completeness of `case` arms using the condition of the type that is matched, pointers ([12.4](#124-pointers-provisional-stage-6)), and handing leftover obligations to the Z3 solver.
 
@@ -1767,7 +1767,7 @@ shop.csafe:21:18: stop: index 7 is out of range for a list of length 5
 ```
 
 - The report goes to the error output. Its first line has the file, line and column and says what happened; under it come the line of source and a marker, drawn as in the compiler's own messages ([17.2](#172-messages)). The program carries these lines with it: it does not read the source file when it stops.
-- A condition that fails (`requires`, `ensures`, `check`, `assert`, `invariant`, `decreases`) adds a note with the values in it: `` = note: `lo` is 9, `hi` is 4 ``. Shown are variables, fields, `len` of those, `result` and `old(e)`, when their type is a number, `bool`, `char`, `string`, an enum without data, or `T?` of those. Nothing is called or indexed again to show a value. Text longer than about 40 bytes is cut and ends in `...`; at most four values are shown, each once, in the order they are written. A `decreases` also says the measure it had before. The values are read only once the condition has failed.
+- A condition that fails (`requires`, `ensures`, `check`, `assert`, `invariant`, `decreases`) adds a note with the values in it: `` = note: `lo` is 9, `hi` is 4 ``. Shown are variables, fields, `len` of those, `result` and `old(e)`, when their type is a number, `bool`, `char`, `string`, a datatype without data, or `T?` of those. Nothing is called or indexed again to show a value. Text longer than about 40 bytes is cut and ends in `...`; at most four values are shown, each once, in the order they are written. A `decreases` also says the measure it had before. The values are read only once the condition has failed.
 - Output already printed is flushed. The exit status is 70.
 - A stop cannot be caught or resumed. In parallel code or in a spawned task it stops the whole program, whatever the other threads are doing, and a thread waiting for the task does not wait any longer. When several tasks stop at the same moment, one of them reports.
 - The report is coloured when the error output is a terminal, unless `NO_COLOR` is set.
@@ -2018,7 +2018,7 @@ fixed Task[int] high = spawn count_primes(50000, 100000);
 print(low.join() + high.join());
 ```
 
-- `spawn` is followed by a call: of a function, of a method of a struct or enum, of a lambda or of a function value, as in `spawn work(x)`, `spawn p.dist()` or `spawn f(3)`. Not of a constructor. Its value is a `Task[T]`, where `T` is what the call gives; a call that gives nothing gives a `Task[void]`. `spawn work(x);` as a statement starts the call and keeps no `Task`.
+- `spawn` is followed by a call: of a function, of a method of a struct or datatype, of a lambda or of a function value, as in `spawn work(x)`, `spawn p.dist()` or `spawn f(3)`. Not of a constructor. Its value is a `Task[T]`, where `T` is what the call gives; a call that gives nothing gives a `Task[void]`. `spawn work(x);` as a statement starts the call and keeps no `Task`.
 - The arguments, the value the method is called on, and the function value that is called are worked out on this thread, in the order they are written ([9.2](#92-order-of-evaluation)). The new thread gets copies of them.
 - `t.join()` waits until the call has finished and gives a copy of its result. It may be called again, and from any thread that has the `Task`; each call gives the same result. `join()` of a `Task[void]` gives nothing.
 - A `Task` is made only by `spawn`. Like a `Mutex`, it is shared: copying it gives another name for the same task.
@@ -2032,7 +2032,7 @@ print(low.join() + high.join());
 | May go | Stays with the thread that made it |
 |---|---|
 | Numbers, `bool`, `char`, `string`, ranges | Class instances, and interfaces (what they hold may be an object) |
-| Lists, arrays, maps, sets, tuples, optionals, structs and enums of these | Streams: a stream runs in the thread that made it |
+| Lists, arrays, maps, sets, tuples, optionals, structs and datatypes of these | Streams: a stream runs in the thread that made it |
 | Values of a named type or a type with a condition on these ([5.6](#56-named-types-and-types-with-a-condition)) | Python values and types from foreign code |
 | `Mutex`, `Atomic`, `Channel` and `Task` of these: they are made to be shared | A value that holds any of the above, at any depth, such as `Account[]` or a struct with a field of a class |
 
@@ -2134,7 +2134,7 @@ import net.http;                        // the file net/http.csafe
 - Modules are looked for next to the importing file, then in the standard library.
 - Modules may import each other in a cycle.
 - A name brought in with `from` that clashes with another visible name is an error.
-- A case of an enum of an imported module is written `geometry.Circle`, `geometry.Shape.Circle`, or bare where the type wanted is the enum ([5.2](#52-enums)).
+- A case of a datatype of an imported module is written `geometry.Circle`, `geometry.Shape.Circle`, or bare where the type wanted is the datatype ([5.2](#52-datatypes)).
 
 ---
 
@@ -2296,7 +2296,7 @@ The standard library is written in CSafe. This list is the planned starting poin
 | `os` | `args()`: the program's arguments. `env(name)`: an environment variable as a `string?`. `exit(status)`. |
 | `time` | `now()`: seconds since 1970. `clock()`: a clock that only moves forward, for measuring. `sleep(seconds)`. |
 | `random` | `random()`: a `float` from 0 up to 1. `rand_int(lo, hi)`. `choice(xs)`. `shuffled(xs)`. `seed(n)` makes the sequence repeat. |
-| `json` | The enum `Json` (`Null`, `Bool`, `Int`, `Num`, `Str`, `Arr`, `Obj`). `parse(text)` gives a `Result[Json, string]` and reads all of JSON (RFC 8259); an error says the line and column and what was expected. Whole numbers that fit an `int` are `Int`, other numbers `Num`. An object is a map, so it keeps its keys in the order written. Arrays and objects may nest 256 levels deep (`max_depth`); deeper text is an `Err`. `to_text(v)` gives compact text, `pretty(v, indent = 2)` text on several lines; both read back as the same value. `field(v, key)`, `item(v, i)` and `lookup(v, "a[0].b")` give a `Json?`. `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` give an optional. `kind(v)` names the kind. The cases are written `json.Null`, `json.Arr(...)`. |
+| `json` | The datatype `Json` (`Null`, `Bool`, `Int`, `Num`, `Str`, `Arr`, `Obj`). `parse(text)` gives a `Result[Json, string]` and reads all of JSON (RFC 8259); an error says the line and column and what was expected. Whole numbers that fit an `int` are `Int`, other numbers `Num`. An object is a map, so it keeps its keys in the order written. Arrays and objects may nest 256 levels deep (`max_depth`); deeper text is an `Err`. `to_text(v)` gives compact text, `pretty(v, indent = 2)` text on several lines; both read back as the same value. `field(v, key)`, `item(v, i)` and `lookup(v, "a[0].b")` give a `Json?`. `as_bool`, `as_int`, `as_float`, `as_string`, `as_list`, `as_map` give an optional. `kind(v)` names the kind. The cases are written `json.Null`, `json.Arr(...)`. |
 | `path` | POSIX paths as text; none of them touches the disk. `is_absolute(p)`, `join(a, b)`, `join_all(parts)`, `dir(p)`, `base(p)`, `stem(p)`, `ext(p)`, `split(p)` (the pair `(dir, base)`), `names(p)`, `normalize(p)` (removes `.`, `//` and `x/..`; `..` at the root goes), `relative(target, from)` (a `string?`). |
 
 `Mutex` and `Atomic` ([13.4](#134-locks)), `Task` and `Channel` ([13.6](#136-threads-spawn-and-task), [13.7](#137-channels)) and `Py` ([15.2](#152-python)) are always available, without an import.
@@ -2388,8 +2388,8 @@ What a message must do:
 
 - **Say it in the words of the program.** Types are written as in the source, names are quoted, and the message is about the program, not about the compiler's workings.
 - **One mistake, one message.** A mistake is not followed by further errors that it caused, and the same message at the same place is given once.
-- **Offer the nearest name.** When a variable, function, type, field, method, enum case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
-- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
+- **Offer the nearest name.** When a variable, function, type, field, method, datatype case or module is not found and a name in reach is one or two slips away, the message asks `did you mean` it. A name carried over from another language is answered with its name here: `` `println` is called `print` in CSafe ``.
+- **Know the habits of other languages.** `=` in a condition, `and`, `not`, `elif`, `enum`, `new`, `let`, `const`, `def`, `switch`, `x++` used as a value and `for (x in xs)` each get a help line with what CSafe writes instead. A reserved word with a slip in it, where a statement or declaration starts, gets the word that was meant.
 - **Explain a failed proof** as described in [11.9](#119-the-proof-report).
 
 The compiler does not stop at the first syntax error. It reports the error, moves on to where the next statement, arm of a `case`, member of a type or declaration of the file starts, and goes on from there, so that one run reports every syntax error it can tell apart:
@@ -2501,7 +2501,7 @@ The options of 17.1 apply as well: `--backend native`, `--trace`, `--checked` an
 
 ### 17.7 Documentation comments
 
-`csafe doc FILE` prints, as Markdown, the public declarations of the file in the order they are written: for each, its signature with its contracts, on one line as written, and its `///` lines ([3.2](#32-comments)). The public fields, constructors and methods of a type follow it under smaller headings. An enum is shown with its cases. `main` and the tests are left out. The file is read, not checked.
+`csafe doc FILE` prints, as Markdown, the public declarations of the file in the order they are written: for each, its signature with its contracts, on one line as written, and its `///` lines ([3.2](#32-comments)). The public fields, constructors and methods of a type follow it under smaller headings. A datatype is shown with its cases. `main` and the tests are left out. The file is read, not checked.
 
 ````
 $ csafe doc shelf.csafe
@@ -2549,7 +2549,7 @@ import      = "import" modpath [ "as" name ] ";"
             | "import" anyname { "," anyname } "from" modpath ";" ;
 modpath     = name { "." name } ;
 
-declaration = [ "private" ] ( function | struct | class | enum | interface | named | global ) ;
+declaration = [ "private" ] ( function | struct | class | datatype | interface | named | global ) ;
 global      = [ "fixed" ] type name "=" expr ";" ;
 named       = "type" Name [ generics ] "=" type [ "where" expr ] ";" ;
 test        = [ "strict" ] "test" text ( [ "stops" [ text ] ] | "for" "(" params ")" ) block ;
@@ -2569,9 +2569,9 @@ class       = "class" Name [ generics ] [ ":" typelist ]
 field       = [ "private" ] [ "fixed" | "weak" ] type name [ "=" expr ] ";" ;
 constructor = Name "(" [ params ] ")" { contract } block ;
 interface   = "interface" Name [ generics ] "{" { type name "(" [ params ] ")" { contract } ( ";" | body ) } "}" ;
-enum        = "enum" Name [ generics ] [ ":" typelist ]
-              "{" enumcase { "," enumcase } [ "," ] { function } "}" [ ";" ] ;
-enumcase    = Name [ "(" type name { "," type name } ")" ] ;
+datatype    = "datatype" Name [ generics ] [ ":" typelist ]
+              "{" datacase { "," datacase } [ "," ] { function } "}" [ ";" ] ;
+datacase    = Name [ "(" type name { "," type name } ")" ] ;
 typelist    = type { "," type } ;
 
 type        = simpletype { "[]" | "[" size "]" | "?" }
@@ -2725,7 +2725,7 @@ Writing this document required choices that had not been discussed. Each can be 
 
 1. **Values and shared objects ([4.10](#410-values-and-shared-objects)).** Lists, maps, structs and everything except class instances are copied on assignment, unlike Python, where lists are shared.
 2. **Parameters are fixed, and `ref` is written at the call ([7.2](#72-parameters)).** `add_twice(ref nums, 7)`.
-3. **Capital letters are enforced ([3.3](#33-names)).** Types and enum cases start with a capital; everything else does not.
+3. **Capital letters are enforced ([3.3](#33-names)).** Types and datatype cases start with a capital; everything else does not.
 4. **Function bodies by cases keep the parameter names ([7.4](#74-bodies-by-cases)).** Patterns use `_` for arguments they do not take apart. Earlier examples re-named them in the pattern, which the no-reuse rule forbids.
 5. **`for a, b in c` means position and element ([8.4](#84-for)).** Taking tuples apart needs parentheses: `for (a, b) in pairs`.
 6. **Text ([4.3](#43-text)).** `len` and indexing count bytes; `for` goes through characters.

@@ -1,4 +1,4 @@
-enum Item {
+datatype Item {
     A(int n),
     B(int n),
     C

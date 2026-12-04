@@ -1,9 +1,9 @@
-// Breaks 5.4: an enum that lists an interface must have its methods.
+// Breaks 5.4: a datatype that lists an interface must have its methods.
 interface Named {
     string name();
 }
 
-enum Light : Named { // ERROR
+datatype Light : Named { // ERROR
     Red, Green
 }
 

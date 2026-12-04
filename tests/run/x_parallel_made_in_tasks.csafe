@@ -13,7 +13,7 @@ class Box {
     int weight() { return len(label) + nums.sum(); }
 }
 
-enum Shape {
+datatype Shape {
     Dot,
     Line(string name, int length),
     Group(Shape first, Shape rest)

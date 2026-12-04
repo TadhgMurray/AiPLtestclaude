@@ -4,10 +4,10 @@ syntax_angle_generics.csafe:3:12: error: the type placeholders of `Pair` are lis
   |            ^
   = help: write `Pair[A, B]`
 
-syntax_angle_generics.csafe:8:10: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
+syntax_angle_generics.csafe:8:14: error: the type placeholders of `Tree` are listed between `[` and `]`, not `<` and `>`
   |
-8 | enum Tree<T> {
-  |          ^
+8 | datatype Tree<T> {
+  |              ^
   = help: write `Tree[T]`
 
 syntax_angle_generics.csafe:10:14: error: type arguments are written between `[` and `]`, not `<` and `>`

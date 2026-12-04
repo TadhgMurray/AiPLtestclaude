@@ -1,5 +1,5 @@
-// Methods declared inside an enum, after its cases. `this` is the value the method was called on.
-enum Shape {
+// Methods declared inside a datatype, after its cases. `this` is the value the method was called on.
+datatype Shape {
     Circle(float r),
     Rect(float w, float h),
     Empty
@@ -35,8 +35,8 @@ enum Shape {
     bool bigger(Shape other) { return area() > other.area(); }
 }
 
-// a plain enum has methods too
-enum Light {
+// a plain datatype has methods too
+datatype Light {
     Red, Yellow, Green
 
     Light next() {

@@ -2,7 +2,7 @@
 import math;
 
 struct Point { float x; float y; }
-enum Color { Red, Green, Blue }
+datatype Color { Red, Green, Blue }
 
 class Counter {
     int count = 0;

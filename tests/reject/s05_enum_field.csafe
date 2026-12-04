@@ -1,5 +1,5 @@
-// Breaks 5.2: an enum has no fields; its cases carry its data.
-enum Shape {
+// Breaks 5.2: a datatype has no fields; its cases carry its data.
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 

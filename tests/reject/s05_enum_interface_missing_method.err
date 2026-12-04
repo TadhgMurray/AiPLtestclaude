@@ -1,7 +1,7 @@
-s05_enum_interface_missing_method.csafe:6:6: error: `Light` says it provides `Named` but has no method `name`
+s05_enum_interface_missing_method.csafe:6:10: error: `Light` says it provides `Named` but has no method `name`
   |
-6 | enum Light : Named { // ERROR
-  |      ^^^^^
+6 | datatype Light : Named { // ERROR
+  |          ^^^^^
 s05_enum_interface_missing_method.csafe:3:12: note: the interface lists `name` here
   |
 3 |     string name();

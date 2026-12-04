@@ -1,5 +1,5 @@
-// Breaks 5.2: a method of an enum is named with a lowercase letter, so it never shares a case's name.
-enum Shape {
+// Breaks 5.2: a method of a datatype is named with a lowercase letter, so it never shares a case's name.
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 

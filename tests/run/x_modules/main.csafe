@@ -30,7 +30,7 @@ string repeat(string s, int n) {
     return out;
 }
 
-enum List {
+datatype List {
     Nil,
     Cons(int head, List rest)
 }

@@ -1,8 +1,8 @@
-s05_enum_field.csafe:6:12: error: an enum cannot have fields
+s05_enum_field.csafe:6:12: error: a datatype cannot have fields
   |
 6 |     string label; // ERROR
   |            ^^^^^
-  = note: the data of an enum is carried by its cases
+  = note: the data of a datatype is carried by its cases
   = help: give the cases the data, as in `Circle(float r)`
 
 csafe: 1 error

@@ -1,5 +1,5 @@
-// Breaks 5.2: a method of an enum cannot change the value it is called on.
-enum Light {
+// Breaks 5.2: a method of a datatype cannot change the value it is called on.
+datatype Light {
     Red, Green
 
     void next() {

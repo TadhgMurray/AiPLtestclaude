@@ -1,6 +1,6 @@
 // Where the names a pattern test gives can be used: after `&&`, in the body of the `if` or
 // `while`, and after an `if` that leaves when the test fails. Optionals are narrowed the same way.
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }

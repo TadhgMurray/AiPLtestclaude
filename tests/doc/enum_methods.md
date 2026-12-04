@@ -1,6 +1,6 @@
 # enum_methods
 
-## `enum Shape { Circle(float r), Rect(float w, float h) }`
+## `datatype Shape { Circle(float r), Rect(float w, float h) }`
 
 A shape with an area.
 
@@ -8,7 +8,7 @@ A shape with an area.
 
 The area of the shape.
 
-## `enum Colour { Red, Green }`
+## `datatype Colour { Red, Green }`
 
 A colour.
 

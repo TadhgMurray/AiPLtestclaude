@@ -1,4 +1,4 @@
-enum Shape {
+datatype Shape {
     Circle(float r),
     Dot
 }

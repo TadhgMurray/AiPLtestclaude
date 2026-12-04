@@ -1,5 +1,5 @@
-// A search tree whose operations are methods of the enum, each one recursing on the branches.
-enum Tree {
+// A search tree whose operations are methods of the datatype, each one recursing on the branches.
+datatype Tree {
     Leaf,
     Node(Tree left, int key, string value, Tree right)
 

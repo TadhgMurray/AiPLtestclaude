@@ -1,11 +1,11 @@
 //# Your own types
-//| Structs are plain values. Enums can carry data, and `case` takes them apart; the
+//| Structs are plain values. Datatypes can carry data, and `case` takes them apart; the
 //| compiler checks that every possibility is covered. Classes are shared objects with
 //| constructors, methods and inheritance. Interfaces say what a type can do, and can
 //| give it methods written with what they list.
 struct Point { float x; float y; }
 
-enum Shape {
+datatype Shape {
     Circle(Point centre, float radius),
     Rect(Point corner, float w, float h),
     Empty

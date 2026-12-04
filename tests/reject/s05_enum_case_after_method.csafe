@@ -1,5 +1,5 @@
-// Breaks 5.2: the cases of an enum come before its methods.
-enum Shape {
+// Breaks 5.2: the cases of a datatype come before its methods.
+datatype Shape {
     Circle(float r)
 
     bool round() { return true; }

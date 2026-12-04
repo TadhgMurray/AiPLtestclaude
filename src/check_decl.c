@@ -258,7 +258,7 @@ Func *bi_func(Type *t, int bi, bool setter) {
 // program that does not provide the interface behind it.
 const char *bi_hint(Type *t, int bi, const char *gives) {
     if (!type_is_user(t)) return "";
-    const char *kind = t->kind == TY_STRUCT ? "struct" : t->kind == TY_CLASS ? "class" : "enum";
+    const char *kind = t->kind == TY_STRUCT ? "struct" : t->kind == TY_CLASS ? "class" : "datatype";
     if (find_method(t, intern(bi_tab[bi].method)))
         return xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s` and it gives %s",
                     t->decl->name, bi_tab[bi].method, bi_tab[bi].name, kind, t->decl->name, bi_tab[bi].name, gives);
@@ -370,7 +370,7 @@ static bool bound_holds(Type *arg, int bi, const char **why) {
     if (type_is_user(arg)) {
         if (bi_broken(arg, bi)) return true;
         if (!type_provides(arg, bi)) {
-            const char *kind = arg->kind == TY_STRUCT ? "struct" : arg->kind == TY_CLASS ? "class" : "enum";
+            const char *kind = arg->kind == TY_STRUCT ? "struct" : arg->kind == TY_CLASS ? "class" : "datatype";
             if (find_method(arg, intern(bi_tab[bi].method)))
                 *why = xfmt("\nhelp: `%s` has a method `%s`, but does not list `%s`: write `%s %s : %s`", arg->decl->name, bi_tab[bi].method, bi_tab[bi].name,
                             kind, arg->decl->name, bi_tab[bi].name);
@@ -495,7 +495,7 @@ static Type *alias_of_args(TypeDecl *d, Type **args, int n, Loc loc) {
         for (int i = 0; i < alias_depth; i++) if (alias_stack[i] == d) from = i;
         for (int i = from; i < alias_depth; i++) sb_printf(&b, i == from ? "`%s` uses " : "`%s`, which uses ", alias_stack[i]->name);
         sb_printf(&b, "`%s` again", d->name);
-        error_at(d->loc, "the type `%s` is defined in terms of itself\nnote: %s\nhelp: a type can hold itself only inside a struct, class or enum", d->name, sb_str(&b));
+        error_at(d->loc, "the type `%s` is defined in terms of itself\nnote: %s\nhelp: a type can hold itself only inside a struct, class or datatype", d->name, sb_str(&b));
         for (int i = from; i < alias_depth; i++) alias_stack[i]->alias_bad = true;
         (void)loc;
         return t_error;
@@ -816,7 +816,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         Type *k = resolve_type(m, tb, te->args[0]);
         if (k->kind == TY_ERROR) return k;
         if (!type_is_hashable(k)) {
-            error_at(te->args[0]->loc, "`%s` cannot be a %s\nnote: only numbers, bool, char, string and tuples, structs or enums made of those can",
+            error_at(te->args[0]->loc, "`%s` cannot be a %s\nnote: only numbers, bool, char, string and tuples, structs or datatypes made of those can",
                      type_str(k), te->tok == K_MAP ? "map key" : "set element");
             return t_error;
         }
@@ -880,7 +880,7 @@ Type *resolve_type(Module *m, TBind *tb, TypeExpr *te) {
         TypeDecl *ed;
         int idx;
         if (!te->qual && find_case(m, te->name, NULL, NULL, &ed, &idx, te->loc, true)) {
-            error_at(te->loc, "`%s` is a case of the enum `%s`, not a type", te->name, ed->name);
+            error_at(te->loc, "`%s` is a case of the datatype `%s`, not a type", te->name, ed->name);
             return t_error;
         }
         near_start(te->name);
@@ -1277,7 +1277,7 @@ TypeInfo *type_info(Type *t) {
         for (int i = 0; i < d->ncases; i++) {
             CaseDecl *cd = &d->cases[i];
             for (int k = 0; k < i; k++)
-                if (d->cases[k].name == cd->name) error_at(cd->loc, "the enum `%s` already has a case named `%s`", d->name, cd->name);
+                if (d->cases[k].name == cd->name) error_at(cd->loc, "the datatype `%s` already has a case named `%s`", d->name, cd->name);
             Case c = { cd->name, i, xalloc(sizeof(Field) * (size_t)(cd->nfields + 1)), cd->nfields, cd };
             for (int k = 0; k < cd->nfields; k++) {
                 Type *ft = resolve_type(d->module, tb, cd->fields[k].type);
@@ -1293,7 +1293,7 @@ TypeInfo *type_info(Type *t) {
             if (builtin_super(d, d->supers[i]) >= 0) continue;
             Type *s = resolve_type(d->module, tb, d->supers[i]);
             if (s->kind == TY_ERROR) continue;
-            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "an enum can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
+            if (s->kind != TY_INTERFACE) { error_at(d->supers[i]->loc, "a datatype can only list interfaces after `:`; `%s` is not one", type_str(s)); continue; }
             vec_push(ifs, s);
         }
         ti->ifaces = ifs.data;
@@ -1322,7 +1322,7 @@ TypeInfo *type_info(Type *t) {
         check_method_names(t, ti);
         for (int i = 0; i < d->nsupers; i++)
             if (builtin_super(d, d->supers[i]) >= 0)
-                error_at(d->supers[i]->loc, "an interface cannot list `%s`\nnote: a built-in interface is listed by the struct, class or enum that has its method", d->supers[i]->name);
+                error_at(d->supers[i]->loc, "an interface cannot list `%s`\nnote: a built-in interface is listed by the struct, class or datatype that has its method", d->supers[i]->name);
         ti->state = 2;
         break;
     }
@@ -1528,7 +1528,7 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
             }
             s = mod_lookup_own(ms->module, intern(dot + 1));
             if (!s || s->kind != SYM_TYPE || s->type->kind != D_ENUM || s->is_private || s->imported) {
-                if (!quiet) error_at(loc, "the module `%s` has no enum named `%s`", mname, dot + 1);
+                if (!quiet) error_at(loc, "the module `%s` has no datatype named `%s`", mname, dot + 1);
                 return false;
             }
         } else {
@@ -1544,7 +1544,7 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
             if (!quiet) {
                 near_start(name);
                 for (int i = 0; i < s->type->ncases; i++) near_try(s->type->cases[i].name);
-                error_at(loc, "the enum `%s` has no case `%s`%s", s->type->name, name, near_help());
+                error_at(loc, "the datatype `%s` has no case `%s`%s", s->type->name, name, near_help());
                 note_at(s->type->loc, "`%s` is declared here", s->type->name);
             }
             return false;
@@ -1553,8 +1553,8 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
             int n = module_cases(s->module, name, decl, idx);
             if (n == 1) return true;
             if (!quiet) {
-                if (n > 1) error_at(loc, "more than one enum of the module `%s` has a case `%s`\nhelp: say which enum is meant, as in `%s.%s.%s`", qual, name, qual, (*decl)->name, name);
-                else error_at(loc, "the module `%s` has no enum case `%s`", qual, name);
+                if (n > 1) error_at(loc, "more than one datatype of the module `%s` has a case `%s`\nhelp: say which datatype is meant, as in `%s.%s.%s`", qual, name, qual, (*decl)->name, name);
+                else error_at(loc, "the module `%s` has no datatype case `%s`", qual, name);
             }
             return false;
         }
@@ -1567,10 +1567,10 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
                 if (ms->kind != SYM_MODULE) continue;
                 Sym *e = mod_lookup_own(ms->module, qual);
                 if (e && e->kind == SYM_TYPE && e->type->kind == D_ENUM && !e->is_private && !e->imported)
-                    help = xfmt("\nhelp: `%s` is an enum of the module `%s`: write `%s.%s.%s`, or bring the enum in with `import %s from %s;`",
+                    help = xfmt("\nhelp: `%s` is a datatype of the module `%s`: write `%s.%s.%s`, or bring the datatype in with `import %s from %s;`",
                                 qual, ms->name, ms->name, qual, name, qual, ms->name);
             }
-            error_at(loc, "`%s` is neither an enum nor an imported module%s", qual, help);
+            error_at(loc, "`%s` is neither a datatype nor an imported module%s", qual, help);
         }
         return false;
     }
@@ -1610,7 +1610,7 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
             sb_printf(&names, "%s`%s`", sep, found[j]->name);
             sb_printf(&forms, "%s%s", j == 0 ? "" : j + 1 < n ? ", " : " or ", case_written(m, found[j], name));
         }
-        error_at(loc, "more than one enum has a case `%s`: %s\nhelp: say which enum is meant: %s", name, sb_str(&names), sb_str(&forms));
+        error_at(loc, "more than one datatype has a case `%s`: %s\nhelp: say which datatype is meant: %s", name, sb_str(&names), sb_str(&forms));
         return false;
     }
     // a case of an enum in a module imported here: it is written with the module's name
@@ -1623,17 +1623,17 @@ bool find_case(Module *m, const char *name, const char *qual, Type *expected, Ty
         if (ms->kind != SYM_MODULE) continue;
         int n = module_cases(ms->module, name, &d, &i);
         if (n == 1) help = xfmt("\nhelp: `%s` is a case of `%s` in the module `%s`: write `%s.%s`", name, d->name, ms->name, ms->name, name);
-        else if (n > 1) help = xfmt("\nhelp: more than one enum of the module `%s` has a case `%s`: write it with the enum's name, as in `%s.%s.%s`", ms->name, name, ms->name, d->name, name);
+        else if (n > 1) help = xfmt("\nhelp: more than one datatype of the module `%s` has a case `%s`: write it with the datatype's name, as in `%s.%s.%s`", ms->name, name, ms->name, d->name, name);
     }
     if (help[0]) {
-        error_at(loc, "there is no enum case named `%s` here%s", name, help);
+        error_at(loc, "there is no datatype case named `%s` here%s", name, help);
         return false;
     }
     near_start(name);
     near_cases(m);
     near_syms(m, 2, false);
     near_word("none"); near_word("true"); near_word("false");
-    error_at(loc, "there is no enum case or type named `%s`%s", name, near_help());
+    error_at(loc, "there is no datatype case or type named `%s`%s", name, near_help());
     return false;
 }
 

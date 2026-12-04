@@ -1,6 +1,6 @@
 // The part of the standard library that is always available. Written in CSafe.
 
-enum Result[T, E] {
+datatype Result[T, E] {
     Ok(T value),
     Err(E error)
 

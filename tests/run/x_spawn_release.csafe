@@ -1,5 +1,5 @@
 // 13.6, 13.7, 12: values made in one thread and released in another. Text, lists, maps, structs
-// and enums go through channels and tasks; some are never received, some never joined, some
+// and datatypes go through channels and tasks; some are never received, some never joined, some
 // received and dropped at once. The leak check counts every one of them.
 struct Parcel {
     string label;
@@ -7,7 +7,7 @@ struct Parcel {
     map[string, string[]] notes;
 }
 
-enum Tree {
+datatype Tree {
     Leaf(string name),
     Node(Tree left, Tree right)
 }

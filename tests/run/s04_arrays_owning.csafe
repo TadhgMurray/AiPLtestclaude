@@ -15,7 +15,7 @@ struct Named {
     int[] marks;
 }
 
-enum Shape {
+datatype Shape {
     Dot,
     Line(float length),
     Poly(float[] sides)

@@ -1,5 +1,5 @@
-// Breaks 5.5: after the name of a function, `[...]` holds type arguments, and an enum case is not a type.
-enum Color {
+// Breaks 5.5: after the name of a function, `[...]` holds type arguments, and a datatype case is not a type.
+datatype Color {
     Red,
     Green
 }

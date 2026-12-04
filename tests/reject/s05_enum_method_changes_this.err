@@ -1,8 +1,8 @@
-s05_enum_method_changes_this.csafe:6:9: error: a method of an enum cannot change `this`
+s05_enum_method_changes_this.csafe:6:9: error: a method of a datatype cannot change `this`
   |
 6 |         this = Green; // ERROR
   |         ^^^^
-  = note: an enum has no fields to change, and `this` itself cannot be assigned
+  = note: a datatype has no fields to change, and `this` itself cannot be assigned
   = help: return the new value, and assign it where the method is called: `x = x.next(...);`
 
 csafe: 1 error

@@ -6,7 +6,7 @@ struct Reading {
     int[] samples;
 }
 
-enum Msg {
+datatype Msg {
     Text(string s),
     Count(int n),
     Done
@@ -97,7 +97,7 @@ int main() {
     spawn numbers(more, 0, 10);
     print([v * v for v in more if v % 3 == 0]);
 
-    // enums and optionals as what a channel carries
+    // datatypes and optionals as what a channel carries
     Channel[Msg] msgs = Channel(2);
     spawn talk(msgs);
     for m in msgs {

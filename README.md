@@ -3,7 +3,7 @@
 CSafe is a programming language that looks like C, cannot corrupt memory, and aims to run close to the speed of C++. The language is defined in [SPEC.md](SPEC.md), [docs/TOUR.md](docs/TOUR.md) walks through it with programs that the test suite runs, and [docs/STATUS.md](docs/STATUS.md) lists what exists today and what is planned.
 
 ```
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }

@@ -36,7 +36,7 @@ struct P {
     int x;
 }
 
-enum Q {
+datatype Q {
     Yes,
     No
 }

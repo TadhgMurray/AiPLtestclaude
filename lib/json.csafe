@@ -11,7 +11,7 @@
 // were written; a key that appears twice keeps its first place and its last value.
 // `to_text` writes a `Num` that is infinite or not a number as `null`, since JSON has no such number.
 
-enum Json {
+datatype Json {
     Null,
     Bool(bool value),
     Int(int value),

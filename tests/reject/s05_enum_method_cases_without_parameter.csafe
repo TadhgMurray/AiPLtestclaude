@@ -1,5 +1,5 @@
 // Breaks 5.2: the cases of a method match its parameters, not `this`.
-enum Light {
+datatype Light {
     Red, Green
 
     int seconds() { // ERROR

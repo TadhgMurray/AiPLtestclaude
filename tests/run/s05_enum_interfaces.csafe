@@ -1,4 +1,4 @@
-// An enum can list interfaces after `:` and then works wherever they are expected.
+// A datatype can list interfaces after `:` and then works wherever they are expected.
 interface HasArea {
     float area();
     string label(string prefix);
@@ -10,7 +10,7 @@ struct Square : HasArea {
     string label(string prefix) { return "{prefix} square"; }
 }
 
-enum Shape : HasArea {
+datatype Shape : HasArea {
     Circle(float r),
     Rect(float w, float h)
 
@@ -25,7 +25,7 @@ enum Shape : HasArea {
     }
 }
 
-enum Light : HasArea {
+datatype Light : HasArea {
     Red, Green
 
     float area() { return 0.0; }

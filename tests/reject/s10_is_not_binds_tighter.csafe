@@ -1,5 +1,5 @@
 // Breaks 10.4: `!` applies to the value alone; the whole test goes in parentheses.
-enum Shape { Circle(float r), Rect(float w, float h) }
+datatype Shape { Circle(float r), Rect(float w, float h) }
 
 int main() {
     fixed s = Circle(1.0);

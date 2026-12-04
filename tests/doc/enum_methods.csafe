@@ -1,5 +1,5 @@
 /// A shape with an area.
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 
@@ -13,7 +13,7 @@ enum Shape {
 }
 
 /// A colour.
-enum Colour { Red, Green }
+datatype Colour { Red, Green }
 
 void main() {
     fixed s = Shape.Rect(2.0, 3.0);

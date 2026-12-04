@@ -1,6 +1,6 @@
 // Breaks 7.4: with several parameters the arms match the arguments together, and together they
 // must cover every combination, as the arms of `case` must.
-enum Light { Red, Amber, Green }
+datatype Light { Red, Amber, Green }
 
 string pair(Light a, bool b) { // ERROR
     | (Red, true) => return "red on";

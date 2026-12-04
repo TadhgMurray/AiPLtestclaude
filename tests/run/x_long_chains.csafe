@@ -1,5 +1,5 @@
 // 12.1: releasing a chain of two million linked values does not need two million nested calls.
-enum Chain { End, Link(int value, Chain rest) }
+datatype Chain { End, Link(int value, Chain rest) }
 
 class Node {
     int value;

@@ -51,7 +51,7 @@ class Stack[T] {
     }
 }
 
-enum Tree[T] {
+datatype Tree[T] {
     Leaf,
     Node(Tree[T] left, T value, Tree[T] right)
 }

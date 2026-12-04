@@ -1,5 +1,5 @@
-// Breaks 14: a case of an enum of an imported module is written with the module's name where
-// the type wanted does not say which enum it is.
+// Breaks 14: a case of a datatype of an imported module is written with the module's name where
+// the type wanted does not say which datatype it is.
 import json;
 
 void main() {

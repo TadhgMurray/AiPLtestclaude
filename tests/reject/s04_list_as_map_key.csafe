@@ -1,4 +1,4 @@
-// Breaks 4.5: map keys can be numbers, bool, char, string, and tuples, structs or enums built from those; not lists.
+// Breaks 4.5: map keys can be numbers, bool, char, string, and tuples, structs or datatypes built from those; not lists.
 int main() {
     map[int[], int] m = {}; // ERROR
     print(len(m));

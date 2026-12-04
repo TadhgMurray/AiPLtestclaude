@@ -35,7 +35,7 @@ class Thick : Ring {
     override string describe() { return "thick, " + super.describe(); }
 }
 
-enum Coin : Shape {
+datatype Coin : Shape {
     Small, Large
 
     float area() { return this == Small ? 1.0 : 2.0; }

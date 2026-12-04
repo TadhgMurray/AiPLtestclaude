@@ -1,7 +1,7 @@
-// 13.5: many tasks hold the same strings, lists, maps, objects, function values and enum values
+// 13.5: many tasks hold the same strings, lists, maps, objects, function values and datatype values
 // at once, and give them all back. Every count of users must come out right: a lost count shows as
 // a wrong answer, a stop, or (under `make leaks`) a block that is still alive at the end.
-enum Tree {
+datatype Tree {
     Leaf(string label),
     Fork(Tree left, Tree right)
 }

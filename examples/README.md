@@ -4,7 +4,7 @@ Complete programs, each with a header comment saying what it shows and how to ru
 
 | Program | Shows |
 |---|---|
-| `calc.csafe` | Tokenizer, recursive-descent parser into a recursive enum, evaluator; `case` patterns, classes, `Result` and `try`, command-line arguments |
+| `calc.csafe` | Tokenizer, recursive-descent parser into a recursive datatype, evaluator; `case` patterns, classes, `Result` and `try`, command-line arguments |
 | `wordfreq.csafe` | Word frequencies of a file: `fs`, maps and sets, comprehensions, lambdas, sorting tuples, formatted text |
 | `life.csafe` | Conway's Life: structs as values, struct methods, flat-list indexing, a stream of generations |
 | `queens.csafe` | N-queens as a recursive generator; endless prime and Fibonacci streams; generic stream helpers (`take`, `keep`, `each`) |
@@ -12,8 +12,8 @@ Complete programs, each with a header comment saying what it shows and how to ru
 | `sortedlist.csafe` | Binary search and sorted insert, all `strict` with `requires`/`ensures`/`decreases`; `--explain` reports every obligation proved |
 | `bank.csafe` | Classes, inheritance, `override`/`super`, an interface, a class `invariant`, a type with a condition (`Amount`) in place of repeated `requires`, `Result` for business-rule failures, a seeded simulation |
 | `dijkstra.csafe` | Shortest paths with a generic `Heap[T: Ordered]` class, maps of lists, sets, tuples, optionals, parsing with `split` |
-| `brainf.csafe` | A Brainf*** compiler to an `Op` enum and a VM that dispatches on it; `byte` wrapping arithmetic |
-| `adventure.csafe` | A text adventure as a state machine: enums, `case` on tuples, a struct passed by value, sets and maps |
+| `brainf.csafe` | A Brainf*** compiler to an `Op` datatype and a VM that dispatches on it; `byte` wrapping arithmetic |
+| `adventure.csafe` | A text adventure as a state machine: datatypes, `case` on tuples, a struct passed by value, sets and maps |
 | `c_checksums.csafe` | `import c`: a local header (`checksum.h`) and `<math.h>`; `u32`, strings, lists, `ref` out-parameters, trusted contracts |
 | `py_report.csafe` | `import python`: `statistics`, `json`, `re`, `fractions`; `Py` values, conversions, `Py.attempt` |
 

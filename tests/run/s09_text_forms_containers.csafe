@@ -3,7 +3,7 @@ struct Person {
     char initial;
 }
 
-enum Msg {
+datatype Msg {
     Text(string body),
     Key(char ch),
     Quit

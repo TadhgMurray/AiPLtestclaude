@@ -1,5 +1,5 @@
 // `case` gives a value: in a declaration, as an argument, inside text, in a loop, nested.
-enum Shape {
+datatype Shape {
     Circle(float r),
     Rect(float w, float h)
 }

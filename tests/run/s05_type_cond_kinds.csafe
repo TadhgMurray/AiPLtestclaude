@@ -15,7 +15,7 @@ type Known = int? where value != none;
 struct Ymd { int y; int m; int d; }
 type Date = Ymd where 1 <= value.m && value.m <= 12 && 1 <= value.d && value.d <= 31;
 
-enum Shape { Circle(float r), Square(float side) }
+datatype Shape { Circle(float r), Square(float side) }
 type Round = Shape where value is Circle(_);
 
 void main() {

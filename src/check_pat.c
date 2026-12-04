@@ -141,7 +141,7 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
     case P_CASE: {
         if (t->kind != TY_ENUM) {
             if (t->kind == TY_CLASS) error_at(loc, "to match a class, name a variable for it, as in `%s x`, or its fields, as in `%s{...}`", p->name, p->name);
-            else error_at(loc, "`%s` is an enum case, but the value being matched is `%s`", p->name, type_str(t));
+            else error_at(loc, "`%s` is a datatype case, but the value being matched is `%s`", p->name, type_str(t));
             return fail_pat(t, loc);
         }
         TypeDecl *d = t->decl;
@@ -159,7 +159,7 @@ static TPat *lower_pat(FnCtx *ctx, Pat *p, Type *t, bool none_handled) {
         if (idx < 0) {
             near_start(p->name);
             for (int i = 0; i < d->ncases; i++) near_try(d->cases[i].name);
-            error_at(loc, "the enum `%s` has no case `%s`%s", d->name, p->name, near_help());
+            error_at(loc, "the datatype `%s` has no case `%s`%s", d->name, p->name, near_help());
             note_at(d->loc, "`%s` is declared here", d->name);
             return fail_pat(t, loc);
         }
