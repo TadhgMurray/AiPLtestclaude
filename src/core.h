@@ -289,6 +289,7 @@ struct Func {
     bool is_strict;
     // prover: what the body was found to need from callers (see prove.c)
     void *needs;
+    void *gives;              // ... and what it was found to give them: facts about its result (see prove.c)
     void *this_mods;          // struct method: which parts of its struct it may change (see prove.c)
     int *entry_syms;
     bool prove_done, needs_blocked;

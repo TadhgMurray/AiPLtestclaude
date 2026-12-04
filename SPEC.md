@@ -1648,6 +1648,7 @@ At each point in the program the compiler holds a set of facts known to be true 
 - the pattern that matched, in a `case` arm and where `x is P` is known true: a list pattern gives the list's least length, a range its bounds, and the arm's `if` condition holds,
 - `check`, `assert`, and the function's own `requires`,
 - the `ensures` of functions that were called, and the `requires` of a method about the fields of its own object, which holds for the object it was called on once the call is made,
+- what the body of a called function gives at every one of its `return`s, when the result is a whole number, a list or text: the numbers the result (or its length) lies between, and how it stands to the parameters as they were given, as in `0 <= result`, `result == n - 1` or `result <= i`. This holds for a call that is known to run that body: not for a call through an interface, a function value or a method that a subclass overrides, and not for a function's call to itself while its own body is being looked at,
 - loop invariants, written or worked out,
 - the bounds of `for i in a..b`, and `for i, x in xs` giving `0 <= i < len(xs)` and `x == xs[i]`,
 - the values of `fixed` variables and literals, including `fixed` global variables whose value is a constant, and the lengths of `fixed` global lists and strings,

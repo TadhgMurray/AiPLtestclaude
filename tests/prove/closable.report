@@ -1,6 +1,6 @@
 closable.csafe
   Ledger.close               1 obligation    1 proved
-  use_in_block               6 obligations   3 proved    3 checked  line 36: requires of add, line 42: requires of count, line 42: overflow
-  main                       7 obligations   4 proved    3 checked  line 49: requires of add, line 50: requires of add, line 53: overflow
+  use_in_block               6 obligations   4 proved    2 checked  line 36: requires of add, line 42: requires of count
+  main                       7 obligations   5 proved    2 checked  line 49: requires of add, line 50: requires of add
 foreign code: none
-total: 14 obligations, 8 proved, 6 checked at run time
+total: 14 obligations, 10 proved, 4 checked at run time

@@ -1,5 +1,5 @@
 matmul.csafe
   matmul                    14 obligations  14 proved
-  main                      13 obligations  12 proved    1 checked  line 25: index
+  main                      13 obligations  13 proved
 foreign code: none
-total: 27 obligations, 26 proved, 1 checked at run time
+total: 27 obligations, 27 proved, 0 checked at run time

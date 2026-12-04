@@ -985,6 +985,109 @@ static bool needs_possible(Func *f) {
     return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->decl->foreign && f != main_func;
 }
 
+// ---------------------------------------------------------------- what a function gives its callers
+
+// The other direction of a need: what holds of a function's result at every `return`, as a
+// statement about the result (a whole number, or the length of a list or text) and the
+// parameters as they were on entry: `0 <= result`, `result < n`, `len(result) == len(xs)`.
+// A call that is known to run this body learns it, without anyone having written an
+// `ensures`. Candidates are made at the first `return` that is reached and kept only while
+// each later one guarantees them too, weakened where that saves them. Nothing found here
+// rests on itself: a call of the function to itself is looked at before its results are known.
+typedef struct { int sign; Lin rhs; bool rel; } Give;      // sign * (result - rhs) >= 0; rel: rhs is a parameter plus a small number
+typedef struct { Give g[20]; int n; bool seen; } Gives;
+
+static bool gives_possible(Func *f) {
+    return f->decl && !f->is_lambda && !f->is_task && !f->is_generator && !f->is_ctor && !f->decl->foreign
+        && f->ret && (int_like(f->ret) || seq_like(f->ret));
+}
+static bool give_holds(State *st, const Give *g, const Lin *v) {
+    Lin d;
+    if (g->sign > 0 ? !lin_addmul(&d, v, &g->rhs, -1) : !lin_addmul(&d, &g->rhs, v, -1)) return false;
+    return entails_raw(st, &d, true);
+}
+static void give_push(Gives *gv, Give g) {
+    for (int i = 0; i < gv->n; i++) if (gv->g[i].sign == g.sign && lin_same(&gv->g[i].rhs, &g.rhs)) return;
+    if (gv->n < 20) gv->g[gv->n++] = g;
+}
+// At a `return` of the function being proved: `v` is what it returns.
+static void note_result(State *st, Val v) {
+    Func *f = cur_fn;
+    if (recording_off || st->dead || !f || !gives_possible(f) || !f->entry_syms) return;
+    if (!f->gives) f->gives = xalloc(sizeof(Gives));
+    Gives *gv = f->gives;
+    if (!v.has) { gv->seen = true; gv->n = 0; return; }
+    i128 tlo = 0, thi = LEN_MAX;
+    bool ranged = seq_like(f->ret) || type_range(f->ret, &tlo, &thi);
+    bool hl, hh;
+    i128 lo, hi;
+    const_bounds(st, &v.lin, &hl, &lo, &hh, &hi);
+    if (!gv->seen) {
+        gv->seen = true;
+        // the result written in the parameters alone, when it can be: `n - 1`, `a + b`
+        bool on_entry = v.lin.n > 0;
+        for (int i = 0; i < v.lin.n && on_entry; i++) {
+            bool found = false;
+            for (int k = 0; k < f->nparams; k++) if (f->entry_syms[k] == v.lin.sym[i]) found = true;
+            on_entry = found;
+        }
+        if (on_entry) { give_push(gv, (Give){ 1, v.lin, false }); give_push(gv, (Give){ -1, v.lin, false }); }
+        // the numbers it lies between, unless they are only those of its type
+        if (hl && !(ranged && lo <= tlo)) give_push(gv, (Give){ 1, lin_const(lo), false });
+        if (hh && !(ranged && hi >= thi)) give_push(gv, (Give){ -1, lin_const(hi), false });
+        // how it stands to each parameter: the strongest of `>= p + 1`, `>= p`, `>= p - 1`, and likewise from above
+        for (int j = 0; j < f->nparams && j < 6; j++) {
+            if (f->entry_syms[j] < 0) continue;
+            for (int k = 1; k >= -1; k--) {
+                Give g = { 1, lin_sym(f->entry_syms[j]), true };
+                g.rhs.c = k;
+                if (give_holds(st, &g, &v.lin)) { give_push(gv, g); break; }
+            }
+            for (int k = -1; k <= 1; k++) {
+                Give g = { -1, lin_sym(f->entry_syms[j]), true };
+                g.rhs.c = k;
+                if (give_holds(st, &g, &v.lin)) { give_push(gv, g); break; }
+            }
+        }
+        return;
+    }
+    int m = 0;
+    for (int i = 0; i < gv->n; i++) {
+        Give g = gv->g[i];
+        bool ok = give_holds(st, &g, &v.lin);
+        if (!ok && g.rhs.n == 0) {
+            // a plain number: the wider of the two ranges, if this `return` has one
+            if (g.sign > 0 && hl && lo < g.rhs.c && !(ranged && lo <= tlo)) { g.rhs.c = lo; ok = true; }
+            if (g.sign < 0 && hh && hi > g.rhs.c && !(ranged && hi >= thi)) { g.rhs.c = hi; ok = true; }
+        }
+        while (!ok && g.rel && (g.sign > 0 ? g.rhs.c > -1 : g.rhs.c < 1)) {
+            g.rhs.c -= g.sign;
+            ok = give_holds(st, &g, &v.lin);
+        }
+        if (ok) gv->g[m++] = g;
+    }
+    gv->n = m;
+}
+// At a call that runs the body of `f`: what `f` gives, said of this call's arguments and result.
+static void gives_apply(State *st, Func *f, const Val *av, int n, int off, const Val *res) {
+    Gives *gv = f->gives;
+    for (int i = 0; gv && i < gv->n; i++) {
+        const Lin *r = &gv->g[i].rhs;
+        Lin sub = lin_const(r->c);
+        bool ok = true;
+        for (int t = 0; t < r->n && ok; t++) {
+            int pi = -1;
+            for (int k = 0; k < f->nparams; k++) if (f->entry_syms[k] == r->sym[t]) pi = k;
+            Lin next;
+            if (pi < 0 || pi + off >= n || !av[pi + off].has || !lin_addmul(&next, &sub, &av[pi + off].lin, r->coef[t])) ok = false;
+            else sub = next;
+        }
+        if (!ok) continue;
+        if (gv->g[i].sign > 0) add_ge(st, &res->lin, &sub, 0);
+        else add_ge(st, &sub, &res->lin, 0);
+    }
+}
+
 // ---------------------------------------------------------------- expressions
 
 typedef struct LoopCtx { State *breaks; int nbreaks; State *conts; int nconts; } LoopCtx;
@@ -2007,6 +2110,8 @@ static Val ev_call(State *st, CExpr *e) {
             }
         }
     }
+    // what the body was found to give at each of its `return`s
+    if (direct && f->prove_done && f->gives && res.has) gives_apply(st, f, av, n, off, &res);
     // what the call may have changed: when every field of an object that it may write is known,
     // only what is known about those fields is forgotten
     InvHeld held = inv_hold(st, f);
@@ -3152,13 +3257,12 @@ static void ex_stmt(State *st, CStmt *s, LoopCtx *lc) {
         st->dead = true;
         return;
     case CS_RETURN:
-        ev(st, s->e, true);
+    case CS_TAILCALL: {
+        Val v = ev(st, s->e, true);
+        note_result(st, v);
         st->dead = true;
         return;
-    case CS_TAILCALL:
-        ev(st, s->e, true);
-        st->dead = true;
-        return;
+    }
     case CS_LOCK:
         // the value inside a Mutex is whatever the last holder left there
         ev(st, s->e, true);

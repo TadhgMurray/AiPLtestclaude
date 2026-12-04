@@ -1,0 +1,56 @@
+// What a function gives its callers without an `ensures`: what holds of its result at every
+// `return`, said in numbers or in its parameters as they were on entry. A call that runs the
+// body learns it.
+
+int clamp_index(int i, int n) requires n > 0 {
+    if (i < 0) { return 0; }
+    if (i >= n) { return n - 1; }
+    return i;
+}
+
+int last(int n) requires n > 0 {
+    return n - 1;
+}
+
+int at_most(int i, int n) requires 0 <= i && 0 <= n {
+    return i < n ? i : n;
+}
+
+int pick(int[] xs, int i) requires len(xs) > 0 {
+    return xs[clamp_index(i, len(xs))];         // proved: 0 <= result <= n - 1
+}
+
+int final(int[] xs) requires len(xs) > 0 {
+    return xs[last(len(xs))];                   // proved: result == n - 1
+}
+
+int bounded(int[] xs, int i) requires 0 <= i {
+    if (len(xs) == 0) { return 0; }
+    return xs[at_most(i, len(xs) - 1)];         // proved: 0 <= result (from its `requires`), result <= n
+}
+
+// not proved: the result of the call to itself is not known while the body is looked at
+int down(int n) {
+    if (n <= 0) { return 0; }
+    return down(n - 1);
+}
+
+class Shape {
+    int sides() { return 3; }
+}
+class Square : Shape {
+    override int sides() { return 4; }
+}
+
+// not proved: the call may run another body
+int corner(Shape s) {
+    fixed int[4] xs = [1, 2, 3, 4];
+    return xs[s.sides() - 1];
+}
+
+void main() {
+    print(pick([1, 2, 3], 9) + final([4, 5]) + bounded([6, 7], 5));
+    fixed int[1] one = [8];
+    print(one[down(5)]);
+    print(corner(Square()));
+}

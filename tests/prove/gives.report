@@ -1,0 +1,11 @@
+gives.csafe
+  clamp_index                1 obligation    1 proved
+  last                       1 obligation    1 proved
+  pick                       2 obligations   2 proved
+  final                      2 obligations   2 proved
+  bounded                    3 obligations   3 proved
+  down                       1 obligation    1 proved
+  corner                     2 obligations   0 proved    2 checked  line 48: overflow, line 48: index
+  main                       6 obligations   3 proved    3 checked  line 52: overflow, line 52: overflow, line 54: index
+foreign code: none
+total: 18 obligations, 13 proved, 5 checked at run time
