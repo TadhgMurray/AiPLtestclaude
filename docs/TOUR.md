@@ -205,7 +205,7 @@ Output:
 
 ## Your own types
 
-Structs are plain values. Enums can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance, and interfaces say what a type can do.
+Structs are plain values. Enums can carry data, and `case` takes them apart; the compiler checks that every possibility is covered. Classes are shared objects with constructors, methods and inheritance. Interfaces say what a type can do, and can give it methods written with what they list.
 
 ```
 struct Point { float x; float y; }
@@ -222,7 +222,10 @@ float area(Shape s) {
     | Empty => return 0.0;
 }
 
-interface Named { string name(); }
+interface Named {
+    string name();
+    string label() { return "the {name()}"; }     // given to each type that lists `Named`
+}
 
 class Animal : Named {
     string kind;
@@ -247,7 +250,7 @@ void main() {
     for s in shapes { print(area(s)); }
 
     Animal[] zoo = [Animal("fish"), Dog()];
-    for a in zoo { print("{a.name()} says {a.sound()}"); }
+    for a in zoo { print("{a.label()} says {a.sound()}"); }
 
     print(largest([3, 9, 4]));
     print(largest(["pear", "apple"]));
@@ -260,8 +263,8 @@ Output:
 3.14159
 6.0
 0.0
-fish says ...
-dog says woof
+the fish says ...
+the dog says woof
 9
 pear
 ```
@@ -496,14 +499,13 @@ Output:
 
 ## Errors as values
 
-There are no exceptions. A function that can fail returns a `Result`, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state.
+There are no exceptions. A function that can fail returns a `Result`, and `try` passes a failure up to the caller. A run-time check that fails is a *stop*: the program ends with a message and a location, and never continues in a broken state. `ok_or` turns an optional into a `Result`; `value_or`, `map` and `map_err` work on one without taking it apart.
 
 ```
 import fs;
 
 Result[int, string] parse_positive(string text) {
-    fixed n = parse_int(text.trim());
-    if (n == none) { return Err("`{text}` is not a number"); }
+    fixed n = try parse_int(text.trim()).ok_or("`{text}` is not a number");
     if (n <= 0) { return Err("{n} is not positive"); }
     return Ok(n);
 }
@@ -519,6 +521,8 @@ Result[int, string] total(string[] items) {
 void main() {
     print(total(["4", " 10 ", "7"]));
     print(total(["4", "x", "7"]));
+    print(total(["4", "-1"]).map_err(why => "bad input: {why}"));
+    print(parse_positive("12").value_or(1) * parse_positive("x").value_or(1));
     case (fs.read_file("/no/such/file")) {
         | Ok(text) => print(len(text));
         | Err(why) => print(why);
@@ -531,6 +535,8 @@ Output:
 ```
 Ok(21)
 Err("`x` is not a number")
+Err("bad input: -1 is not positive")
+12
 cannot read `/no/such/file`
 ```
 
