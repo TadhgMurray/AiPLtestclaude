@@ -1682,7 +1682,7 @@ static void check_spawn_site(Spawn *sp) {
         }
         Type *p = unsendable_part(v->type);
         if (p) {
-            error_at(v->loc, "%s cannot be given to the new thread\nnote: %s\nhelp: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`", what, unsendable_why(v->type, p));
+            error_at(v->loc, "%s cannot be given to the new thread\nnote: %s\nhelp: give it the values it needs (numbers, text, structs, lists of them), and send results back with the task's result or a `Channel`", what, unsendable_why(v->type, p));
             return;
         }
     }

@@ -3,6 +3,6 @@ x_spawn_class_instance.csafe:12:25: error: the argument for `a` cannot be given 
 12 |     fixed t = spawn pay(a, 10); // ERROR
    |                         ^
    = note: `Account` is a class: an object stays with the thread that made it
-   = help: give it values (numbers, text, structs, lists of them), or share one value through a `Mutex`
+   = help: give it the values it needs (numbers, text, structs, lists of them), and send results back with the task's result or a `Channel`
 
 csafe: 1 error
